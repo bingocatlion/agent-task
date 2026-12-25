@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,9 +35,16 @@ func TestMySQLScyllaMigrationCLIRequiresExactScope(t *testing.T) {
 	}{
 		{migrationScyllaPlanAction, "remove -mysql-dsn", []string{"-mysql-dsn=" + scyllaMigrationInvalidFixtureSecret}},
 		{migrationScyllaPlanAction, "-db-scylladb-candidate-identity-sha256 cannot be used", []string{"-" + scyllaCandidateIdentityFlag + "=digest"}},
+		{migrationScyllaIdentityAction, "-db-scylladb-report-history cannot be used", []string{"-" + scyllaReportHistoryFlag}},
+		{string(scylladb.AuthorizeMySQLScyllaHandoff), "-db-scylladb-report-history cannot be used", []string{"-" + scyllaReportHistoryFlag}},
 		{migrationScyllaIdentityAction, "-db-project cannot be used", []string{"-db-project=project"}},
 		{migrationScyllaVerifyAction, "-db-cutover-runtime-role cannot be used", []string{"-db-cutover-runtime-role=role"}},
 		{migrationScyllaStageAction, "-db-mongodb-candidate-database cannot be used", []string{"-db-mongodb-candidate-database=other"}},
+		{migrationScyllaStageAction, "-db-scylladb-frozen-insight-coverage cannot be used", []string{"-" + scyllaFrozenInsightFlag}},
+		{migrationScyllaVerifyAction, "-db-scylladb-insight-coverage-file cannot be used", []string{"-" + scyllaInsightCoverageFileFlag + "=file"}},
+		{migrationScyllaInsightEvidence, "-db-scylladb-runtime-role cannot be used", []string{"-" + scyllaRuntimeRoleFlag + "=role"}},
+		{migrationScyllaReportPreflight, "-db-scylladb-report-cutover-preflight-sha256 cannot be used", []string{"-" + scyllaReportPreflightSHAFlag + "=digest"}},
+		{migrationScyllaReportApprove, "-db-scylladb-report-cutover-approval-sha256 cannot be used", []string{"-" + scyllaReportApprovalSHAFlag + "=digest"}},
 		{migrationScyllaVerifyAction, "does not accept positional arguments", []string{"extra"}},
 		{"status", "-db-scylladb-* flags require", []string{"-" + scyllaSourceIdentityFlag + "=digest"}},
 	} {
@@ -52,6 +60,18 @@ func TestMySQLScyllaMigrationCLIRequiresExactScope(t *testing.T) {
 		if err := validateMySQLScyllaCommandFlags(fs, test.action); err == nil || !strings.Contains(err.Error(), test.want) ||
 			strings.Contains(err.Error(), scyllaMigrationInvalidFixtureSecret) {
 			t.Fatalf("%s did not reject its foreign input without credentials: %v", test.action, err)
+		}
+	}
+	for _, action := range []string{migrationScyllaPlanAction, migrationScyllaStageAction, migrationScyllaVerifyAction,
+		string(scylladb.AbortMySQLScyllaHandoff), migrationScyllaHandoffVerify, migrationScyllaInsightEvidence,
+		migrationScyllaReportApprove, migrationScyllaReportVerify, migrationScyllaReportAuthorize} {
+		fs := flag.NewFlagSet(action, flag.ContinueOnError)
+		settings := registerMySQLScyllaMigrationFlags(fs)
+		if err := fs.Parse([]string{"-" + scyllaReportHistoryFlag}); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateMySQLScyllaCommandFlags(fs, action); err != nil || !settings.reportHistory {
+			t.Fatalf("%s did not accept the offline history scope: %v", action, err)
 		}
 	}
 	t.Setenv(scyllaMigrationSourceEnv, "")
@@ -72,6 +92,8 @@ func TestMySQLScyllaMigrationCLIRequiresExactScope(t *testing.T) {
 		{migrationScyllaStageAction, "scylladb", "project", "batch", "invalid", "approved source and candidate digests"},
 		{migrationScyllaStageAction, "scylladb", "project", "batch", sourceSHA, scyllaOfflineStagePasswordEnv},
 		{migrationScyllaVerifyAction, "scylladb", "project", "batch", sourceSHA, scyllaOfflineVerifyPasswordEnv},
+		{migrationScyllaReportPreflight, "scylladb", "project", "batch", sourceSHA, "requires -db-scylladb-report-history"},
+		{migrationScyllaInsightEvidence, "scylladb", "project", "batch", sourceSHA, "requires -db-scylladb-report-history"},
 	} {
 		var out bytes.Buffer
 		err := writeMySQLScyllaMigration(t.Context(), test.driver, test.action, test.project, test.batch, test.sourceSHA, ids, &out)
@@ -117,6 +139,9 @@ func newMySQLScyllaFixtureCLI(t *testing.T, config map[string]string) *mysqlScyl
 
 func mysqlScyllaFixtureArgs(action string, intent scylladb.MySQLScyllaProjectMigration) []string {
 	args := []string{"-db-action=" + action}
+	if intent.ReportHistory && action != migrationScyllaIdentityAction {
+		args = append(args, "-"+scyllaReportHistoryFlag)
+	}
 	switch action {
 	case migrationScyllaPlanAction:
 		return append(args, "-db-driver=mysql", "-db-project="+intent.ProjectID)
@@ -142,7 +167,8 @@ func (cli *mysqlScyllaFixtureCLI) environment(action, source string) []string {
 	switch action {
 	case migrationScyllaStageAction:
 		stagePassword = cfg["STAGE_PASSWORD"]
-	case migrationScyllaVerifyAction:
+	case migrationScyllaVerifyAction, migrationScyllaReportPreflight, migrationScyllaInsightEvidence,
+		migrationScyllaReportApprove, migrationScyllaReportVerify, migrationScyllaReportAuthorize:
 		verifyPassword = cfg["VERIFY_PASSWORD"]
 	}
 	return append(env,
@@ -159,9 +185,9 @@ func (cli *mysqlScyllaFixtureCLI) environment(action, source string) []string {
 }
 
 func (cli *mysqlScyllaFixtureCLI) run(ctx context.Context, action string, intent scylladb.MySQLScyllaProjectMigration,
-	source string,
+	source string, options ...string,
 ) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, cli.binary, mysqlScyllaFixtureArgs(action, intent)...)
+	cmd := exec.CommandContext(ctx, cli.binary, append(mysqlScyllaFixtureArgs(action, intent), options...)...)
 	cmd.Dir, cmd.Env = cli.workdir, cli.environment(action, source)
 	return cli.output(cmd)
 }
@@ -176,7 +202,8 @@ func (cli *mysqlScyllaFixtureCLI) make(ctx context.Context, action string, inten
 		scyllaOfflineEnv+"BINARY="+cli.binary,
 		scyllaOfflineEnv+"PROJECT_ID="+intent.ProjectID, scyllaOfflineEnv+"BATCH_ID="+intent.BatchID,
 		scyllaOfflineEnv+"SOURCE_SHA256="+intent.SourceSHA256, scyllaOfflineEnv+"SOURCE_IDENTITY_SHA256="+intent.SourceIdentitySHA256,
-		scyllaOfflineEnv+"CANDIDATE_IDENTITY_SHA256="+intent.TargetIdentitySHA256)
+		scyllaOfflineEnv+"CANDIDATE_IDENTITY_SHA256="+intent.TargetIdentitySHA256,
+		scyllaOfflineEnv+"REPORT_HISTORY="+strconv.FormatBool(intent.ReportHistory))
 	return cli.output(cmd)
 }
 

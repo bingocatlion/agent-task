@@ -133,6 +133,11 @@ func TestMySQLScyllaProjectMigrationHandoff(t *testing.T) {
 
 func prepareMySQLScyllaHandoff(t *testing.T, prepare ...func(mysqlScyllaHandoffFixture)) mysqlScyllaHandoffFixture {
 	t.Helper()
+	return prepareMySQLScyllaStage(t, false, prepare...)
+}
+
+func prepareMySQLScyllaStage(t *testing.T, reportHistory bool, prepare ...func(mysqlScyllaHandoffFixture)) mysqlScyllaHandoffFixture {
+	t.Helper()
 	ctx := t.Context()
 	settings := []string{"SOURCE_ADMIN_DSN", "SOURCE_READER_DSN", "HOST", "PORT", "DATACENTER", "SERVER_NAME", "CA_FILE",
 		"KEYSPACE", "ADMIN_USERNAME", "ADMIN_PASSWORD", "STAGE_USERNAME", "STAGE_PASSWORD", "VERIFY_USERNAME", "VERIFY_PASSWORD"}
@@ -185,12 +190,13 @@ func prepareMySQLScyllaHandoff(t *testing.T, prepare ...func(mysqlScyllaHandoffF
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := executionstorage.PlanMySQLMongoProjectExportWithIssueDispatch(ctx, f.sourceReader, myScyllaFixtureProject)
+	plan, err := executionstorage.PlanMySQLMongoProjectExportWithHistory(ctx, f.sourceReader, myScyllaFixtureProject,
+		scylladb.MySQLScyllaReportExportHistory(reportHistory))
 	if err != nil {
 		t.Fatal(err)
 	}
 	stage := scylladb.MySQLScyllaProjectMigration{BatchID: "scylla-handoff-fixture", ProjectID: plan.ProjectID,
-		SourceIdentitySHA256: plan.SourceIdentitySHA256, SourceSHA256: plan.SourceSHA256, TargetIdentitySHA256: identity}
+		SourceIdentitySHA256: plan.SourceIdentitySHA256, SourceSHA256: plan.SourceSHA256, TargetIdentitySHA256: identity, ReportHistory: reportHistory}
 	if plan.Version == executionstorage.MySQLMongoIssueDispatchExportVersion {
 		f.cli.assertPlanAndIdentity(t, plan, stage)
 	}

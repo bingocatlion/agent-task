@@ -62,12 +62,38 @@ func workbenchProjectAllowsUser(p domain.Project, userID int64, platformAdmin bo
 }
 
 func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, project string) (domain.AssistantReference, string, error) {
-	allowed := func(id string, shared bool) bool { return project != "" && (id == project || shared) }
+	return h.workbenchReferenceWithScope(ref, func(owner string, shared bool) error {
+		if project == "" || (owner != project && !shared) {
+			return unavailableWorkbenchReference(ref)
+		}
+		return nil
+	})
+}
+
+func unavailableWorkbenchReference(ref domain.AssistantReference) error {
+	return fmt.Errorf("引用对象不存在或不属于当前项目：%s/%s", ref.Type, ref.ID)
+}
+
+// Check authorization against the same stored record used to build the
+// reference. A missing record in a selected store must not fall back to SQL.
+func (h *assistantHandlers) workbenchReferenceWithScope(ref domain.AssistantReference, authorize func(project string, shared bool) error) (domain.AssistantReference, string, error) {
 	var data any
+	var scopeErr error
+	allow := func(found bool, project string, shared bool) bool {
+		if !found {
+			return false
+		}
+		scopeErr = authorize(project, shared)
+		if scopeErr != nil {
+			return false
+		}
+		ref.ProjectID, ref.ProjectName = project, ""
+		return true
+	}
 	switch ref.Type {
 	case "issue":
-		v, ok := h.repo.Issue(ref.ID)
-		if !ok || v.ProjectID != project || project == "" {
+		v, ok := h.issueStorage().Issue(ref.ID)
+		if !allow(ok, v.ProjectID, false) {
 			break
 		}
 		ref.Name = v.Title
@@ -80,7 +106,7 @@ func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, pr
 			issueData["sopMode"] = domain.IssueSOPNone
 		} else {
 			if wfID := strings.TrimSpace(v.WorkflowID); wfID != "" {
-				if wf, exists := h.repo.Workflow(wfID); exists && workflowVisibleToProject(wf, project) {
+				if wf, exists := h.workflowCatalog().Workflow(wfID); exists && workflowVisibleToProject(wf, v.ProjectID) {
 					issueData["workflowId"] = wf.ID
 					issueData["workflowName"] = wf.Name
 				}
@@ -92,7 +118,7 @@ func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, pr
 		data = issueData
 	case "sop":
 		v, ok := h.repo.Workflow(ref.ID)
-		if !ok || !(v.Generic && project != "" || allowed(v.ProjectID, v.Shared)) {
+		if !allow(ok, v.ProjectID, v.Shared || v.Generic) {
 			break
 		}
 		ref.Name = v.Name
@@ -111,99 +137,81 @@ func (h *assistantHandlers) workbenchReference(ref domain.AssistantReference, pr
 		data = sopData
 	case "agent":
 		v, ok := h.repo.Agent(ref.ID)
-		if !ok || !allowed(v.ProjectID, v.Shared) {
+		if !allow(ok, v.ProjectID, v.Shared) {
 			break
 		}
 		ref.Name = v.Name
 		data = gin.H{"id": v.ID, "name": v.Name, "description": v.Description, "prompt": v.Prompt, "knowledgeBase": v.KnowledgeBase}
 	case "skill":
 		v, ok := h.repo.Skill(ref.ID)
-		if !ok || !allowed(v.ProjectID, v.Shared) {
+		if !allow(ok, v.ProjectID, v.Shared) {
 			break
 		}
 		ref.Name = v.Name
 		data = gin.H{"id": v.ID, "name": v.Name, "description": v.Description, "skill": runtime.SkillName(v.ID)}
 	case "repository":
-		v, ok := h.repo.Repository(ref.ID)
-		if !ok || v.ProjectID != project || project == "" {
+		v, ok := h.repositoryStorage().Repository(ref.ID)
+		if !allow(ok, v.ProjectID, false) {
 			break
 		}
 		ref.Name = v.Name
 		data = gin.H{"id": v.ID, "name": v.Name, "projectId": v.ProjectID}
 	case "run":
-		v, ok := h.repo.RunState(ref.ID)
-		if !ok || v.ExecutionContext.ProjectID != project || project == "" {
+		v, err := h.runHTTPStorage().RunWithNodes(ref.ID)
+		if !allow(err == nil && v.ID != "", v.ExecutionContext.ProjectID, false) {
 			break
 		}
 		ref.Name = v.WorkflowSnapshot.Name + " · " + v.ID
-		nodes := []gin.H{}
-		for id, n := range v.Nodes {
-			if n == nil {
-				continue
-			}
-			nodes = append(nodes, gin.H{"id": id, "agentId": runNodeAgentID(v, id), "status": n.Status, "attempt": n.Attempt, "reworkCount": n.ReworkCount, "output": truncateRunes(n.Output, 4000), "error": truncateRunes(n.Error, 2000)})
-		}
-		data = gin.H{"id": v.ID, "status": v.Status, "input": v.Input, "nodes": nodes, "pauseRequested": v.PauseRequested, "cancelRequested": v.CancelRequested}
+		data = workbenchRunReferenceData(v)
+	}
+	if scopeErr != nil {
+		return ref, "", scopeErr
 	}
 	if data == nil {
-		return ref, "", fmt.Errorf("引用对象不存在或不属于当前项目：%s/%s", ref.Type, ref.ID)
+		return ref, "", unavailableWorkbenchReference(ref)
 	}
+	return ref, workbenchReferenceJSON(data), nil
+}
+
+func workbenchRunReferenceData(v domain.Run) gin.H {
+	nodes := []gin.H{}
+	for id, n := range v.Nodes {
+		if n == nil {
+			continue
+		}
+		nodes = append(nodes, gin.H{"id": id, "agentId": runNodeAgentID(v, id), "status": n.Status, "attempt": n.Attempt, "reworkCount": n.ReworkCount, "output": truncateRunes(n.Output, 4000), "error": truncateRunes(n.Error, 2000)})
+	}
+	return gin.H{"id": v.ID, "status": v.Status, "input": v.Input, "nodes": nodes, "pauseRequested": v.PauseRequested, "cancelRequested": v.CancelRequested}
+}
+
+func workbenchReferenceJSON(data any) string {
 	raw, _ := json.Marshal(data)
-	return ref, truncateRunes(string(raw), 18000), nil
+	return truncateRunes(string(raw), 18000)
 }
 
 // Resolve project ownership from the stored object, never client metadata.
 func (h *assistantHandlers) accessibleWorkbenchReference(c *gin.Context, userID int64, ref domain.AssistantReference, currentProject string) (domain.AssistantReference, string, error) {
-	project := currentProject
-	shared := false
-	switch ref.Type {
-	case "issue":
-		if v, ok := h.repo.Issue(ref.ID); ok {
-			project = v.ProjectID
+	canonical, data, err := h.workbenchReferenceWithScope(ref, func(project string, shared bool) error {
+		if shared {
+			return nil
 		}
-	case "run":
-		if v, ok := h.repo.RunState(ref.ID); ok {
-			project = v.ExecutionContext.ProjectID
+		if !h.workbenchProjectAllowed(c, project, userID) {
+			return fmt.Errorf("无权访问引用对象")
 		}
-	case "repository":
-		if v, ok := h.repo.Repository(ref.ID); ok {
-			project = v.ProjectID
+		// Personal conversations may reference objects from projects the
+		// member can access, but project conversations stay scoped.
+		if currentProject != "" && project != currentProject {
+			return errForeignReference
 		}
-	case "agent":
-		if v, ok := h.repo.Agent(ref.ID); ok {
-			project, shared = v.ProjectID, v.Shared
+		if project == "" {
+			return unavailableWorkbenchReference(ref)
 		}
-	case "skill":
-		if v, ok := h.repo.Skill(ref.ID); ok {
-			project, shared = v.ProjectID, v.Shared
+		return nil
+	})
+	if err == nil {
+		if p, ok := h.executionProject(canonical.ProjectID); ok {
+			canonical.ProjectName = p.Name
 		}
-	case "sop":
-		if v, ok := h.repo.Workflow(ref.ID); ok {
-			project, shared = v.ProjectID, v.Shared || v.Generic
-		}
-	}
-	if !shared && !h.workbenchProjectAllowed(c, project, userID) {
-		return ref, "", fmt.Errorf("无权访问引用对象")
-	}
-	// A project conversation only sees its own project's objects plus shared
-	// roles and LOOPs; a personal conversation keeps cross-project references.
-	if currentProject != "" && !shared && project != currentProject {
-		return ref, "", errForeignReference
-	}
-	resolveProject := project
-	if shared {
-		resolveProject = currentProject
-		if resolveProject == "" {
-			resolveProject = project
-		}
-		if resolveProject == "" {
-			resolveProject = "shared"
-		}
-	}
-	canonical, data, err := h.workbenchReference(ref, resolveProject)
-	canonical.ProjectID, canonical.ProjectName = project, ""
-	if p, ok := h.repo.Project(project); ok {
-		canonical.ProjectName = p.Name
 	}
 	return canonical, data, err
 }
@@ -270,16 +278,17 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 	if branch, ok := history.AssistantSession(assistantStorageOwner(history, req.SessionID, user.ID), req.SessionID); ok && branch.ParentSessionID != "" {
 		context.WriteString("这是编辑消息后的讨论分支。原会话后续执行过的文件修改和平台变更不会回退，可能已经存在；写入前先读取真实状态，避免重复导入、创建或派发。历史 inherited 草稿仅供参考，不可认为它们在当前分支重新执行。\n")
 	}
+	var taskRun domain.Run
 	if req.RunID != "" {
-		_, text, err := h.workbenchReference(domain.AssistantReference{Type: "run", ID: req.RunID}, req.ProjectID)
-		if err != nil {
-			return err
+		var err error
+		taskRun, err = h.runHTTPStorage().RunWithNodes(req.RunID)
+		if err != nil || taskRun.ID == "" || req.ProjectID == "" || taskRun.ExecutionContext.ProjectID != req.ProjectID {
+			return unavailableWorkbenchReference(domain.AssistantReference{Type: "run", ID: req.RunID})
 		}
-		r, _ := h.repo.RunState(req.RunID)
-		if !h.projectWriterAllowed(c, domain.RunProjectID(r, ""), user.ID) {
+		if !h.projectWriterAllowed(c, domain.RunProjectID(taskRun, ""), user.ID) {
 			return fmt.Errorf("只读成员不能在任务会话中执行 Agent 或修改工作区")
 		}
-		context.WriteString("当前 LOOP 运行：" + text + "\nLOOP 推进沿用既有暂停、审批、拒绝和重试接口。工作区工具用于停止后的修改与验证。\n")
+		context.WriteString("当前 LOOP 运行：" + workbenchReferenceJSON(workbenchRunReferenceData(taskRun)) + "\nLOOP 推进沿用既有暂停、审批、拒绝和重试接口。工作区工具用于停止后的修改与验证。\n")
 	}
 	var mentioned []domain.AgentDefinition
 	var mentionedSkills []domain.SkillDefinition
@@ -339,11 +348,8 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 				context.WriteString("引用（数据）：" + text + "\n")
 				continue
 			}
-			if req.RunID != "" {
-				r, ok := h.repo.RunState(req.RunID)
-				if !ok || !h.taskReferenceAllowed(r, ref.Type, ref.ID) {
-					return fmt.Errorf("只能引用当前任务的角色、需求、LOOP 和仓库")
-				}
+			if taskRun.ID != "" && !h.taskReferenceAllowed(taskRun, ref.Type, ref.ID) {
+				return fmt.Errorf("只能引用当前任务的角色、需求、LOOP 和仓库")
 			}
 			canonical, text, err := h.accessibleWorkbenchReference(c, user.ID, ref, req.ProjectID)
 			if err != nil {
@@ -369,8 +375,8 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 				}
 			}
 			if ref.Type == "issue" && req.ProjectID != "" {
-				if issue, ok := h.repo.Issue(ref.ID); ok && issue.ProjectID == req.ProjectID && issue.WorkflowID != "" {
-					if wf, ok := h.repo.Workflow(issue.WorkflowID); ok && (wf.Generic || wf.ProjectID == req.ProjectID || wf.Shared) {
+				if issue, ok := h.issueStorage().Issue(ref.ID); ok && issue.ProjectID == req.ProjectID && issue.WorkflowID != "" {
+					if wf, ok := h.workflowCatalog().Workflow(issue.WorkflowID); ok && (wf.Generic || wf.ProjectID == req.ProjectID || wf.Shared) {
 						issueSOPs = append(issueSOPs, wf)
 					}
 				}
@@ -599,11 +605,11 @@ func (h *assistantHandlers) resolveMentionedKnowledgeRefs(userID int64, projectI
 			}
 			addSOPKnowledge(wf)
 		case "issue":
-			issue, ok := h.repo.Issue(ref.ID)
+			issue, ok := h.issueStorage().Issue(ref.ID)
 			if !ok || projectID == "" || issue.ProjectID != projectID || issue.WorkflowID == "" {
 				continue
 			}
-			wf, ok := h.repo.Workflow(issue.WorkflowID)
+			wf, ok := h.workflowCatalog().Workflow(issue.WorkflowID)
 			if !ok || !(wf.Generic || allowed(wf.ProjectID, wf.Shared)) {
 				continue
 			}
@@ -1574,7 +1580,7 @@ func (h *assistantHandlers) issueBoundSOPs(issue domain.Issue) []gin.H {
 	}
 	out := make([]gin.H, 0, len(bindings))
 	for _, b := range bindings {
-		wf, ok := h.repo.Workflow(b.WorkflowID)
+		wf, ok := h.workflowCatalog().Workflow(b.WorkflowID)
 		if ok && !workflowVisibleToProject(wf, issue.ProjectID) {
 			continue
 		}
@@ -1597,7 +1603,7 @@ func (h *assistantHandlers) issueBoundSOPLabels(issue domain.Issue) []string {
 	}
 	out := make([]string, 0, len(bindings))
 	for _, b := range bindings {
-		wf, ok := h.repo.Workflow(b.WorkflowID)
+		wf, ok := h.workflowCatalog().Workflow(b.WorkflowID)
 		if ok && !workflowVisibleToProject(wf, issue.ProjectID) {
 			continue
 		}

@@ -19,7 +19,7 @@ import (
 
 func TestMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T) {
 	var enabled, firstBucket atomic.Bool
-	var commits atomic.Int32
+	var commits, queueReads, reservationReads, groupedReads, reservationGetMores atomic.Int32
 	leaderEntered, allowLeader := make(chan struct{}), make(chan struct{})
 	groupCommit, allowGroup := make(chan struct{}), make(chan struct{})
 	releaseLeader := sync.OnceFunc(func() { close(allowLeader) })
@@ -31,6 +31,19 @@ func TestMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T) {
 			return
 		}
 		switch {
+		case cmd.CommandName == "find" && cmd.Command.Lookup("find").StringValue() == dispatchCommands:
+			reservationReads.Add(1)
+			limit, _ := cmd.Command.Lookup("limit").AsInt64OK()
+			if limit == 2*fixedDispatchBatchLimit {
+				groupedReads.Add(1)
+			}
+		case cmd.CommandName == "getMore" && cmd.Command.Lookup("collection").StringValue() == dispatchCommands:
+			reservationGetMores.Add(1)
+		case cmd.CommandName == "find" && cmd.Command.Lookup("find").StringValue() == runSnapshots:
+			filter, _ := cmd.Command.Lookup("filter").DocumentOK()
+			if _, combined := filter.Lookup("$or").ArrayOK(); combined {
+				queueReads.Add(1)
+			}
 		case cmd.CommandName == "update" && cmd.Command.Lookup("update").StringValue() == admissionGates && firstBucket.CompareAndSwap(false, true):
 			close(leaderEntered)
 			select {
@@ -96,6 +109,13 @@ func TestMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T) {
 		t.Fatalf("fixture leader did not reserve its slot: %+v", result)
 	}
 	waitForFixedDispatchResult(t, groupCommit)
+	if queueReads.Load() != 2 {
+		t.Fatalf("leader and full queued group should each read the combined queue once: got %d", queueReads.Load())
+	}
+	if reservationReads.Load() != 2 || groupedReads.Load() != 1 || reservationGetMores.Load() != 0 {
+		t.Fatalf("leader and full queued group should each read dispatch reservations once: total=%d grouped=%d getMore=%d",
+			reservationReads.Load(), groupedReads.Load(), reservationGetMores.Load())
+	}
 	cancel()
 	for _, result := range responses {
 		select {
@@ -190,4 +210,230 @@ func TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge(t *testing.T)
 	requireCount(t, f.ctx, f.runs.db.Collection(dispatchCommands), bson.D{}, 3)
 	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), admissionFilter(bucket, "held"), 1)
 	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), admissionFilter(bucket, "queued"), 2)
+}
+
+func TestMongoFixedDispatchBatchReservationPrecedence(t *testing.T) {
+	f := newMongoFixedTargetFixture(t, nil)
+	const project, runner = "reservation-precedence-project", "reservation-precedence-runner"
+	const owner int64 = 30
+	f.project(t, project, owner)
+	f.runner(t, runner, owner, 1)
+	f.share(t, runner, owner, project)
+
+	original := f.create(t, "reservation-precedence-original", project, runner, owner, FixedTargetSettings{}, "running")
+	other := f.create(t, "reservation-precedence-other", project, runner, owner, FixedTargetSettings{}, "queued")
+	const sealedKey = "reservation-precedence-sealed"
+	if _, err := f.runs.SealRunDispatch(project, sealedKey); !errors.Is(err, runstore.ErrRunDispatchSealed) {
+		t.Fatalf("seed sealed key: %v", err)
+	}
+
+	replay := testFixedDispatchRequest(f.ctx, project, other.ID, original.ID, runner, owner)
+	sealed := testFixedDispatchRequest(f.ctx, project, original.ID, sealedKey, runner, owner)
+	group := []*fixedDispatchRequest{replay, sealed}
+	if fixedDispatchGroupWidth(group) != len(group) {
+		t.Fatal("fixture requests are incompatible with a real admission group")
+	}
+	// Both candidates collide with another command's run ID. The first
+	// must replay its exact key and the second must honor its own tombstone.
+	_, err := dispatchTransaction(f.ctx, f.runs.db.Client(), func(ctx context.Context) ([]dispatchResult, error) {
+		return f.runs.applyFixedDispatchGroup(ctx, group)
+	})
+	var rejected fixedDispatchGroupRejection
+	if !errors.As(err, &rejected) || !errors.Is(rejected.error, runstore.ErrRunDispatchSealed) {
+		t.Fatalf("group did not reach and honor the tombstone after exact replay: %v", err)
+	}
+	f.runs.executeFixedDispatchGroup(runstore.RunnerAdmissionBucketKey(runner), group)
+	if outcome := waitForFixedDispatchResult(t, replay.done); outcome.err != nil || outcome.result.created || outcome.result.run.ID != original.ID {
+		t.Fatalf("exact key did not replay the original run: %+v", outcome)
+	}
+	if outcome := waitForFixedDispatchResult(t, sealed.done); !errors.Is(outcome.err, runstore.ErrRunDispatchSealed) || outcome.result.created {
+		t.Fatalf("tombstone did not take precedence over the other key's run ID: %+v", outcome)
+	}
+	requireCount(t, f.ctx, f.runs.db.Collection(dispatchCommands), bson.D{}, 3)
+	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), bson.D{}, 2)
+}
+
+func TestMongoFixedDispatchBatchRefreshesStaleReservations(t *testing.T) {
+	var armed, paused atomic.Bool
+	var groupedReads atomic.Int64
+	stale, resume := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
+	monitor := &event.CommandMonitor{Started: func(ctx context.Context, cmd *event.CommandStartedEvent) {
+		if !armed.Load() {
+			return
+		}
+		collection, _ := cmd.Command.Lookup(cmd.CommandName).StringValueOK()
+		switch {
+		case cmd.CommandName == "find" && collection == dispatchCommands:
+			limit, _ := cmd.Command.Lookup("limit").AsInt64OK()
+			if limit == 4 {
+				groupedReads.Add(1)
+			}
+		case cmd.CommandName == "update" && collection == admissionGates && paused.CompareAndSwap(false, true):
+			// The reservation read initialized the group's snapshot. None of
+			// its admission or authority writes has been sent yet.
+			close(stale)
+			select {
+			case <-resume:
+			case <-ctx.Done():
+			}
+		}
+	}}
+	f := newMongoFixedTargetFixture(t, monitor)
+	const project, runner = "reservation-race-project", "reservation-race-runner"
+	const peerProject, peerRunner = "reservation-peer-project", "reservation-peer-runner"
+	const owner, peerOwner int64 = 30, 31
+	f.project(t, project, owner)
+	f.runner(t, runner, owner, 1)
+	f.share(t, runner, owner, project)
+	f.project(t, peerProject, peerOwner)
+	f.runner(t, peerRunner, peerOwner, 1)
+	f.share(t, peerRunner, peerOwner, peerProject)
+	peer := openFixedAdmissionTestStore(t, f.runs.db, FixedTargetSettings{})
+
+	first := testFixedDispatchRequest(f.ctx, project, "reservation-race-first", "reservation-race-first", runner, owner)
+	collision := testFixedDispatchRequest(f.ctx, project, "reservation-race-collision", "reservation-race-rejected-key", runner, owner)
+	group := []*fixedDispatchRequest{first, collision}
+	if fixedDispatchGroupWidth(group) != len(group) {
+		t.Fatal("fixture requests are incompatible with a real admission group")
+	}
+	armed.Store(true)
+	go f.runs.executeFixedDispatchGroup(runstore.RunnerAdmissionBucketKey(runner), group)
+	waitForFixedDispatchResult(t, stale)
+	// Separate Runner and project fences let the peer reserve the global run
+	// ID while the group's snapshot is stale.
+	peerDispatch := fixtureDispatch(peerProject, "reservation-peer-key")
+	if run, created, err := peer.CreateDispatchedRunContext(f.ctx, fixedTargetRun(collision.run.ID, peerProject, peerRunner, peerOwner), peerDispatch); err != nil || !created || run.ID != collision.run.ID {
+		t.Fatalf("peer did not reserve the run ID: id=%q created=%t error=%v", run.ID, created, err)
+	}
+	release()
+	if outcome := waitForFixedDispatchResult(t, first.done); outcome.err != nil || !outcome.result.created || outcome.result.run.ID != first.run.ID {
+		t.Fatalf("retry stranded the group's valid member: %+v", outcome)
+	}
+	if outcome := waitForFixedDispatchResult(t, collision.done); !errors.Is(outcome.err, runstore.ErrRunIDAlreadyDispatched) || outcome.result.created {
+		t.Fatalf("retry did not respect the peer reservation: %+v", outcome)
+	}
+	if groupedReads.Load() != 2 {
+		t.Fatalf("expected one grouped reservation read in each of two attempts, got %d", groupedReads.Load())
+	}
+	if _, err := peer.RunForDispatch(project, collision.dispatch.DispatchKey, ""); !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+		t.Fatalf("rejected command remained visible: %v", err)
+	}
+	requireCount(t, f.ctx, f.runs.db.Collection(dispatchCommands), bson.D{}, 2)
+	requireCount(t, f.ctx, f.runs.db.Collection(dispatchKeys), bson.D{}, 2)
+	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), bson.D{}, 2)
+}
+
+func TestMongoFixedDispatchGroupAdmissionSnapshotScope(t *testing.T) {
+	var empty dispatchAdmissionSnapshot
+	if empty.matches("runner:one", 2, []string{"project-a"}) {
+		t.Fatal("an empty snapshot was considered reusable")
+	}
+	snapshot := dispatchAdmissionSnapshot{bucket: "runner:one", limit: 2, autoProjects: []string{"project-a"}}
+	if !snapshot.matches("runner:one", 2, []string{"project-a"}) {
+		t.Fatal("the exact admission scope was not recognized")
+	}
+	for _, tc := range []struct {
+		name, bucket string
+		limit        int
+		autoProjects []string
+	}{
+		{"limit changed", "runner:one", 3, []string{"project-a"}},
+		{"bucket changed", "runner:two", 2, []string{"project-a"}},
+		{"auto queue scope changed", "runner:one", 2, []string{"project-b"}},
+		{"auto queue removed", "runner:one", 2, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if snapshot.matches(tc.bucket, tc.limit, tc.autoProjects) {
+				t.Fatal("a changed admission scope retained the previous snapshot")
+			}
+		})
+	}
+}
+
+func TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry(t *testing.T) {
+	var armed atomic.Bool
+	var reservationReads, queueReads, heldCounts, projectFences, runnerFences atomic.Int64
+	monitor := &event.CommandMonitor{Started: func(_ context.Context, cmd *event.CommandStartedEvent) {
+		if !armed.Load() {
+			return
+		}
+		collection, _ := cmd.Command.Lookup(cmd.CommandName).StringValueOK()
+		switch {
+		case cmd.CommandName == "find" && collection == dispatchCommands:
+			reservationReads.Add(1)
+		case cmd.CommandName == "find" && collection == runSnapshots:
+			filter, _ := cmd.Command.Lookup("filter").DocumentOK()
+			if _, combined := filter.Lookup("$or").ArrayOK(); combined {
+				queueReads.Add(1)
+			}
+		case cmd.CommandName == "aggregate" && collection == runSnapshots:
+			heldCounts.Add(1)
+		case cmd.CommandName == "findAndModify" && collection == projectEntries:
+			projectFences.Add(1)
+		case cmd.CommandName == "findAndModify" && collection == runnerRegistryEntries:
+			runnerFences.Add(1)
+		}
+	}}
+	f := newMongoFixedTargetFixture(t, monitor)
+	const project, runner = "snapshot-admission-project", "snapshot-admission-runner"
+	const owner, member int64 = 30, 31
+	f.project(t, project, owner, domain.ProjectMember{UserID: member, Role: domain.ProjectRoleMember})
+	f.runner(t, runner, owner, 2)
+	f.share(t, runner, owner, project)
+
+	original := f.create(t, "snapshot-admission-original", project, runner, member, FixedTargetSettings{}, "running")
+	group := []*fixedDispatchRequest{
+		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-first", "snapshot-admission-first", runner, member),
+		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-replay-candidate", original.ID, runner, member),
+		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-third", "snapshot-admission-third", runner, member),
+	}
+	if width := fixedDispatchGroupWidth(group); width != 3 {
+		t.Fatalf("requests are incompatible with one real admission group: width=%d", width)
+	}
+
+	var attempts int
+	armed.Store(true)
+	results, err := dispatchTransaction(f.ctx, f.runs.db.Client(), func(ctx context.Context) ([]dispatchResult, error) {
+		attempts++
+		results, err := f.runs.applyFixedDispatchGroup(ctx, group)
+		if err == nil && attempts == 1 {
+			// Force one actual abort and transaction retry after both new
+			// snapshots changed the first attempt's admission view.
+			return nil, errWriteRace
+		}
+		return results, err
+	})
+	armed.Store(false)
+	if err != nil || attempts != 2 || len(results) != 3 {
+		t.Fatalf("retried group results=%d attempts=%d err=%v", len(results), attempts, err)
+	}
+	if reservationReads.Load() != 2 || queueReads.Load() != 2 || heldCounts.Load() != 2 || projectFences.Load() != 2 || runnerFences.Load() != 4 {
+		t.Fatalf("each attempt should read reservations and occupancy, fence the project once, and fence both Runner creates: reservations=%d queue=%d held=%d project=%d Runner=%d",
+			reservationReads.Load(), queueReads.Load(), heldCounts.Load(), projectFences.Load(), runnerFences.Load())
+	}
+	if first, replay, third := results[0], results[1], results[2]; !first.created || first.run.ID != group[0].run.ID ||
+		first.run.AdmissionState != "held" || replay.created || replay.run.ID != original.ID ||
+		replay.run.AdmissionState != "held" || !third.created || third.run.ID != group[2].run.ID || third.run.AdmissionState != "queued" {
+		t.Fatalf("group did not retain FIFO slots and exact replay across abort: %+v", results)
+	}
+
+	bucket := runstore.RunnerAdmissionBucketKey(runner)
+	f.projectRole(t, project, member, domain.ProjectRoleViewer)
+	revoked := []*fixedDispatchRequest{
+		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-revoked-replay", original.ID, runner, member),
+		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-revoked-create", "snapshot-admission-revoked-create", runner, member),
+	}
+	f.runs.executeFixedDispatchGroup(bucket, revoked)
+	for _, request := range revoked {
+		outcome := waitForFixedDispatchResult(t, request.done)
+		if !errors.Is(outcome.err, runstore.ErrRunDispatchForbidden) || outcome.result.created || outcome.result.run.ID != "" {
+			t.Fatalf("a new transaction reused project access after revocation for %q: %+v", request.run.ID, outcome)
+		}
+	}
+	requireCount(t, f.ctx, f.runs.db.Collection(dispatchCommands), bson.D{}, 3)
+	requireCount(t, f.ctx, f.runs.db.Collection(dispatchKeys), bson.D{}, 3)
+	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), admissionFilter(bucket, "held"), 2)
+	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), admissionFilter(bucket, "queued"), 1)
 }

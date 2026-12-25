@@ -51,6 +51,7 @@ type observation struct {
 	merge                 deliverystore.MergeCoordinates
 	state, source, target string
 	mergedAt              time.Time
+	repositoryID          int64
 }
 
 func (s *Service) externalObservation(ctx context.Context, lookup gitegress.HTTPSHostLookup, cred domain.GitHTTPCredentialSecret, row domain.MRDeliveryState, path string, strict bool) (observation, error) {
@@ -59,6 +60,7 @@ func (s *Service) externalObservation(ctx context.Context, lookup gitegress.HTTP
 	var source string
 	var state, target string
 	var mergedAt time.Time
+	var repositoryID int64
 	if platform == domain.GitPlatformGitLab {
 		var mr struct {
 			SHA          string     `json:"sha"`
@@ -80,6 +82,7 @@ func (s *Service) externalObservation(ctx context.Context, lookup gitegress.HTTP
 			return observation{}, fmt.Errorf("invalid GitLab MR response")
 		}
 		source = mr.Source
+		repositoryID = mr.TargetID
 		if mr.State == "locked" {
 			mr.State = "opened"
 		}
@@ -102,17 +105,21 @@ func (s *Service) externalObservation(ctx context.Context, lookup gitegress.HTTP
 			merge = deliverystore.MergeCoordinates{ProjectID: p.Base.Repo.ID, SourceSHA: p.Head.SHA, MergeSHA: p.MergeSHA}
 		}
 		source = p.Head.Ref
+		repositoryID = p.Base.Repo.ID
 		d := p.delivery(row.MRProject)
 		state, target, mergedAt = d.GongfengState, d.TargetBranch, p.mergedAt()
 	}
 	if state == "" {
 		return observation{}, fmt.Errorf("%s returned no state for %s!%d", host, row.MRProject, row.MRIID)
 	}
-	return observation{merge: merge, state: state, source: source, target: target, mergedAt: mergedAt}, nil
+	return observation{merge: merge, state: state, source: source, target: target, mergedAt: mergedAt, repositoryID: repositoryID}, nil
 }
 
 func (s *Service) gitHostGet(ctx context.Context, lookup gitegress.HTTPSHostLookup, cred domain.GitHTTPCredentialSecret, path string, out any) error {
 	base, client := cred.APIBase(), gitegress.Client(lookup)
+	if s.directMRTransport != nil {
+		client = &http.Client{Transport: s.directMRTransport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
 	if cred.Host == "github.com" && s.githubAPIBase != "" {
 		base, client = s.githubAPIBase, http.DefaultClient
 	}

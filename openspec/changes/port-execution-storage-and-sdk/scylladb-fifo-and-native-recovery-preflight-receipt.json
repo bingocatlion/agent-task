@@ -1,0 +1,283 @@
+{
+  "recorded_utc": "2026-12-22T20:49:59Z",
+  "fifo_fixture": {
+    "source": "58223b3e27fa0c3c7313b15867e892a64e47d7be",
+    "run": 51160967055,
+    "verified_tests": 6,
+    "required_test": "TestScyllaExecutionFixedAdmissionEnqueueBatchReusesConfirmedHead",
+    "cleanup_exit": 0
+  },
+  "physical_capacity": {
+    "job": "mantis-rf3-int-1797971324",
+    "state": "verified_candidate_capacity",
+    "comparison": "A/B/B/A",
+    "requests_per_round": 100,
+    "concurrency": 20,
+    "p95_ms_strictly_below": 150,
+    "p99_ms_strictly_below": 200,
+    "control_source": "5cba3cd27556abc87a1fe6ea4bc448fdf143cf97",
+    "fifo_source": "5c29a03b397977d23bba25ec7f85b142fb437f31",
+    "paired_build": 51161283735,
+    "passed": true,
+    "last_observed_utc": "2026-12-22T21:20:03Z",
+    "last_observed_phase": "terminal",
+    "original_runs_settled": 400,
+    "control_passed": false,
+    "acceptance_receipt": "scylladb-rf3-confirmed-fifo-abba-receipt.json"
+  },
+  "mongodb_guarded_worker": {
+    "source": "2c5d83612634981aa7c0813a5af50448e4a89c91",
+    "run": 51162124788,
+    "test": "TestMySQLMongoReverseCandidateCLI",
+    "guarded_worker_witnesses": 1,
+    "cleanup_exit": 0,
+    "admitted_to_platform": false
+  },
+  "scylla_native_rework": {
+    "source": "d2c5df2a10f743fadc4f90d8ea4df4e4eaf3334b",
+    "run": 51165101348,
+    "test": "TestScyllaExecutionBinaryReworksNativeRunnerCheckpoint",
+    "cleanup_exit": 0,
+    "admitted_to_platform": false
+  },
+  "scylla_worker_recovery": {
+    "source": "d2c5df2a10f743fadc4f90d8ea4df4e4eaf3334b",
+    "run": 51165101348,
+    "state": "verified",
+    "test": "TestScyllaExecutionWorkerBinaryRecoversNativeRunnerAndReleasesFIFO",
+    "cleanup_exit": 0,
+    "admitted_to_platform": false
+  },
+  "latest_completed_platform_coverage": {
+    "source": "7c6ed3e40c572faf26b92089ddfb36bb9a5e4683",
+    "workflow_run": 51174052859,
+    "go_coverage_job": 158067148428,
+    "covered": 127175,
+    "total": 154033,
+    "percent": 82.56347665759935,
+    "minimum_percent": 84.8,
+    "minimum_covered": 130620,
+    "shortfall": 3445,
+    "comparison": {
+      "previous_run": 51151499588,
+      "previous_covered": 126184,
+      "previous_total": 153839,
+      "covered_count_change": 991,
+      "total_count_change": 194
+    },
+    "notification_relay_mongodb_job": {
+      "id": 158051097299,
+      "conclusion": "cancelled"
+    }
+  },
+  "combined_platform_coverage": {
+    "run": 51167048114,
+    "source": "8314aecdc1f4112e7f1dedf067f1e91d23113de3",
+    "status": "required_postgres_reverse_plan_fixture_failed",
+    "includes": [
+      "mongodb_guarded_worker",
+      "scylla_native_rework",
+      "scylla_worker_recovery",
+      "mysql_bounded_dispatch"
+    ],
+    "superseded_queued_run": 51166839982,
+    "successful_inputs": [
+      "scylla_native_rework",
+      "scylla_worker_recovery",
+      "mysql_bounded_dispatch"
+    ],
+    "postgres_failure": {
+      "job": 158026943915,
+      "phase": "reverse_plan",
+      "test_exit": 1,
+      "cleanup_exit": 0,
+      "reverse_candidate_started": false
+    }
+  },
+  "offline_projection": {
+    "percent": 82.2671754236572,
+    "covered": 126559,
+    "total": 153839,
+    "additional_statements": 375,
+    "remaining": 3897,
+    "same_run_gate": false
+  },
+  "focused_domain_regression": {
+    "run": 51169431123,
+    "source": "9275465eee841a37165a09a1d2fb07d368d24adc",
+    "sop_tests": 3,
+    "runner_tests": 1,
+    "runner_race_repeats": 10,
+    "passed": true
+  },
+  "postgres_diagnostic_run": 51172191888,
+  "browser_process_coverage_run": 51172558270,
+  "postgres_diagnostic": {
+    "run": 51172191888,
+    "source": "ec5eb92be215926853f957daba39a6101353a769",
+    "passed": true,
+    "checks": 4,
+    "cleanup_exit": 0,
+    "prior_failure_root_cause_confirmed": false
+  },
+  "integrated_release_candidate": {
+    "source": "7c6ed3e40c572faf26b92089ddfb36bb9a5e4683",
+    "platform_run": 51174052859,
+    "team_package_run": 51173695263,
+    "physical_recovery": {
+      "state": "capacity_and_quorum_recovery_passed",
+      "job": "mantis-rf3-integrated-1797977200",
+      "previous_fixture_startup_failed": "direct systemd execution of a private mode script",
+      "previous_fixture_owned_cleanup": true,
+      "physical_capacity_passed": true,
+      "original_runs_settled": 200,
+      "rounds": [
+        {
+          "event": "measured",
+          "time_utc": "2026-12-22T22:23:31.366817+00:00",
+          "label": "round-1",
+          "count": 100,
+          "status": "passed",
+          "operations": {
+            "dispatch_create": {
+              "service_p95_ms": 142.933,
+              "service_p99_ms": 149.472,
+              "passed": true
+            },
+            "dispatch_replay": {
+              "service_p95_ms": 25.737,
+              "service_p99_ms": 30.73,
+              "passed": true
+            }
+          }
+        },
+        {
+          "event": "measured",
+          "time_utc": "2026-12-22T22:29:32.082125+00:00",
+          "label": "round-2",
+          "count": 100,
+          "status": "passed",
+          "operations": {
+            "dispatch_create": {
+              "service_p95_ms": 146.061,
+              "service_p99_ms": 148.659,
+              "passed": true
+            },
+            "dispatch_replay": {
+              "service_p95_ms": 24.099,
+              "service_p99_ms": 24.555,
+              "passed": true
+            }
+          }
+        }
+      ],
+      "recovery_started_utc": "2026-12-22T22:37:37Z",
+      "orchestration_note": "Corrected private fixture launch configuration and resumed quorum phase on the same measured writer.",
+      "final_receipt": "scylladb-rf3-integrated-linux-package-recovery-receipt.json",
+      "original_runs_verified_after_restore": 200,
+      "native_runs_settled_after_restore": 201,
+      "restored_original_members": true,
+      "same_writer": true,
+      "test_token_revoked": true,
+      "cleanup": true
+    },
+    "team_package": {
+      "run": 51173695263,
+      "passed": true,
+      "artifact_id": 17596366994,
+      "archive_digest": "sha256:f8427c78785dffd9e6ae2bd56b1782c3dd724c8e1996c531387c8e2d3b462589",
+      "hub_postgres_two_network_namespaces_one_host": {
+        "write_requests_passed": 1280,
+        "service_write_p95_ms": 72.94,
+        "database_tls": "verify-full",
+        "peer_tls_protocol": "TLSv1.3"
+      }
+    },
+    "platform_gate": "failed_84_8_percent_threshold"
+  },
+  "mysql_native_contract_coverage_run": 51175091153,
+  "browser_process_coverage": {
+    "run": 51172558270,
+    "routes_covered": 409,
+    "total_routes": 479,
+    "set_mode_profile_verified": true,
+    "isolated": true
+  },
+  "mysql_native_contract_coverage": {
+    "run": 51175091153,
+    "source": "aa1904469e72584a9137200f4cf01bdb0917f17a",
+    "passed_events": 14,
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "isolated": true
+  },
+  "mongodb_notification_relay_rerun": {
+    "candidate": "46e936050ac50859d2a69c67d1c1f4c790681885",
+    "run": 51180732809,
+    "job": 158074311809,
+    "previous_cancelled_job": 158051097299,
+    "job_timeout_minutes_before": 10,
+    "job_timeout_minutes_after": 20,
+    "passed": true,
+    "named_tests": [
+      {
+        "test": "TestHubNotificationRelay_MongoDBAfterFailover",
+        "seconds": 3.06
+      }
+    ]
+  },
+  "mysql_notification_receipts": {
+    "run": 51182210897,
+    "verified_events": 22,
+    "new_notification_events": 8,
+    "source": "0b10324186fa4cdfa2d62085ad7b75f7fed3f455",
+    "fixture_exit": 0,
+    "cleanup_exit": 0
+  },
+  "next_platform_coverage": {
+    "run": 51187139120,
+    "source": "0ebbee06b4cf462624805350007314269ead0370",
+    "state": "required_scylla_and_mongodb_fixtures_failed",
+    "isolated_successful_inputs": {
+      "mysql_notification_receipts": 51182210897,
+      "mongodb_http_and_scylla_git": 51183624672,
+      "native_cli_transcript": 51186809825,
+      "mongodb_notification_relay": 51180732809
+    },
+    "diagnostic_run": 51194221959,
+    "failure": {
+      "job": 158096495072,
+      "shard": "store-1",
+      "failed_test": "TestScyllaExecutionNativeWorkspaceCheckpointRework",
+      "passed_tests": 76,
+      "fixture_cleanup": true
+    },
+    "mongodb_failure": {
+      "job": 158096495334,
+      "store_passed": 221,
+      "store_failed": 10,
+      "fixture_exit": 1,
+      "cleanup_exit": 137,
+      "fixed_http_passed": false,
+      "isolated_fixed_http_passed_run": 51183624672
+    },
+    "previous_diagnostic_setup_run": 51192900760,
+    "scylla_diagnostic": {
+      "run": 51194221959,
+      "focused_job": 158120742858,
+      "focused_passed": true,
+      "full_shard_job": 158120743327,
+      "full_shard_state": "running"
+    },
+    "mongodb_diagnostic": {
+      "run": 51196300389,
+      "source": "f72e75c616569530e17973d3781498411302b217",
+      "state": "submitted",
+      "separate_runner_suites": [
+        "runstore",
+        "http"
+      ],
+      "liveness_and_memory_snapshot": true
+    }
+  }
+}

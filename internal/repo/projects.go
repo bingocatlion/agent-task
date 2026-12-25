@@ -1,7 +1,9 @@
 package repo
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -62,6 +64,40 @@ func (r *ProjectsRepo) Projects() []domain.Project {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// BusinessReportProjects reads the project attributes used for report scope.
+// An unavailable or corrupt catalog must not be interpreted as an empty scope.
+func (r *ProjectsRepo) BusinessReportProjects(ctx context.Context) ([]domain.Project, error) {
+	var rows []projectRow
+	if err := r.DB.WithContext(ctx).Select("id", "owner_user_id", "business_domain_id", "payload").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	projects := make([]domain.Project, 0, len(rows))
+	for _, row := range rows {
+		var project *domain.Project
+		if err := jsonUnmarshal(row.Payload, &project); err != nil {
+			return nil, fmt.Errorf("decode project %q for business report: %w", row.ID, err)
+		}
+		if project == nil || (project.ID != "" && project.ID != row.ID) {
+			return nil, fmt.Errorf("invalid business report project record %q", row.ID)
+		}
+		if project.ArchivedAt != nil {
+			continue
+		}
+		scope := domain.Project{ID: row.ID, Name: project.Name, BusinessDomainID: row.BusinessDomainID}
+		if row.OwnerUserID != nil {
+			scope.OwnerID = *row.OwnerUserID
+		}
+		projects = append(projects, scope)
+	}
+	sort.Slice(projects, func(i, j int) bool {
+		if projects[i].Name != projects[j].Name {
+			return projects[i].Name < projects[j].Name
+		}
+		return projects[i].ID < projects[j].ID
+	})
+	return projects, nil
 }
 
 func (r *ProjectsRepo) Project(id string) (domain.Project, bool) {

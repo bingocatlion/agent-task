@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"time"
 
 	"agentflow/internal/domain"
@@ -110,7 +111,7 @@ func (r *InsightsRepo) ingestInsightExecution(ctx context.Context, sourceID stri
 	duplicate := false
 	err = r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var credential insightSourceRow
-		if err := r.locking(tx).First(&credential, "id = ? AND revoked_at IS NULL AND expires_at > ?", sourceID, time.Now().UTC()).Error; err != nil {
+		if err := r.locking(tx).First(&credential, "id = ? AND token_hash IS NOT NULL AND revoked_at IS NULL AND expires_at > ?", sourceID, time.Now().UTC()).Error; err != nil {
 			return insightSourceError(err)
 		}
 		if tokenHash != nil && credential.TokenHash != *tokenHash {
@@ -120,25 +121,49 @@ func (r *InsightsRepo) ingestInsightExecution(ctx context.Context, sourceID stri
 		if err != nil {
 			return err
 		}
-		if source.ID != sourceID || source.ProjectID != credential.ProjectID || execution.ExternalUserID != "" && source.UserMappings[execution.ExternalUserID] <= 0 {
+		if source.ID != sourceID || source.ProjectID != credential.ProjectID || !time.Now().Before(source.ExpiresAt) ||
+			execution.ExternalUserID != "" && source.UserMappings[execution.ExternalUserID] <= 0 {
 			return insightstore.ErrNotFound
 		}
 		row := insightExecutionRow{ID: hexSHA256(source.ID + "\x00" + execution.ID), ExecutionKey: hexSHA256(source.ID + "\x00" + execution.ExternalExecutionID), SourceID: source.ID, ProjectID: source.ProjectID, UserID: source.UserMappings[execution.ExternalUserID], Payload: payload, ContentHash: hexSHA256(string(payload)), FinishedAt: execution.FinishedAt, ReceivedAt: time.Now().UTC()}
 		var existing insightExecutionRow
 		err = tx.Where("id = ? OR execution_key = ?", row.ID, row.ExecutionKey).First(&existing).Error
-		if err == nil {
-			if existing.ID == row.ID && existing.ContentHash == row.ContentHash {
-				duplicate = true
-				return nil
+		switch {
+		case err == nil:
+			if !matchesInsightReplay(existing, row, execution) {
+				return ErrInsightConflict
 			}
-			return ErrInsightConflict
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			duplicate = true
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			if err := tx.Create(&row).Error; err != nil {
+				return err
+			}
+		default:
 			return err
 		}
-		return tx.Create(&row).Error
+		if !time.Now().Before(source.ExpiresAt) {
+			return insightstore.ErrNotFound
+		}
+		return nil
 	})
-	return duplicate, err
+	return err == nil && duplicate, err
+}
+
+func matchesInsightReplay(existing, incoming insightExecutionRow, execution domain.InsightExecution) bool {
+	if existing.ID != incoming.ID || existing.ExecutionKey != incoming.ExecutionKey || existing.SourceID != incoming.SourceID ||
+		existing.ProjectID != incoming.ProjectID || existing.UserID != incoming.UserID || existing.ContentHash != incoming.ContentHash ||
+		existing.ReceivedAt.IsZero() {
+		return false
+	}
+	var stored domain.InsightExecution
+	if json.Unmarshal(existing.Payload, &stored) != nil {
+		return false
+	}
+	// MySQL JSON and PostgreSQL JSONB may change the stored JSON's encoding.
+	// Compare its typed value while the hash still binds the original request.
+	stored.StartedAt, stored.FinishedAt = stored.StartedAt.UTC(), stored.FinishedAt.UTC()
+	execution.StartedAt, execution.FinishedAt = execution.StartedAt.UTC(), execution.FinishedAt.UTC()
+	return reflect.DeepEqual(stored, execution)
 }
 
 func (r *InsightsRepo) InsightExecutions(ctx context.Context, filter domain.AnalyticsFilter) ([]insightstore.Execution, error) {

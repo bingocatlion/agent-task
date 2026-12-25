@@ -20,6 +20,7 @@ import (
 // v27/v28 releases and journals must be checked separately by the live reader.
 type scyllaRecommissionBaseline struct {
 	tables []catalogTable
+	format int
 	shapes map[string]recommissionRowShape
 	rows   map[recommissionCoordinate]ScyllaMySQLReverseNativeRow
 	bytes  int
@@ -45,8 +46,9 @@ func newScyllaRecommissionBaseline() (*scyllaRecommissionBaseline, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &scyllaRecommissionBaseline{tables: tables, shapes: make(map[string]recommissionRowShape),
-		rows: make(map[recommissionCoordinate]ScyllaMySQLReverseNativeRow)}
+	b := &scyllaRecommissionBaseline{tables: tables, format: executionstorage.ScyllaMySQLReverseNativeIssueFormat,
+		shapes: make(map[string]recommissionRowShape),
+		rows:   make(map[recommissionCoordinate]ScyllaMySQLReverseNativeRow)}
 	for _, table := range tables {
 		keys, values, err := reverseSourceColumns(table)
 		if err != nil {
@@ -94,7 +96,9 @@ func (b *scyllaRecommissionBaseline) capture(input executionstorage.ScyllaMySQLN
 	if err != nil {
 		return err
 	}
-	if _, duplicate := b.rows[key]; duplicate || row.Table == mySQLHandoffTable && row.text("scope") != mySQLHandoffScope {
+	scope := row.text("scope")
+	reportApproval := b.format == executionstorage.ScyllaMySQLReverseReportFormat && scope == mySQLScyllaReportApprovalScope
+	if _, duplicate := b.rows[key]; duplicate || row.Table == mySQLHandoffTable && scope != mySQLHandoffScope && !reportApproval {
 		return errors.New("duplicate or unexpected ScyllaDB recommission archive coordinate")
 	}
 	for _, data := range row.Cells {
@@ -129,7 +133,7 @@ func (b *scyllaRecommissionBaseline) seal(keyspace string, ids map[string]gocql.
 	if len(rows[projectTable]) != 1 || !sameRecommissionCells(b.rows[old], image.old) {
 		return errors.New("ScyllaDB recommission project differs from its native backup")
 	}
-	header, err := reverseSourceSnapshotHeaderForFormat(keyspace, catalogMySQLIssueDispatchVersion, executionstorage.ScyllaMySQLReverseNativeIssueFormat)
+	header, err := reverseSourceSnapshotHeaderForFormat(keyspace, catalogMySQLIssueDispatchVersion, b.format)
 	if err != nil {
 		return err
 	}

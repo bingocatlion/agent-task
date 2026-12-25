@@ -17,17 +17,51 @@ import (
 )
 
 const (
-	mongoMySQLReverseCandidateJournal          = "execution_mongodb_reverse_migration_batches"
-	MongoMySQLReverseDigestFormat              = "mongodb-mysql-typed-settled-history-v1"
-	MongoMySQLReverseIssueDispatchDigestFormat = "mongodb-mysql-typed-settled-history-v2"
-	MongoMySQLReverseNativeIssueDigestFormat   = "mongodb-mysql-typed-settled-history-v3"
-	MongoMySQLReverseNativeIssueFormat         = 3
-	mongoMySQLReverseStageKind                 = "mongodb-mysql-reverse-stage"
+	mongoMySQLReverseCandidateJournal             = "execution_mongodb_reverse_migration_batches"
+	MongoMySQLReverseDigestFormat                 = "mongodb-mysql-typed-settled-history-v1"
+	MongoMySQLReverseIssueDispatchDigestFormat    = "mongodb-mysql-typed-settled-history-v2"
+	MongoMySQLReverseNativeIssueDigestFormat      = "mongodb-mysql-typed-settled-history-v3"
+	MongoMySQLReverseNativeIssueFormat            = 3
+	MongoMySQLReverseOriginalDeliveryFormat       = 4
+	MongoMySQLReverseOriginalDeliveryDigestFormat = "mongodb-mysql-typed-original-delivery-v4"
+	MongoMySQLReverseOfflineFamilyFormat          = 5
+	MongoMySQLReverseOfflineFamilyDigestFormat    = "mongodb-mysql-offline-settled-family-v5"
+	MongoMySQLReverseNativeFamilyFormat           = 6
+	MongoMySQLReverseNativeFamilyDigestFormat     = "mongodb-mysql-fenced-native-family-v6"
+	MongoMySQLNativeFamilyAttemptsTable           = "execution_mongodb_family_child_attempts_v1"
+	mongoMySQLReversePendingGrantFormat           = -1
+	mongoMySQLReverseStageKind                    = "mongodb-mysql-reverse-stage"
 )
 
 var reverseMongoNativeIssueEvidenceRelation = reverseManifestRelation{
 	name: mongoMySQLReturnIssueEvidenceTable, columns: "kind:s record_id:s payload:x", order: "kind, record_id",
 }
+
+var reverseMongoFamilyRunnerEvidence = reverseManifestRelation{
+	name: "runner_tasks", order: "id",
+	columns: "id:s runner_id:s provider:s status:s lease_owner:s lease_until:d desired_state:s attempt:i max_attempts:i payload:j created_at:d updated_at:d",
+}
+
+var reverseMongoNativeFamilyAttempts = reverseManifestRelation{
+	name: MongoMySQLNativeFamilyAttemptsTable, order: "child_run_id",
+	columns: "child_run_id:s parent_run_id:s parent_node_id:s attempt:i project_id:s workflow_id:s workspace_run_id:s created_at:d parent_attempt:i current_attachment:b",
+}
+
+// MongoMySQLNativeFamilyAttemptsDDL is installed only on a dedicated,
+// already fenced v6 SQL candidate before granting the staging login INSERT.
+const MongoMySQLNativeFamilyAttemptsDDL = `CREATE TABLE execution_mongodb_family_child_attempts_v1 (
+ child_run_id VARCHAR(64) NOT NULL PRIMARY KEY,
+ parent_run_id VARCHAR(64) NOT NULL,
+ parent_node_id VARCHAR(128) NOT NULL,
+ attempt INT NOT NULL,
+ project_id VARCHAR(128) NOT NULL,
+ workflow_id VARCHAR(128) NOT NULL,
+ workspace_run_id VARCHAR(64) NOT NULL,
+ created_at DATETIME(6) NOT NULL,
+ parent_attempt INT NOT NULL,
+ current_attachment BOOLEAN NOT NULL,
+ UNIQUE KEY exact_parent_attempt (parent_run_id, parent_node_id, attempt)
+) ENGINE=InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin`
 
 func mongoMySQLReverseDigestFormat(format int) string {
 	switch format {
@@ -37,6 +71,12 @@ func mongoMySQLReverseDigestFormat(format int) string {
 		return MongoMySQLReverseIssueDispatchDigestFormat
 	case MongoMySQLReverseNativeIssueFormat:
 		return MongoMySQLReverseNativeIssueDigestFormat
+	case MongoMySQLReverseOriginalDeliveryFormat:
+		return MongoMySQLReverseOriginalDeliveryDigestFormat
+	case MongoMySQLReverseOfflineFamilyFormat:
+		return MongoMySQLReverseOfflineFamilyDigestFormat
+	case MongoMySQLReverseNativeFamilyFormat:
+		return MongoMySQLReverseNativeFamilyDigestFormat
 	default:
 		return ""
 	}
@@ -51,6 +91,13 @@ func mysqlMongoReverseRelationsForFormat(format int) ([]mysqlReverseRelation, er
 	case MongoMySQLReverseNativeIssueFormat:
 		manifest := reverseManifestRelationsForFormat(postgresReverseIssueDispatchMigrationFormat)
 		return mysqlReverseRelationsFor(append(manifest, reverseMongoNativeIssueEvidenceRelation)), nil
+	case MongoMySQLReverseOriginalDeliveryFormat:
+		manifest := reverseManifestRelationsForFormat(postgresReverseIssueDispatchMigrationFormat)
+		return mysqlReverseRelationsFor(append(manifest, mysqlMongoOriginalDeliveryManifest...)), nil
+	case MongoMySQLReverseOfflineFamilyFormat:
+		return mysqlReverseRelationsFor(append(slices.Clone(reverseManifestRelations), reverseMongoFamilyRunnerEvidence)), nil
+	case MongoMySQLReverseNativeFamilyFormat:
+		return mysqlReverseRelationsFor(append(slices.Clone(reverseManifestRelations), reverseMongoFamilyRunnerEvidence, reverseMongoNativeFamilyAttempts)), nil
 	default:
 		return nil, errors.New("unsupported MongoDB reverse migration digest format")
 	}
@@ -65,8 +112,10 @@ type MongoMySQLReverseSourceProof struct {
 	OriginalMySQLSHA256         string `json:"originalMySqlSha256"`
 	MongoCandidateSHA256        string `json:"mongoCandidateSha256"`
 	MongoReplicaSetID           string `json:"mongoReplicaSetId"`
-	AuthorizationSHA256         string `json:"authorizationSha256"`
-	FenceSHA256                 string `json:"fenceSha256"`
+	AuthorizationSHA256         string `json:"authorizationSha256,omitempty"`
+	FenceSHA256                 string `json:"fenceSha256,omitempty"`
+	OfflineStageSHA256          string `json:"offlineStageSha256,omitempty"`
+	FamilyLineageSHA256         string `json:"familyLineageSha256,omitempty"`
 	SourceSHA256                string `json:"sourceSha256"`
 	Format                      int    `json:"format,omitempty"`
 }
@@ -79,8 +128,24 @@ func (proof MongoMySQLReverseSourceProof) validate() error {
 		strings.TrimSpace(proof.ForwardBatchID) != proof.ForwardBatchID || strings.ContainsAny(proof.ProjectID+proof.ForwardBatchID, "\x00\t\r\n") {
 		return errors.New("MongoDB reverse stage requires the exact authorized project and forward batch")
 	}
-	for _, digest := range []string{proof.OriginalMySQLIdentitySHA256, proof.OriginalMySQLSHA256, proof.MongoCandidateSHA256,
-		proof.AuthorizationSHA256, proof.FenceSHA256, proof.SourceSHA256} {
+	digests := []string{proof.OriginalMySQLIdentitySHA256, proof.OriginalMySQLSHA256, proof.MongoCandidateSHA256, proof.SourceSHA256}
+	if proof.Format == MongoMySQLReverseNativeFamilyFormat {
+		digests = append(digests, proof.FamilyLineageSHA256)
+	} else if proof.FamilyLineageSHA256 != "" {
+		return errors.New("MongoDB reverse stage requires a native family format for lineage evidence")
+	}
+	if proof.offlineFamily() {
+		if proof.AuthorizationSHA256 != "" || proof.FenceSHA256 != "" {
+			return errors.New("offline settled family return requires no prior runtime authorization")
+		}
+		digests = append(digests, proof.OfflineStageSHA256)
+	} else {
+		if proof.OfflineStageSHA256 != "" {
+			return errors.New("authorized MongoDB return cannot consume an offline family receipt")
+		}
+		digests = append(digests, proof.AuthorizationSHA256, proof.FenceSHA256)
+	}
+	for _, digest := range digests {
 		if !migrationDigestPattern.MatchString(digest) {
 			return errors.New("MongoDB reverse stage requires exact source, authorization, fence and typed plan SHA-256 values")
 		}
@@ -94,8 +159,20 @@ func (proof MongoMySQLReverseSourceProof) validate() error {
 }
 
 func (proof MongoMySQLReverseSourceProof) DigestBinding(snapshotSHA256 string) []string {
+	if proof.offlineFamily() {
+		binding := []string{mongoMySQLReverseDigestFormat(proof.Format), proof.ProjectID, proof.ForwardBatchID, proof.OriginalMySQLIdentitySHA256,
+			proof.OriginalMySQLSHA256, proof.MongoCandidateSHA256, proof.MongoReplicaSetID, proof.OfflineStageSHA256, snapshotSHA256}
+		if proof.Format == MongoMySQLReverseNativeFamilyFormat {
+			binding = append(binding, proof.FamilyLineageSHA256)
+		}
+		return binding
+	}
 	return []string{mongoMySQLReverseDigestFormat(proof.Format), proof.ProjectID, proof.ForwardBatchID, proof.OriginalMySQLIdentitySHA256,
 		proof.OriginalMySQLSHA256, proof.AuthorizationSHA256, proof.FenceSHA256, snapshotSHA256}
+}
+
+func (proof MongoMySQLReverseSourceProof) offlineFamily() bool {
+	return proof.Format == MongoMySQLReverseOfflineFamilyFormat || proof.Format == MongoMySQLReverseNativeFamilyFormat
 }
 
 func (proof MongoMySQLReverseSourceProof) receiptVersion() int {
@@ -157,17 +234,35 @@ type MongoMySQLReverseCandidateSource func(context.Context,
 func StageMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, intent MongoMySQLReverseCandidateIntent,
 	source MongoMySQLReverseCandidateSource,
 ) (MongoMySQLReverseCandidateReceipt, error) {
-	receipt, err := processMongoMySQLReverseCandidate(ctx, candidate, intent, source, true)
+	receipt, err := processMongoMySQLReverseCandidate(ctx, candidate, intent, source, true, nil)
 	return receipt, sanitizeMySQLReverseCandidateError(err)
 }
 
 func VerifyMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, intent MongoMySQLReverseCandidateIntent) (MongoMySQLReverseCandidateReceipt, error) {
-	receipt, err := processMongoMySQLReverseCandidate(ctx, candidate, intent, nil, false)
+	receipt, err := processMongoMySQLReverseCandidate(ctx, candidate, intent, nil, false, nil)
 	return receipt, sanitizeMySQLReverseCandidateError(err)
 }
 
+// WithVerifiedMongoMySQLNativeFamilyStage exposes the exact fenced v6 rows
+// to a readback while the independent candidate reader owns the transaction.
+func WithVerifiedMongoMySQLNativeFamilyStage(ctx context.Context, candidate *sql.DB, intent MongoMySQLReverseCandidateIntent,
+	stageSHA256 string, readback func(*sql.Tx, MongoMySQLReverseCandidateReceipt) error,
+) error {
+	if intent.Source.Format != MongoMySQLReverseNativeFamilyFormat || !migrationDigestPattern.MatchString(stageSHA256) || readback == nil {
+		return errors.New("MongoDB native family MySQL readback requires the exact independently verified v6 stage SHA-256")
+	}
+	_, err := processMongoMySQLReverseCandidate(ctx, candidate, intent, nil, false, func(tx *sql.Tx, receipt MongoMySQLReverseCandidateReceipt) error {
+		digest, err := mysqlReverseReceiptSHA256(receipt)
+		if err != nil || digest != stageSHA256 {
+			return errors.New("MongoDB native family MySQL readback differs from the independently verified v6 stage")
+		}
+		return readback(tx, receipt)
+	})
+	return sanitizeMySQLReverseCandidateError(err)
+}
+
 func processMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, intent MongoMySQLReverseCandidateIntent,
-	source MongoMySQLReverseCandidateSource, staging bool,
+	source MongoMySQLReverseCandidateSource, staging bool, readback func(*sql.Tx, MongoMySQLReverseCandidateReceipt) error,
 ) (MongoMySQLReverseCandidateReceipt, error) {
 	var zero MongoMySQLReverseCandidateReceipt
 	if err := intent.Validate(); err != nil {
@@ -183,7 +278,7 @@ func processMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, i
 	defer release()
 	// Before the source or receipt establishes the exact format, only the
 	// union of the individually scoped writer grant sets is allowed.
-	if err := checkMongoMySQLCandidateFence(ctx, conn, intent.Candidate, staging, false, MongoMySQLReverseNativeIssueFormat); err != nil {
+	if err := checkMongoMySQLCandidateFence(ctx, conn, intent.Candidate, staging, false, mongoMySQLReversePendingGrantFormat); err != nil {
 		return zero, err
 	}
 	steps, err := mysqlPlan()
@@ -217,6 +312,11 @@ func processMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, i
 		if err := verifyMongoMySQLCandidateReceipt(ctx, tx, intent, receipt); err != nil {
 			return zero, err
 		}
+		if readback != nil {
+			if err := readback(tx, receipt); err != nil {
+				return zero, err
+			}
+		}
 		if err := tx.Commit(); err != nil {
 			return zero, err
 		}
@@ -238,7 +338,7 @@ func processMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, i
 	if err := checkMongoMySQLCandidateClosure(ctx, tx, nil, true, nativeCatalog); err != nil {
 		return zero, err
 	}
-	if err := checkMongoMySQLCandidateFence(ctx, tx, intent.Candidate, true, true, MongoMySQLReverseNativeIssueFormat); err != nil {
+	if err := checkMongoMySQLCandidateFence(ctx, tx, intent.Candidate, true, true, mongoMySQLReversePendingGrantFormat); err != nil {
 		return zero, err
 	}
 	committed := false
@@ -389,7 +489,17 @@ func verifyMongoMySQLCandidateReceipt(ctx context.Context, tx *sql.Tx,
 	if err := matchMongoMySQLReturnIssueCatalog(nativeCatalog, receipt.Source.Format); err != nil {
 		return err
 	}
-	if err := checkMongoMySQLCandidateClosure(ctx, tx, relations, false, nativeCatalog); err != nil {
+	var auditedMetadata []string
+	if receipt.Source.Format == MongoMySQLReverseNativeFamilyFormat {
+		apiJournal, err := auditMongoMySQLNativeFamilyAPIAuthority(ctx, tx, receipt)
+		if err != nil {
+			return err
+		}
+		if apiJournal {
+			auditedMetadata = append(auditedMetadata, MongoMySQLNativeFamilyAPIAuthorityTable)
+		}
+	}
+	if err := checkMongoMySQLCandidateClosure(ctx, tx, relations, false, nativeCatalog, auditedMetadata...); err != nil {
 		return err
 	}
 	digest, counts, err := digestMySQLReverseBoundRows(ctx, tx, relations, receipt.Source.DigestBinding(receipt.MongoSnapshotSHA256))
@@ -415,6 +525,18 @@ func validMongoMySQLStageReceiptFormat(receipt MongoMySQLReverseCandidateReceipt
 func validMongoMySQLReverseManifest(proof MongoMySQLReverseSourceProof, counts map[string]int) bool {
 	count, present := counts[reverseIssueDispatchManifestRelation.name]
 	evidence, hasEvidence := counts[mongoMySQLReturnIssueEvidenceTable]
+	familyAttempts, hasFamilyAttempts := counts[MongoMySQLNativeFamilyAttemptsTable]
+	if hasFamilyAttempts != (proof.Format == MongoMySQLReverseNativeFamilyFormat) {
+		return false
+	}
+	repositories, hasRepositories := counts["repositories"]
+	mrs, hasMRs := counts["mr_delivery_states"]
+	if proof.Format == MongoMySQLReverseOriginalDeliveryFormat {
+		return present && count > 0 && !hasEvidence && repositories > 0 && mrs >= repositories
+	}
+	if hasRepositories || hasMRs {
+		return false
+	}
 	switch proof.Format {
 	case MongoMySQLReverseNativeIssueFormat:
 		return present && count > 0 && hasEvidence && evidence > 0
@@ -422,16 +544,25 @@ func validMongoMySQLReverseManifest(proof MongoMySQLReverseSourceProof, counts m
 		return present && count > 0 && !hasEvidence
 	case 0:
 		return !present && !hasEvidence
+	case MongoMySQLReverseOfflineFamilyFormat:
+		_, hasRunnerEvidence := counts[reverseMongoFamilyRunnerEvidence.name]
+		return !present && !hasEvidence && hasRunnerEvidence && counts["runs"] >= 2 && counts["run_dispatch_keys"] > 0
+	case MongoMySQLReverseNativeFamilyFormat:
+		_, hasRunnerEvidence := counts[reverseMongoFamilyRunnerEvidence.name]
+		return !present && !hasEvidence && hasRunnerEvidence && familyAttempts > 0 &&
+			counts["runs"] >= familyAttempts+3 && counts["run_dispatch_keys"] >= 2
 	default:
 		return false
 	}
 }
 
-func checkMongoMySQLCandidateClosure(ctx context.Context, tx *sql.Tx, relations []mysqlReverseRelation, newStage, nativeCatalog bool) error {
+func checkMongoMySQLCandidateClosure(ctx context.Context, tx *sql.Tx, relations []mysqlReverseRelation, newStage, nativeCatalog bool,
+	auditedMetadata ...string,
+) error {
 	if nativeCatalog {
-		return checkMySQLReverseCandidateJournalClosure(ctx, tx, relations, mongoMySQLReverseCandidateJournal, newStage, mongoMySQLReturnIssueSchemaTable)
+		auditedMetadata = append(auditedMetadata, mongoMySQLReturnIssueSchemaTable)
 	}
-	return checkMySQLReverseCandidateJournalClosure(ctx, tx, relations, mongoMySQLReverseCandidateJournal, newStage)
+	return checkMySQLReverseCandidateJournalClosure(ctx, tx, relations, mongoMySQLReverseCandidateJournal, newStage, auditedMetadata...)
 }
 
 func checkMongoMySQLCandidateFence(ctx context.Context, conn mysqlReverseQueries, candidate MySQLReverseCandidate, staging, writing bool, format int) error {
@@ -447,18 +578,35 @@ func checkMongoMySQLCandidateFence(ctx context.Context, conn mysqlReverseQueries
 func mongoMySQLCandidateStageGrant(grant, privileges, object, database string, staging bool, format int) bool {
 	if staging && mysqlReverseCandidateInsertGrant(privileges) {
 		prefix := quoteMySQLReverseName(database) + "."
-		if (format == 2 || format == MongoMySQLReverseNativeIssueFormat) && object == prefix+quoteMySQLReverseName(reverseIssueDispatchManifestRelation.name) ||
-			format == MongoMySQLReverseNativeIssueFormat && object == prefix+quoteMySQLReverseName(mongoMySQLReturnIssueEvidenceTable) {
+		if (format == MongoMySQLReverseOfflineFamilyFormat || format == MongoMySQLReverseNativeFamilyFormat || format == mongoMySQLReversePendingGrantFormat) &&
+			object == prefix+quoteMySQLReverseName(reverseMongoFamilyRunnerEvidence.name) {
 			return true
+		}
+		if (format == MongoMySQLReverseNativeFamilyFormat || format == mongoMySQLReversePendingGrantFormat) &&
+			object == prefix+quoteMySQLReverseName(MongoMySQLNativeFamilyAttemptsTable) {
+			return true
+		}
+		if (format == 2 || format == MongoMySQLReverseNativeIssueFormat || format == MongoMySQLReverseOriginalDeliveryFormat || format == mongoMySQLReversePendingGrantFormat) &&
+			object == prefix+quoteMySQLReverseName(reverseIssueDispatchManifestRelation.name) ||
+			(format == MongoMySQLReverseNativeIssueFormat || format == mongoMySQLReversePendingGrantFormat) &&
+				object == prefix+quoteMySQLReverseName(mongoMySQLReturnIssueEvidenceTable) {
+			return true
+		}
+		if format == MongoMySQLReverseOriginalDeliveryFormat || format == mongoMySQLReversePendingGrantFormat {
+			for _, relation := range mysqlMongoOriginalDeliveryManifest {
+				if object == prefix+quoteMySQLReverseName(relation.name) {
+					return true
+				}
+			}
 		}
 	}
 	return mongoMySQLCandidateGrant(grant, privileges, object, database, staging)
 }
 
 func checkMongoMySQLCandidateScope(ctx context.Context, conn mysqlReverseQueries, candidate MySQLReverseCandidate,
-	account string, writing bool, operationGrant func(grant, privileges, object string) bool,
+	account string, writing bool, operationGrant func(grant, privileges, object string) bool, peers ...string,
 ) error {
-	if err := checkMySQLReverseCandidateMaintenance(ctx, conn, candidate, account, writing); err != nil {
+	if err := checkMySQLReverseCandidateMaintenance(ctx, conn, candidate, account, writing, peers...); err != nil {
 		return err
 	}
 	canInspectSchemas, canInspectTables := false, false

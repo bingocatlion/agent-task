@@ -153,14 +153,13 @@ func (in BusinessDeliveryInput) populateExecutionOverview(out *domain.BusinessDo
 		}
 	}
 	for _, mr := range in.Evidence.States {
-		if _, ok := issues[mr.IssueID]; !ok || !mergedState(mr) {
+		if _, ok := issues[mr.IssueID]; !ok {
 			continue
 		}
-		if mr.MergedAt.IsZero() {
+		switch ClassifyBusinessMergeClock(mr, in.Filter) {
+		case BusinessMergeMissingTime:
 			snap.Summary.MergedMRsMissingTime++
-			continue
-		}
-		if businessTimeInWindow(mr.MergedAt, in.Filter) {
+		case BusinessMergeInWindow:
 			snap.Summary.MergedMRs++
 			stats.AddMerge(mr.MergedAt)
 		}
@@ -180,6 +179,23 @@ type DeliveryTracker struct {
 	MissingNativeRepositories int
 	AttributionDifferences    int
 	UnverifiedMergeEvidence   bool
+}
+
+// ApplyNativeTrackerItem selects the native Run's observed review, preserving
+// Issue closure rules for delivery attribution.
+func ApplyNativeTrackerItem(item *domain.AnalyticsDelivery, issue domain.Issue, refs []domain.DeliveryMR, incomplete bool) {
+	item.MRs = refs
+	item.MRURL, item.MRProject, item.MRIID = "", "", 0
+	item.MRState = "none"
+	if len(refs) > 0 {
+		primary := refs[0]
+		item.MRURL, item.MRProject, item.MRIID = primary.URL, primary.Project, primary.IID
+		item.MRState = domain.AggregateDeliveryMRState(refs)
+	}
+	if incomplete || (item.MRState == "merged" && (!issue.DeliveryLocked() || issue.ManuallyClosed())) {
+		item.MRState = "unknown"
+	}
+	domain.FinalizeAnalyticsDelivery(item)
 }
 
 // SummarizeTracker compares the exact identities and contributor times used

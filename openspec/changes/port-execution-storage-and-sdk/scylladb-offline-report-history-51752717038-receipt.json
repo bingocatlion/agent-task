@@ -1,0 +1,58 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "status": "isolated-offline-report-history-passed",
+  "source_commit": "804b267a737902f10370678a47259d602931272c",
+  "workflow_commit": "78b076c34f8c757880609d096b3667c520be90c4",
+  "run": 51752717038,
+  "job": 159989104305,
+  "artifact": 17835753350,
+  "artifact_zip_sha256": "445af9e8a72dfbc920e291806977e41dc68e155c6d480f8e84f8e51eff8c2347",
+  "scope": {
+    "source": "MySQL 8.4.13, frozen disposable source, one keyed settled Run, export v1",
+    "candidate": "ScyllaDB 2026.2.12 RF1, password authentication, verified CA and hostname TLS",
+    "environment": "GitHub-hosted Linux arm64, isolated containers on one host"
+  },
+  "original_archive_counts": {
+    "issues": 1,
+    "merge_requests": 1,
+    "repository_anchors": 1,
+    "insight_executions": 1
+  },
+  "verified": [
+    "CLI and Make independently reproduce the source plan and candidate identity",
+    "One of two competing stage requests publishes the candidate while source and runtime remain fenced",
+    "Source-free staged replay and independent reader return the original receipt",
+    "Profile changes, altered native timeline and forged archive footer with a matching row digest are rejected",
+    "Independent verification succeeds after restoration of the original bytes"
+  ],
+  "prior_failed_runs": [
+    {
+      "run": 51749061144,
+      "reason": "Concurrent stage failures with no useful error detail"
+    },
+    {
+      "run": 51749918021,
+      "reason": "Source archive counters were incorrectly included in native projection count comparison"
+    }
+  ],
+  "test_exit": 0,
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "binary_sha256": {
+    "mantis-execution": "b8d0a573044e58890309db6b08773ce4ff163d42fb50c8e15f891c6bbb90241e",
+    "agentflow.test": "5987735fde2fdbf9c228713e0a7a635efcc2d28bc98212f3d1fbd1a11cbc83cc"
+  },
+  "evidence_sha256": {
+    "provenance.txt": "ca28c451bd4d8c843c1c7c5a73dae9f3807192605f2f7f0e3ba3edd123b00b38",
+    "test.log": "dad7d5ce703ac7d4f967ed451a4cd2c143ea89662f001edba51a49218ee20f75",
+    "cleanup.log": "95f263d004dc35c88ad49da1508ec14c633736adc90d023ce211a4a50bf5549e",
+    "fixture.log": "d2db50035818e4f30437196706fb705afc8421897ab00cb5819bcd65aaf8f78c"
+  },
+  "remaining": [
+    "Live imported-history reporting and authority",
+    "Version 2 historical archive on real databases",
+    "Integrated cutover and reverse reconciliation",
+    "Final physical RF3 capacity and recovery"
+  ]
+}

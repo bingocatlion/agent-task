@@ -67,6 +67,9 @@ func TestMySQLMongoMigrationCLIRequiresExactScope(t *testing.T) {
 	}{
 		{"wrong source driver", migrationMongoPlanAction, "requires -db-driver mysql", []string{"-db-driver=mongodb"}, nil},
 		{"wrong target driver", migrationMongoStageAction, "requires -db-driver mongodb", []string{"-db-driver=mysql"}, nil},
+		{"MR history flag rejected by verify", migrationMongoVerifyAction, "-" + mongoMRHistoryFlag + " cannot be used", []string{"-" + mongoMRHistoryFlag}, nil},
+		{"Insight history flag rejected by verify", migrationMongoVerifyAction, "-" + mongoInsightHistoryFlag + " cannot be used", []string{"-" + mongoInsightHistoryFlag}, nil},
+		{"MR history flag rejected by startup", "status", "-db-mongodb-* flags require", []string{"-" + mongoMRHistoryFlag}, nil},
 		{"reverse catalog needs dedicated credentials", migrationMongoReverseCandidateInit, mongoReverseMySQLCandidateAdminEnv, nil, nil},
 		{"reverse catalog rejects source options", migrationMongoReverseCandidateInit, "-db-project cannot be used", []string{"-db-project=foreign"}, nil},
 		{"missing project", migrationMongoPlanAction, "requires one exact project ID", []string{"-db-project="}, nil},
@@ -121,7 +124,9 @@ func mysqlMongoMigrationCLIArgs(action string, candidate executionmongo.MySQLMon
 		return []string{"-db-action=" + action, "-db-driver=mongodb", "-" + mongoCandidateDatabaseFlag + "=" + candidate.Database,
 			"-" + mongoJournalDatabaseFlag + "=" + candidate.JournalDatabase}
 	case migrationMongoStageAction, migrationMongoVerifyAction, migrationMongoHandoffVerify,
-		string(executionmongo.AuthorizeMySQLMongoHandoff), string(executionmongo.AbortMySQLMongoHandoff):
+		string(executionmongo.AuthorizeMySQLMongoHandoff), string(executionmongo.AbortMySQLMongoHandoff),
+		migrationMongoProvisionInsight, migrationMongoVerifyInsightProvision, migrationMongoFamilyHandoffPreflight,
+		migrationMongoApproveInsightAliases, migrationMongoVerifyInsightAliasApproval:
 		return []string{"-db-action=" + action, "-db-driver=mongodb",
 			"-db-project=" + intent.ProjectID, "-db-migration-batch=" + intent.BatchID, "-db-migration-source-sha256=" + intent.SourceSHA256,
 			"-" + mongoSourceIdentityFlag + "=" + intent.SourceIdentitySHA256, "-" + mongoCandidateIdentityFlag + "=" + intent.TargetIdentitySHA256,
@@ -165,18 +170,25 @@ func (cli *mysqlMongoMigrationFixtureCLI) environment(action, source string) []s
 	switch action {
 	case migrationMongoStageAction:
 		stager = cli.stager
-	case migrationMongoVerifyAction, migrationMongoIdentityAction:
+	case migrationMongoVerifyAction, migrationMongoIdentityAction, migrationMongoFamilyHandoffPreflight:
 		reader = cli.reader
 	}
-	return []string{
+	env := []string{
 		"AGENTFLOW_MYSQL_DSN=" + mongoMigrationInvalidFixtureSecret, "MANTIS_EXECUTION_MONGODB_URI=" + mongoMigrationInvalidFixtureSecret,
 		"MANTIS_EXECUTION_MONGODB_MIGRATION_URI=" + mongoMigrationInvalidFixtureSecret, "MANTIS_MONGODB_URI=", "MANTIS_MONGODB_DATABASE=",
 		mongoMigrationSourceEnv + "=" + source, mongoMigrationStagerEnv + "=" + stager, mongoMigrationReaderEnv + "=" + reader,
 	}
+	if action == migrationMongoFamilyHandoffPreflight {
+		env = append(env, mongoMigrationHandoffEnv+"="+cli.stager)
+	}
+	return env
 }
 
-func (cli *mysqlMongoMigrationFixtureCLI) run(ctx context.Context, action string, intent executionmongo.MySQLMongoProjectMigration, source string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, cli.binary, mysqlMongoMigrationCLIArgs(action, cli.candidate, intent)...)
+func (cli *mysqlMongoMigrationFixtureCLI) run(ctx context.Context, action string, intent executionmongo.MySQLMongoProjectMigration,
+	source string, extra ...string,
+) ([]byte, error) {
+	args := append(mysqlMongoMigrationCLIArgs(action, cli.candidate, intent), extra...)
+	cmd := exec.CommandContext(ctx, cli.binary, args...)
 	cmd.Dir = cli.workdir
 	cmd.Env = append(os.Environ(), cli.environment(action, source)...)
 	return cli.output(cmd)

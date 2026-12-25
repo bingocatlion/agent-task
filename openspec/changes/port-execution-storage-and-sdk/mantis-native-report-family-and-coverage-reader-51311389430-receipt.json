@@ -1,0 +1,91 @@
+{
+  "scylladb_report": {
+    "source_commit": "e73b2f57fdc94896e87f1ad4266031dd671ce619",
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51308849074",
+    "passed": true,
+    "report_test": "TestScyllaExecutionBusinessNativeMRRequiresCompleteDeliveryEvidence",
+    "insight_http_cases": [
+      "ordinary",
+      "with_management",
+      "with_native_mr_discovery",
+      "with_native_mr_observations",
+      "with_project_history"
+    ],
+    "discovery_cases": {
+      "ordinary": {
+        "run": 1,
+        "pass": 1
+      },
+      "issue-import": {
+        "run": 1,
+        "pass": 1
+      }
+    },
+    "fixture_cleanup_exit": 0
+  },
+  "mongodb_lineage": {
+    "source_commit": "ac43fc5f1684c81e5c1873344175107741a59b3a",
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51309662270",
+    "v1_forward_verified": true,
+    "v3_read_only_lineage_verified": false,
+    "v3_failure_locations": [
+      "execution_migration_mysql_mongodb_test.go:152"
+    ],
+    "v5_offline_return_verified": true,
+    "fixture_cleanup_exit": 0,
+    "v3_rerun": {
+      "source_commit": "a639035385ae9aa07afcb1201c8e5db70bfd81b8",
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/51311637577",
+      "verified": true,
+      "phases": [
+        "original-stage",
+        "original-tamper",
+        "pristine-lineage",
+        "native-dispatch",
+        "native-first-attempt",
+        "native-first-settlement",
+        "native-next-attempt",
+        "mixed-lineage",
+        "native-tamper",
+        "native-restoration"
+      ],
+      "fixture_cleanup_exit": 0
+    }
+  },
+  "platform_coverage_baseline": {
+    "source_commit": "8dcdda2b83fc5d8c86a76872c230317635724ab9",
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51305011041",
+    "failing_job": "https://github.com/bingocatlion/agent-task/actions/runs/51305011041/job/158508175287",
+    "reader_path": "execution-storage-coverage-mongodb-child-authority",
+    "artifact_name": "execution-storage-go-coverage-mongodb-child-authority",
+    "reader_fix_commit": "3e86c408",
+    "test_and_fixture_jobs_completed_successfully": true,
+    "go_statement_coverage_gate_witness": false,
+    "required_go_coverage_percent": 84.8,
+    "baseline_same_source_artifacts_reader_replay": "https://github.com/bingocatlion/agent-task/actions/runs/51311389430",
+    "same_source_replay_result": {
+      "passed": false,
+      "covered_statements": 132680,
+      "total_statements": 159560,
+      "actual_percent": 83.1537,
+      "minimum_covered_statements": 135307,
+      "missing_covered_statements_at_unchanged_total": 2627
+    },
+    "per_file_artifact": "https://github.com/bingocatlion/agent-task/actions/runs/51313050761"
+  },
+  "independent_mongodb_family_handoff_preflight": {
+    "source_commit": "8b7d381e032576d1a04a32e4fcad9cb99f530891",
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51312811909",
+    "runtime_writer_authorized": false,
+    "fixture_verified_in_this_receipt": true,
+    "v5_return_verified_and_replayed": true,
+    "fixture_cleanup_exit": 0,
+    "covered_preflight_cli_statements": 88
+  },
+  "scylladb_native_run_census": {
+    "source_commit": "c7d1d11ee529726bb9991bccab6737778d751547",
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51313477764",
+    "separate_historical_writer_contracts_preserved": true,
+    "fixture_verified_in_this_receipt": false
+  }
+}

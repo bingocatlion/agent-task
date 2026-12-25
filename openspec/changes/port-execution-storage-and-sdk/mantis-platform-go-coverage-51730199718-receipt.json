@@ -1,0 +1,18 @@
+{
+  "candidate": "65276ebd521b51f9b054195bc3855c42ac2caefc",
+  "workflow_run": "https://github.com/bingocatlion/agent-task/actions/runs/51730199718",
+  "coverage_job": "https://github.com/bingocatlion/agent-task/actions/runs/51730199718/job/159930644919",
+  "status": "below-required-go-statement-coverage",
+  "successful_jobs": 83,
+  "failed_jobs": [
+    "Go statement coverage",
+    "platform-required"
+  ],
+  "statement_coverage_percent": 83.2568,
+  "required_percent": 84.8,
+  "statements_covered": 135299,
+  "statements_total": 162508,
+  "statements_short_of_threshold": 2508,
+  "file_report_artifact_id": 17828038088,
+  "file_report_sha256": "f59dc6b0a908d6c82cbab2de4cbe738c2c258d8d86e87ffab6fb8fc56d5ff08a"
+}

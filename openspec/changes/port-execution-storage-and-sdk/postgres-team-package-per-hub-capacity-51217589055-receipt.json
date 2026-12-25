@@ -1,0 +1,31 @@
+{
+  "run": 51217589055,
+  "candidate_sha": "69a5ff086efdda5a05462b9d0545092b9b39955b",
+  "artifact_id": 17614277909,
+  "package_version": {
+    "sourceRevision": "69a5ff086efdda5a05462b9d0545092b9b39955b",
+    "sourceModified": false,
+    "os": "linux",
+    "architecture": "amd64"
+  },
+  "archive_sha256": "088a21b0d234a35e519c101cb6ce2d4f21bdbed1a94f2d2f1c18c90f79ac72b8",
+  "packaging_verified": true,
+  "capacity_gate_passed": false,
+  "capacity": {
+    "topology": "two-hub-network-namespaces-one-host",
+    "database_version": "16.16 (Ubuntu 16.16-1.pgdg24.04+1)",
+    "database_tls": "verify-full",
+    "pool_max_connections_per_hub": 4,
+    "writes_verified": 1280,
+    "verified_tasks": 320,
+    "same_key_handoff_replays_verified": 320,
+    "service_p95_ms_per_hub": [
+      100.843,
+      92.558
+    ],
+    "service_p95_ms_aggregate": 98.423,
+    "claim_service_p95_ms_aggregate": 111.161,
+    "strict_service_p95_max_ms_per_hub": 100,
+    "report_sha256": "9c8d6f79558bbff589175a1bed881627a1938c3e192b4a1cc209fc2f3aa48c3a"
+  }
+}

@@ -44,10 +44,10 @@ func (h *evolutionHandlers) wakeSOP(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 workflowId"})
 		return
 	}
-	wf, exists := h.resolveSOPWorkflow(req.ProjectID, workflowID, nil)
-	if !exists {
-		runs := h.loadWindowRuns(req.ProjectID, evoDefaultWindowDays, evoSOPWindowLimit)
-		wf, exists = h.resolveSOPWorkflow(req.ProjectID, workflowID, runs)
+	wf, exists, err := h.resolveSOPWorkflow(c.Request.Context(), req.ProjectID, workflowID, nil)
+	if err != nil {
+		respondEvoError(c, err)
+		return
 	}
 	if !exists {
 		c.JSON(http.StatusNotFound, gin.H{"error": "SOP 不存在或不属于当前项目"})
@@ -117,7 +117,12 @@ func (h *evolutionHandlers) listSOPs(c *gin.Context) {
 		return
 	}
 	days := evoWindowDays(c.Query("days"))
-	c.JSON(http.StatusOK, h.buildSOPSummaries(projectID, days, budget))
+	summaries, err := h.buildSOPSummaries(projectID, days, budget)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, summaries)
 }
 
 func (h *evolutionHandlers) sopDetail(c *gin.Context) {
@@ -135,7 +140,11 @@ func (h *evolutionHandlers) sopDetail(c *gin.Context) {
 		return
 	}
 	days := evoWindowDays(c.Query("days"))
-	detail, ok := h.buildSOPDetail(projectID, workflowID, days, budget)
+	detail, ok, err := h.buildSOPDetail(projectID, workflowID, days, budget)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		return
+	}
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "LOOP 不存在"})
 		return
@@ -167,10 +176,10 @@ func (h *evolutionHandlers) putSOPPolicy(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 workflowId"})
 		return
 	}
-	wf, exists := h.resolveSOPWorkflow(req.ProjectID, workflowID, nil)
-	if !exists {
-		runs := h.loadWindowRuns(req.ProjectID, evoDefaultWindowDays, evoSOPWindowLimit)
-		wf, exists = h.resolveSOPWorkflow(req.ProjectID, workflowID, runs)
+	wf, exists, err := h.resolveSOPWorkflow(c.Request.Context(), req.ProjectID, workflowID, nil)
+	if err != nil {
+		respondEvoError(c, err)
+		return
 	}
 	if !exists {
 		c.JSON(http.StatusNotFound, gin.H{"error": "LOOP 不存在或不属于当前项目"})
@@ -247,7 +256,11 @@ func (h *evolutionHandlers) putSOPPolicy(c *gin.Context) {
 		cur.Model = model
 	}
 	if cur.ScoreBaseline == nil || !cur.ScoreBaseline.BaselineReady {
-		runs := h.loadWindowRuns(req.ProjectID, evoDefaultWindowDays, evoSOPWindowLimit)
+		runs, err := h.queryEvolutionWindowRuns(req.ProjectID, evoDefaultWindowDays, evoSOPWindowLimit)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+			return
+		}
 		if b := evolution.ComputeSOPScoreBaseline(filterRunsByWorkflow(runs, wf.ID), cur.BatchSize); b != nil && b.BaselineReady {
 			cur.ScoreBaseline = b
 		}
@@ -287,7 +300,7 @@ func (h *evolutionHandlers) optimizeSOP(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录后再发起优化"})
 		return
 	}
-	user, ok := h.repo.User(current.ID)
+	user, ok := h.readEvolutionAccount(current.ID)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "账号不可用"})
 		return
@@ -384,8 +397,8 @@ func (h *evolutionHandlers) checkSOPBatchAutoTriggerWithRuns(policy domain.EvoSO
 		return
 	}
 	policy.BatchSize = evolution.NormalizeSOPBatchSize(policy.BatchSize)
-	wf, ok := h.resolveSOPWorkflow(policy.ProjectID, policy.WorkflowID, runs)
-	if !ok {
+	wf, ok, err := h.resolveSOPWorkflow(context.Background(), policy.ProjectID, policy.WorkflowID, runs)
+	if err != nil || !ok {
 		return
 	}
 	sopRuns := filterRunsByWorkflow(runs, wf.ID)
@@ -509,11 +522,11 @@ func (h *evolutionHandlers) resolveSOPActorUser(policy domain.EvoSOPPolicy, wf d
 	if policy.UpdatedBy <= 0 {
 		return domain.User{}, "", false
 	}
-	user, ok := h.repo.User(policy.UpdatedBy)
+	user, ok := h.readEvolutionAccount(policy.UpdatedBy)
 	if !ok {
 		return domain.User{}, "", false
 	}
-	isAdmin := strings.TrimSpace(user.LoginName) != "" && h.repo.IsPlatformAdmin(strings.TrimSpace(user.LoginName))
+	isAdmin := strings.TrimSpace(user.LoginName) != "" && h.currentPlatformAdmin(strings.TrimSpace(user.LoginName), user.ID)
 	if !isAdmin && !h.projectMemberWrites(policy.ProjectID, user.ID) {
 		return domain.User{}, "", false
 	}
@@ -537,8 +550,10 @@ func hasSOPPreferenceNote(summary string) bool {
 }
 
 func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID, workflowID, requestedModel string, user domain.User, isAuto bool) (domain.EvoProposal, *domain.EvoQueueItem, bool, error) {
-	runs := h.loadWindowRuns(projectID, evoDefaultWindowDays, evoSOPWindowLimit)
-	wf, ok := h.resolveSOPWorkflow(projectID, workflowID, runs)
+	wf, runs, ok, err := h.sopWorkflowAndWindow(ctx, projectID, workflowID)
+	if err != nil {
+		return domain.EvoProposal{}, nil, false, err
+	}
 	if !ok {
 		return domain.EvoProposal{}, nil, false, &evoError{status: http.StatusNotFound, msg: "LOOP 不存在"}
 	}
@@ -554,7 +569,15 @@ func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID,
 		if budget := h.projectBudgetStatus(projectID, now); budget.Exceeded {
 			return domain.EvoProposal{}, nil, false, evoConflict(budget.Reason)
 		}
-	} else if evolution.IsSOPPolicySleeping(policy, now) {
+	}
+	policy.BatchSize = evolution.NormalizeSOPBatchSize(policy.BatchSize)
+	sopRuns := filterRunsByWorkflow(runs, workflowID)
+	batchRuns := sopRuns[:min(len(sopRuns), policy.BatchSize)]
+	evals, _, err := h.loadSOPRunEvals(batchRuns)
+	if err != nil {
+		return domain.EvoProposal{}, nil, false, err
+	}
+	if !isAuto && evolution.IsSOPPolicySleeping(policy, now) {
 		// Explicit manual optimization wakes a sleeping SOP and resets backoff
 		// without overwriting an already-assigned policy owner.
 		policy = evolution.WakeSOPPolicy(policy)
@@ -565,7 +588,6 @@ func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID,
 		_ = h.repo.PutEvoSOPPolicy(policy)
 	}
 	policy.Preferences = evolution.NormalizeSOPPreferences(policy.Preferences)
-	policy.BatchSize = evolution.NormalizeSOPBatchSize(policy.BatchSize)
 
 	model := strings.TrimSpace(requestedModel)
 	if model == "" {
@@ -584,12 +606,6 @@ func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID,
 	}
 	user = resolvedUser
 
-	sopRuns := filterRunsByWorkflow(runs, workflowID)
-	batchRuns := sopRuns
-	if len(batchRuns) > policy.BatchSize {
-		batchRuns = batchRuns[:policy.BatchSize]
-	}
-	evals, _ := h.loadSOPRunEvals(batchRuns)
 	batchMetrics := evolution.SummarizeSOPRuns(batchRuns, evals)
 	assetSet := h.collectSOPAssetKeys(wf, sopRuns)
 	findings := h.sopFindings(h.repo.EvoFindings(projectID, domain.EvoFindingOpen), workflowID, assetSet)
@@ -690,7 +706,11 @@ func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID,
 		if best != nil {
 			targetAsset = best.asset
 			targetNodeID = best.nodeID
-			if f, found := h.findingForAsset(projectID, targetAsset); found && findingMatchesWorkflow(f, wf.ID) {
+			f, found, err := h.findingForAsset(projectID, targetAsset)
+			if err != nil {
+				return domain.EvoProposal{}, nil, false, err
+			}
+			if found && findingMatchesWorkflow(f, wf.ID) {
 				targetFinding = f
 			}
 		}
@@ -792,7 +812,7 @@ func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID,
 		return p, queued, false, nil
 	}
 	if created {
-		h.launchProposalJob(p, targetFinding, user)
+		h.launchProposalJob(p, targetFinding, allowSharedKey)
 		return p, nil, true, nil
 	}
 	return p, nil, false, nil
@@ -825,16 +845,25 @@ func countSOPPendingRuns(sopRuns []domain.Run, sopProposals []domain.EvoProposal
 	return pending
 }
 
-func (h *evolutionHandlers) buildSOPSummaries(projectID string, days int, budget domain.EvoBudgetStatus) []domain.EvoSOPSummary {
-	runs := h.loadWindowRuns(projectID, days, evoSOPWindowLimit)
-	evals, detections := h.loadSOPRunEvals(runs)
+func (h *evolutionHandlers) buildSOPSummaries(projectID string, days int, budget domain.EvoBudgetStatus) ([]domain.EvoSOPSummary, error) {
+	runs, err := h.queryEvolutionWindowRuns(projectID, days, evoSOPWindowLimit)
+	if err != nil {
+		return nil, err
+	}
+	evals, detections, err := h.loadSOPRunEvals(runs)
+	if err != nil {
+		return nil, err
+	}
 	signals := h.repo.EvoSignals(projectID, time.Now().UTC().AddDate(0, 0, -days))
 	findings := h.visibleEvolutionFindings(projectID, domain.EvoFindingOpen, domain.EvoFindingProposed)
 	proposals := h.repo.EvoProposals(projectID, 200)
 	policies := h.repo.EvoSOPPolicies(projectID)
 	projectModel := h.sopDetectionModel(projectID)
 
-	wfs := h.projectSOPWorkflows(projectID, runs)
+	wfs, err := h.projectSOPWorkflows(projectID, runs)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]domain.EvoSOPSummary, 0, len(wfs))
 	for _, wf := range wfs {
 		policy, ok := policies[wf.ID]
@@ -860,16 +889,25 @@ func (h *evolutionHandlers) buildSOPSummaries(projectID string, days int, budget
 		}
 		return out[i].WorkflowName < out[j].WorkflowName
 	})
-	return out
+	return out, nil
 }
 
-func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days int, budget domain.EvoBudgetStatus) (domain.EvoSOPDetail, bool) {
-	runs := h.loadWindowRuns(projectID, days, evoSOPWindowLimit)
-	wf, ok := h.resolveSOPWorkflow(projectID, workflowID, runs)
-	if !ok {
-		return domain.EvoSOPDetail{}, false
+func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days int, budget domain.EvoBudgetStatus) (domain.EvoSOPDetail, bool, error) {
+	runs, err := h.queryEvolutionWindowRuns(projectID, days, evoSOPWindowLimit)
+	if err != nil {
+		return domain.EvoSOPDetail{}, false, err
 	}
-	evals, detections := h.loadSOPRunEvals(runs)
+	wf, ok, err := h.resolveSOPWorkflow(context.Background(), projectID, workflowID, runs)
+	if err != nil {
+		return domain.EvoSOPDetail{}, false, err
+	}
+	if !ok {
+		return domain.EvoSOPDetail{}, false, nil
+	}
+	evals, detections, err := h.loadSOPRunEvals(runs)
+	if err != nil {
+		return domain.EvoSOPDetail{}, false, err
+	}
 	signals := h.repo.EvoSignals(projectID, time.Now().UTC().AddDate(0, 0, -days))
 	findings := h.visibleEvolutionFindings(projectID, domain.EvoFindingOpen, domain.EvoFindingProposed)
 	proposals := h.repo.EvoProposals(projectID, 200)
@@ -886,7 +924,11 @@ func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days in
 		assetVers := h.repo.AssetVersions(primary.Kind, primary.ID)
 		runPinVer := map[string]int{}
 		for _, r := range ctx.sopRuns {
-			for _, pin := range h.repo.RunAssetPins(r.ID) {
+			pins, err := h.repo.ReadRunAssetPins(r.ID)
+			if err != nil {
+				return domain.EvoSOPDetail{}, false, errEvolutionRunStorageUnavailable
+			}
+			for _, pin := range pins {
 				if pin.AssetKind == primary.Kind && pin.AssetID == primary.ID {
 					if v := resolvePinAssetVersion(pin, r.CreatedAt, assetVers); v > 0 {
 						runPinVer[r.ID] = v
@@ -899,7 +941,10 @@ func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days in
 	} else {
 		versions = evolution.SplitSOPVersionsWithExternalEditsWithScorer(wf, versions, ctx.sopRuns, baseline, policy.Assertions, recentEdits, policy.BatchSize)
 	}
-	grayRounds := h.buildSOPGrayRounds(projectID, wf, ctx.sopProposals, baseline, policy.Assertions)
+	grayRounds, err := h.buildSOPGrayRounds(projectID, wf, ctx.sopProposals, baseline, policy.Assertions)
+	if err != nil {
+		return domain.EvoSOPDetail{}, false, err
+	}
 
 	var activeFull *domain.EvoProposal
 	var lastFull *domain.EvoProposal
@@ -952,7 +997,7 @@ func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days in
 		Assets:           assets,
 		Assertions:       policy.Assertions,
 		LatestScoreTrace: latestTrace,
-	}, true
+	}, true, nil
 }
 
 func (h *evolutionHandlers) collectSOPAssets(projectID string, wf domain.WorkflowDefinition, sopRuns []domain.Run) []domain.EvoSOPAssetRef {
@@ -1293,12 +1338,21 @@ func (h *evolutionHandlers) diagnoseSOPAutoBlockReason(
 		return "当前 LOOP 暂无可自动优化的项目私有角色（共享/平台角色请先复制为项目私有角色，且角色自治级别需 ≥ L2）"
 	}
 	for _, asset := range privateAssets {
-		if occ, busy, err := h.repo.CurrentEvoProposalForAsset(asset.Kind, asset.ID); err == nil && busy {
+		occ, busy, err := h.repo.CurrentEvoProposalForAsset(asset.Kind, asset.ID)
+		if err != nil {
+			return "进化任务存储暂不可用"
+		}
+		if busy {
 			if occ.Status == domain.EvoProposalReleased && occ.Watch.Active() {
-				w := *occ.Watch
-				pins := h.repo.AssetPinsBetween(asset.Kind, asset.ID, w.StartedAt, time.Time{}, evolution.TrialRunScanLimit)
-				w.Current = h.armStats(projectID, pins, w.Hash, asset, 0)
-				st, verdict := evolution.JudgeWatchWithHealthyRuns(w, now.Sub(w.StartedAt), h.proposalSOPWatchHealthyRuns(occ))
+				w, err := h.readWatchEvidence(projectID, *occ.Watch, asset)
+				if err != nil {
+					return err.Error()
+				}
+				healthyRuns, err := h.proposalSOPWatchHealthyRuns(occ)
+				if err != nil {
+					return err.Error()
+				}
+				st, verdict := evolution.JudgeWatchWithHealthyRuns(w, now.Sub(w.StartedAt), healthyRuns)
 				if st == domain.EvoWatchWatching || st == domain.EvoWatchDegraded {
 					return fmt.Sprintf("关联角色「%s」正处于 v%d 发布后观察期（%s），观察结束后可开启下一轮", firstNonEmpty(asset.Name, asset.ID), w.Version, firstNonEmpty(verdict, "观察中"))
 				}
@@ -1318,7 +1372,7 @@ func (h *evolutionHandlers) buildSOPGrayRounds(
 	proposals []domain.EvoProposal,
 	baseline *domain.EvoSOPScoreBaseline,
 	assertions []domain.EvoSOPAssertion,
-) []domain.EvoSOPGrayRound {
+) ([]domain.EvoSOPGrayRound, error) {
 	var canaryProps []domain.EvoProposal
 	for _, p := range proposals {
 		if p.Canary != nil {
@@ -1326,7 +1380,7 @@ func (h *evolutionHandlers) buildSOPGrayRounds(
 		}
 	}
 	if len(canaryProps) == 0 {
-		return []domain.EvoSOPGrayRound{}
+		return []domain.EvoSOPGrayRound{}, nil
 	}
 	sort.SliceStable(canaryProps, func(i, j int) bool {
 		return canaryProps[i].Canary.StartedAt.Before(canaryProps[j].Canary.StartedAt)
@@ -1348,18 +1402,24 @@ func (h *evolutionHandlers) buildSOPGrayRounds(
 		if end.IsZero() && p.Status == domain.EvoProposalReleased && !p.DecidedAt.IsZero() {
 			end = p.DecidedAt
 		}
-		pins := h.repo.AssetPinsBetween(p.AssetKind, p.AssetID, p.Canary.StartedAt, end, evolution.TrialRunScanLimit)
+		pins, err := h.readEvolutionAssetPins(p.AssetKind, p.AssetID, p.Canary.StartedAt, end, evolution.TrialRunScanLimit)
+		if err != nil {
+			return nil, err
+		}
 		candHash := domain.ContentHash(p.CandidateContent)
 
 		var ctrlRuns, candRuns []domain.Run
 		seen := map[string]bool{}
 		for _, pin := range pins {
-			if seen[pin.RunID] {
+			if seen[pin.RunID] || (pin.Hash != p.BaseHash && pin.Hash != candHash) {
 				continue
 			}
 			seen[pin.RunID] = true
-			run, loaded := h.repo.RunState(pin.RunID)
-			if !loaded || !domain.TerminalRunStatus(run.Status) || run.ExecutionContext.IsEvolutionReplay() || h.runProject(run) != projectID || run.WorkflowID != wf.ID {
+			run, status := h.readEvolutionRun(pin.RunID, projectID)
+			if status == http.StatusServiceUnavailable {
+				return nil, errEvolutionRunStorageUnavailable
+			}
+			if status != http.StatusOK || !domain.TerminalRunStatus(run.Status) || run.ExecutionContext.IsEvolutionReplay() || run.WorkflowID != wf.ID {
 				continue
 			}
 			switch pin.Hash {
@@ -1436,71 +1496,7 @@ func (h *evolutionHandlers) buildSOPGrayRounds(
 			RecentRuns:  recent,
 		})
 	}
-	return rounds
-}
-
-func (h *evolutionHandlers) projectSOPWorkflows(projectID string, runs []domain.Run) []domain.WorkflowDefinition {
-	byID := map[string]domain.WorkflowDefinition{}
-	order := []string{}
-	add := func(wf domain.WorkflowDefinition) {
-		if strings.TrimSpace(wf.ID) == "" || wf.Status == "archived" {
-			return
-		}
-		if _, exists := byID[wf.ID]; !exists {
-			order = append(order, wf.ID)
-		}
-		byID[wf.ID] = wf
-	}
-	for _, wf := range h.repo.Workflows() {
-		if wf.ProjectID == projectID {
-			add(wf)
-		}
-	}
-	for _, run := range runs {
-		if strings.TrimSpace(run.WorkflowID) == "" {
-			continue
-		}
-		if _, exists := byID[run.WorkflowID]; exists {
-			continue
-		}
-		if wf, ok := h.repo.Workflow(run.WorkflowID); ok {
-			add(wf)
-		} else if run.WorkflowSnapshot.ID != "" {
-			add(run.WorkflowSnapshot)
-		}
-	}
-	out := make([]domain.WorkflowDefinition, 0, len(order))
-	for _, id := range order {
-		out = append(out, byID[id])
-	}
-	return out
-}
-
-func (h *evolutionHandlers) resolveSOPWorkflow(projectID, workflowID string, runs []domain.Run) (domain.WorkflowDefinition, bool) {
-	if wf, ok := h.repo.Workflow(workflowID); ok {
-		if wf.ProjectID == "" || wf.ProjectID == projectID || wf.Shared {
-			return wf, true
-		}
-	}
-	for _, run := range runs {
-		if run.WorkflowID == workflowID && run.WorkflowSnapshot.ID != "" {
-			return run.WorkflowSnapshot, true
-		}
-	}
-	return domain.WorkflowDefinition{}, false
-}
-
-func (h *evolutionHandlers) loadSOPRunEvals(runs []domain.Run) (map[string]domain.RunEvalRecord, map[string]domain.RunEvalRecord) {
-	evals := make(map[string]domain.RunEvalRecord, len(runs))
-	ids := make([]string, 0, len(runs))
-	for _, run := range runs {
-		ids = append(ids, run.ID)
-		if rec, ok := h.runEvaluations().LatestRunEval(run.ID); ok && rec.Status == domain.RunEvalSucceeded {
-			evals[run.ID] = rec
-		}
-	}
-	detections := h.repo.SOPDetectionEvaluations(ids)
-	return evals, detections
+	return rounds, nil
 }
 
 func filterRunsByWorkflow(runs []domain.Run, workflowID string) []domain.Run {

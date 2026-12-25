@@ -1,0 +1,354 @@
+{
+  "backend": "mongodb",
+  "control": "db6e44fbf75937bd3b8eef14b7adb43c2d7d037a",
+  "candidate": "b8eeafdd8e9f452093a8838a7a0986c7828f8ee5",
+  "job": "mantis-native-mongo-1798037563",
+  "service_metric": "execution_system; the client and WireGuard round trip are excluded",
+  "physical_topology": "three Ubuntu ECS physical members, database TLS, writer and native Runner on Server3",
+  "write_p95_strict_ms": 100,
+  "write_p99_strict_ms": null,
+  "rounds": [
+    {
+      "round": "round-1",
+      "arm": "control",
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 100.977,
+          "service_p99_ms": 110.514,
+          "passed": false,
+          "p95_client_overhead_ms": 5.537,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {
+            "execution_dispatch_mongo_admission_wait": 68.472,
+            "execution_dispatch_mongo_transaction": 29.651
+          }
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 15.124,
+          "service_p99_ms": 15.46,
+          "passed": true,
+          "p95_client_overhead_ms": 9.433,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {}
+        }
+      },
+      "settled_native_runs": 100,
+      "capacity_sha256": "812a57134399f2e10cb17318aff16eeefd4e0a7b30da93bce9dbaff01e20c206",
+      "settlement_sha256": "81bb0391fd0d2662f51b32fc01738a6a881f9d8dee359c9c88344acdfb4b6b51"
+    },
+    {
+      "round": "round-2",
+      "arm": "candidate",
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 94.014,
+          "service_p99_ms": 103.722,
+          "passed": true,
+          "p95_client_overhead_ms": 5.109,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {
+            "execution_dispatch_mongo_admission_wait": 61.068,
+            "execution_dispatch_mongo_transaction": 16.135
+          }
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 15.868,
+          "service_p99_ms": 16.591,
+          "passed": true,
+          "p95_client_overhead_ms": 10.651,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {}
+        }
+      },
+      "settled_native_runs": 100,
+      "capacity_sha256": "fa40332debdc6e81c77844865419db731e35868edf64f3dbd3a8fff104c216b7",
+      "settlement_sha256": "eda10c57bd3f0d99560afc857340d5e78c53aa8751fd32e1d61edc93af9a40be",
+      "new_dispatch_p95_sample_ms": {
+        "service": 94.014,
+        "runner_admission_wait": 60.705,
+        "mongo_transaction": 8.103,
+        "client_overhead": 2.413
+      }
+    },
+    {
+      "round": "round-3",
+      "arm": "candidate",
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 82.403,
+          "service_p99_ms": 93.675,
+          "passed": true,
+          "p95_client_overhead_ms": 7.296,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {
+            "execution_dispatch_mongo_admission_wait": 54.035,
+            "execution_dispatch_mongo_transaction": 14.073
+          }
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 16.062,
+          "service_p99_ms": 16.405,
+          "passed": true,
+          "p95_client_overhead_ms": 9.454,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {}
+        }
+      },
+      "settled_native_runs": 100,
+      "capacity_sha256": "b9677b33fe96a072b34d53157fe3fa1ae7a9e267b47e6f0432b6aeab4e119713",
+      "settlement_sha256": "eab221bb95cf717423bd43a13a46a795d2ce0919ac26e66a8e01e65d90bb0891",
+      "new_dispatch_p95_sample_ms": {
+        "service": 82.403,
+        "runner_admission_wait": 40.293,
+        "mongo_transaction": 21.241,
+        "client_overhead": 5.176
+      }
+    },
+    {
+      "round": "round-4",
+      "arm": "control",
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 92.281,
+          "service_p99_ms": 97.502,
+          "passed": true,
+          "p95_client_overhead_ms": 5.894,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {
+            "execution_dispatch_mongo_admission_wait": 63.624,
+            "execution_dispatch_mongo_transaction": 18.346
+          }
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 15.527,
+          "service_p99_ms": 16.417,
+          "passed": true,
+          "p95_client_overhead_ms": 9.613,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {}
+        }
+      },
+      "settled_native_runs": 100,
+      "capacity_sha256": "e0bece912c48871fef2ff1d221ac068194a4f79051323864aabe873721f594b8",
+      "settlement_sha256": "b91d289e1b842a4fa62b73fedf08fdfae1c05d1940ed52d5b3263b4a36c62a9c"
+    }
+  ],
+  "native_original_runs": 400,
+  "candidate_capacity_passed": true,
+  "recovery_verified": true,
+  "recovery_result": {
+    "previous_primary_replaced": true,
+    "three_original_members_ready_after_recovery": true,
+    "same_writer_and_runner": true,
+    "original_candidate_runs": 100,
+    "canary_runs": 1,
+    "recovery_probe_runs": 1,
+    "native_settled": 102,
+    "verified_minority_operations": [
+      {
+        "operation": "prior_lookup",
+        "http_status": 503,
+        "response_kind": "credential_lookup_unavailable"
+      },
+      {
+        "operation": "probe_lookup",
+        "http_status": 503,
+        "response_kind": "credential_lookup_unavailable"
+      },
+      {
+        "operation": "prior_replay",
+        "http_status": 503,
+        "response_kind": "credential_lookup_unavailable"
+      },
+      {
+        "operation": "probe_dispatch",
+        "http_status": 503,
+        "response_kind": "credential_lookup_unavailable"
+      }
+    ],
+    "recovered_summary": {
+      "read_run": {
+        "attempted": 101,
+        "verified": 101,
+        "service": {
+          "samples": 101,
+          "p50_ms": 10.358,
+          "p95_ms": 20.694,
+          "p99_ms": 21.682,
+          "max_ms": 22.389
+        },
+        "client_round_trip": {
+          "samples": 101,
+          "p50_ms": 16.804797000000008,
+          "p95_ms": 45.90230400000001,
+          "p99_ms": 46.34727600000001,
+          "max_ms": 61.656244
+        }
+      },
+      "read_dispatch_key": {
+        "attempted": 101,
+        "verified": 101,
+        "service": {
+          "samples": 101,
+          "p50_ms": 9.633,
+          "p95_ms": 18.29,
+          "p99_ms": 19.944,
+          "max_ms": 21.161
+        },
+        "client_round_trip": {
+          "samples": 101,
+          "p50_ms": 15.551725999999974,
+          "p95_ms": 24.582814,
+          "p99_ms": 25.35443099999999,
+          "max_ms": 25.700787000000005
+        }
+      },
+      "probe_absence": {
+        "attempted": 1,
+        "verified": 1,
+        "service": {
+          "samples": 1,
+          "p50_ms": 1.004,
+          "p95_ms": 1.004,
+          "p99_ms": 1.004,
+          "max_ms": 1.004
+        },
+        "client_round_trip": {
+          "samples": 1,
+          "p50_ms": 1.7436059999999998,
+          "p95_ms": 1.7436059999999998,
+          "p99_ms": 1.7436059999999998,
+          "max_ms": 1.7436059999999998
+        }
+      },
+      "prior_replay": {
+        "attempted": 1,
+        "verified": 1,
+        "service": {
+          "samples": 1,
+          "p50_ms": 4.909,
+          "p95_ms": 4.909,
+          "p99_ms": 4.909,
+          "max_ms": 4.909
+        },
+        "client_round_trip": {
+          "samples": 1,
+          "p50_ms": 7.076749000000007,
+          "p95_ms": 7.076749000000007,
+          "p99_ms": 7.076749000000007,
+          "max_ms": 7.076749000000007
+        }
+      },
+      "probe_dispatch": {
+        "attempted": 1,
+        "verified": 1,
+        "service": {
+          "samples": 1,
+          "p50_ms": 12.156,
+          "p95_ms": 12.156,
+          "p99_ms": 12.156,
+          "max_ms": 12.156
+        },
+        "client_round_trip": {
+          "samples": 1,
+          "p50_ms": 13.296356000000003,
+          "p95_ms": 13.296356000000003,
+          "p99_ms": 13.296356000000003,
+          "max_ms": 13.296356000000003
+        }
+      },
+      "probe_replay": {
+        "attempted": 1,
+        "verified": 1,
+        "service": {
+          "samples": 1,
+          "p50_ms": 3.203,
+          "p95_ms": 3.203,
+          "p99_ms": 3.203,
+          "max_ms": 3.203
+        },
+        "client_round_trip": {
+          "samples": 1,
+          "p50_ms": 4.245238000000029,
+          "p95_ms": 4.245238000000029,
+          "p99_ms": 4.245238000000029,
+          "max_ms": 4.245238000000029
+        }
+      },
+      "probe_read_run": {
+        "attempted": 1,
+        "verified": 1,
+        "service": {
+          "samples": 1,
+          "p50_ms": 2.612,
+          "p95_ms": 2.612,
+          "p99_ms": 2.612,
+          "max_ms": 2.612
+        },
+        "client_round_trip": {
+          "samples": 1,
+          "p50_ms": 3.4618450000000394,
+          "p95_ms": 3.4618450000000394,
+          "p99_ms": 3.4618450000000394,
+          "max_ms": 3.4618450000000394
+        }
+      },
+      "probe_read_dispatch_key": {
+        "attempted": 1,
+        "verified": 1,
+        "service": {
+          "samples": 1,
+          "p50_ms": 2.236,
+          "p95_ms": 2.236,
+          "p99_ms": 2.236,
+          "max_ms": 2.236
+        },
+        "client_round_trip": {
+          "samples": 1,
+          "p50_ms": 3.060586999999998,
+          "p95_ms": 3.060586999999998,
+          "p99_ms": 3.060586999999998,
+          "max_ms": 3.060586999999998
+        }
+      },
+      "native_settlement": {
+        "attempted": 102,
+        "verified": 102,
+        "service": {
+          "samples": 102,
+          "p50_ms": 8.761,
+          "p95_ms": 12.288,
+          "p99_ms": 13.182,
+          "max_ms": 13.225
+        },
+        "client_round_trip": {
+          "samples": 102,
+          "p50_ms": 15.176760000000002,
+          "p95_ms": 17.68877999999995,
+          "p99_ms": 18.256999000000008,
+          "max_ms": 18.452895000000012
+        }
+      }
+    }
+  },
+  "owned_cleanup_verified": true,
+  "runner_credential_revocation_verified": true,
+  "exact_package_cache_removed": true,
+  "artifact_build_run": "https://github.com/bingocatlion/agent-task/actions/runs/51273299895",
+  "artifact_ids": {
+    "control": 17638105421,
+    "candidate": 17637473851
+  },
+  "wireguard_preflight": {
+    "jump_host": "Server1",
+    "database_nodes": [
+      "Server2",
+      "Server3",
+      "Server4"
+    ],
+    "handshake_age_at_preflight_seconds": 112,
+    "all_four_tunnel_peers_replied": true,
+    "docker_ci_image_verified_and_executed_on_three_nodes": true,
+    "docker_ci_image_sha256": "9ce569ad9c91647de3f2fbe43392e4848f9e3c18bfd4cc58ac24e2a7db603cf1"
+  }
+}

@@ -13,7 +13,7 @@ import { parseArgs } from 'node:util';
 const help = `Usage: node e2e/mantis/execution-scylladb-capacity-fixture.mjs \\
   --api http://127.0.0.1:PORT_A [--observer http://127.0.0.1:PORT_B] \\
   --runner /path/to/agentflow-runner --state-dir /tmp/private-fixture-directory \\
-  [--profile scylladb-macos|scylladb-linux|mysql-linux]
+  [--profile scylladb-macos|scylladb-linux|mysql-linux|mongodb-macos|mongodb-linux]
 
 Use a dedicated API with authentication required and signup enabled. Leave this
 command running to keep the native Runner online. fixture.json is private and
@@ -30,7 +30,13 @@ export function nativeRunnerProfile(name, platform = process.platform) {
     return { executable: 'bwrap', executablePath: '/usr/bin/bwrap',
       prefix: 'capacity-mysql', projectName: 'MySQL capacity fixture', proof: 'mysql-capacity-runner-proof' };
   }
-  throw new Error('The native Runner profile must match its host (scylladb-macos, scylladb-linux or mysql-linux)');
+  if ((name === 'mongodb-macos' && platform === 'darwin') ||
+      (name === 'mongodb-linux' && platform === 'linux')) {
+    const executable = platform === 'linux' ? 'bwrap' : 'sandbox-exec';
+    return { executable, executablePath: `/usr/bin/${executable}`,
+      prefix: 'capacity-mongodb', projectName: 'MongoDB RF3 capacity fixture', proof: 'mongodb-capacity-runner-proof' };
+  }
+  throw new Error('The native Runner profile must match its host (scylladb-macos, scylladb-linux, mysql-linux, mongodb-macos or mongodb-linux)');
 }
 
 function loopbackOrigin(text, flag) {
@@ -246,7 +252,7 @@ async function main() {
     if (runner) await removeSecret(runner.statePath);
     const hasToken = /^tok-[a-zA-Z0-9_-]+$/.test(tokenID ?? '');
     const credentialRevoked = hasToken && await revokeFixtureToken([observer, api], tokenID, auth);
-    if (values.profile === 'mysql-linux' || values.profile === 'scylladb-linux') {
+    if (values.profile === 'mysql-linux' || values.profile === 'scylladb-linux' || values.profile.startsWith('mongodb-')) {
       await writeFile(join(root, 'cleanup.json'), JSON.stringify({
         runnerExit: runner?.result ?? null, credentialRevoked,
       }) + '\n', { flag: 'wx', mode: 0o600 });

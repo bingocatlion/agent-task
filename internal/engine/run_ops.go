@@ -178,6 +178,7 @@ func (e *Engine) ApproveAs(runID, nodeID, humanContext string, userID int64, log
 	if n == nil || n.Status != "waiting_approval" {
 		return fmt.Errorf("node is not waiting for approval")
 	}
+	artifactStart := len(r.Artifacts)
 	n.Status = "succeeded"
 	n.FinishedAt = time.Now().UTC()
 	note := recordHumanContext(&r, nodeID, "人工批准继续", humanContext)
@@ -197,6 +198,23 @@ func (e *Engine) ApproveAs(runID, nodeID, humanContext string, userID int64, log
 	e.event(&r, nodeID, "gate.approved", "人工门禁已通过")
 	appendControlTelemetry(&r, nodeID, "gate.approved", "人工门禁已通过")
 	r.Status = "running"
+	if !e.executes() && strings.HasPrefix(runID, runstore.NativeRunnerChildRunPrefix) {
+		if approvals, ok := e.runLifecycle.(runstore.DetachedChildGateApprovals); ok {
+			if n.Approval == nil || n.Approval.UserID <= 0 {
+				return apperr.New(apperr.Forbidden, "子流程审批需要已认证的审批人")
+			}
+			decision := runstore.DetachedChildGateApproval{
+				RunID: runID, NodeID: nodeID, Revision: r.Revision, Generation: r.Generation,
+				Approver: *n.Approval, HumanContext: r.HumanContext, Artifacts: r.Artifacts[artifactStart:],
+				Event: r.Events[len(r.Events)-1], Telemetry: r.Telemetry[len(r.Telemetry)-1],
+			}
+			if err := controlDecisionError(approvals.ApproveDetachedChildGate(decision)); err != nil {
+				return err
+			}
+			e.publish(runID)
+			return nil
+		}
+	}
 	return e.persistControlDecision(runID, r, nil)
 }
 

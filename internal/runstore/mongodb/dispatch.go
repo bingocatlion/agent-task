@@ -78,7 +78,7 @@ func readDispatchReservations(ctx context.Context, commands *mongo.Collection, e
 	}
 	// The audited partial run-ID index covers non-empty IDs. Both OR
 	// branches match at most one row, so all results fit in one batch.
-	runID := bson.D{{Key: "run_id", Value: bson.D{{Key: "$eq", Value: entry.RunID}, {Key: "$gt", Value: ""}}}}
+	runID := dispatchRunIDFilter("$eq", entry.RunID)
 	filter := bson.D{{Key: "$or", Value: bson.A{key, runID}}}
 	rows, err := commands.Find(ctx, filter, options.Find().SetLimit(-2))
 	if err != nil {
@@ -103,6 +103,10 @@ func readDispatchReservations(ctx context.Context, commands *mongo.Collection, e
 		}
 	}
 	return result, nil
+}
+
+func dispatchRunIDFilter(operator string, value any) bson.D {
+	return bson.D{{Key: "run_id", Value: bson.D{{Key: operator, Value: value}, {Key: "$gt", Value: ""}}}}
 }
 
 func (r *RunsRepo) RunForDispatch(projectID, key, fingerprint string) (domain.Run, error) {
@@ -194,14 +198,16 @@ func (r *RunsRepo) CreateDispatchedRun(ctx context.Context, run domain.Run, disp
 }
 
 func (r *RunsRepo) applyDispatchRequest(ctx context.Context, request *fixedDispatchRequest) (dispatchResult, error) {
-	authorize, prepare := r.dispatchActions(request, nil)
+	authorize, prepare := r.dispatchActions(request, nil, nil, nil)
 	return r.applyDispatch(ctx, request.entry, authorize, prepare)
 }
 
-func (r *RunsRepo) dispatchActions(request *fixedDispatchRequest, bucketLocked *bool) (func(context.Context) error, func(context.Context) (createDispatchRun, error)) {
+func (r *RunsRepo) dispatchActions(request *fixedDispatchRequest, bucketLocked *bool, batch *dispatchAdmissionSnapshot,
+	lockedProject *domain.Project,
+) (func(context.Context) error, func(context.Context) (createDispatchRun, error)) {
 	run, dispatch, settings := request.run, request.dispatch, request.settings
 	recheckProject := func(ctx context.Context) error {
-		_, err := r.lockDispatchProject(ctx, dispatch.ProjectID, run.ExecutionContext.ResponsibleUserID)
+		_, err := r.lockFixedDispatchProject(ctx, dispatch.ProjectID, run.ExecutionContext.ResponsibleUserID, lockedProject)
 		return err
 	}
 	prepare := func(ctx context.Context) (createDispatchRun, error) {
@@ -223,7 +229,7 @@ func (r *RunsRepo) dispatchActions(request *fixedDispatchRequest, bucketLocked *
 				*bucketLocked = true
 			}
 		}
-		policy, err := r.fixedTargetAdmission(ctx, run, settings)
+		policy, err := r.fixedTargetAdmission(ctx, run, settings, lockedProject)
 		if err != nil {
 			return nil, err
 		}
@@ -231,21 +237,27 @@ func (r *RunsRepo) dispatchActions(request *fixedDispatchRequest, bucketLocked *
 			return nil, errors.New("MongoDB dispatch admission bucket changed during creation")
 		}
 		return func(ctx context.Context) (domain.Run, error) {
-			return r.createAdmittedRun(ctx, run, policy.CheckedAt, policy)
+			return r.createAdmittedRun(ctx, run, policy.CheckedAt, policy, batch)
 		}, nil
 	}
 	return recheckProject, prepare
 }
 
-func (r *RunsRepo) createAdmittedRun(ctx context.Context, run domain.Run, at time.Time, policy dispatchAdmission) (domain.Run, error) {
+func (r *RunsRepo) createAdmittedRun(ctx context.Context, run domain.Run, at time.Time, policy dispatchAdmission, batch *dispatchAdmissionSnapshot) (domain.Run, error) {
 	run.UpdatedAt = at
 	run.Revision++
 	run.LeaseUntil = run.LeaseUntil.Truncate(time.Millisecond)
 	run.WorkspaceCleanedAt = run.WorkspaceCleanedAt.Truncate(time.Millisecond)
-	if err := r.admitDispatch(ctx, &run, policy); err != nil {
+	if err := r.admitDispatch(ctx, &run, policy, batch); err != nil {
 		return domain.Run{}, err
 	}
-	return run, r.insertRun(ctx, run, policy.Bucket)
+	if err := r.insertRun(ctx, run, policy.Bucket); err != nil {
+		return run, err
+	}
+	if batch != nil {
+		batch.recordInsert(run.AdmissionState)
+	}
+	return run, nil
 }
 
 func (r *RunsRepo) applyDispatch(ctx context.Context, entry dispatchCommand,
@@ -294,6 +306,12 @@ func (r *RunsRepo) applyDispatchInTransaction(ctx context.Context, entry dispatc
 	if err != nil {
 		return dispatchResult{}, err
 	}
+	return r.applyDispatchWithReservations(ctx, commands, entry, reservations, authorizeReplay, prepare)
+}
+
+func (r *RunsRepo) applyDispatchWithReservations(ctx context.Context, commands *mongo.Collection, entry dispatchCommand,
+	reservations dispatchReservations, authorizeReplay func(context.Context) error, prepare func(context.Context) (createDispatchRun, error),
+) (dispatchResult, error) {
 	if reservations.found {
 		existing := reservations.existing
 		if authorizeReplay != nil {
@@ -308,6 +326,7 @@ func (r *RunsRepo) applyDispatchInTransaction(ctx context.Context, entry dispatc
 		return dispatchResult{command: existing, run: run}, err
 	}
 	var create createDispatchRun
+	var err error
 	if prepare != nil {
 		create, err = prepare(ctx)
 		if err != nil {

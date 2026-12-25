@@ -40,6 +40,8 @@ type IssuesRepo struct {
 	authority, index, imageChunks, counters, commentIDs string
 	dispatchImports, dispatchImportPublication          string
 	deletionEnabled                                     bool
+	reportCatalog                                       *businessReportIssueIndex
+	nativeMRCandidates                                  *nativeMRCandidates
 }
 
 func OpenIssuesRepo(ctx context.Context, session *gocql.Session, keyspace string,
@@ -60,7 +62,16 @@ func OpenIssuesRepo(ctx context.Context, session *gocql.Session, keyspace string
 		authority: qualifiedTable(keyspace, issueContentTable), index: qualifiedTable(keyspace, issueIndexTable),
 		imageChunks: qualifiedTable(keyspace, issueImageTable), counters: qualifiedTable(keyspace, issueCounterTable),
 		commentIDs: qualifiedTable(keyspace, issueCommentIDTable), deletionEnabled: audit.Version >= catalogIssueDeletionVersion}
-	if audit.Version >= catalogMySQLIssueDispatchVersion {
+	if audit.Version == len(audit.History) && hasBusinessReportIssueCatalogRelease(audit.History[audit.Version-1]) {
+		if projects.reportIssues == nil {
+			return nil, errBusinessReportIssueCatalog
+		}
+		repo.reportCatalog = projects.reportIssues
+	}
+	if audit.Version == len(audit.History) && hasNativeMRDiscoveryCatalogRelease(audit.History[audit.Version-1]) {
+		repo.nativeMRCandidates = newNativeMRCandidates(session, keyspace)
+	}
+	if hasMySQLIssueDispatchCatalog(audit) {
 		repo.dispatchImports = qualifiedTable(keyspace, mysqlIssueDispatchImportTable)
 		repo.dispatchImportPublication = qualifiedTable(keyspace, mySQLRunPublicationTable)
 	}

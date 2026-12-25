@@ -4,11 +4,17 @@ set +x
 set -euo pipefail
 umask 077
 
-if [[ $# != 2 || ( $2 != runstore && $2 != http ) ]]; then
-  printf 'usage: %s evidence-directory runstore|http\n' "$0" >&2
+if [[ $# != 2 ]]; then
+  printf 'usage: %s evidence-directory runstore-0|runstore-1|runstore-2|fixed-dispatch|child-authority|http\n' "$0" >&2
   exit 2
 fi
-suite=$2
+shard=$2
+case "$shard" in
+  runstore-[0-2]|fixed-dispatch) suite=runstore ;;
+  child-authority) suite=child-authority ;;
+  http) suite=http ;;
+  *) printf 'Unknown MongoDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
+esac
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 mkdir -p -- "$1"
@@ -26,6 +32,7 @@ deb_url="https://repo.mongodb.org/apt/ubuntu/dists/noble/mongodb-org/8.0/multive
 replica_set=mantis-execution-coverage
 package=agentflow/internal/runstore/mongodb
 http_package=agentflow/internal/httpapi
+engine_package=agentflow/internal/engine
 http_tests=(
   TestMongoFixedExecutionTAPDIssues
   TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing
@@ -34,6 +41,7 @@ http_tests=(
   TestMongoFixedExecutionDingTalkBindingHTTP
   TestMongoFixedExecutionBusinessDomains
   TestMongoFixedExecutionBusinessReport
+  TestMongoFixedExecutionInsights
 )
 if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
   printf 'The pinned MongoDB fixture binary requires Linux x86-64.\n' >&2
@@ -42,6 +50,12 @@ fi
 
 scratch=$(mktemp -d "$evidence/.work.XXXXXX")
 profile="$evidence/.coverage-${scratch##*.}.out"
+log_dir="$evidence"
+parallelism=2
+if [[ $suite == child-authority ]]; then
+  log_dir="$scratch"
+  parallelism=1
+fi
 mongo_pid=''
 cgroup_path=$(awk -F: '$1 == 0 && $2 == "" { print $3; exit }' /proc/self/cgroup)
 cgroup_dir="/sys/fs/cgroup${cgroup_path%/}"
@@ -56,6 +70,8 @@ snapshot_resources() {
       awk '/^State:/ { print "mongod_state=" $2 }
            /^VmRSS:/ { print "mongod_rss_kib=" $2 }
            /^VmHWM:/ { print "mongod_peak_rss_kib=" $2 }' "/proc/$mongo_pid/status" 2>/dev/null || true
+      awk '$1 == "read_bytes:" { print "mongod_read_bytes=" $2 }
+           $1 == "write_bytes:" { print "mongod_write_bytes=" $2 }' "/proc/$mongo_pid/io" 2>/dev/null || true
     else
       printf 'mongod_running=no\n'
     fi
@@ -70,6 +86,7 @@ snapshot_resources() {
              print "cgroup_memory_event_" $1 "=" $2
            }' "$cgroup_dir/memory.events" 2>/dev/null || true
     fi
+    df -Pk -- "$scratch" 2>/dev/null | awk 'NR == 2 { print "fixture_disk_available_kib=" $4 }' || true
     awk '$1 == "oom_kill" && $2 ~ /^[0-9]+$/ { print "host_oom_kill=" $2 }' /proc/vmstat 2>/dev/null || true
     printf '\n'
   } >> "$evidence/fixture-resources.txt"
@@ -86,7 +103,7 @@ cleanup() {
     if [[ $(jobs -pr) == "$mongo_pid" ]]; then
       shutdown=term_requested
       kill -TERM "$mongo_pid" 2>/dev/null || true
-      for ((attempt = 0; attempt < 15; attempt++)); do
+      for ((attempt = 0; attempt < 60; attempt++)); do
         [[ $(jobs -pr) == "$mongo_pid" ]] || break
         sleep 1
       done
@@ -104,11 +121,13 @@ cleanup() {
   fi
   snapshot_resources after_mongod_wait
   printf 'mongod_shutdown=%s\nmongod_wait_exit=%s\n' "$shutdown" "$child_status" >> "$evidence/fixture-resources.txt"
-  for log in mongodb.log mongodb-process.log; do
-    if [[ -f $scratch/$log ]]; then
-      mv -- "$scratch/$log" "$evidence/$log" || cleanup_status=$?
-    fi
-  done
+  if [[ $suite != child-authority ]]; then
+    for log in mongodb.log mongodb-process.log; do
+      if [[ -f $scratch/$log ]]; then
+        mv -- "$scratch/$log" "$evidence/$log" || cleanup_status=$?
+      fi
+    done
+  fi
   rm -rf -- "$scratch" || cleanup_status=$?
   if (( status == 0 && cleanup_status == 0 )); then
     mv -- "$profile" "$evidence/coverage.out" || status=$?
@@ -128,8 +147,89 @@ snapshot_resources before_startup
 {
   git rev-parse HEAD
   go version
-  printf 'suite=%s\npackage=%s\npackage_sha256=%s\n' "$suite" "$deb_url" "$deb_sha256"
+  printf 'suite=%s\nshard=%s\npackage=%s\npackage_sha256=%s\n' "$suite" "$shard" "$deb_url" "$deb_sha256"
 } > "$evidence/provenance.txt"
+
+go_flags=(-mod=readonly "-p=$parallelism" -count=1 -json -covermode=set -coverpkg=agentflow/internal/...)
+if [[ $suite == runstore ]]; then
+  # Discover from the linked test binary so build tags and package tests are reflected.
+  if ! go test "${go_flags[@]}" -list '^Test' ./internal/runstore/mongodb \
+    > "$scratch/test-list.jsonl" 2> "$evidence/go-list.stderr.log"; then
+    printf 'MongoDB runstore test discovery failed.\n' >&2
+    exit 1
+  fi
+  runstore_pattern=$(python3 - "$scratch/test-list.jsonl" "$evidence/test-plan.json" "$package" "$shard" <<'PY'
+import json
+from pathlib import Path
+import re
+import sys
+
+listing, plan = map(Path, sys.argv[1:3])
+package, shard = sys.argv[3:]
+anchors = (
+    "TestMongoAssets64MiBSkillPackage",
+    "TestMongoRunnerTaskFullSkillBudget",
+    "TestMongoRunnerTaskLargeSkillPayloadAndLightControlRead",
+)
+eligible = set()
+with listing.open() as stream:
+    for line in stream:
+        event = json.loads(line)
+        if event.get("Package") != package or event.get("Action") != "output":
+            continue
+        name = event.get("Output", "").strip()
+        if name.startswith("Test"):
+            if not re.fullmatch(r"Test[A-Za-z0-9_]+", name) or name in eligible:
+                sys.exit("Invalid or repeated test name in MongoDB runstore inventory.")
+            eligible.add(name)
+if missing := set(anchors) - eligible:
+    sys.exit("MongoDB runstore inventory misses payload tests: " + ", ".join(sorted(missing)))
+if shard == "fixed-dispatch":
+    selected = sorted({
+        "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry",
+        "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
+        "TestMongoFixedDispatchBatchRefreshesStaleReservations",
+        "TestMongoFixedDispatchBatchReservationPrecedence",
+        "TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge",
+    })
+    if missing := set(selected) - eligible:
+        sys.exit("MongoDB runstore inventory misses fixed dispatch tests: " + ", ".join(sorted(missing)))
+else:
+    offset = int(shard[-1])
+    # Distribute the larger payload tests across fresh database processes first.
+    selected = sorted([anchors[offset], *sorted(eligible - set(anchors))[offset::len(anchors)]])
+plan.write_text(json.dumps({
+    "shard": shard, "package": package,
+    "eligible_tests": sorted(eligible), "selected_tests": selected,
+}, indent=2) + "\n", encoding="utf-8")
+print("^(" + "|".join(selected) + ")$")
+PY
+)
+elif [[ $suite == child-authority ]]; then
+  child_authority_runstore_tests=(
+    TestMongoChildReceiptFencesRecoveryWithLaterNodeAttempt
+    TestMongoChildClaimRequiresAncestorNativeReceipt
+    TestMongoFixedWorkerRejectsLegacyChildClaim
+    TestMongoNestedRunLinksAtomicallyAcrossWorkersAndFencesAttempts
+    TestMongoNestedRunObeysRootCancelAndProtectsSharedWorkspace
+    TestMongoNestedRunRequiresExplicitV17Upgrade
+    TestMongoNestedRunRecoveryCancelsDetachedWaitingChild
+  )
+  child_authority_engine_test=TestMongoFixedRunnerNestedWorkflowSurvivesWorkerRestart
+  child_authority_pattern=$(python3 - "$evidence/test-plan.json" "$package" "$engine_package" \
+    "$child_authority_engine_test" "${child_authority_runstore_tests[@]}" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+plan, runstore, engine, engine_test, *runstore_tests = sys.argv[1:]
+tests = {runstore: sorted(runstore_tests), engine: [engine_test]}
+Path(plan).write_text(json.dumps({"shard": "child-authority", "selected_tests": tests}, indent=2) + "\n")
+print("^(" + "|".join([*runstore_tests, engine_test]) + ")$")
+PY
+)
+fi
+
 curl --fail --silent --show-error --location --retry 2 --max-time 120 --output "$scratch/$deb" "$deb_url"
 printf '%s  %s\n' "$deb_sha256" "$scratch/$deb" | sha256sum --check
 dpkg-deb --extract "$scratch/$deb" "$scratch/mongo"
@@ -216,7 +316,7 @@ func main() {
 	fmt.Println("MongoDB replica primary ready")
 }
 GO
-if ! go run -mod=readonly "$scratch/replica.go" "127.0.0.1:$port" "$replica_set" > "$evidence/fixture.log" 2>&1; then
+if ! go run -mod=readonly "$scratch/replica.go" "127.0.0.1:$port" "$replica_set" > "$log_dir/fixture.log" 2>&1; then
   startup_failed replica_init_failed
 fi
 snapshot_resources replica_ready
@@ -229,15 +329,19 @@ if [[ $suite == runstore ]]; then
   MANTIS_EXECUTION_TEST_MONGODB_URI="$uri" MANTIS_EXECUTION_TEST_MONGODB_CLI='' \
     MANTIS_EXECUTION_TEST_MONGODB_FAULTS=1 MANTIS_EXECUTION_TEST_MONGODB_FAILOVER=0 \
     MANTIS_MONGO_LARGE_ASSET_TEST=1 MANTIS_EXECUTION_TEST_MONGODB_LARGE_PAYLOAD=1 \
-    go test -mod=readonly -p=2 -parallel=1 -count=1 -timeout=12m -json \
-      -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$scratch/tests.out" \
-      ./internal/runstore/mongodb > "$evidence/tests.jsonl" 2> "$evidence/go-test.stderr.log" || test_status=$?
+    go test "${go_flags[@]}" -parallel=1 -timeout=12m -coverprofile="$scratch/tests.out" \
+      -run "$runstore_pattern" ./internal/runstore/mongodb \
+      > "$evidence/tests.jsonl" 2> "$evidence/go-test.stderr.log" || test_status=$?
+elif [[ $suite == child-authority ]]; then
+  MANTIS_EXECUTION_TEST_MONGODB_URI="$uri" MANTIS_EXECUTION_TEST_MONGODB_FAILOVER=0 MANTIS_EXECUTION_TEST_MONGODB_FAULTS=0 \
+    go test "${go_flags[@]}" -parallel=1 -timeout=5m -coverprofile="$scratch/tests.out" \
+      -run "$child_authority_pattern" ./internal/runstore/mongodb ./internal/engine \
+      > "$log_dir/tests.jsonl" 2> "$log_dir/go-test.stderr.log" || test_status=$?
 else
   http_pattern=$(IFS='|'; printf '^(%s)$' "${http_tests[*]}")
   # Provider fixtures use loopback only. Browser and process suites run separately.
   MANTIS_EXECUTION_TEST_MONGODB_URI="$uri" MANTIS_EXECUTION_PLAYWRIGHT='' \
-    go test -mod=readonly -p=2 -parallel=1 -count=1 -timeout=7m -json \
-      -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$scratch/tests.out" \
+    go test "${go_flags[@]}" -parallel=1 -timeout=7m -coverprofile="$scratch/tests.out" \
       -run "$http_pattern" ./internal/httpapi \
       > "$evidence/tests.jsonl" 2> "$evidence/go-test.stderr.log" || test_status=$?
 fi
@@ -245,7 +349,8 @@ snapshot_resources after_tests
 
 report_status=0
 python3 - "$evidence" "$scratch" "$profile" "$suite" "$package" "$http_package" \
-  "$test_status" "${http_tests[@]}" <<'PY' || report_status=$?
+  "$test_status" "$shard" "${http_tests[@]}" <<'PY' || report_status=$?
+from collections import Counter, defaultdict
 import json
 from pathlib import Path
 import re
@@ -256,8 +361,10 @@ scratch = Path(sys.argv[2])
 coverage = Path(sys.argv[3])
 suite, package, http_package = sys.argv[4:7]
 test_status = int(sys.argv[7])
-http_required = set(sys.argv[8:]) | {
+shard = sys.argv[8]
+http_required = set(sys.argv[9:]) | {
     "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing/issue_calendar",
+    "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing/project_schedule",
     "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_defaults",
     "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_maintenance_route",
     "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_model_catalog",
@@ -268,6 +375,7 @@ http_files = (
     http_package + "/fixed_execution_bindings.go",
     http_package + "/fixed_execution_notifications.go",
     http_package + "/fixed_issue_calendar.go",
+    http_package + "/fixed_project_schedule.go",
     http_package + "/git_http_credentials.go",
     http_package + "/issue_fixed_dispatch.go",
     http_package + "/run_gate_rejection.go",
@@ -285,6 +393,10 @@ required = {
     "TestMongoExecutionDispatchRetriesLostCommitReply",
     "TestMongoExecutionAccountsBootstrapAndProfileIsolation",
     "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
+    "TestMongoFixedDispatchBatchRefreshesStaleReservations",
+    "TestMongoFixedDispatchBatchReservationPrecedence",
+    "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry",
+    "TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge",
     "TestMongoIssueDispatchAtomicallyReplaysOriginalTaskAndRun",
     "TestMongoProjectScheduleClaimsReplaysAndKeepsScope",
     "TestMongoWorkspaceCheckpointHandoffStreamAndRestore",
@@ -300,25 +412,52 @@ multi_member = {
 
 
 def read_events(path, target_package):
-    results, locations, runs = {}, {}, {}
-    package_result = None
+    results, locations, runs = {}, defaultdict(set), Counter()
+    terminals, diagnostics = Counter(), defaultdict(set)
+    package_result, package_events = None, Counter()
+    package_timeout = False
+    fixture_operations = {
+        "connect MongoDB execution fixture:": "connect",
+        "ping MongoDB execution fixture:": "ping",
+        "drop MongoDB execution fixture:": "drop",
+        "disconnect MongoDB execution fixture:": "disconnect",
+    }
+    fixture_error_kinds = (
+        ("server selection error", "server_selection"),
+        ("context deadline exceeded", "context_deadline"),
+        ("connection refused", "connection_refused"),
+        ("i/o timeout", "network_timeout"),
+        ("no space left on device", "storage_exhaustion"),
+    )
     with path.open() as stream:
         for line in stream:
             event = json.loads(line)
             if event.get("Package") != target_package:
                 continue
             action, name = event.get("Action"), event.get("Test")
+            if not name and action in {"start", "pass", "skip", "fail"}:
+                package_events[action] += 1
             if action in {"pass", "skip", "fail"}:
                 if name:
                     results[name] = action
+                    terminals[name] += 1
                 else:
                     package_result = action
             elif action == "run" and name:
-                runs[name] = runs.get(name, 0) + 1
-            elif action == "output" and name:
-                for location in re.findall(r"(?m)^\s*(\w+_test\.go:\d+):", event.get("Output", "")):
-                    locations.setdefault(name, set()).add(location)
-    return results, locations, runs, package_result
+                runs[name] += 1
+            elif action == "output":
+                output = event.get("Output", "")
+                if output.startswith("panic: test timed out after "):
+                    package_timeout = True
+                if not name:
+                    continue
+                for source, message in re.findall(r"(?m)^\s*(\w+_test\.go:\d+):\s*([^\n]*)", output):
+                    locations[name].add(source)
+                    for prefix, operation in fixture_operations.items():
+                        if message.startswith(prefix):
+                            kind = next((kind for text, kind in fixture_error_kinds if text in message.lower()), "other")
+                            diagnostics[name].add(f"{operation}:{kind}")
+    return results, locations, runs, terminals, package_result, package_timeout, diagnostics, package_events
 
 
 def read_profile(path):
@@ -350,31 +489,43 @@ def coverage_counts(blocks, prefix):
     return statements, covered
 
 
-def runstore_summary(results, locations, package_result, blocks):
+def runstore_summary(results, locations, runs, terminals, package_result, package_timeout, diagnostics, blocks):
+    plan = json.loads((evidence / "test-plan.json").read_text(encoding="utf-8"))
+    eligible, selected = set(plan["eligible_tests"]), set(plan["selected_tests"])
     passed = sorted(name for name, action in results.items() if action == "pass")
     skipped = {name for name, action in results.items() if action == "skip"}
     failed = sorted(name for name, action in results.items() if action == "fail")
-    missing = sorted(required - set(passed))
+    missing = sorted((required - eligible) | ((required & selected) - set(passed)))
     unexpected_skips = sorted(skipped - multi_member)
+    unexpected = sorted(name for name in results.keys() | runs.keys() if name.split("/", 1)[0] not in selected)
+    incomplete = sorted(name for name in selected if runs[name] != 1 or terminals[name] != 1)
     statements, covered = coverage_counts(blocks, package + "/")
-    verdict = not (test_status or package_result != "pass" or missing or unexpected_skips or failed or not covered)
+    verdict = not (test_status or package_result != "pass" or package_timeout or missing or unexpected_skips
+                   or failed or unexpected or incomplete or not covered)
     print(f"{package}: {len(passed)} passed, {len(skipped)} skipped, {len(failed)} failed; "
           f"{covered}/{statements} package statements covered")
     if missing:
         print("Required tests without a PASS event: " + ", ".join(missing), file=sys.stderr)
     if unexpected_skips:
         print("Unexpected skips: " + ", ".join(unexpected_skips), file=sys.stderr)
+    if unexpected or incomplete:
+        print("MongoDB runstore did not execute its selected top-level test plan exactly once.", file=sys.stderr)
     return {
         "suite": suite,
+        "shard": shard,
         "package": package,
         "go_test_exit": test_status,
         "package_result": package_result,
+        "package_timeout": package_timeout,
         "passed": verdict,
         "passed_tests": passed,
         "failed_tests": failed,
         "failed_test_locations": locations,
+        "fixture_error_kinds": {name: sorted(diagnostics[name]) for name in failed if diagnostics[name]},
         "declared_topology_skips": sorted(skipped & multi_member),
         "unexpected_skips": unexpected_skips,
+        "unexpected_tests": unexpected,
+        "incomplete_tests": incomplete,
         "required_tests_not_passed": missing,
         "package_statements": statements,
         "package_covered_statements": covered,
@@ -414,18 +565,73 @@ def http_summary(results, locations, runs, package_result, blocks):
     }}, verdict
 
 
-target_package = package if suite == "runstore" else http_package
-results, locations, runs, package_result = read_events(evidence / "tests.jsonl", target_package)
-failed_locations = {name: sorted(locations.get(name, ()))
-                    for name, action in results.items() if action == "fail"}
-for name, reported_locations in sorted(failed_locations.items()):
-    sources = ", ".join(reported_locations) or "see private test log"
-    print(f"Failed test {name} ({sources})", file=sys.stderr)
+def child_authority_summary(blocks):
+    plan = json.loads((evidence / "test-plan.json").read_text(encoding="utf-8"))
+    build_locations = set()
+    if test_status:
+        source_location = re.compile(r"(?:^|\s)((?:internal/[a-z0-9_/]+/)?[a-zA-Z0-9_]+\.go:\d+:\d+):")
+        with (scratch / "tests.jsonl").open() as stream:
+            for line in stream:
+                event = json.loads(line)
+                if event.get("Action") == "build-output":
+                    build_locations.update(source_location.findall(event.get("Output", "")))
+        with (scratch / "go-test.stderr.log").open(errors="replace") as stream:
+            for line in stream:
+                build_locations.update(source_location.findall(line))
+    packages = {}
+    for target_package, selected in plan["selected_tests"].items():
+        results, locations, runs, terminals, _, timed_out, diagnostics, events = read_events(
+            scratch / "tests.jsonl", target_package
+        )
+        selected = set(selected)
+        passed = sorted(name for name in selected
+                        if runs[name] == 1 and terminals[name] == 1 and results.get(name) == "pass")
+        missing = sorted(selected - set(passed))
+        unexpected_count = len((runs.keys() | terminals.keys()) - selected)
+        skipped_count = sum(action == "skip" for action in results.values())
+        statements, covered = coverage_counts(blocks, target_package + "/")
+        verdict = not (test_status or events != Counter({"start": 1, "pass": 1}) or timed_out or missing
+                       or unexpected_count or skipped_count or not covered)
+        print(f"{target_package}: {len(passed)}/{len(selected)} selected tests passed exactly once; "
+              f"{skipped_count} skipped, {unexpected_count} unexpected")
+        packages[target_package] = {
+            "passed": verdict,
+            "package_events": events,
+            "package_timeout": timed_out,
+            "expected_test_count": len(selected),
+            "passed_test_count": len(passed),
+            "passed_tests": passed,
+            "required_tests_not_passed_once": missing,
+            "skipped_test_count": skipped_count,
+            "unexpected_test_count": unexpected_count,
+            "failed_test_locations": {name: sorted(locations[name]) for name in missing if locations[name]},
+            "fixture_error_kinds": {name: sorted(diagnostics[name]) for name in missing if diagnostics[name]},
+            "package_statements": statements,
+            "package_covered_statements": covered,
+        }
+    passed = all(report["passed"] for report in packages.values())
+    return {"suite": suite, "shard": shard, "go_test_exit": test_status, "passed": passed,
+            "build_failure_locations": sorted(build_locations), "packages": packages}, passed
+
+
 blocks = read_profile(scratch / "tests.out")
-if suite == "runstore":
-    summary, passed = runstore_summary(results, failed_locations, package_result, blocks)
+if suite == "child-authority":
+    summary, passed = child_authority_summary(blocks)
 else:
-    summary, passed = http_summary(results, failed_locations, runs, package_result, blocks)
+    target_package = package if suite == "runstore" else http_package
+    results, locations, runs, terminals, package_result, package_timeout, diagnostics, _ = read_events(
+        evidence / "tests.jsonl", target_package
+    )
+    failed_locations = {name: sorted(locations.get(name, ()))
+                        for name, action in results.items() if action == "fail"}
+    for name, reported_locations in sorted(failed_locations.items()):
+        sources = ", ".join(reported_locations) or "see private test log"
+        print(f"Failed test {name} ({sources})", file=sys.stderr)
+    if suite == "runstore":
+        summary, passed = runstore_summary(results, failed_locations, runs, terminals, package_result,
+                                           package_timeout, diagnostics, blocks)
+    else:
+        summary, passed = http_summary(results, failed_locations, runs, package_result, blocks)
 (evidence / "test-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 if not passed:
     raise SystemExit(1)
@@ -436,7 +642,11 @@ with coverage.open("w") as stream:
         stream.write(f"{location} {statements} {int(hit)}\n")
 PY
 if (( test_status != 0 )); then
-  printf 'go test exited %s. Local diagnostics are in tests.jsonl and go-test.stderr.log.\n' "$test_status" >&2
+  if [[ $suite == child-authority ]]; then
+    printf 'go test exited %s. Safe diagnostics are in test-summary.json.\n' "$test_status" >&2
+  else
+    printf 'go test exited %s. Local diagnostics are in tests.jsonl and go-test.stderr.log.\n' "$test_status" >&2
+  fi
   exit "$test_status"
 fi
 exit "$report_status"

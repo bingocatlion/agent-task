@@ -88,7 +88,7 @@ func (r *RunsRepo) advanceFixedQueuedHead(ctx context.Context, bucket string, se
 		if settings.bucket(run.ExecutionContext.ExecutionRunnerID) != bucket {
 			return fixedQueueDecision{reject: "执行机器的分配已变更，运行未启动"}, nil
 		}
-		policy, err := r.fixedTargetAdmission(ctx, run, settings)
+		policy, err := r.fixedTargetAdmission(ctx, run, settings, nil)
 		switch {
 		case errors.Is(err, runstore.ErrRunDispatchForbidden):
 			return fixedQueueDecision{reject: "项目执行权限已失效，运行未启动"}, nil

@@ -89,7 +89,7 @@ func (target *mySQLScyllaTarget) authorizeWorker(ctx context.Context, receipt My
 	if err := target.checkHandoffIdentity(ctx); err != nil {
 		return err
 	}
-	if _, _, _, err := target.checkStageReceipt(ctx, receipt.Intent); err != nil {
+	if err := target.checkHandoffStage(ctx, receipt); err != nil {
 		return err
 	}
 	if err := target.checkSingleHandoffProject(ctx, receipt.Intent.Stage.ProjectID); err != nil {
@@ -114,8 +114,22 @@ func (target *mySQLScyllaTarget) checkSingleHandoffProject(ctx context.Context, 
 func WithMySQLScyllaWorkerSource(ctx context.Context, source *sql.DB, receipt MySQLScyllaHandoffReceipt,
 	start func() error,
 ) error {
-	if !receipt.RuntimeWriterAuthorized || receipt.Intent.Validate() != nil || source == nil {
+	if !receipt.RuntimeWriterAuthorized || !receipt.validDecision() || receipt.Intent.Validate() != nil || source == nil {
 		return errors.New("ScyllaDB candidate Worker needs the authorized handoff and original frozen MySQL source")
+	}
+	if authority := receipt.ReportCutover; authority != nil {
+		return executionstorage.WithScyllaReportCutoverBaseline(ctx, source, receipt.Intent.sourceBinding(),
+			MySQLScyllaReportExportHistory(true), authority.Insight,
+			func(snapshot executionstorage.MySQLMongoProjectSnapshot, sqlSHA string, checkSource func(context.Context) error) error {
+				preflight := authority.Approval.Preflight
+				if sqlSHA != preflight.OriginalSQLSHA256 || snapshot.OriginalDeliverySHA != preflight.OriginalDeliverySHA256 {
+					return errors.New("ScyllaDB report Worker source differs from the approved original SQL baseline")
+				}
+				if err := checkSource(ctx); err != nil {
+					return err
+				}
+				return start()
+			})
 	}
 	return executionstorage.WithMySQLMongoHandoffSourceWithIssueDispatch(ctx, source, receipt.Intent.sourceBinding(), false,
 		func(_ executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {

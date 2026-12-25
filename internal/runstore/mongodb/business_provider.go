@@ -124,21 +124,6 @@ func (r *DeliveryRepo) businessConversationReview(ctx context.Context, issue dom
 	return review, nil
 }
 
-func (e businessRunReviews) applyTrackerItem(item *domain.AnalyticsDelivery, issue domain.Issue) {
-	item.MRs = e.refs
-	item.MRURL, item.MRProject, item.MRIID = "", "", 0
-	item.MRState = "none"
-	if len(e.refs) > 0 {
-		primary := e.refs[0]
-		item.MRURL, item.MRProject, item.MRIID = primary.URL, primary.Project, primary.IID
-		item.MRState = domain.AggregateDeliveryMRState(e.refs)
-	}
-	if e.missingRepositories > 0 || (item.MRState == "merged" && (!issue.DeliveryLocked() || issue.ManuallyClosed())) {
-		item.MRState = "unknown"
-	}
-	domain.FinalizeAnalyticsDelivery(item)
-}
-
 func (e businessRunReviews) mergeLatencyRefs() []domain.DeliveryMR {
 	if !e.native {
 		return e.refs

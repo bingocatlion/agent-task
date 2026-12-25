@@ -29,7 +29,9 @@ type ExecutionHTTPStorage struct {
 	Projects             projectstore.TeamStore
 	BusinessDomains      projectstore.BusinessDomainCatalog
 	BusinessReports      scopedBusinessReportReader
-	Insights             insightstore.Store
+	InsightSources       insightstore.SourceManagement
+	InsightManagement    insightstore.AuthorizedSourceManagement
+	InsightIntake        insightstore.Intake
 	Accounts             accountstore.Store
 	Tokens               tokenstore.Store
 	Workflows            workflowstore.Store

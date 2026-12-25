@@ -90,34 +90,41 @@ func evoDurationEnv(name string, fallback time.Duration) time.Duration {
 
 // findingForAsset reuses the asset's open finding, or diagnoses the window
 // for this asset alone and stores the result.
-func (h *evolutionHandlers) findingForAsset(projectID string, asset evoAsset) (domain.EvoFinding, bool) {
+func (h *evolutionHandlers) findingForAsset(projectID string, asset evoAsset) (domain.EvoFinding, bool, error) {
 	for _, f := range h.repo.EvoFindings(projectID, domain.EvoFindingOpen, domain.EvoFindingProposed) {
 		if f.AssetKind == asset.Kind && f.AssetID == asset.ID && !f.SelectedSOPDetection {
-			return f, true
+			return f, true, nil
 		}
 	}
 	days := evoDefaultWindowDays
-	runs := h.loadWindowRuns(projectID, days, evoMaxDiagnoseRuns)
-	found := evolution.Diagnose(h.diagnoseInput(projectID, days, runs, func(kind, id string) int {
+	runs, err := h.queryEvolutionWindowRuns(projectID, days, evoMaxDiagnoseRuns)
+	if err != nil {
+		return domain.EvoFinding{}, false, HTTPError{Status: http.StatusServiceUnavailable, Message: err.Error()}
+	}
+	input, err := h.diagnoseInput(projectID, days, runs, func(kind, id string) int {
 		if kind == asset.Kind && id == asset.ID {
 			return domain.EvoLevelPropose
 		}
 		return h.repo.EvoLevel(kind, id)
-	}))
+	})
+	if err != nil {
+		return domain.EvoFinding{}, false, err
+	}
+	found := evolution.Diagnose(input)
 	for _, f := range found {
 		if f.AssetKind == asset.Kind && f.AssetID == asset.ID {
 			f.ID = "evf-" + randomID()
 			if err := h.repo.PutEvoFinding(f); err != nil {
-				return domain.EvoFinding{}, false
+				return domain.EvoFinding{}, false, err
 			}
-			return f, true
+			return f, true, nil
 		}
 	}
-	return domain.EvoFinding{}, false
+	return domain.EvoFinding{}, false, nil
 }
 
-func (h *evolutionHandlers) launchProposalJob(p domain.EvoProposal, finding domain.EvoFinding, user domain.User) {
-	go h.runProposalJob(p, finding, user)
+func (h *evolutionHandlers) launchProposalJob(p domain.EvoProposal, finding domain.EvoFinding, allowSharedKey bool) {
+	go h.runProposalJob(p, finding, allowSharedKey)
 }
 
 func (h *evolutionHandlers) failProposal(p domain.EvoProposal, msg string) {
@@ -140,7 +147,7 @@ func (h *evolutionHandlers) failProposal(p domain.EvoProposal, msg string) {
 	// validated candidate no-gain/regression failures and manual rejections count.
 }
 
-func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.EvoFinding, user domain.User) {
+func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.EvoFinding, allowSharedKey bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), evoProposalJobTimeout)
 	defer cancel()
 	defer func() {
@@ -161,9 +168,18 @@ func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.
 		return
 	}
 	p = current
+	user, authorized := h.resolveProposalActor(ctx, p, allowSharedKey)
+	if !authorized {
+		h.failProposal(p, "无法确认提案任务所需的 LOOP、项目权限或模型凭据")
+		return
+	}
 	asset, ok := h.loadAsset(p.AssetKind, p.AssetID)
 	if !ok {
 		h.failProposal(p, "资产已删除")
+		return
+	}
+	if err := privateEvolutionAsset(asset, p.ProjectID); err != nil {
+		h.failProposal(p, err.Error())
 		return
 	}
 	plans, err := h.planReplays(p, finding, asset)
@@ -203,7 +219,7 @@ func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.
 		h.failProposal(p, "静态检查未通过："+err.Error())
 		return
 	}
-	if latest, ok := h.loadAsset(p.AssetKind, p.AssetID); !ok || domain.ContentHash(latest.Content) != p.BaseHash {
+	if latest, ok := h.loadAsset(p.AssetKind, p.AssetID); !ok || privateEvolutionAsset(latest, p.ProjectID) != nil || domain.ContentHash(latest.Content) != p.BaseHash {
 		h.failProposal(p, "生成期间资产被修改过，请重新生成")
 		return
 	}
@@ -272,8 +288,12 @@ func (h *evolutionHandlers) planReplays(p domain.EvoProposal, finding domain.Evo
 		succeeded = append(succeeded, run)
 	}
 	since := time.Now().UTC().AddDate(0, 0, -evoSampleWindowDays)
-	for _, id := range h.repo.RunIDsPinnedTo(asset.Kind, asset.ID, since, 40) {
-		run, status := h.readEvolutionRun(id, p.ProjectID)
+	pins, err := h.readEvolutionAssetPins(asset.Kind, asset.ID, since, time.Time{}, 40)
+	if err != nil {
+		return nil, err
+	}
+	for _, pin := range pins {
+		run, status := h.readEvolutionRun(pin.RunID, p.ProjectID)
 		if status == http.StatusServiceUnavailable {
 			return nil, errEvolutionRunStorageUnavailable
 		}
@@ -406,32 +426,37 @@ func (h *evolutionHandlers) proposalPreferences(p domain.EvoProposal) []string {
 	return nil
 }
 
-// resolveRefineActor re-authorizes the original initiator (or SOP policy owner)
-// and resolves model credentials before launching an automatic reflection round.
-func (h *evolutionHandlers) resolveRefineActor(p domain.EvoProposal) (domain.User, bool) {
+// resolveProposalActor checks current project authority and reloads model credentials
+// before a proposal job or automated reflection round uses the user's identity.
+func (h *evolutionHandlers) resolveProposalActor(ctx context.Context, p domain.EvoProposal, allowSharedKey bool) (domain.User, bool) {
 	var wf domain.WorkflowDefinition
-	if strings.TrimSpace(p.WorkflowID) != "" {
-		if loaded, ok := h.workflowCatalog().Workflow(p.WorkflowID); ok && domain.CatalogVisible(loaded.ProjectID, loaded.Shared, p.ProjectID) {
-			wf = loaded
+	workflowID := strings.TrimSpace(p.WorkflowID)
+	if workflowID != "" {
+		// Automated rounds must use the current execution catalog. Historical
+		// workflow snapshots remain available for reading existing evidence.
+		loaded, found, err := h.resolveSOPWorkflow(ctx, p.ProjectID, workflowID, []domain.Run{})
+		if err != nil || !found {
+			return domain.User{}, false
 		}
+		wf = loaded
 	}
 	if p.CreatedBy > 0 {
-		user, ok := h.repo.User(p.CreatedBy)
+		user, ok := h.readEvolutionAccount(p.CreatedBy)
 		if !ok {
 			return domain.User{}, false
 		}
-		isAdmin := strings.TrimSpace(user.LoginName) != "" && h.repo.IsPlatformAdmin(strings.TrimSpace(user.LoginName))
+		isAdmin := strings.TrimSpace(user.LoginName) != "" && h.currentPlatformAdmin(strings.TrimSpace(user.LoginName), user.ID)
 		if !isAdmin && !h.projectMemberWrites(p.ProjectID, user.ID) {
 			return domain.User{}, false
 		}
-		resolvedUser, _, credOK := h.applySOPModelCredentials(context.Background(), user, p.Model, wf, evoAutoAllowSharedKey())
+		resolvedUser, _, credOK := h.applySOPModelCredentials(ctx, user, p.Model, wf, allowSharedKey)
 		if !credOK {
 			return domain.User{}, false
 		}
 		return resolvedUser, true
 	}
-	if strings.TrimSpace(p.WorkflowID) != "" {
-		pol := h.repo.EvoSOPPolicy(p.ProjectID, p.WorkflowID)
+	if workflowID != "" {
+		pol := h.repo.EvoSOPPolicy(p.ProjectID, workflowID)
 		if u, _, ok := h.resolveSOPActorUser(pol, wf); ok {
 			return u, true
 		}
@@ -443,7 +468,7 @@ func (h *evolutionHandlers) resolveRefineActor(p domain.EvoProposal) (domain.Use
 // a proposal fails replay validation: it feeds the previous draft, verdict,
 // diagnosis-only replay tool traces, and aggregate hidden-set stats back to the
 // improver, then re-validates on the exact same replay sample plans.
-func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays []domain.EvoReplay, user domain.User) {
+func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays []domain.EvoReplay) {
 	ctx, cancel := context.WithTimeout(context.Background(), evoProposalJobTimeout)
 	defer cancel()
 	defer func() {
@@ -464,6 +489,11 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 		return
 	}
 	p = current
+	user, authorized := h.resolveProposalActor(ctx, p, evoAutoAllowSharedKey())
+	if !authorized {
+		h.failProposal(p, "无法确认反思修正所需的 LOOP、项目权限或模型凭据")
+		return
+	}
 	asset, ok := h.loadAsset(p.AssetKind, p.AssetID)
 	if !ok {
 		h.failProposal(p, "资产已删除")
@@ -981,7 +1011,6 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 	changed := summary != p.Summary
 	p.Summary = summary
 	launchRefine := false
-	var refineActor domain.User
 	if summary.Total == 0 || summary.Finished == summary.Total {
 		changed = true
 		if summary.Passed {
@@ -993,7 +1022,7 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 			if budget := h.projectBudgetStatus(p.ProjectID, now); budget.Exceeded {
 				p.Status = domain.EvoProposalFailed
 				p.Error = summary.Verdict + "（" + budget.Reason + "，已跳过自动反思修正）"
-			} else if actor, ok := h.resolveRefineActor(p); ok {
+			} else if _, ok := h.resolveProposalActor(context.Background(), p, evoAutoAllowSharedKey()); ok {
 				p.RefineHistory = append(p.RefineHistory, domain.EvoRefineAttempt{
 					Round:            p.RefineRound + 1,
 					Title:            p.Title,
@@ -1008,7 +1037,6 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 				p.Summary = domain.EvoReplaySummary{}
 				p.Error = ""
 				launchRefine = true
-				refineActor = actor
 			} else {
 				p.Status = domain.EvoProposalFailed
 				p.Error = summary.Verdict
@@ -1027,7 +1055,7 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 		p, _ = h.repo.EvoProposal(p.ID)
 		if launchRefine {
 			replaysCopy := append([]domain.EvoReplay(nil), replays...)
-			go h.refineProposalJob(p, replaysCopy, refineActor)
+			go h.refineProposalJob(p, replaysCopy)
 			return p
 		}
 		if p.Status == domain.EvoProposalFailed && (p.Summary.Total > p.Summary.Blocked || p.Summary.AssertionsFailed > 0) {
@@ -1045,10 +1073,8 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 			}
 		}
 		if shouldSemanticJudge {
-			if actor, ok := h.resolveRefineActor(p); ok {
-				replaysCopy := append([]domain.EvoReplay(nil), replays...)
-				go h.attachSemanticJudge(p.ID, replaysCopy, actor)
-			}
+			replaysCopy := append([]domain.EvoReplay(nil), replays...)
+			go h.attachSemanticJudge(p.ID, replaysCopy)
 		}
 	}
 	p.Replays = replays
@@ -1079,7 +1105,11 @@ func (h *evolutionHandlers) releaseProposal(p domain.EvoProposal, asset evoAsset
 		return p, evoConflict("灰度尚未通过，不能发布")
 	}
 	watchMinRuns := evolution.DefaultWatchMinRuns
-	if sopRuns := h.proposalSOPWatchHealthyRuns(p); sopRuns > 0 && sopRuns < watchMinRuns {
+	sopRuns, err := h.proposalSOPWatchHealthyRuns(p)
+	if err != nil {
+		return p, err
+	}
+	if sopRuns > 0 && sopRuns < watchMinRuns {
 		watchMinRuns = sopRuns
 	}
 	released, err := h.repo.ReleaseEvoProposal(p, userID, note, force, watchMinRuns)

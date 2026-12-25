@@ -26,8 +26,13 @@ const scyllaReverseCandidateFixtureDSN = scyllaMigrationFixturePrefix + "REVERSE
 const scyllaReverseFixtureJournal = "execution_scylladb_reverse_migration_batches"
 const scyllaReverseFixtureArchive = "execution_scylladb_reverse_native_rows"
 
-func (f mysqlScyllaHandoffFixture) testScyllaReverseCandidate(t *testing.T, dsn string, plan scylladb.ScyllaMySQLReversePlan, run domain.Run, reworked bool) {
+func markSQL065FixturePhase(t *testing.T, phase string) {
 	t.Helper()
+	t.Logf("SQL065 fixture phase=%s", phase)
+}
+
+func (f mysqlScyllaHandoffFixture) testScyllaReverseCandidate(t *testing.T, dsn string, plan scylladb.ScyllaMySQLReversePlan, run domain.Run, reworked bool) {
+	markSQL065FixturePhase(t, "candidate-bootstrap")
 	ctx := t.Context()
 	var originalUUID string
 	if err := f.sourceReader.QueryRowContext(ctx, "SELECT @@GLOBAL.server_uuid").Scan(&originalUUID); err != nil {
@@ -49,6 +54,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseCandidate(t *testing.T, dsn 
 			}
 		}
 	}
+	markSQL065FixturePhase(t, "reverse-stage-rollback-probes")
 	candidate.exec(t, "ALTER TABLE run_dispatch_keys MODIFY dispatch_key VARCHAR(12) NOT NULL")
 	awaitReverseCandidateFixtureClients(t, candidate.admin)
 	if raw, err := f.scyllaReverseCandidateCommand(ctx, candidate, plan, migrationScyllaReverseCandidateStage, false); err == nil ||
@@ -86,6 +92,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseCandidate(t *testing.T, dsn 
 	assertEmpty()
 	candidate.exec(t, "ALTER TABLE "+scyllaReverseFixtureJournal+" DROP CHECK scylla_fixture_reject_receipt")
 
+	markSQL065FixturePhase(t, "reverse-stage-commit")
 	awaitReverseCandidateFixtureClients(t, candidate.admin)
 	staged, err := f.scyllaReverseCandidateCommand(ctx, candidate, plan, migrationScyllaReverseCandidateStage, false)
 	if err != nil {
@@ -105,6 +112,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseCandidate(t *testing.T, dsn 
 	if verified, err := f.scyllaReverseCandidateCommand(ctx, candidate, plan, migrationScyllaReverseCandidateVerify, true); err != nil || !bytes.Equal(verified, staged) {
 		t.Fatalf("independent source-free readback differs from the immutable receipt: %v", err)
 	}
+	markSQL065FixturePhase(t, "reconciliation-preflight")
 	awaitReverseCandidateFixtureClients(t, candidate.admin)
 	preflight, err := f.scyllaReverseCandidateCommand(ctx, candidate, plan, migrationScyllaReconciliationPlan, true,
 		"-"+scyllaReconcileVerifiedCandidateFlag+"="+scyllaReverseReceiptDigest(staged))
@@ -138,9 +146,12 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseCandidate(t *testing.T, dsn 
 		}
 		position = checkReverseCheckpointBytes(t, candidate, run.ID)
 	}
+	markSQL065FixturePhase(t, "runner-history-catalog")
 	f.testScyllaRunnerHistoryCatalog(t, candidate, plan, staged, reader)
+	markSQL065FixturePhase(t, "runner-history-materialization")
 	f.testScyllaRunnerHistoryMaterialization(t, candidate, intent, plan, staged, writer, reader, reworked, run)
 
+	markSQL065FixturePhase(t, "reverse-candidate-fence")
 	var maxArtifactID, maxBlobID int
 	if err := candidate.admin.QueryRowContext(ctx, "SELECT MAX(CHAR_LENGTH(id)),MAX(CHAR_LENGTH(blob_id)) FROM run_artifacts WHERE run_id=?", run.ID).
 		Scan(&maxArtifactID, &maxBlobID); err != nil || maxArtifactID != 92 || maxBlobID != 80 {
@@ -561,6 +572,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaRunnerHistoryMaterialization(t *tes
 }
 
 func scyllaReverseFixtureFormatArgs(plan scylladb.ScyllaMySQLReversePlan, flags ...string) []string {
+	if executionstorage.IsScyllaMySQLReverseReportFormat(plan.Version) {
+		return append([]string{fmt.Sprintf("-%s=%d", scyllaReverseFormatFlag, plan.Version), "-" + scyllaReportHistoryFlag}, flags...)
+	}
 	if plan.Version == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
 		return append([]string{fmt.Sprintf("-%s=%d", scyllaReverseFormatFlag, plan.Version)}, flags...)
 	}

@@ -1,0 +1,100 @@
+{
+  "scope": "Candidate-specific hosted validation receipts",
+  "checks": {
+    "sql065_arm64_history_restore": {
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/51303524761/job/158484331171",
+      "source_commit": "d0b312857645847835afd1553e42346517f7d737",
+      "confirmed": {
+        "ordinary_runtime": true,
+        "post_write_audit": true,
+        "history_applied": true,
+        "independent_readback": true,
+        "publication": true
+      },
+      "skipped": 0,
+      "phases_entered": 28,
+      "fixture_cleanup": true
+    },
+    "scylla_native_mr_discovery": {
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/51302731985/job/158481604899",
+      "source_commit": "6f55ee9d540baaaaabe5862adf94a17719c4e8eb",
+      "lineages": {
+        "ordinary": {
+          "run": 1,
+          "pass": 1
+        },
+        "issue-import": {
+          "run": 1,
+          "pass": 1
+        }
+      },
+      "live_credential_and_bounded_worker": {
+        "TestDirectMRObserverChecksProviderAndLiveCredential": true,
+        "TestFixedRunnerWorkerCannotStartNativeMRDiscovery": true
+      },
+      "optional_skips": 0
+    },
+    "scylla_upgraded_insight_http": {
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/51302731985/job/158481605351",
+      "source_commit": "6f55ee9d540baaaaabe5862adf94a17719c4e8eb",
+      "passed_catalog_cases": [
+        "ordinary",
+        "with_management",
+        "with_native_mr_discovery",
+        "with_native_mr_observations",
+        "with_project_history"
+      ]
+    },
+    "mongodb_approved_source_provision": {
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/51303524761/job/158484330648",
+      "source_commit": "e011abec",
+      "passed": false,
+      "failure_locations": [
+        "execution_migration_mongodb_insight_provision_test.go:283"
+      ],
+      "pending_exact_pair_replay": true
+    },
+    "mongodb_insight_alias_reconciliation": {
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/51305815733/job/158492081465",
+      "source_commit": "6418bd2ab638253feeeee4b485a83f4fb7c1df13",
+      "verified": true,
+      "witnesses": 1,
+      "fixture_cleanup_exit": 0
+    },
+    "primary_and_selected_evolution_budget": {
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/51305815733/job/158492080960",
+      "source_commit": "6418bd2ab638253feeeee4b485a83f4fb7c1df13",
+      "verified": true,
+      "tests": {
+        "TestEvolutionBudgetPrimaryUsageFailure": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionBudgetSelectedStorage": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionP0BudgetPrecheckSleepAndWake": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionReviewFixesBudgetPreservationAuthAndSharedRoleConflict": {
+          "run": 1,
+          "pass": 1
+        }
+      }
+    }
+  },
+  "full_platform_rerun": {
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51305011041",
+    "source_commit": "8dcdda2b83fc5d8c86a76872c230317635724ab9",
+    "required_go_coverage_percent": 84.8,
+    "coverage_witness_in_this_receipt": false
+  },
+  "physical_capacity_witness_in_this_receipt": false,
+  "provision_and_history_budget_rerun": {
+    "source_commit": "0398db77393369ee5aea19866253839d9f4557df",
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51307628112",
+    "result_in_this_receipt": "pending"
+  }
+}

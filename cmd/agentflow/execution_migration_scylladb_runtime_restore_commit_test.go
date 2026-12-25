@@ -21,7 +21,7 @@ import (
 func (f mysqlScyllaHandoffFixture) verifyScyllaMySQLRuntimeRestoreCommit(t *testing.T, candidate reverseCandidateFixture,
 	invoke scyllaRuntimeRestoreFixtureCommand, planFile string, plan scylladb.MySQLScyllaRuntimeRestorePlan,
 ) {
-	t.Helper()
+	markSQL065FixturePhase(t, "historical-restore-apply")
 	controlPath := os.Getenv(scyllaProjectRestoreControlEnv)
 	if !filepath.IsAbs(controlPath) || !strings.HasPrefix(candidate.binding.Database, "mantis_test_reverse_e2e_") ||
 		f.candidate.Administrator.Keyspace != "mantis_test_mysql_scylla_stage" || plan.Binding.Source.ProjectID != myScyllaFixtureProject {
@@ -87,6 +87,7 @@ func (f mysqlScyllaHandoffFixture) verifyScyllaMySQLRuntimeRestoreCommit(t *test
 		t.Fatalf("SQL 065 historical apply changed on exact retry: %v", err)
 	}
 	t.Log("SQL065 applied and replayed the exact additive native ScyllaDB rows in the isolated project")
+	markSQL065FixturePhase(t, "historical-restore-readback")
 	control("historical-verify")
 	verified, err := invoke(migrationRuntimeRestoreVerify, planFile, plan.PlanSHA256)
 	var readback scylladb.MySQLScyllaRuntimeRestoreReadbackReceipt
@@ -108,6 +109,7 @@ func (f mysqlScyllaHandoffFixture) verifyScyllaMySQLRuntimeRestoreCommit(t *test
 	readbackFlags := []string{"-" + runtimeRestoreReadbackFileFlag + "=" + readbackFile,
 		"-" + runtimeRestoreVerifiedReadbackFlag + "=" + scyllaReverseReceiptDigest(verified)}
 	deny(migrationRuntimePublicationVerify, "native readback is missing the approved historical publication", readbackFlags...)
+	markSQL065FixturePhase(t, "historical-restore-publication")
 	control("historical-publish")
 	deny(migrationRuntimeRestorePublish, "requires the exact independently verified complete readback", readbackFlags[0],
 		"-"+runtimeRestoreVerifiedReadbackFlag+"="+strings.Repeat("0", 64))

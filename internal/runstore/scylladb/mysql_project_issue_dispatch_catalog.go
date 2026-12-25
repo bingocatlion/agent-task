@@ -22,6 +22,11 @@ const mysqlIssueDispatchCatalogFile = "026_execution_mysql_issue_dispatch_import
 //go:embed issue_import_migrations/026_execution_mysql_issue_dispatch_imports.cql
 var mysqlIssueDispatchCatalogCQL string
 
+func hasMySQLIssueDispatchCatalog(audit executionstorage.Audit) bool {
+	return len(audit.History) >= catalogMySQLIssueDispatchVersion &&
+		audit.History[catalogMySQLIssueDispatchVersion-1].Filename == mysqlIssueDispatchCatalogFile
+}
+
 func readMySQLIssueDispatchCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {
 	statement, ok := strings.CutSuffix(strings.TrimSpace(mysqlIssueDispatchCatalogCQL), ";")
 	if len(base)+1 != catalogMySQLIssueDispatchVersion || !ok || strings.Contains(statement, ";") ||

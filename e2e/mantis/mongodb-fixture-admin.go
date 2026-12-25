@@ -106,7 +106,14 @@ func main() {
 		}}}).Err(); err != nil {
 			panic(err)
 		}
-		primary := awaitPrimary(ctx, replica, "")
+		primaryProbe := replica
+		// Account bootstrap uses the localhost connection of the preferred
+		// private member. Another member can win the initial election while
+		// the higher-priority member is still catching up.
+		if private != "" && os.Getenv("MANTIS_FIXTURE_RUNTIME_PASSWORD") != "" {
+			primaryProbe = direct
+		}
+		primary := awaitPrimary(ctx, primaryProbe, "")
 		if os.Getenv("MANTIS_FIXTURE_RUNTIME_PASSWORD") != "" {
 			if !slices.Contains(addresses, primary) || (private != "" && primary != addresses[0]) {
 				panic("expected the primary of the isolated replica set")

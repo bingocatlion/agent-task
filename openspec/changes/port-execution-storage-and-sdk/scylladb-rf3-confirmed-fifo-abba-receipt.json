@@ -1,0 +1,1641 @@
+{
+  "runner_authority_trace": "disabled",
+  "recovery_scope": "not exercised in this run",
+  "job": "mantis-rf3-int-1797971324",
+  "p95_strictly_below_ms": 150,
+  "p99_strictly_below_ms": 200,
+  "topology": "ScyllaDB 2025.1.17, three independently verified hosts on WireGuard, CQL TLS RF3, 4 shards and 10 GiB per member",
+  "workload": {
+    "dispatches_per_arm": 100,
+    "concurrency": 20,
+    "warmup_per_arm": 6
+  },
+  "comparison_complete": true,
+  "candidate_capacity_passed": true,
+  "control_capacity_passed": false,
+  "failure_reason": "write_gate_failed",
+  "original_runs_settled": 400,
+  "warmup_original_runs_settled": 24,
+  "rounds": [
+    {
+      "label": "round-1",
+      "variant": "A",
+      "commit": "5cba3cd27556abc87a1fe6ea4bc448fdf143cf97",
+      "operations": {
+        "dispatch_create": {
+          "service_ms": {
+            "samples": 100,
+            "p50": 107.563,
+            "p95": 163.794,
+            "p99": 172.744
+          },
+          "client_minus_service_ms": {
+            "samples": 100,
+            "p50": 2.492,
+            "p95": 4.878,
+            "p99": 5.36
+          },
+          "passed": false,
+          "native_dispatch_stages_ms": {
+            "execution_authentication": {
+              "samples": 100,
+              "p50": 8.177,
+              "p95": 25.247,
+              "p99": 29.872
+            },
+            "execution_dispatch_attach": {
+              "samples": 100,
+              "p50": 7.926,
+              "p95": 9.683,
+              "p99": 11.486
+            },
+            "execution_dispatch_command": {
+              "samples": 100,
+              "p50": 9.121,
+              "p95": 10.384,
+              "p99": 10.689
+            },
+            "execution_dispatch_enqueue": {
+              "samples": 100,
+              "p50": 36.026,
+              "p95": 58.717,
+              "p99": 68.401
+            },
+            "execution_dispatch_enqueue_batch": {
+              "samples": 100,
+              "p50": 8.341,
+              "p95": 21.301,
+              "p99": 27.638
+            },
+            "execution_dispatch_enqueue_cas": {
+              "samples": 100,
+              "p50": 4.271,
+              "p95": 12.594,
+              "p99": 14.009
+            },
+            "execution_dispatch_enqueue_head": {
+              "samples": 100,
+              "p50": 3.779,
+              "p95": 14.713,
+              "p99": 14.77
+            },
+            "execution_dispatch_enqueue_wait": {
+              "samples": 100,
+              "p50": 26.341,
+              "p95": 49.094,
+              "p99": 51.406
+            },
+            "execution_dispatch_prepare": {
+              "samples": 100,
+              "p50": 16.495,
+              "p95": 29.619,
+              "p99": 33.145
+            },
+            "execution_dispatch_project": {
+              "samples": 100,
+              "p50": 0.013,
+              "p95": 0.021,
+              "p99": 0.026
+            },
+            "execution_dispatch_replay_lookup": {
+              "samples": 100,
+              "p50": 3.799,
+              "p95": 4.282,
+              "p99": 4.524
+            },
+            "execution_dispatch_sandbox": {
+              "samples": 100,
+              "p50": 4.677,
+              "p95": 16.29,
+              "p99": 19.545
+            },
+            "execution_dispatch_target": {
+              "samples": 100,
+              "p50": 24.198,
+              "p95": 55.858,
+              "p99": 56.297
+            },
+            "execution_dispatch_target_closing": {
+              "samples": 100,
+              "p50": 12.822,
+              "p95": 33.48,
+              "p99": 36.2
+            },
+            "execution_dispatch_target_closing_cql": {
+              "samples": 100,
+              "p50": 11.3,
+              "p95": 32.364,
+              "p99": 34.981
+            },
+            "execution_dispatch_target_closing_overhead": {
+              "samples": 100,
+              "p50": 0.022,
+              "p95": 0.066,
+              "p99": 0.078
+            },
+            "execution_dispatch_target_closing_wait": {
+              "samples": 100,
+              "p50": 1.068,
+              "p95": 1.71,
+              "p99": 1.883
+            },
+            "execution_dispatch_target_opening": {
+              "samples": 100,
+              "p50": 4.817,
+              "p95": 17.715,
+              "p99": 32.225
+            },
+            "execution_dispatch_target_opening_cql": {
+              "samples": 100,
+              "p50": 3.448,
+              "p95": 16.655,
+              "p99": 31.107
+            },
+            "execution_dispatch_target_opening_overhead": {
+              "samples": 100,
+              "p50": 0.042,
+              "p95": 0.059,
+              "p99": 0.062
+            },
+            "execution_dispatch_target_opening_wait": {
+              "samples": 100,
+              "p50": 1.063,
+              "p95": 1.736,
+              "p99": 1.952
+            },
+            "execution_dispatch_target_project_accounts": {
+              "samples": 100,
+              "p50": 4.679,
+              "p95": 13.131,
+              "p99": 18.63
+            },
+            "execution_dispatch_workflow": {
+              "samples": 100,
+              "p50": 4.43,
+              "p95": 10.228,
+              "p99": 11.105
+            },
+            "execution_dispatch_writer": {
+              "samples": 100,
+              "p50": 3.012,
+              "p95": 4.094,
+              "p99": 4.573
+            }
+          },
+          "slowest_11_requests_stages_ms": {
+            "execution_authentication": {
+              "samples": 11,
+              "p50": 25.247,
+              "p95": 29.887,
+              "p99": 29.887
+            },
+            "execution_dispatch_attach": {
+              "samples": 11,
+              "p50": 8.033,
+              "p95": 14.212,
+              "p99": 14.212
+            },
+            "execution_dispatch_command": {
+              "samples": 11,
+              "p50": 8.944,
+              "p95": 9.518,
+              "p99": 9.518
+            },
+            "execution_dispatch_enqueue": {
+              "samples": 11,
+              "p50": 50.19,
+              "p95": 59.697,
+              "p99": 59.697
+            },
+            "execution_dispatch_enqueue_batch": {
+              "samples": 11,
+              "p50": 8.341,
+              "p95": 10.302,
+              "p99": 10.302
+            },
+            "execution_dispatch_enqueue_cas": {
+              "samples": 11,
+              "p50": 4.135,
+              "p95": 6.424,
+              "p99": 6.424
+            },
+            "execution_dispatch_enqueue_head": {
+              "samples": 11,
+              "p50": 3.846,
+              "p95": 5.628,
+              "p99": 5.628
+            },
+            "execution_dispatch_enqueue_wait": {
+              "samples": 11,
+              "p50": 39.84,
+              "p95": 49.855,
+              "p99": 49.855
+            },
+            "execution_dispatch_prepare": {
+              "samples": 11,
+              "p50": 23.029,
+              "p95": 33.174,
+              "p99": 33.174
+            },
+            "execution_dispatch_project": {
+              "samples": 11,
+              "p50": 0.015,
+              "p95": 0.021,
+              "p99": 0.021
+            },
+            "execution_dispatch_replay_lookup": {
+              "samples": 11,
+              "p50": 3.907,
+              "p95": 4.547,
+              "p99": 4.547
+            },
+            "execution_dispatch_sandbox": {
+              "samples": 11,
+              "p50": 10.324,
+              "p95": 19.552,
+              "p99": 19.552
+            },
+            "execution_dispatch_target": {
+              "samples": 11,
+              "p50": 55.687,
+              "p95": 55.864,
+              "p99": 55.864
+            },
+            "execution_dispatch_target_closing": {
+              "samples": 11,
+              "p50": 18.945,
+              "p95": 33.486,
+              "p99": 33.486
+            },
+            "execution_dispatch_target_closing_cql": {
+              "samples": 11,
+              "p50": 17.85,
+              "p95": 32.364,
+              "p99": 32.364
+            },
+            "execution_dispatch_target_closing_overhead": {
+              "samples": 11,
+              "p50": 0.018,
+              "p95": 0.037,
+              "p99": 0.037
+            },
+            "execution_dispatch_target_closing_wait": {
+              "samples": 11,
+              "p50": 1.086,
+              "p95": 1.582,
+              "p99": 1.582
+            },
+            "execution_dispatch_target_opening": {
+              "samples": 11,
+              "p50": 17.715,
+              "p95": 32.229,
+              "p99": 32.229
+            },
+            "execution_dispatch_target_opening_cql": {
+              "samples": 11,
+              "p50": 16.655,
+              "p95": 31.107,
+              "p99": 31.107
+            },
+            "execution_dispatch_target_opening_overhead": {
+              "samples": 11,
+              "p50": 0.041,
+              "p95": 0.059,
+              "p99": 0.059
+            },
+            "execution_dispatch_target_opening_wait": {
+              "samples": 11,
+              "p50": 1.058,
+              "p95": 1.109,
+              "p99": 1.109
+            },
+            "execution_dispatch_target_project_accounts": {
+              "samples": 11,
+              "p50": 4.683,
+              "p95": 5.453,
+              "p99": 5.453
+            },
+            "execution_dispatch_workflow": {
+              "samples": 11,
+              "p50": 5.077,
+              "p95": 5.999,
+              "p99": 5.999
+            },
+            "execution_dispatch_writer": {
+              "samples": 11,
+              "p50": 3.863,
+              "p95": 4.12,
+              "p99": 4.12
+            }
+          },
+          "enqueue_head_observed_count": 100,
+          "enqueue_head_zero_ms_count": 0
+        },
+        "dispatch_replay": {
+          "service_ms": {
+            "samples": 100,
+            "p50": 14.004,
+            "p95": 20.729,
+            "p99": 22.297
+          },
+          "client_minus_service_ms": {
+            "samples": 100,
+            "p50": 4.086,
+            "p95": 7.009,
+            "p99": 7.931
+          },
+          "passed": true,
+          "native_dispatch_stages_ms": {
+            "execution_authentication": {
+              "samples": 100,
+              "p50": 5.353,
+              "p95": 12.165,
+              "p99": 14.77
+            },
+            "execution_dispatch_prepare": {
+              "samples": 100,
+              "p50": 7.236,
+              "p95": 11.119,
+              "p99": 12.073
+            },
+            "execution_dispatch_replay_lookup": {
+              "samples": 100,
+              "p50": 4.014,
+              "p95": 5.879,
+              "p99": 6.584
+            },
+            "execution_dispatch_writer": {
+              "samples": 100,
+              "p50": 3.3,
+              "p95": 6.076,
+              "p99": 8.521
+            }
+          },
+          "slowest_11_requests_stages_ms": {
+            "execution_authentication": {
+              "samples": 11,
+              "p50": 11.147,
+              "p95": 14.8,
+              "p99": 14.8
+            },
+            "execution_dispatch_prepare": {
+              "samples": 11,
+              "p50": 9.615,
+              "p95": 12.399,
+              "p99": 12.399
+            },
+            "execution_dispatch_replay_lookup": {
+              "samples": 11,
+              "p50": 3.691,
+              "p95": 5.097,
+              "p99": 5.097
+            },
+            "execution_dispatch_writer": {
+              "samples": 11,
+              "p50": 5.303,
+              "p95": 8.521,
+              "p99": 8.521
+            }
+          }
+        }
+      },
+      "capacity_sha256": "eef910a347d69ad65947b62ef4bb2c8aa15c05b65df0cd9c73a8d675f9cf2391",
+      "settlement_sha256": "7afed9417dc2bc86faa5c2c3ca81409a72073b0d63ac8a5959519e3e96b0628c"
+    },
+    {
+      "label": "round-2",
+      "variant": "B",
+      "commit": "5c29a03b397977d23bba25ec7f85b142fb437f31",
+      "operations": {
+        "dispatch_create": {
+          "service_ms": {
+            "samples": 100,
+            "p50": 97.84,
+            "p95": 119.588,
+            "p99": 122.491
+          },
+          "client_minus_service_ms": {
+            "samples": 100,
+            "p50": 3.179,
+            "p95": 5.184,
+            "p99": 6.301
+          },
+          "passed": true,
+          "native_dispatch_stages_ms": {
+            "execution_authentication": {
+              "samples": 100,
+              "p50": 5.411,
+              "p95": 17.718,
+              "p99": 21.145
+            },
+            "execution_dispatch_attach": {
+              "samples": 100,
+              "p50": 8.401,
+              "p95": 11.196,
+              "p99": 11.792
+            },
+            "execution_dispatch_command": {
+              "samples": 100,
+              "p50": 9.244,
+              "p95": 10.594,
+              "p99": 10.937
+            },
+            "execution_dispatch_enqueue": {
+              "samples": 100,
+              "p50": 24.108,
+              "p95": 38.18,
+              "p99": 41.166
+            },
+            "execution_dispatch_enqueue_batch": {
+              "samples": 100,
+              "p50": 5.037,
+              "p95": 28.438,
+              "p99": 31.496
+            },
+            "execution_dispatch_enqueue_cas": {
+              "samples": 100,
+              "p50": 5.016,
+              "p95": 17.261,
+              "p99": 19.523
+            },
+            "execution_dispatch_enqueue_head": {
+              "samples": 100,
+              "p50": 0,
+              "p95": 11.946,
+              "p99": 18.031
+            },
+            "execution_dispatch_enqueue_wait": {
+              "samples": 100,
+              "p50": 16.496,
+              "p95": 33.172,
+              "p99": 34.654
+            },
+            "execution_dispatch_prepare": {
+              "samples": 100,
+              "p50": 18.192,
+              "p95": 28.899,
+              "p99": 31.337
+            },
+            "execution_dispatch_project": {
+              "samples": 100,
+              "p50": 0.013,
+              "p95": 0.023,
+              "p99": 0.029
+            },
+            "execution_dispatch_replay_lookup": {
+              "samples": 100,
+              "p50": 3.77,
+              "p95": 4.239,
+              "p99": 4.29
+            },
+            "execution_dispatch_sandbox": {
+              "samples": 100,
+              "p50": 4.283,
+              "p95": 12.022,
+              "p99": 12.125
+            },
+            "execution_dispatch_target": {
+              "samples": 100,
+              "p50": 30.592,
+              "p95": 44.479,
+              "p99": 50.487
+            },
+            "execution_dispatch_target_closing": {
+              "samples": 100,
+              "p50": 13.597,
+              "p95": 22.037,
+              "p99": 23.852
+            },
+            "execution_dispatch_target_closing_cql": {
+              "samples": 100,
+              "p50": 12.03,
+              "p95": 20.823,
+              "p99": 22.751
+            },
+            "execution_dispatch_target_closing_overhead": {
+              "samples": 100,
+              "p50": 0.024,
+              "p95": 0.069,
+              "p99": 0.078
+            },
+            "execution_dispatch_target_closing_wait": {
+              "samples": 100,
+              "p50": 1.081,
+              "p95": 1.629,
+              "p99": 1.931
+            },
+            "execution_dispatch_target_opening": {
+              "samples": 100,
+              "p50": 7.487,
+              "p95": 24.337,
+              "p99": 24.466
+            },
+            "execution_dispatch_target_opening_cql": {
+              "samples": 100,
+              "p50": 7.324,
+              "p95": 22.717,
+              "p99": 23.271
+            },
+            "execution_dispatch_target_opening_overhead": {
+              "samples": 100,
+              "p50": 0.043,
+              "p95": 0.063,
+              "p99": 0.083
+            },
+            "execution_dispatch_target_opening_wait": {
+              "samples": 100,
+              "p50": 1.084,
+              "p95": 1.831,
+              "p99": 1.852
+            },
+            "execution_dispatch_target_project_accounts": {
+              "samples": 100,
+              "p50": 5.072,
+              "p95": 18.468,
+              "p99": 23.492
+            },
+            "execution_dispatch_workflow": {
+              "samples": 100,
+              "p50": 5.008,
+              "p95": 10.661,
+              "p99": 11.514
+            },
+            "execution_dispatch_writer": {
+              "samples": 100,
+              "p50": 2.772,
+              "p95": 4.587,
+              "p99": 7.041
+            }
+          },
+          "slowest_11_requests_stages_ms": {
+            "execution_authentication": {
+              "samples": 11,
+              "p50": 17.674,
+              "p95": 21.145,
+              "p99": 21.145
+            },
+            "execution_dispatch_attach": {
+              "samples": 11,
+              "p50": 9.102,
+              "p95": 12.101,
+              "p99": 12.101
+            },
+            "execution_dispatch_command": {
+              "samples": 11,
+              "p50": 9.294,
+              "p95": 10.422,
+              "p99": 10.422
+            },
+            "execution_dispatch_enqueue": {
+              "samples": 11,
+              "p50": 18.775,
+              "p95": 22.624,
+              "p99": 22.624
+            },
+            "execution_dispatch_enqueue_batch": {
+              "samples": 11,
+              "p50": 5.241,
+              "p95": 5.717,
+              "p99": 5.717
+            },
+            "execution_dispatch_enqueue_cas": {
+              "samples": 11,
+              "p50": 5.206,
+              "p95": 5.689,
+              "p99": 5.689
+            },
+            "execution_dispatch_enqueue_head": {
+              "samples": 11,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0
+            },
+            "execution_dispatch_enqueue_wait": {
+              "samples": 11,
+              "p50": 13.123,
+              "p95": 18.068,
+              "p99": 18.068
+            },
+            "execution_dispatch_prepare": {
+              "samples": 11,
+              "p50": 19.997,
+              "p95": 21.605,
+              "p99": 21.605
+            },
+            "execution_dispatch_project": {
+              "samples": 11,
+              "p50": 0.011,
+              "p95": 0.02,
+              "p99": 0.02
+            },
+            "execution_dispatch_replay_lookup": {
+              "samples": 11,
+              "p50": 3.949,
+              "p95": 4.312,
+              "p99": 4.312
+            },
+            "execution_dispatch_sandbox": {
+              "samples": 11,
+              "p50": 8.354,
+              "p95": 8.465,
+              "p99": 8.465
+            },
+            "execution_dispatch_target": {
+              "samples": 11,
+              "p50": 44.479,
+              "p95": 50.507,
+              "p99": 50.507
+            },
+            "execution_dispatch_target_closing": {
+              "samples": 11,
+              "p50": 14.158,
+              "p95": 17.044,
+              "p99": 17.044
+            },
+            "execution_dispatch_target_closing_cql": {
+              "samples": 11,
+              "p50": 12.203,
+              "p95": 15.91,
+              "p99": 15.91
+            },
+            "execution_dispatch_target_closing_overhead": {
+              "samples": 11,
+              "p50": 0.023,
+              "p95": 0.043,
+              "p99": 0.043
+            },
+            "execution_dispatch_target_closing_wait": {
+              "samples": 11,
+              "p50": 1.1,
+              "p95": 1.944,
+              "p99": 1.944
+            },
+            "execution_dispatch_target_opening": {
+              "samples": 11,
+              "p50": 19.698,
+              "p95": 24.481,
+              "p99": 24.481
+            },
+            "execution_dispatch_target_opening_cql": {
+              "samples": 11,
+              "p50": 18.589,
+              "p95": 22.717,
+              "p99": 22.717
+            },
+            "execution_dispatch_target_opening_overhead": {
+              "samples": 11,
+              "p50": 0.041,
+              "p95": 0.051,
+              "p99": 0.051
+            },
+            "execution_dispatch_target_opening_wait": {
+              "samples": 11,
+              "p50": 1.061,
+              "p95": 1.734,
+              "p99": 1.734
+            },
+            "execution_dispatch_target_project_accounts": {
+              "samples": 11,
+              "p50": 11.857,
+              "p95": 23.493,
+              "p99": 23.493
+            },
+            "execution_dispatch_workflow": {
+              "samples": 11,
+              "p50": 4.316,
+              "p95": 6.59,
+              "p99": 6.59
+            },
+            "execution_dispatch_writer": {
+              "samples": 11,
+              "p50": 4.224,
+              "p95": 4.598,
+              "p99": 4.598
+            }
+          },
+          "enqueue_head_observed_count": 100,
+          "enqueue_head_zero_ms_count": 89
+        },
+        "dispatch_replay": {
+          "service_ms": {
+            "samples": 100,
+            "p50": 15.731,
+            "p95": 24.436,
+            "p99": 26.508
+          },
+          "client_minus_service_ms": {
+            "samples": 100,
+            "p50": 4.344,
+            "p95": 8.535,
+            "p99": 9.914
+          },
+          "passed": true,
+          "native_dispatch_stages_ms": {
+            "execution_authentication": {
+              "samples": 100,
+              "p50": 7.43,
+              "p95": 16.52,
+              "p99": 17.687
+            },
+            "execution_dispatch_prepare": {
+              "samples": 100,
+              "p50": 7.807,
+              "p95": 10.458,
+              "p99": 11.519
+            },
+            "execution_dispatch_replay_lookup": {
+              "samples": 100,
+              "p50": 4.05,
+              "p95": 5.789,
+              "p99": 6.405
+            },
+            "execution_dispatch_writer": {
+              "samples": 100,
+              "p50": 3.537,
+              "p95": 6.105,
+              "p99": 7.998
+            }
+          },
+          "slowest_11_requests_stages_ms": {
+            "execution_authentication": {
+              "samples": 11,
+              "p50": 15.83,
+              "p95": 17.858,
+              "p99": 17.858
+            },
+            "execution_dispatch_prepare": {
+              "samples": 11,
+              "p50": 10.263,
+              "p95": 11.894,
+              "p99": 11.894
+            },
+            "execution_dispatch_replay_lookup": {
+              "samples": 11,
+              "p50": 3.953,
+              "p95": 5.695,
+              "p99": 5.695
+            },
+            "execution_dispatch_writer": {
+              "samples": 11,
+              "p50": 5.807,
+              "p95": 8.153,
+              "p99": 8.153
+            }
+          }
+        }
+      },
+      "capacity_sha256": "7ec5048e9b737c9ade47f5afb6ab8b9ef33b1adc6a408b6a55a76f7725141bac",
+      "settlement_sha256": "b3b1c4686cf073f92154de5b0a04e7e7be617f91276b9121955465552350f5db"
+    },
+    {
+      "label": "round-3",
+      "variant": "B",
+      "commit": "5c29a03b397977d23bba25ec7f85b142fb437f31",
+      "operations": {
+        "dispatch_create": {
+          "service_ms": {
+            "samples": 100,
+            "p50": 98.129,
+            "p95": 129.114,
+            "p99": 135.115
+          },
+          "client_minus_service_ms": {
+            "samples": 100,
+            "p50": 2.862,
+            "p95": 7.432,
+            "p99": 8.564
+          },
+          "passed": true,
+          "native_dispatch_stages_ms": {
+            "execution_authentication": {
+              "samples": 100,
+              "p50": 7.565,
+              "p95": 18.426,
+              "p99": 19.263
+            },
+            "execution_dispatch_attach": {
+              "samples": 100,
+              "p50": 8.21,
+              "p95": 10.029,
+              "p99": 11.752
+            },
+            "execution_dispatch_command": {
+              "samples": 100,
+              "p50": 9.345,
+              "p95": 10.844,
+              "p99": 11.363
+            },
+            "execution_dispatch_enqueue": {
+              "samples": 100,
+              "p50": 25.226,
+              "p95": 38.774,
+              "p99": 42.427
+            },
+            "execution_dispatch_enqueue_batch": {
+              "samples": 100,
+              "p50": 4.896,
+              "p95": 21.718,
+              "p99": 36.735
+            },
+            "execution_dispatch_enqueue_cas": {
+              "samples": 100,
+              "p50": 4.865,
+              "p95": 12.051,
+              "p99": 15.832
+            },
+            "execution_dispatch_enqueue_head": {
+              "samples": 100,
+              "p50": 0,
+              "p95": 15.39,
+              "p99": 21.489
+            },
+            "execution_dispatch_enqueue_wait": {
+              "samples": 100,
+              "p50": 17.753,
+              "p95": 31.032,
+              "p99": 36.182
+            },
+            "execution_dispatch_prepare": {
+              "samples": 100,
+              "p50": 19.004,
+              "p95": 25.263,
+              "p99": 41.398
+            },
+            "execution_dispatch_project": {
+              "samples": 100,
+              "p50": 0.013,
+              "p95": 0.024,
+              "p99": 0.036
+            },
+            "execution_dispatch_replay_lookup": {
+              "samples": 100,
+              "p50": 3.839,
+              "p95": 4.448,
+              "p99": 4.751
+            },
+            "execution_dispatch_sandbox": {
+              "samples": 100,
+              "p50": 4.208,
+              "p95": 8.475,
+              "p99": 22.189
+            },
+            "execution_dispatch_target": {
+              "samples": 100,
+              "p50": 26.985,
+              "p95": 47.077,
+              "p99": 48.256
+            },
+            "execution_dispatch_target_closing": {
+              "samples": 100,
+              "p50": 12.944,
+              "p95": 27.783,
+              "p99": 32.7
+            },
+            "execution_dispatch_target_closing_cql": {
+              "samples": 100,
+              "p50": 12.245,
+              "p95": 26.098,
+              "p99": 31.595
+            },
+            "execution_dispatch_target_closing_overhead": {
+              "samples": 100,
+              "p50": 0.026,
+              "p95": 0.065,
+              "p99": 0.092
+            },
+            "execution_dispatch_target_closing_wait": {
+              "samples": 100,
+              "p50": 1.066,
+              "p95": 1.876,
+              "p99": 1.887
+            },
+            "execution_dispatch_target_opening": {
+              "samples": 100,
+              "p50": 6.721,
+              "p95": 23.642,
+              "p99": 24.268
+            },
+            "execution_dispatch_target_opening_cql": {
+              "samples": 100,
+              "p50": 6.599,
+              "p95": 22.62,
+              "p99": 23.156
+            },
+            "execution_dispatch_target_opening_overhead": {
+              "samples": 100,
+              "p50": 0.039,
+              "p95": 0.058,
+              "p99": 0.06
+            },
+            "execution_dispatch_target_opening_wait": {
+              "samples": 100,
+              "p50": 1.22,
+              "p95": 2.004,
+              "p99": 2.015
+            },
+            "execution_dispatch_target_project_accounts": {
+              "samples": 100,
+              "p50": 4.726,
+              "p95": 6.641,
+              "p99": 14.116
+            },
+            "execution_dispatch_workflow": {
+              "samples": 100,
+              "p50": 7.876,
+              "p95": 10.335,
+              "p99": 12.036
+            },
+            "execution_dispatch_writer": {
+              "samples": 100,
+              "p50": 2.478,
+              "p95": 4.4,
+              "p99": 5.447
+            }
+          },
+          "slowest_11_requests_stages_ms": {
+            "execution_authentication": {
+              "samples": 11,
+              "p50": 18.374,
+              "p95": 19.289,
+              "p99": 19.289
+            },
+            "execution_dispatch_attach": {
+              "samples": 11,
+              "p50": 8.816,
+              "p95": 12.071,
+              "p99": 12.071
+            },
+            "execution_dispatch_command": {
+              "samples": 11,
+              "p50": 9.438,
+              "p95": 10.844,
+              "p99": 10.844
+            },
+            "execution_dispatch_enqueue": {
+              "samples": 11,
+              "p50": 28.837,
+              "p95": 29.844,
+              "p99": 29.844
+            },
+            "execution_dispatch_enqueue_batch": {
+              "samples": 11,
+              "p50": 4.43,
+              "p95": 7.26,
+              "p99": 7.26
+            },
+            "execution_dispatch_enqueue_cas": {
+              "samples": 11,
+              "p50": 4.394,
+              "p95": 7.243,
+              "p99": 7.243
+            },
+            "execution_dispatch_enqueue_head": {
+              "samples": 11,
+              "p50": 0,
+              "p95": 0,
+              "p99": 0
+            },
+            "execution_dispatch_enqueue_wait": {
+              "samples": 11,
+              "p50": 23.891,
+              "p95": 25.383,
+              "p99": 25.383
+            },
+            "execution_dispatch_prepare": {
+              "samples": 11,
+              "p50": 20.857,
+              "p95": 24.946,
+              "p99": 24.946
+            },
+            "execution_dispatch_project": {
+              "samples": 11,
+              "p50": 0.013,
+              "p95": 0.023,
+              "p99": 0.023
+            },
+            "execution_dispatch_replay_lookup": {
+              "samples": 11,
+              "p50": 4.131,
+              "p95": 4.448,
+              "p99": 4.448
+            },
+            "execution_dispatch_sandbox": {
+              "samples": 11,
+              "p50": 5.089,
+              "p95": 5.137,
+              "p99": 5.137
+            },
+            "execution_dispatch_target": {
+              "samples": 11,
+              "p50": 46.266,
+              "p95": 47.122,
+              "p99": 47.122
+            },
+            "execution_dispatch_target_closing": {
+              "samples": 11,
+              "p50": 21.234,
+              "p95": 27.792,
+              "p99": 27.792
+            },
+            "execution_dispatch_target_closing_cql": {
+              "samples": 11,
+              "p50": 20.112,
+              "p95": 26.098,
+              "p99": 26.098
+            },
+            "execution_dispatch_target_closing_overhead": {
+              "samples": 11,
+              "p50": 0.044,
+              "p95": 0.064,
+              "p99": 0.064
+            },
+            "execution_dispatch_target_closing_wait": {
+              "samples": 11,
+              "p50": 1.077,
+              "p95": 1.638,
+              "p99": 1.638
+            },
+            "execution_dispatch_target_opening": {
+              "samples": 11,
+              "p50": 19.966,
+              "p95": 23.663,
+              "p99": 23.663
+            },
+            "execution_dispatch_target_opening_cql": {
+              "samples": 11,
+              "p50": 18.868,
+              "p95": 22.62,
+              "p99": 22.62
+            },
+            "execution_dispatch_target_opening_overhead": {
+              "samples": 11,
+              "p50": 0.037,
+              "p95": 0.051,
+              "p99": 0.051
+            },
+            "execution_dispatch_target_opening_wait": {
+              "samples": 11,
+              "p50": 1.084,
+              "p95": 1.42,
+              "p99": 1.42
+            },
+            "execution_dispatch_target_project_accounts": {
+              "samples": 11,
+              "p50": 4.316,
+              "p95": 6.334,
+              "p99": 6.334
+            },
+            "execution_dispatch_workflow": {
+              "samples": 11,
+              "p50": 8.124,
+              "p95": 12.097,
+              "p99": 12.097
+            },
+            "execution_dispatch_writer": {
+              "samples": 11,
+              "p50": 3.736,
+              "p95": 3.94,
+              "p99": 3.94
+            }
+          },
+          "enqueue_head_observed_count": 100,
+          "enqueue_head_zero_ms_count": 91
+        },
+        "dispatch_replay": {
+          "service_ms": {
+            "samples": 100,
+            "p50": 15.261,
+            "p95": 23.078,
+            "p99": 26.015
+          },
+          "client_minus_service_ms": {
+            "samples": 100,
+            "p50": 3.757,
+            "p95": 5.551,
+            "p99": 7.693
+          },
+          "passed": true,
+          "native_dispatch_stages_ms": {
+            "execution_authentication": {
+              "samples": 100,
+              "p50": 7.526,
+              "p95": 15.48,
+              "p99": 17.716
+            },
+            "execution_dispatch_prepare": {
+              "samples": 100,
+              "p50": 7.047,
+              "p95": 9.849,
+              "p99": 10.402
+            },
+            "execution_dispatch_replay_lookup": {
+              "samples": 100,
+              "p50": 4.053,
+              "p95": 4.959,
+              "p99": 5.15
+            },
+            "execution_dispatch_writer": {
+              "samples": 100,
+              "p50": 3.008,
+              "p95": 5.43,
+              "p99": 5.57
+            }
+          },
+          "slowest_11_requests_stages_ms": {
+            "execution_authentication": {
+              "samples": 11,
+              "p50": 15.444,
+              "p95": 17.717,
+              "p99": 17.717
+            },
+            "execution_dispatch_prepare": {
+              "samples": 11,
+              "p50": 7.592,
+              "p95": 9.503,
+              "p99": 9.503
+            },
+            "execution_dispatch_replay_lookup": {
+              "samples": 11,
+              "p50": 4.11,
+              "p95": 5.15,
+              "p99": 5.15
+            },
+            "execution_dispatch_writer": {
+              "samples": 11,
+              "p50": 4.083,
+              "p95": 4.867,
+              "p99": 4.867
+            }
+          }
+        }
+      },
+      "capacity_sha256": "84a94a2190256fcbbab45fa1845c96b11c81f8c2fbe64eb0bf82d130908c661d",
+      "settlement_sha256": "550365b7592973f6ec403f3cb0541d937b614adedcd73301b31eea50f2add39e"
+    },
+    {
+      "label": "round-4",
+      "variant": "A",
+      "commit": "5cba3cd27556abc87a1fe6ea4bc448fdf143cf97",
+      "operations": {
+        "dispatch_create": {
+          "service_ms": {
+            "samples": 100,
+            "p50": 119.301,
+            "p95": 149.149,
+            "p99": 165.837
+          },
+          "client_minus_service_ms": {
+            "samples": 100,
+            "p50": 2.719,
+            "p95": 4.667,
+            "p99": 5.576
+          },
+          "passed": true,
+          "native_dispatch_stages_ms": {
+            "execution_authentication": {
+              "samples": 100,
+              "p50": 7.21,
+              "p95": 13.894,
+              "p99": 18.999
+            },
+            "execution_dispatch_attach": {
+              "samples": 100,
+              "p50": 7.88,
+              "p95": 10.886,
+              "p99": 12.217
+            },
+            "execution_dispatch_command": {
+              "samples": 100,
+              "p50": 8.916,
+              "p95": 10.175,
+              "p99": 11.114
+            },
+            "execution_dispatch_enqueue": {
+              "samples": 100,
+              "p50": 36.909,
+              "p95": 64.936,
+              "p99": 79.154
+            },
+            "execution_dispatch_enqueue_batch": {
+              "samples": 100,
+              "p50": 7.958,
+              "p95": 23.493,
+              "p99": 49.066
+            },
+            "execution_dispatch_enqueue_cas": {
+              "samples": 100,
+              "p50": 4.051,
+              "p95": 17.116,
+              "p99": 19.387
+            },
+            "execution_dispatch_enqueue_head": {
+              "samples": 100,
+              "p50": 3.649,
+              "p95": 15.606,
+              "p99": 29.655
+            },
+            "execution_dispatch_enqueue_wait": {
+              "samples": 100,
+              "p50": 28.136,
+              "p95": 50.067,
+              "p99": 62.619
+            },
+            "execution_dispatch_prepare": {
+              "samples": 100,
+              "p50": 20.54,
+              "p95": 45.466,
+              "p99": 55.73
+            },
+            "execution_dispatch_project": {
+              "samples": 100,
+              "p50": 0.014,
+              "p95": 0.025,
+              "p99": 0.029
+            },
+            "execution_dispatch_replay_lookup": {
+              "samples": 100,
+              "p50": 3.876,
+              "p95": 4.716,
+              "p99": 5.052
+            },
+            "execution_dispatch_sandbox": {
+              "samples": 100,
+              "p50": 4.642,
+              "p95": 28.731,
+              "p99": 33.205
+            },
+            "execution_dispatch_target": {
+              "samples": 100,
+              "p50": 27.353,
+              "p95": 48.93,
+              "p99": 84.214
+            },
+            "execution_dispatch_target_closing": {
+              "samples": 100,
+              "p50": 11.164,
+              "p95": 27.582,
+              "p99": 33.767
+            },
+            "execution_dispatch_target_closing_cql": {
+              "samples": 100,
+              "p50": 10.397,
+              "p95": 26.467,
+              "p99": 31.257
+            },
+            "execution_dispatch_target_closing_overhead": {
+              "samples": 100,
+              "p50": 0.021,
+              "p95": 0.058,
+              "p99": 0.063
+            },
+            "execution_dispatch_target_closing_wait": {
+              "samples": 100,
+              "p50": 1.099,
+              "p95": 1.913,
+              "p99": 2.474
+            },
+            "execution_dispatch_target_opening": {
+              "samples": 100,
+              "p50": 7.047,
+              "p95": 23.985,
+              "p99": 41.158
+            },
+            "execution_dispatch_target_opening_cql": {
+              "samples": 100,
+              "p50": 5.507,
+              "p95": 22.739,
+              "p99": 38.028
+            },
+            "execution_dispatch_target_opening_overhead": {
+              "samples": 100,
+              "p50": 0.042,
+              "p95": 0.066,
+              "p99": 0.082
+            },
+            "execution_dispatch_target_opening_wait": {
+              "samples": 100,
+              "p50": 1.134,
+              "p95": 1.924,
+              "p99": 3.061
+            },
+            "execution_dispatch_target_project_accounts": {
+              "samples": 100,
+              "p50": 5.204,
+              "p95": 16.259,
+              "p99": 19.248
+            },
+            "execution_dispatch_target_retry": {
+              "samples": 4,
+              "p50": 55.674,
+              "p95": 56.229,
+              "p99": 56.229
+            },
+            "execution_dispatch_workflow": {
+              "samples": 100,
+              "p50": 8.924,
+              "p95": 12.277,
+              "p99": 12.529
+            },
+            "execution_dispatch_writer": {
+              "samples": 100,
+              "p50": 3.593,
+              "p95": 5.005,
+              "p99": 7.701
+            }
+          },
+          "slowest_11_requests_stages_ms": {
+            "execution_authentication": {
+              "samples": 11,
+              "p50": 8.599,
+              "p95": 18.999,
+              "p99": 18.999
+            },
+            "execution_dispatch_attach": {
+              "samples": 11,
+              "p50": 7.499,
+              "p95": 11.026,
+              "p99": 11.026
+            },
+            "execution_dispatch_command": {
+              "samples": 11,
+              "p50": 9.325,
+              "p95": 9.812,
+              "p99": 9.812
+            },
+            "execution_dispatch_enqueue": {
+              "samples": 11,
+              "p50": 49.055,
+              "p95": 61.007,
+              "p99": 61.007
+            },
+            "execution_dispatch_enqueue_batch": {
+              "samples": 11,
+              "p50": 7.354,
+              "p95": 9.955,
+              "p99": 9.955
+            },
+            "execution_dispatch_enqueue_cas": {
+              "samples": 11,
+              "p50": 4.098,
+              "p95": 6.425,
+              "p99": 6.425
+            },
+            "execution_dispatch_enqueue_head": {
+              "samples": 11,
+              "p50": 3.235,
+              "p95": 3.727,
+              "p99": 3.727
+            },
+            "execution_dispatch_enqueue_wait": {
+              "samples": 11,
+              "p50": 42.904,
+              "p95": 53.635,
+              "p99": 53.635
+            },
+            "execution_dispatch_prepare": {
+              "samples": 11,
+              "p50": 21.367,
+              "p95": 33.885,
+              "p99": 33.885
+            },
+            "execution_dispatch_project": {
+              "samples": 11,
+              "p50": 0.014,
+              "p95": 0.025,
+              "p99": 0.025
+            },
+            "execution_dispatch_replay_lookup": {
+              "samples": 11,
+              "p50": 3.918,
+              "p95": 4.825,
+              "p99": 4.825
+            },
+            "execution_dispatch_sandbox": {
+              "samples": 11,
+              "p50": 4.22,
+              "p95": 17.025,
+              "p99": 17.025
+            },
+            "execution_dispatch_target": {
+              "samples": 11,
+              "p50": 48.93,
+              "p95": 84.216,
+              "p99": 84.216
+            },
+            "execution_dispatch_target_closing": {
+              "samples": 11,
+              "p50": 27.582,
+              "p95": 33.776,
+              "p99": 33.776
+            },
+            "execution_dispatch_target_closing_cql": {
+              "samples": 11,
+              "p50": 26.467,
+              "p95": 31.257,
+              "p99": 31.257
+            },
+            "execution_dispatch_target_closing_overhead": {
+              "samples": 11,
+              "p50": 0.029,
+              "p95": 0.059,
+              "p99": 0.059
+            },
+            "execution_dispatch_target_closing_wait": {
+              "samples": 11,
+              "p50": 1.081,
+              "p95": 2.485,
+              "p99": 2.485
+            },
+            "execution_dispatch_target_opening": {
+              "samples": 11,
+              "p50": 16.303,
+              "p95": 41.16,
+              "p99": 41.16
+            },
+            "execution_dispatch_target_opening_cql": {
+              "samples": 11,
+              "p50": 15.157,
+              "p95": 38.028,
+              "p99": 38.028
+            },
+            "execution_dispatch_target_opening_overhead": {
+              "samples": 11,
+              "p50": 0.055,
+              "p95": 0.082,
+              "p99": 0.082
+            },
+            "execution_dispatch_target_opening_wait": {
+              "samples": 11,
+              "p50": 1.093,
+              "p95": 3.069,
+              "p99": 3.069
+            },
+            "execution_dispatch_target_project_accounts": {
+              "samples": 11,
+              "p50": 5.071,
+              "p95": 9.984,
+              "p99": 9.984
+            },
+            "execution_dispatch_target_retry": {
+              "samples": 4,
+              "p50": 55.674,
+              "p95": 56.229,
+              "p99": 56.229
+            },
+            "execution_dispatch_workflow": {
+              "samples": 11,
+              "p50": 9.522,
+              "p95": 12.933,
+              "p99": 12.933
+            },
+            "execution_dispatch_writer": {
+              "samples": 11,
+              "p50": 4.276,
+              "p95": 4.967,
+              "p99": 4.967
+            }
+          },
+          "enqueue_head_observed_count": 100,
+          "enqueue_head_zero_ms_count": 0
+        },
+        "dispatch_replay": {
+          "service_ms": {
+            "samples": 100,
+            "p50": 16.043,
+            "p95": 29.076,
+            "p99": 32.499
+          },
+          "client_minus_service_ms": {
+            "samples": 100,
+            "p50": 3.812,
+            "p95": 7.133,
+            "p99": 7.454
+          },
+          "passed": true,
+          "native_dispatch_stages_ms": {
+            "execution_authentication": {
+              "samples": 100,
+              "p50": 9.411,
+              "p95": 22.212,
+              "p99": 25.831
+            },
+            "execution_dispatch_prepare": {
+              "samples": 100,
+              "p50": 6.827,
+              "p95": 8.121,
+              "p99": 8.153
+            },
+            "execution_dispatch_replay_lookup": {
+              "samples": 100,
+              "p50": 3.987,
+              "p95": 4.949,
+              "p99": 5.368
+            },
+            "execution_dispatch_writer": {
+              "samples": 100,
+              "p50": 2.608,
+              "p95": 3.877,
+              "p99": 4.442
+            }
+          },
+          "slowest_11_requests_stages_ms": {
+            "execution_authentication": {
+              "samples": 11,
+              "p50": 22.212,
+              "p95": 25.852,
+              "p99": 25.852
+            },
+            "execution_dispatch_prepare": {
+              "samples": 11,
+              "p50": 6.625,
+              "p95": 7.591,
+              "p99": 7.591
+            },
+            "execution_dispatch_replay_lookup": {
+              "samples": 11,
+              "p50": 4.047,
+              "p95": 4.668,
+              "p99": 4.668
+            },
+            "execution_dispatch_writer": {
+              "samples": 11,
+              "p50": 3.498,
+              "p95": 3.729,
+              "p99": 3.729
+            }
+          }
+        }
+      },
+      "capacity_sha256": "efbf1de946b665740993b1769390df6adb12bcc9a7af0027e785ff4d84f0a6de",
+      "settlement_sha256": "a344e5edf6e20769ebf37ca44b692d06319c2d294906b755f66e2e7d826e89c3"
+    }
+  ],
+  "candidate_comparison": {
+    "dispatch_create": {
+      "p95": {
+        "control_ms": [
+          163.794,
+          149.149
+        ],
+        "fifo_candidate_ms": [
+          119.588,
+          129.114
+        ],
+        "time_adjacent_candidate_minus_control_ms": [
+          -44.206,
+          -20.035
+        ]
+      },
+      "p99": {
+        "control_ms": [
+          172.744,
+          165.837
+        ],
+        "fifo_candidate_ms": [
+          122.491,
+          135.115
+        ],
+        "time_adjacent_candidate_minus_control_ms": [
+          -50.253,
+          -30.722
+        ]
+      }
+    },
+    "dispatch_replay": {
+      "p95": {
+        "control_ms": [
+          20.729,
+          29.076
+        ],
+        "fifo_candidate_ms": [
+          24.436,
+          23.078
+        ],
+        "time_adjacent_candidate_minus_control_ms": [
+          3.707,
+          -5.998
+        ]
+      },
+      "p99": {
+        "control_ms": [
+          22.297,
+          32.499
+        ],
+        "fifo_candidate_ms": [
+          26.508,
+          26.015
+        ],
+        "time_adjacent_candidate_minus_control_ms": [
+          4.211,
+          -6.484
+        ]
+      }
+    }
+  },
+  "cleanup": {
+    "runnerExit": "exited (0)",
+    "credentialRevoked": true,
+    "secret_state_files_absent": true,
+    "server3_aio_restored": true
+  }
+}

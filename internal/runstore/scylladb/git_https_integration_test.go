@@ -163,3 +163,70 @@ func TestScyllaExecutionNativeGitCheckoutTaskRejectsUnfrozenCoordinates(t *testi
 		}
 	}
 }
+
+func TestScyllaNativeMRHostCredentialRequiresLiveExactAuthority(t *testing.T) {
+	ctx, session, keyspace := testScyllaCatalog(t)
+	if _, err := ApplyCatalog(ctx, session, keyspace, true); err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := OpenAccountsRepo(ctx, session, keyspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := accounts.RefreshIdentity(domain.User{LoginName: "mr-credential-owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := accounts.RefreshIdentity(domain.User{LoginName: "mr-credential-other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := credcrypt.Parse("fixture:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenGitHTTPSRepo(ctx, session, keyspace, accounts, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const host = "mr-provider.example.invalid"
+	const platform = domain.GitPlatformGitLab
+	secret := domain.GitHTTPCredentialSecret{GitHTTPCredential: domain.GitHTTPCredential{
+		Host: host, Name: "MR poll credential", Platform: platform,
+	}, Token: "fixture-owned-token"}
+	if err := store.SaveGitHTTPCredential(ctx, owner.ID, "", secret); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := store.MRHostCredential(ctx, owner.ID, host, platform); err != nil || found {
+		t.Fatalf("unapproved host got an observation credential: found=%t err=%v", found, err)
+	}
+	policy := gitcredentialstore.HTTPSHost{Host: host, Platform: platform, Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.40")}}
+	if err := store.CreatePlatformGitHTTPSHost(ctx, &policy); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := store.MRHostCredential(ctx, other.ID, host, platform); err != nil || found {
+		t.Fatalf("foreign owner got the observation credential: found=%t err=%v", found, err)
+	}
+	if _, found, err := store.MRHostCredential(ctx, owner.ID, host, domain.GitPlatformGitHub); err != nil || found {
+		t.Fatalf("wrong provider got the observation credential: found=%t err=%v", found, err)
+	}
+	key, err := store.MRHostAuthorizationKey(ctx, owner.ID, host, platform)
+	view, found, readErr := store.MRHostCredential(ctx, owner.ID, host, platform)
+	if err != nil || key == "" || readErr != nil || !found || view.Token != secret.Token {
+		t.Fatal("live owner and matching provider did not resolve an authorized credential")
+	}
+	secret.Token = "fixture-rotated-token"
+	if err := store.SaveGitHTTPCredential(ctx, owner.ID, view.ID, secret); err != nil {
+		t.Fatal(err)
+	}
+	newKey, err := store.MRHostAuthorizationKey(ctx, owner.ID, host, platform)
+	if err != nil || newKey == "" || newKey == key {
+		t.Fatal("credential rotation did not change the in-flight observation authority")
+	}
+	if err := store.DeletePlatformGitHTTPSHost(ctx, host, policy.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := store.MRHostAuthorizationKey(ctx, owner.ID, host, platform); err != nil || after != "" {
+		t.Fatalf("withdrawn host continued to authorize observations: %v", err)
+	}
+}

@@ -172,3 +172,75 @@ func TestEvolutionBudgetSelectedStorage(t *testing.T) {
 		t.Fatalf("primary settings: %+v", p.EvolutionBudget)
 	}
 }
+
+func TestEvolutionBudgetPrimaryUsageFailure(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_SESSION_SECRET", "evolution-budget-primary-fixture")
+	t.Setenv("AGENTFLOW_SCHEDULER_ENABLED", "false")
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	if err := store.PutUser(domain.User{StaffID: 7801, LoginName: "budget-primary-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	owner, found := store.UserByLoginName("budget-primary-owner")
+	if !found {
+		t.Fatal("missing budget fixture owner")
+	}
+	const projectID = "budget-project"
+	if err := store.PutProject(domain.Project{ID: projectID, Name: "Budget", OwnerID: owner.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutEvolutionBudget(projectID, domain.EvoBudgetConfig{DailyTokenLimit: 100}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := store.PutRun(domain.Run{
+		ID: "historical-budget-replay", Status: "succeeded", WorkflowID: "budget-workflow", CreatedAt: now,
+		ExecutionContext: domain.TelemetryContext{ProjectID: projectID, Purpose: domain.RunPurposeEvolutionReplay},
+		Nodes: map[string]*domain.NodeRun{
+			"recorded-usage": {NodeID: "recorded-usage", Usage: domain.TokenUsage{TotalTokens: 25}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	execution := engine.New(store, runtime.NewManager(t.TempDir()))
+	router, bg := NewWithNotificationsAndBackground(t.Context(), store, execution, nil, "", "", notification.New(store), BackgroundOptions{})
+	t.Cleanup(bg.Stop)
+	const path = "/api/evolution/budget"
+	payload := map[string]any{"projectId": projectID, "dailyTokenLimit": 120}
+	h := newEvolutionHandlers(&deps{repo: store})
+	if status := h.projectBudgetStatus(projectID, now); status.DailyUsedTokens != 25 || status.Exceeded {
+		t.Fatalf("historical node usage was not counted: %+v", status)
+	}
+	requestJSONAuthed[domain.EvoBudgetStatus](t, router, owner, http.MethodPut, path, payload, http.StatusOK)
+
+	cases := []struct{ table, disable, restore string }{
+		{"runs", "ALTER TABLE runs RENAME TO unavailable_budget_runs", "ALTER TABLE unavailable_budget_runs RENAME TO runs"},
+		{"run_nodes", "ALTER TABLE run_nodes RENAME TO unavailable_budget_nodes", "ALTER TABLE unavailable_budget_nodes RENAME TO run_nodes"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.table, func(t *testing.T) {
+			if err := store.DB.Exec(tc.disable).Error; err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := store.DB.Exec(tc.restore).Error; err != nil {
+					t.Error(err)
+				}
+			})
+			unavailable := map[string]any{"projectId": projectID, "dailyTokenLimit": 300}
+			requestJSONAuthed[map[string]string](t, router, owner, http.MethodPut, path, unavailable, http.StatusServiceUnavailable)
+			project, found := store.Project(projectID)
+			if !found || project.EvolutionBudget == nil || project.EvolutionBudget.DailyTokenLimit != 120 {
+				t.Fatalf("unavailable accounting changed the stored budget: %+v", project.EvolutionBudget)
+			}
+			if status := h.projectBudgetStatus(projectID, now); !status.Exceeded || status.Reason != budgetUnavailable {
+				t.Fatalf("unavailable primary accounting must pause automatic work: %+v", status)
+			}
+		})
+	}
+}

@@ -42,11 +42,16 @@ type mysqlMongoReverseIsolation struct {
 func inspectMySQLMongoReverseIsolation(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoReverseFenceIntent,
 	seal bool,
 ) (mysqlMongoReverseIsolation, error) {
+	return inspectMySQLMongoClosedSource(ctx, target, intent.Handoff.Candidate, intent.ReplicaSetID, intent.Handoff.RuntimeAccount, seal)
+}
+
+func inspectMySQLMongoClosedSource(ctx context.Context, target mongoMigrationTarget, candidate MySQLMongoCandidate,
+	replicaSetID string, runtime MongoMigrationAccount, seal bool,
+) (mysqlMongoReverseIsolation, error) {
 	var zero mysqlMongoReverseIsolation
 	db := target.execution
-	candidate := intent.Handoff.Candidate
 	admin := executionDatabase(db.Client().Database("admin"))
-	primary, err := checkMySQLMongoReversePrimary(ctx, admin, intent.ReplicaSetID)
+	primary, err := checkMySQLMongoReversePrimary(ctx, admin, replicaSetID)
 	if err != nil {
 		return zero, err
 	}
@@ -54,7 +59,7 @@ func inspectMySQLMongoReverseIsolation(ctx context.Context, target mongoMigratio
 	if err != nil {
 		return zero, err
 	}
-	if slices.Contains(accounts, intent.Handoff.RuntimeAccount) {
+	if slices.Contains(accounts, runtime) {
 		return zero, errors.New("MongoDB reverse source requires removal of the authorized runtime account")
 	}
 	if !seal && slices.Contains(accounts, candidate.Stager) {
@@ -87,7 +92,7 @@ func inspectMySQLMongoReverseIsolation(ctx context.Context, target mongoMigratio
 	if err != nil {
 		return zero, err
 	}
-	after, err := checkMySQLMongoReversePrimary(ctx, admin, intent.ReplicaSetID)
+	after, err := checkMySQLMongoReversePrimary(ctx, admin, replicaSetID)
 	if err != nil {
 		return zero, err
 	}

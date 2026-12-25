@@ -14,6 +14,9 @@ import (
 )
 
 func (db executionDatabase) writeMySQLMongoReverseHandoff(ctx context.Context, action string, out io.Writer) error {
+	if db.mongoOfflineMigration.offlineFamilyReturn {
+		return db.writeMySQLMongoNativeFamilyHandoff(ctx, action, out)
+	}
 	handoff, err := db.mysqlMongoHandoffIntent()
 	if err != nil {
 		return err

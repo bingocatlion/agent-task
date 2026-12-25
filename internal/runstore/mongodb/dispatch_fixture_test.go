@@ -30,7 +30,7 @@ func (r *RunsRepo) createDispatchedRunWithPolicy(ctx context.Context, run domain
 			if err := r.lockAdmissionBucket(ctx, policy.Bucket); err != nil {
 				return domain.Run{}, err
 			}
-			return r.createAdmittedRun(ctx, run, entry.AppliedAt, policy)
+			return r.createAdmittedRun(ctx, run, entry.AppliedAt, policy, nil)
 		}, nil
 	})
 	return result.run, result.created, err

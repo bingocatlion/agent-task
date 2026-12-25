@@ -186,7 +186,7 @@ func (r *RunsRepo) insertMySQLDispatchGroup(tx *gorm.DB, scope mysqlDispatchScop
 	timing.record("sql_prepare", started)
 
 	started = timing.start()
-	err = r.lockProjectForWork(tx, scope.project)
+	err = r.lockRunDispatchProject(tx, scope.project)
 	timing.record("sql_project", started)
 	if err != nil {
 		return nil, err

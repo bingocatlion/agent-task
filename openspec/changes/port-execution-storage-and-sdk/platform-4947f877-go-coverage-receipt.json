@@ -1,0 +1,12 @@
+{
+  "source_commit": "4947f877eb1790eea664f40ba690777ec1ff004e",
+  "run": "https://github.com/bingocatlion/agent-task/actions/runs/51338184318",
+  "job": "https://github.com/bingocatlion/agent-task/actions/runs/51338184318/job/158628592561",
+  "per_file_report_artifact": "platform-go-file-coverage",
+  "statement_coverage_percent": 83.2474,
+  "covered_statements": 134671,
+  "total_statements": 161772,
+  "required_percent": 84.8,
+  "statements_below_threshold": 2512,
+  "coverage_gate_passed": false
+}

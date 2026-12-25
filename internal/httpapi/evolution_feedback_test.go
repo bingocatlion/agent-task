@@ -7,6 +7,9 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
+
+	"github.com/gin-gonic/gin"
 )
 
 func TestEvolutionSingleFeedbackIsVisibleWithoutSeparateDiagnosis(t *testing.T) {
@@ -107,6 +110,76 @@ func TestEvolutionViewerFeedbackDoesNotGrantProposalPermission(t *testing.T) {
 		t.Fatalf("viewer feedback should be visible: %+v", result)
 	}
 	requestJSONAuthed[map[string]any](t, env.router, env.user, http.MethodPost, "/api/evolution/proposals", map[string]any{"projectId": "evo-p", "findingId": result.FindingID}, http.StatusForbidden)
+}
+
+func TestEvolutionFeedbackAndSamplesUseSelectedRunStore(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	env := newEvoTestEnv(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const projectID = "evo-p"
+	const issueID = "selected-feedback-issue"
+	project := domain.Project{ID: projectID, Name: "Evolution", OwnerID: env.user.ID}
+	owner := domain.User{ID: env.user.ID + 10000, StaffID: 3852, LoginName: "selected-feedback-owner"}
+	must(selected.PutUser(domain.User{ID: env.user.ID, StaffID: env.user.StaffID, LoginName: env.user.LoginName}))
+	must(selected.PutUser(owner))
+	must(env.store.PutProject(project))
+	must(selected.PutProject(project))
+	must(env.store.PutIssue(domain.Issue{ID: issueID, ProjectID: "foreign-project", Title: "Primary issue"}))
+	must(selected.PutIssue(domain.Issue{ID: issueID, ProjectID: projectID, Title: "Selected issue"}))
+	primary := env.seedRun(t, "feedback-shared-run-id", "failed", "failed", "primary result")
+	primary.ExecutionContext.ProjectID = "foreign-project"
+	must(env.store.PutRun(primary))
+	current := primary
+	current.ExecutionContext = domain.TelemetryContext{IssueID: issueID}
+	current.WorkflowID = "selected-feedback-workflow"
+	current.WorkflowSnapshot.ID = current.WorkflowID
+	current.Status = "succeeded"
+	current.Nodes = map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded"}}
+	must(selected.PutRun(current))
+	primaryOnly := env.seedRun(t, "feedback-primary-only-run-id", "succeeded", "succeeded", "")
+
+	d := &deps{repo: env.store}
+	ExecutionHTTPStorage{Projects: selected.ProjectsRepo, Runs: selected.RunsRepo, Issues: selected.IssuesRepo}.configure(d)
+	router := gin.New()
+	registerEvolutionRoutes(router, newEvolutionHandlers(d))
+	feedbackPath := "/api/runs/" + current.ID + "/feedback"
+	pinPath := "/api/runs/" + current.ID + "/pin-sample"
+	feedback := map[string]string{"nodeId": "code", "detail": "Add verified acceptance steps"}
+	requestJSONAuthed[map[string]string](t, router, env.user, http.MethodPost, "/api/runs/"+primaryOnly.ID+"/feedback", feedback, http.StatusNotFound)
+	result := requestJSONAuthed[evoFeedbackResponse](t, router, env.user, http.MethodPost, feedbackPath, feedback, http.StatusCreated)
+	if result.ProjectID != projectID || result.RunID != current.ID || result.FindingID == "" {
+		t.Fatalf("feedback was not tied to the selected execution run: %+v", result)
+	}
+	sample := requestJSONAuthed[domain.EvoSample](t, router, env.user, http.MethodPost, pinPath, map[string]string{"note": "Keep"}, http.StatusCreated)
+	if sample.ProjectID != projectID || sample.WorkflowID != current.WorkflowID || sample.RunID != current.ID {
+		t.Fatalf("unexpected sample scope: %+v", sample)
+	}
+
+	project, found := selected.Project(projectID)
+	if !found || project.MembersVersion == "" {
+		t.Fatal("missing persisted project roster version")
+	}
+	project.OwnerID = owner.ID
+	project.Members = []domain.ProjectMember{{UserID: env.user.ID, Role: domain.ProjectRoleViewer}}
+	must(selected.PutProject(project))
+	requestJSONAuthed[map[string]string](t, router, env.user, http.MethodDelete, pinPath, nil, http.StatusForbidden)
+	requestJSONAuthed[evoFeedbackResponse](t, router, env.user, http.MethodPost, feedbackPath, feedback, http.StatusCreated)
+	must(selected.DB.Exec("ALTER TABLE runs RENAME TO temporarily_unavailable_runs").Error)
+	requestJSONAuthed[map[string]string](t, router, env.user, http.MethodPost, feedbackPath, feedback, http.StatusServiceUnavailable)
+	stored := env.store.EvoSamples(projectID)
+	if len(stored) != 1 || stored[0].RunID != current.ID || len(env.store.EvoSignals(projectID, time.Time{})) != 2 {
+		t.Fatal("an unavailable run or rejected write changed the evolution ledger")
+	}
 }
 
 func TestEvolutionNewFeedbackPreservesCurrentProposalEvidence(t *testing.T) {

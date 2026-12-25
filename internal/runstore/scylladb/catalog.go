@@ -40,25 +40,256 @@ func AuditCatalog(ctx context.Context, session *gocql.Session, keyspace string) 
 // creating the marked ledger in an empty keyspace. Every other DDL statement
 // requires a durable prepared receipt for the embedded CQL that owns it.
 func ApplyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize bool) (executionstorage.Audit, error) {
-	return applyCatalog(ctx, session, keyspace, initialize, false)
+	return applyCatalog(ctx, session, keyspace, initialize, "")
 }
 
 // ApplyCatalogWithMySQLIssueDispatch advances an existing dedicated candidate
 // to the Issue dispatch import catalog while the execution Worker is offline.
 func ApplyCatalogWithMySQLIssueDispatch(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
-	return applyCatalog(ctx, session, keyspace, false, true)
+	return applyCatalog(ctx, session, keyspace, false, mysqlIssueDispatchCatalogFile)
 }
 
-func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize, issueDispatchImport bool) (executionstorage.Audit, error) {
+// ApplyBusinessDomainCatalog installs the business domain tables on a current
+// ordinary or Issue import catalog while the execution Worker is offline.
+func ApplyBusinessDomainCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, businessDomainCatalogSuffix)
+}
+
+// ApplyBusinessDomainAssignmentCatalog advances a current business domain
+// directory while execution writers are offline.
+func ApplyBusinessDomainAssignmentCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, businessDomainAssignmentCatalogSuffix)
+}
+
+// ApplyBusinessReportProjectCatalog verifies existing project authority before
+// sealing the report catalog. All project writers, including API processes and
+// maintenance commands, must be stopped until the new catalog is applied.
+func ApplyBusinessReportProjectCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, businessReportProjectCatalogSuffix)
+}
+
+// ApplyBusinessReportIssueCatalog backfills native Issue heads and checks all
+// project ledgers offline. Stop API processes, Workers and maintenance writers
+// until the upgrade is sealed and all writers can publish the new ledger.
+func ApplyBusinessReportIssueCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, businessReportIssueCatalogSuffix)
+}
+
+// ApplyInsightSourcesCatalog installs the optional source authority. It adds
+// no execution observations and does not enable Insight intake or reporting.
+// Stop execution API and Worker processes before advancing the audit history.
+func ApplyInsightSourcesCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, insightSourcesCatalogSuffix)
+}
+
+// ApplyInsightExecutionWriteCatalog enables only the internal append-only
+// write capability. Stop execution processes before advancing the audit history.
+func ApplyInsightExecutionWriteCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, insightExecutionWriteCatalogSuffix)
+}
+
+// ApplyInsightSourceHistoryCatalog establishes per-source history coverage
+// offline. Stop all writers, including maintenance observation imports.
+func ApplyInsightSourceHistoryCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, insightSourceHistoryCatalogSuffix)
+}
+
+// ApplyInsightProjectHistoryCatalog verifies and records the project sources.
+// All execution APIs, Workers, and maintenance writers must be stopped until
+// this migration is sealed and every writer understands the new roster.
+func ApplyInsightProjectHistoryCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, insightProjectHistoryCatalogSuffix)
+}
+
+// ApplyInsightManagementCatalog installs the authority guards. Stop execution
+// API, Worker, and maintenance writers until all writers use the new release.
+func ApplyInsightManagementCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, insightManagementCatalogSuffix)
+}
+
+// ApplyNativeMRObservationsCatalog installs durable provider receipts. It does
+// not use existing Issue links or imported rows to guess provider coverage.
+func ApplyNativeMRObservationsCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, nativeMRObservationsCatalogSuffix)
+}
+
+// ApplyNativeMRDiscoveryCatalog stages original native dispatches offline
+// before future dispatch writers are required to publish candidates.
+func ApplyNativeMRDiscoveryCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, nativeMRDiscoveryCatalogSuffix)
+}
+
+// ApplyBusinessReportRunCatalog certifies Run command membership. Stop all
+// execution and maintenance writers until the new roster is sealed.
+func ApplyBusinessReportRunCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, businessReportRunCatalogSuffix)
+}
+
+// ApplyNativeMRTrackerCatalog installs the provider authority witness. Legacy
+// MR receipts remain readable and must be observed again for Tracker use.
+func ApplyNativeMRTrackerCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, nativeMRTrackerCatalogSuffix)
+}
+
+func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize bool, extension string) (executionstorage.Audit, error) {
 	db, plan, audit, err := catalogConfiguration(ctx, session, keyspace)
 	if err != nil {
 		return audit, err
 	}
-	if issueDispatchImport && len(plan) < catalogMySQLIssueDispatchVersion {
-		plan, err = readMySQLIssueDispatchCatalogPlan(plan)
-		if err != nil {
-			return audit, err
+	switch extension {
+	case mysqlIssueDispatchCatalogFile:
+		if len(plan) < catalogMySQLIssueDispatchVersion {
+			plan, err = readMySQLIssueDispatchCatalogPlan(plan)
+		} else if plan[catalogMySQLIssueDispatchVersion-1].Filename != mysqlIssueDispatchCatalogFile {
+			return audit, errors.New("ScyllaDB Issue dispatch import requires its dedicated catalog lineage")
 		}
+	case businessDomainCatalogSuffix:
+		if last := plan[len(plan)-1].Migration; !isBusinessDomainCatalogRelease(last) &&
+			!isBusinessDomainAssignmentCatalogRelease(last) && !hasBusinessReportProjectCatalogRelease(last) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB business domains require a fully upgraded execution catalog")
+			}
+			plan, err = extendBusinessDomainCatalogPlan(plan)
+		}
+	case businessDomainAssignmentCatalogSuffix:
+		if last := plan[len(plan)-1].Migration; !isBusinessDomainAssignmentCatalogRelease(last) && !hasBusinessReportProjectCatalogRelease(last) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB business domain assignments require a fully upgraded directory")
+			}
+			plan, err = extendBusinessDomainAssignmentCatalogPlan(plan)
+		}
+	case businessReportProjectCatalogSuffix:
+		if !hasBusinessReportProjectCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB business report project catalog requires a fully upgraded assignment catalog")
+			}
+			plan, err = extendBusinessReportProjectCatalogPlan(plan)
+		}
+	case businessReportIssueCatalogSuffix:
+		if !hasBusinessReportIssueCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB business report Issue catalog requires a fully upgraded project catalog")
+			}
+			plan, err = extendBusinessReportIssueCatalogPlan(plan)
+		}
+	case insightSourcesCatalogSuffix:
+		if !hasInsightSourcesCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB Insight sources require a fully upgraded Issue catalog")
+			}
+			plan, err = extendInsightSourcesCatalogPlan(plan)
+		}
+	case insightExecutionWriteCatalogSuffix:
+		if !hasInsightExecutionWriteCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB Insight execution writes require a fully upgraded source catalog")
+			}
+			plan, err = extendInsightExecutionWriteCatalogPlan(plan)
+		}
+	case insightSourceHistoryCatalogSuffix:
+		if !hasInsightSourceHistoryCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB Insight history requires a fully upgraded execution writer catalog")
+			}
+			plan, err = extendInsightSourceHistoryCatalogPlan(plan)
+		}
+	case insightProjectHistoryCatalogSuffix:
+		if !hasInsightProjectHistoryCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB Insight project history requires a fully upgraded source history catalog")
+			}
+			plan, err = extendInsightProjectHistoryCatalogPlan(plan)
+		}
+	case insightManagementCatalogSuffix:
+		if !hasInsightManagementCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB Insight management requires a fully upgraded project history catalog")
+			}
+			plan, err = extendInsightManagementCatalogPlan(plan)
+		}
+	case nativeMRObservationsCatalogSuffix:
+		if !hasNativeMRObservationsCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB native MR observations require a fully upgraded Insight management catalog")
+			}
+			plan, err = extendNativeMRObservationsCatalogPlan(plan)
+		}
+	case nativeMRDiscoveryCatalogSuffix:
+		if !hasNativeMRDiscoveryCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB native MR discovery requires the fully upgraded native observation catalog")
+			}
+			plan, err = extendNativeMRDiscoveryCatalogPlan(plan)
+		}
+	case businessReportRunCatalogSuffix:
+		if !hasBusinessReportRunCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB business report Run catalog requires fully upgraded native MR discovery")
+			}
+			plan, err = extendBusinessReportRunCatalogPlan(plan)
+		}
+	case nativeMRTrackerCatalogSuffix:
+		if !isNativeMRTrackerCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB native MR tracker requires the fully upgraded project Run catalog")
+			}
+			plan, err = extendNativeMRTrackerCatalogPlan(plan)
+		}
+	}
+	if err != nil {
+		return audit, err
 	}
 	state, err := db.inspect(ctx, plan)
 	if err != nil {
@@ -92,12 +323,44 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			exclusiveUpgrade = "project automatic assignment"
 		case catalogMySQLRunHistoryVersion, catalogMySQLProjectStageVersion, catalogMySQLHandoffVersion:
 			exclusiveUpgrade = "historical MySQL dispatch identities"
-		case catalogMySQLIssueDispatchVersion:
+		}
+		if step.Filename == mysqlIssueDispatchCatalogFile {
 			exclusiveUpgrade = "historical MySQL Issue dispatch ledger"
+		} else if isBusinessDomainCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "business domain catalog"
+		} else if isBusinessDomainAssignmentCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "business domain assignments"
+		} else if isBusinessReportProjectCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "business report project catalog"
+		} else if isBusinessReportIssueCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "business report Issue catalog"
+		} else if isInsightSourcesCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "Insight sources"
+		} else if isInsightExecutionWriteCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "Insight execution writes"
+		} else if isInsightSourceHistoryCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "Insight source history"
+		} else if isInsightProjectHistoryCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "Insight project history"
+		} else if isInsightManagementCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "Insight management"
+		} else if isNativeMRObservationsCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "native MR observations"
+		} else if isNativeMRDiscoveryCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "native MR discovery"
+		} else if isBusinessReportRunCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "business report Run catalog"
+		} else if isNativeMRTrackerCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "native MR tracker"
 		}
 		if exclusiveUpgrade != "" {
 			if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
 				return state.audit, err
+			}
+		}
+		if isBusinessReportRunCatalogRelease(step.Migration) || isNativeMRTrackerCatalogRelease(step.Migration) {
+			if err := RequireMySQLScyllaRuntimeAllowed(ctx, session, keyspace); err != nil {
+				return state.audit, errors.Join(errBusinessReportRunCatalog, err)
 			}
 		}
 		row, err := db.prepare(ctx, step)
@@ -156,6 +419,67 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 					return state.audit, fmt.Errorf("ScyllaDB execution migration %d could not verify Issue dispatch lanes: %w", step.Version, err)
 				}
 			}
+			if isBusinessReportProjectCatalogRelease(step.Migration) {
+				if err := db.populateBusinessReportProjects(ctx); err != nil {
+					return state.audit, fmt.Errorf("ScyllaDB execution migration %d could not verify its project catalog: %w", step.Version, err)
+				}
+			}
+			if isBusinessReportIssueCatalogRelease(step.Migration) {
+				if err := db.populateBusinessReportIssues(ctx); err != nil {
+					return state.audit, fmt.Errorf("ScyllaDB execution migration %d could not verify its Issue catalog: %w", step.Version, err)
+				}
+				if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
+					return state.audit, err
+				}
+			}
+			if isInsightSourceHistoryCatalogRelease(step.Migration) {
+				if err := db.initializeInsightSourceHistory(ctx); err != nil {
+					return state.audit, fmt.Errorf("ScyllaDB execution migration %d could not initialize Insight source history: %w", step.Version, err)
+				}
+				if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
+					return state.audit, err
+				}
+			}
+			if isInsightProjectHistoryCatalogRelease(step.Migration) {
+				if err := db.populateInsightProjectHistory(ctx); err != nil {
+					return state.audit, fmt.Errorf("ScyllaDB execution migration %d could not verify project Insight sources: %w", step.Version, err)
+				}
+				if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
+					return state.audit, err
+				}
+			}
+			if isInsightManagementCatalogRelease(step.Migration) || isNativeMRObservationsCatalogRelease(step.Migration) {
+				if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
+					return state.audit, err
+				}
+			}
+			if isNativeMRDiscoveryCatalogRelease(step.Migration) {
+				if err := db.populateNativeMRDiscovery(ctx); err != nil {
+					return state.audit, fmt.Errorf("ScyllaDB execution migration %d could not verify native MR discovery: %w", step.Version, err)
+				}
+				if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
+					return state.audit, err
+				}
+			}
+			if isBusinessReportRunCatalogRelease(step.Migration) {
+				if err := db.populateBusinessReportRuns(ctx, step.Version-1); err != nil {
+					return state.audit, fmt.Errorf("ScyllaDB execution migration %d could not verify its Run catalog: %w", step.Version, err)
+				}
+				if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
+					return state.audit, err
+				}
+				if err := RequireMySQLScyllaRuntimeAllowed(ctx, session, keyspace); err != nil {
+					return state.audit, errors.Join(errBusinessReportRunCatalog, err)
+				}
+			}
+			if isNativeMRTrackerCatalogRelease(step.Migration) {
+				if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
+					return state.audit, err
+				}
+				if err := RequireMySQLScyllaRuntimeAllowed(ctx, session, keyspace); err != nil {
+					return state.audit, errors.Join(errNativeMRTrackerUnavailable, err)
+				}
+			}
 			if err := db.seal(ctx, row); err != nil {
 				return state.audit, err
 			}
@@ -206,14 +530,135 @@ func catalogConfiguration(ctx context.Context, session *gocql.Session, keyspace 
 		return db, plan, audit, err
 	}
 	filename, err := db.optionalReleaseFilename(ctx, catalogMySQLIssueDispatchVersion)
-	if err != nil || filename != mysqlIssueDispatchCatalogFile {
-		return db, plan, audit, err
-	}
-	extended, err := readMySQLIssueDispatchCatalogPlan(plan)
 	if err != nil {
 		return db, plan, audit, err
 	}
-	return db, extended, newCatalogAudit(extended), nil
+	if filename == mysqlIssueDispatchCatalogFile {
+		plan, err = readMySQLIssueDispatchCatalogPlan(plan)
+		if err != nil {
+			return db, plan, audit, err
+		}
+		filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+		if err != nil {
+			return db, plan, newCatalogAudit(plan), err
+		}
+	}
+	if filename == businessDomainCatalogFilename(len(plan)+1) {
+		plan, err = extendBusinessDomainCatalogPlan(plan)
+		if err != nil {
+			return db, plan, newCatalogAudit(plan), err
+		}
+		filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+		if err != nil {
+			return db, plan, newCatalogAudit(plan), err
+		}
+		if filename == businessDomainAssignmentCatalogFilename(len(plan)+1) {
+			plan, err = extendBusinessDomainAssignmentCatalogPlan(plan)
+			if err != nil {
+				return db, plan, newCatalogAudit(plan), err
+			}
+			filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+			if err != nil {
+				return db, plan, newCatalogAudit(plan), err
+			}
+			if filename == businessReportProjectCatalogFilename(len(plan)+1) {
+				plan, err = extendBusinessReportProjectCatalogPlan(plan)
+				if err != nil {
+					return db, plan, newCatalogAudit(plan), err
+				}
+				filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+				if err != nil {
+					return db, plan, newCatalogAudit(plan), err
+				}
+				if filename == businessReportIssueCatalogFilename(len(plan)+1) {
+					plan, err = extendBusinessReportIssueCatalogPlan(plan)
+					if err != nil {
+						return db, plan, newCatalogAudit(plan), err
+					}
+					filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+					if err != nil {
+						return db, plan, newCatalogAudit(plan), err
+					}
+					if filename == insightSourcesCatalogFilename(len(plan)+1) {
+						plan, err = extendInsightSourcesCatalogPlan(plan)
+						if err != nil {
+							return db, plan, newCatalogAudit(plan), err
+						}
+						filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+						if err != nil {
+							return db, plan, newCatalogAudit(plan), err
+						}
+						if filename == insightExecutionWriteCatalogFilename(len(plan)+1) {
+							plan, err = extendInsightExecutionWriteCatalogPlan(plan)
+							if err != nil {
+								return db, plan, newCatalogAudit(plan), err
+							}
+							filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+							if err != nil {
+								return db, plan, newCatalogAudit(plan), err
+							}
+							if filename == insightSourceHistoryCatalogFilename(len(plan)+1) {
+								plan, err = extendInsightSourceHistoryCatalogPlan(plan)
+								if err != nil {
+									return db, plan, newCatalogAudit(plan), err
+								}
+								filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+								if err != nil {
+									return db, plan, newCatalogAudit(plan), err
+								}
+								if filename == insightProjectHistoryCatalogFilename(len(plan)+1) {
+									plan, err = extendInsightProjectHistoryCatalogPlan(plan)
+									if err != nil {
+										return db, plan, newCatalogAudit(plan), err
+									}
+									filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+									if err != nil {
+										return db, plan, newCatalogAudit(plan), err
+									}
+									if filename == insightManagementCatalogFilename(len(plan)+1) {
+										plan, err = extendInsightManagementCatalogPlan(plan)
+										if err != nil {
+											return db, plan, newCatalogAudit(plan), err
+										}
+										filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+										if err != nil {
+											return db, plan, newCatalogAudit(plan), err
+										}
+										if filename == nativeMRObservationsCatalogFilename(len(plan)+1) {
+											plan, err = extendNativeMRObservationsCatalogPlan(plan)
+											if err != nil {
+												return db, plan, newCatalogAudit(plan), err
+											}
+											filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+											if err != nil {
+												return db, plan, newCatalogAudit(plan), err
+											}
+											if filename == nativeMRDiscoveryCatalogFilename(len(plan)+1) {
+												plan, err = extendNativeMRDiscoveryCatalogPlan(plan)
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if err == nil && isNativeMRDiscoveryCatalogRelease(plan[len(plan)-1].Migration) {
+		filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+		if err == nil && filename == businessReportRunCatalogFilename(len(plan)+1) {
+			plan, err = extendBusinessReportRunCatalogPlan(plan)
+		}
+	}
+	if err == nil && isBusinessReportRunCatalogRelease(plan[len(plan)-1].Migration) {
+		filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+		if err == nil && filename == nativeMRTrackerCatalogFilename(len(plan)+1) {
+			plan, err = extendNativeMRTrackerCatalogPlan(plan)
+		}
+	}
+	return db, plan, newCatalogAudit(plan), err
 }
 
 func (db catalogDB) inspect(ctx context.Context, plan []catalogMigration) (catalogInspection, error) {

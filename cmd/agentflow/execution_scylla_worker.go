@@ -63,8 +63,13 @@ func runScyllaExecutionWorker(ctx context.Context, concurrency int) error {
 	if scyllaCutoverRuntimeConfigured() {
 		var worker scyllaworker.Service
 		var cleanup func()
+		var version int
 		session, err := openScyllaCutoverRuntime(startup, config, "worker", func(ctx context.Context, session *gocql.Session) (func(), error) {
-			var err error
+			audit, err := scylladb.AuditCatalog(ctx, session, config.Keyspace)
+			if err != nil {
+				return nil, err
+			}
+			version = audit.Version
 			worker, err = openScyllaExecutionWorker(ctx, session, config.Keyspace, false)
 			if err != nil {
 				return nil, err
@@ -81,7 +86,7 @@ func runScyllaExecutionWorker(ctx context.Context, concurrency int) error {
 		}
 		defer session.Close()
 		defer cleanup()
-		return run(worker, scyllaCutoverCatalogVersion)
+		return run(worker, version)
 	}
 	if scyllaRecommissionWorkerConfigured() {
 		stores, err := startScyllaRecommissionWorker(startup, config, instance)
@@ -208,12 +213,22 @@ func openScyllaExecutionWorker(ctx context.Context, session *gocql.Session, keys
 	if bounded {
 		return worker, nil
 	}
-	storage, err := openScyllaExecutionHTTPStorage(ctx, session, keyspace, core, nil)
+	repositories, err := scylladb.OpenRepositoriesRepo(ctx, session, keyspace, core.projects)
+	if err != nil {
+		return scyllaworker.Service{}, err
+	}
+	storage, err := openScyllaExecutionHTTPStorage(ctx, session, keyspace, core, repositories, nil)
 	if err != nil {
 		return scyllaworker.Service{}, err
 	}
 	worker.Issues = core.issueDispatch
 	worker.RunCalendar = func(ctx context.Context) { httpapi.RunScyllaIssueCalendar(ctx, storage) }
+	if core.issues.NativeMRDiscoveryAvailable() {
+		worker.RunNativeMR, err = openScyllaNativeMRObserver(ctx, session, keyspace, core, repositories)
+		if err != nil {
+			return scyllaworker.Service{}, fmt.Errorf("open ScyllaDB native MR observer: %w", err)
+		}
+	}
 	return worker, nil
 }
 

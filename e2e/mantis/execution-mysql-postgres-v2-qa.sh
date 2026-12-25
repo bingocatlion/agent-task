@@ -5,14 +5,19 @@ set -euo pipefail
 umask 077
 
 if (( $# < 1 || $# > 2 )); then
-  printf 'usage: %s evidence-directory [stage|authorize|abort]\n' "$0" >&2
+  printf 'usage: %s evidence-directory [stage|authorize|abort|space-artifacts|space-timeline|space-registration|insight-replay]\n' "$0" >&2
   exit 2
 fi
 mode=${2:-stage}
+relational_contract=''
 case "$mode" in
   stage) handoff_mode='' ;;
+  space-artifacts) handoff_mode='' ; relational_contract=space-artifact-contract ;;
+  space-timeline) handoff_mode='' ; relational_contract=space-timeline-contract ;;
+  space-registration) handoff_mode='' ; relational_contract=space-registration-contract ;;
+  insight-replay) handoff_mode='' ; relational_contract=insight-replay-contract ;;
   authorize|abort) handoff_mode=$mode ;;
-  *) printf 'Choose stage, authorize, or abort.\n' >&2; exit 2 ;;
+  *) printf 'Choose stage, authorize, abort, space-artifacts, space-timeline, space-registration, or insight-replay.\n' >&2; exit 2 ;;
 esac
 test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
 test -S /var/run/docker.sock
@@ -49,7 +54,7 @@ cleanup() {
   done
   if (( result == 0 && cleanup_status == 0 )) && [[ $phase == complete ]]; then
     mv -- "$scratch/coverage.out" "$evidence/coverage.out" || cleanup_status=$?
-    if [[ $mode != stage ]]; then
+    if [[ -n $handoff_mode ]]; then
       mv -- "$scratch/cli-coverage.out" "$evidence/cli-coverage.out" || cleanup_status=$?
     fi
   fi
@@ -63,9 +68,12 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 {
-  printf 'commit=%s\nmode=postgres-issue-dispatch-v2\nmysql_image=%s\npostgres_image=%s\n' \
-    "$(git rev-parse HEAD)" "$mysql_image" "$postgres_image"
-  printf 'handoff=%s\n' "$mode"
+  if [[ -n $relational_contract ]]; then
+    printf 'commit=%s\nmode=%s\n' "$(git rev-parse HEAD)" "$relational_contract"
+  else
+    printf 'commit=%s\nmode=postgres-issue-dispatch-v2\nhandoff=%s\n' "$(git rev-parse HEAD)" "$mode"
+  fi
+  printf 'mysql_image=%s\npostgres_image=%s\n' "$mysql_image" "$postgres_image"
   go version
 } >"$evidence/provenance.txt"
 docker_local 5m pull --platform linux/amd64 "$mysql_image" >"$scratch/mysql-pull.log" 2>&1
@@ -124,10 +132,12 @@ GRANT SHOW DATABASES, FLUSH_TABLES ON *.* TO 'fixture_reader'@'%';
 SQL
 
 phase=mysql-candidate
-candidate_db=mantis_test_reverse_e2e_postgres
-candidate_root=$(openssl rand -hex 24)
-candidate_port=$(start_mysql candidate "$candidate_db" "$candidate_root" --env 'MYSQL_ROOT_HOST=%')
-test "$mysql_port" != "$candidate_port"
+if [[ -z $relational_contract ]]; then
+  candidate_db=mantis_test_reverse_e2e_postgres
+  candidate_root=$(openssl rand -hex 24)
+  candidate_port=$(start_mysql candidate "$candidate_db" "$candidate_root" --env 'MYSQL_ROOT_HOST=%')
+  test "$mysql_port" != "$candidate_port"
+fi
 
 phase='postgres-init'
 pg_db=mantis_test_postgres_issue_dispatch
@@ -213,6 +223,88 @@ postgres_url() {
     "$1" "$2" "$pg_port" "$pg_db" "$scratch"
 }
 
+if [[ -n $relational_contract ]]; then
+  phase=contract-schema
+  MANTIS_EXECUTION_POSTGRES_MIGRATION_DSN="$(postgres_url fixture_admin "$pg_admin")" \
+    go run -mod=readonly ./cmd/agentflow -db-driver postgres -db-action init \
+    >"$scratch/contract-schema.log" 2>&1
+  docker_local 20s exec -i "$postgres" psql -h "$postgres_home/socket" -p "$pg_port" \
+    -U fixture_admin -d "$pg_db" -X -qAt -v ON_ERROR_STOP=1 \
+    -v runtime_role=fixture_runtime -v backup_role=fixture_reader \
+    <deploy/execution/postgres/roles.sql >"$scratch/contract-roles.log" 2>&1
+
+  phase=contract-tests
+  contract_mysql_dsn="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$mysql_db?parseTime=true"
+  contract_postgres_dsn="$(postgres_url fixture_runtime "$pg_runtime")"
+  if [[ $mode == space-artifacts ]]; then
+    tests=(TestSQLiteSpaceArtifactContract TestMySQLSpaceArtifactContract TestPostgresSpaceArtifactContract
+      TestSpaceArtifactStorageScopeAndReadFailures TestSpaceArtifactStorageAtomicAnnouncement
+      TestSpaceFeaturesArtifactsRawAndPublishing TestSpaceFeaturesLanesCatalogFlowAndUsage)
+    export MANTIS_EXECUTION_TEST_SPACE_ARTIFACT_MYSQL_DSN="$contract_mysql_dsn"
+    export MANTIS_EXECUTION_TEST_SPACE_ARTIFACT_POSTGRES_DSN="$contract_postgres_dsn"
+  elif [[ $mode == space-timeline ]]; then
+    tests=(TestSQLiteSpaceTimelineContract TestMySQLSpaceTimelineContract TestPostgresSpaceTimelineContract
+      TestSpaceTimelineRoutesScopeAndStorageFailures TestSpaceFeaturesThreadsMessagesAndDefaults)
+    export MANTIS_EXECUTION_TEST_SPACE_TIMELINE_MYSQL_DSN="$contract_mysql_dsn"
+    export MANTIS_EXECUTION_TEST_SPACE_TIMELINE_POSTGRES_DSN="$contract_postgres_dsn"
+  elif [[ $mode == space-registration ]]; then
+    tests=(TestSQLiteSpaceRegistrationContract TestMySQLSpaceRegistrationContract TestPostgresSpaceRegistrationContract
+      TestSpaceRegistrationRoutesLegacyAndRollback TestSpaceFeaturesLifecycleAndAuthorization
+      TestSpaceFeaturesThreadsMessagesAndDefaults TestSpaceFeaturesLanesCatalogFlowAndUsage
+      TestConversationLifecycle TestConversationRequirementIsExplicit TestConversationMessageAttachments
+      TestSpaceAIPromptAndPureHelpers TestSpaceValidationAndArtifactBranches)
+    export MANTIS_EXECUTION_TEST_SPACE_REGISTRATION_MYSQL_DSN="$contract_mysql_dsn"
+    export MANTIS_EXECUTION_TEST_SPACE_REGISTRATION_POSTGRES_DSN="$contract_postgres_dsn"
+  else
+    tests=(TestSQLiteInsightReplayContract TestMySQLInsightReplayContract TestPostgresInsightReplayContract
+      TestInsightsValidationAndHTTP TestInsightIngressPermissionsAndValidation)
+    export MANTIS_EXECUTION_TEST_INSIGHT_REPLAY_MYSQL_DSN="$contract_mysql_dsn"
+    export MANTIS_EXECUTION_TEST_INSIGHT_REPLAY_POSTGRES_DSN="$contract_postgres_dsn"
+  fi
+  pattern=$(IFS='|'; printf '^(%s)$' "${tests[*]}")
+  test_status=0
+  go test -mod=readonly -p=2 -count=1 -timeout=6m -json -covermode=set -coverpkg=agentflow/internal/... \
+    -coverprofile="$scratch/coverage.out" ./internal/repo ./internal/httpapi -run "$pattern" \
+    >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_status=$?
+
+  phase=contract-evidence
+  python3 - "$scratch/test.jsonl" "$evidence/test-summary.json" "$test_status" "${tests[@]}" <<'PY'
+import json
+from collections import Counter
+from pathlib import Path
+import sys
+
+input_path, report_path, status, *expected = sys.argv[1:]
+packages = {"agentflow/internal/repo", "agentflow/internal/httpapi"}
+package_pass = Counter()
+test_pass = Counter()
+failed = set()
+skipped = set()
+with Path(input_path).open() as stream:
+    for line in stream:
+        event = json.loads(line)
+        package = event.get("Package")
+        if package not in packages:
+            continue
+        name, action = event.get("Test"), event.get("Action")
+        if name is None and action == "pass":
+            package_pass[package] += 1
+        elif name and action == "pass" and "/" not in name:
+            test_pass[name] += 1
+        elif name and action == "fail":
+            failed.add(name)
+        elif name and action == "skip":
+            skipped.add(name)
+passed = (status == "0" and package_pass == Counter(packages) and test_pass == Counter(expected)
+          and not failed and not skipped)
+Path(report_path).write_text(json.dumps({"verified": passed, "expected": expected,
+    "passed": sorted(test_pass), "failed": sorted(failed), "skipped": sorted(skipped)}, indent=2) + "\n")
+sys.exit(not passed)
+PY
+  phase=complete
+  exit 0
+fi
+
 handoff_binary=''
 if [[ $mode != stage ]]; then
   phase=cli-build
@@ -281,12 +373,26 @@ package = Counter()
 unexpected = set()
 locations = set()
 reverse_failures = set()
+cutover_failures = set()
+batch_failure_stages = set()
+cutover_test = selector + "/cutover_activate"
 reverse_plan_test = selector + "/cutover_activate/reverse_plan"
 location = re.compile(r"^\s*(execution_migration_(?:batch|cutover|reverse_plan|reverse_candidate|reverse_handoff)_test\.go:\d+):")
 diagnostic = re.compile(r" postgres-v2-failure=([a-z-]+)/([a-z-]+)\n?")
+cutover_diagnostic = re.compile(r" postgres-v2-cutover-stage=([a-z-]+)\n?")
+batch_diagnostic = re.compile(r" postgres-v2-batch-stage=([a-z-]+)\n?")
+batch_stages = {
+    "credentials", "fixture-isolation", "initialize-and-seed", "source-plan", "freeze-and-drain",
+    "staging-rollback", "commit-and-replay", "independent-readback", "cutover",
+}
+cutover_stages = {
+    "fixture-roles", "initial-worker-fence", "source-freeze", "source-provenance", "prepare-replay", "prepared-worker-fence",
+    "abort-replay", "activate-replay", "activated-role-fences", "runtime-heartbeat", "runtime-shutdown", "first-write-fences",
+    "issue-dispatch", "reverse-plan",
+}
 diagnostic_stages = {
     "admin-sql", "reader-write-denial", "runtime-open", "runtime-seed", "cli-refusal", "cli-read",
-    "storage-snapshot", "stage-input-export", "stage-input-refusal", "stage-input-visitor", "stage-input-final-fence",
+    "fixture-drain", "storage-snapshot", "stage-input-export", "stage-input-refusal", "stage-input-visitor", "stage-input-final-fence",
 }
 diagnostic_kinds = {
     "unexpected-success", "deadline-exceeded", "context-canceled", "postgres-error", "dispatch-mismatch", "unexpected-receipt",
@@ -306,6 +412,14 @@ with (directory / "test.jsonl").open() as stream:
             handoff_witnesses += 1
         if action == "output" and test in events and (match := location.match(output)):
             locations.add(match[1])
+            if test == selector and match[1].startswith("execution_migration_batch_test.go:"):
+                marker = batch_diagnostic.fullmatch(output[match.end():])
+                if marker and marker[1] in batch_stages:
+                    batch_failure_stages.add(marker[1])
+            if test == cutover_test and match[1].startswith("execution_migration_cutover_test.go:"):
+                marker = cutover_diagnostic.fullmatch(output[match.end():])
+                if marker and marker[1] in cutover_stages:
+                    cutover_failures.add(marker[1])
             if test == reverse_plan_test and match[1].startswith("execution_migration_reverse_plan_test.go:"):
                 marker = diagnostic.fullmatch(output[match.end():])
                 if marker and marker[1] in diagnostic_stages and marker[2] in diagnostic_kinds:
@@ -366,6 +480,8 @@ summary = {
     "handoff": mode, "handoff_witnesses": handoff_witnesses,
     "cli_files": cli_files,
     "unexpected_test_count": len(unexpected), "failure_locations": [] if passed else sorted(locations),
+    "batch_failure_stages": sorted(batch_failure_stages) if events[selector]["fail"] else [],
+    "cutover_failure_stages": sorted(cutover_failures) if events[cutover_test]["fail"] else [],
     "reverse_failures": [] if events[reverse_plan_test]["fail"] == 0 else [
         {"location": source, "stage": stage, "kind": kind} for source, stage, kind in sorted(reverse_failures)
     ],

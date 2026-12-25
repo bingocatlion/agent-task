@@ -67,7 +67,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 	workload scyllaMySQLRuntimeWorkloadFixture, authority executionstorage.ScyllaMySQLRuntimeAuthority, authoritySHA string, grantArgs []string,
 	audit, plan func(bool, string) ([]byte, error), restore scyllaRuntimeRestoreFixtureCommand,
 ) {
-	t.Helper()
+	markSQL065FixturePhase(t, "runtime-startup-probes")
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	binding := authority.Binding
@@ -185,7 +185,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 		})
 		return p, base
 	}
+	markSQL065FixturePhase(t, "runtime-api-start")
 	api, base := start("api", workload.apiDSN, firstPhase, loopback, "")
+	markSQL065FixturePhase(t, "runtime-worker-start")
 	worker, _ := start("worker", workload.workerDSN, firstPhase, loopback, base)
 	call := func(method, path string, body, into any, allowed ...int) {
 		t.Helper()
@@ -218,6 +220,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 		response, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		t.Fatalf("%s %s got %d want %v: %s", method, path, resp.StatusCode, allowed, redact.Replace(string(response)))
 	}
+	markSQL065FixturePhase(t, "runtime-runner-enrollment")
 	var bind struct{ Code string }
 	call(http.MethodGet, "/api/runs/"+historicalID, nil, nil, http.StatusOK)
 	call(http.MethodPost, "/api/runs/"+historicalID+"/approve", nil, nil, http.StatusForbidden)
@@ -258,6 +261,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 	outside["projectId"], outside["workflowId"] = project, "foreign-workflow"
 	call(http.MethodPost, "/api/runs/dispatch", outside, nil, http.StatusForbidden)
 	call(http.MethodPost, "/runners/tasks/foreign-task/start", nil, nil, http.StatusForbidden)
+	markSQL065FixturePhase(t, "runtime-first-dispatch")
 	var run domain.Run
 	call(http.MethodPost, "/api/runs/dispatch", dispatch, &run, http.StatusCreated)
 	id := run.ID
@@ -271,6 +275,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 		evidence.DispatchKey != dispatch["dispatchKey"] || evidence.AuthoritySHA256 != authoritySHA || evidence.Fingerprint == "" {
 		t.Fatalf("first-write evidence did not bind exactly to the committed dispatch: %v", err)
 	}
+	markSQL065FixturePhase(t, "runtime-runner-result")
 	runPath := "/api/runs/" + id
 	awaitCutoverFixture(t, ctx, "Runner result and waiting approval", func() bool {
 		call(http.MethodGet, runPath, nil, &run, http.StatusOK)
@@ -282,6 +287,19 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 			var taskError string
 			_ = c.admin.QueryRowContext(ctx, `SELECT COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.error')),'')
 				FROM runner_tasks WHERE JSON_UNQUOTE(JSON_EXTRACT(payload,'$.runId'))=? AND provider='terminal' LIMIT 1`, id).Scan(&taskError)
+			diagnostic := strings.ToLower(message + "\n" + taskError)
+			kind := "other"
+			switch {
+			case strings.Contains(diagnostic, "permission denied"), strings.Contains(diagnostic, "operation not permitted"):
+				kind = "permission"
+			case strings.Contains(diagnostic, "sandbox"), strings.Contains(diagnostic, "bwrap"):
+				kind = "sandbox"
+			case strings.Contains(diagnostic, "timed out"), strings.Contains(diagnostic, "timeout"), strings.Contains(diagnostic, "deadline exceeded"):
+				kind = "timeout"
+			case strings.Contains(diagnostic, "no eligible runner"), strings.Contains(diagnostic, "runner unavailable"):
+				kind = "runner-unavailable"
+			}
+			t.Logf("SQL065 failure before approval status=%s kind=%s", run.Status, kind)
 			t.Fatalf("Run terminated before approval: %s: %s, Runner: %s", run.Status, redact.Replace(message), redact.Replace(taskError))
 		}
 		return run.Nodes["review"] != nil && run.Nodes["review"].Status == "waiting_approval"
@@ -289,6 +307,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 	if run.Nodes["shell"] == nil || !strings.Contains(run.Nodes["shell"].Output, "sql065-proof") {
 		t.Fatal("Runner result was missing at approval")
 	}
+	markSQL065FixturePhase(t, "runtime-approval-and-artifact")
 	review := run.Nodes["review"]
 	call(http.MethodPost, runPath+"/approve", domain.HumanDecision{NodeID: review.NodeID, Context: "SQL 065 fixture approval",
 		Expected: &domain.NodeDecisionExpectation{Status: review.Status, Attempt: review.Attempt, ReworkCount: review.ReworkCount}}, nil, http.StatusOK)
@@ -322,6 +341,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 			artifactResponse.StatusCode, len(body), err)
 	}
 
+	markSQL065FixturePhase(t, "runtime-workspace-cleanup")
 	var admission, cleanupTask string
 	var cleaned, released bool
 	t.Cleanup(func() {
@@ -361,6 +381,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 		t.Fatalf("SQL 065 ordinary cleanup changed prior imported terminal history: %v", err)
 	}
 	t.Log("SQL065 kept the prior imported terminal Run and its dispatch readable without starting workspace cleanup")
+	markSQL065FixturePhase(t, "runtime-restart-replay")
 	runner.stop(t)
 	worker.stop(t)
 	api.stop(t)
@@ -385,6 +406,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 	f.assertSourceFrozen(t)
 	t.Log("SQL065 ordinary MySQL API and Worker verified real Runner execution, persisted approval and exact post-write replay")
 
+	markSQL065FixturePhase(t, "runtime-post-write-audit")
 	c.exec(t, "ALTER USER "+apiAccount+" ACCOUNT LOCK")
 	c.exec(t, "ALTER USER "+workerAccount+" ACCOUNT LOCK")
 	c.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
@@ -425,7 +447,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 func (f mysqlScyllaHandoffFixture) verifyScyllaMySQLRuntimeRestorePlan(t *testing.T, c reverseCandidateFixture, invoke func(bool, string) ([]byte, error),
 	restore scyllaRuntimeRestoreFixtureCommand, runID, dispatchKey, auditSHA string, audit executionstorage.ScyllaMySQLRuntimePostWriteAudit,
 ) {
-	t.Helper()
+	markSQL065FixturePhase(t, "historical-restore-plan")
 	for _, denial := range []struct {
 		source bool
 		hash   string

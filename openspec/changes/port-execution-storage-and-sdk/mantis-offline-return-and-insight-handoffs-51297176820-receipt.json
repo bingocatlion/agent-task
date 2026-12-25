@@ -1,0 +1,67 @@
+{
+  "common_candidate": {
+    "source_revision": "d8e239c22441c878ca061858117493ca574938cc",
+    "passing_scopes": {
+      "legacy-insight-handoff": {
+        "job": "https://github.com/bingocatlion/agent-task/actions/runs/51295586011/job/158457373826",
+        "witness": 1,
+        "cleanup_exit": 0
+      },
+      "offline-settled-family-return": {
+        "job": "https://github.com/bingocatlion/agent-task/actions/runs/51295586011/job/158457373657",
+        "witness": true,
+        "cleanup_exit": 0
+      },
+      "scylla-insight-http": {
+        "job": "https://github.com/bingocatlion/agent-task/actions/runs/51295586011/job/158457373854",
+        "witness": {
+          "ordinary": {
+            "run": 1,
+            "pass": 1
+          },
+          "with_project_history": {
+            "run": 1,
+            "pass": 1
+          },
+          "with_management": {
+            "run": 1,
+            "pass": 1
+          },
+          "with_native_mr_observations": {
+            "run": 1,
+            "pass": 1
+          }
+        },
+        "cleanup_exit": 0
+      }
+    }
+  },
+  "approved_insight_handoff": {
+    "source_revision": "ba3b9b20300ecdf6ffc1f2d70cbddd431acf2a20",
+    "job": "https://github.com/bingocatlion/agent-task/actions/runs/51297176820/job/158462748242",
+    "verified": true,
+    "approved_witnesses": 1,
+    "cleanup_exit": 0
+  },
+  "native_mr_retry": {
+    "failure_job": "https://github.com/bingocatlion/agent-task/actions/runs/51295586011/job/158457373811",
+    "failure_locations": {
+      "TestScyllaExecutionNativeMRObservationKeepsExactSettledAuthority": [
+        "native_mr_observations_integration_test.go:98"
+      ]
+    },
+    "cleanup_exit": 0,
+    "updated_source_revision": "6da6a7648650196ba7893d3b59ab451ba296e392",
+    "run": "https://github.com/bingocatlion/agent-task/actions/runs/51298340440"
+  },
+  "provisioning_retry": {
+    "source_revision": "6da6a7648650196ba7893d3b59ab451ba296e392",
+    "run": "https://github.com/bingocatlion/agent-task/actions/runs/51298340440"
+  },
+  "platform_coverage_baseline": {
+    "source_revision": "3f8a5f5afa75e843525dc8ceaba781037c0f1f99",
+    "run": "https://github.com/bingocatlion/agent-task/actions/runs/51297558406",
+    "required_percent": 84.8,
+    "is_final_candidate": false
+  }
+}

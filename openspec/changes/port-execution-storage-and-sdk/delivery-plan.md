@@ -2083,3 +2083,47 @@ GitHub Actions 运行 50445873327 在 Ubuntu 三成员 TLS MongoDB 8.0.32 夹具
 GitHub Actions 运行 50445873327 的 ScyllaDB 存储任务通过。单节点合同和三机架 TLS RF3 合同各有 7 项通过且无跳过。三机架回执确认 3 个成员、3 个机架、RF3、schema agreement 和 TLS。失去多数派时 HTTP 返回 503，恢复后原回执重放和新事件均成功。4.3 的专用服务端 p95 容量和跨物理主机拓扑仍开放。 [ScyllaDB 存储回执](scylladb-execution-rf3-capacity-recovery-receipt.json)
 
 本机隔离三机架 TLS RF3 ScyllaDB 热点容量合同通过。20 个并发 Agent 完成 80 次写入，80 次确认和提交，服务端 p95 为 40.98225 ms，阶段总 p95 为 40.964458 ms，单 Agent 基线 p95 为 14.874583 ms。条件节点批次 143 次全部应用，没有拒绝、不确定批次或同桶重叠。服务端 p95 低于 100 ms 门禁。 [容量日志](../../output/mantis-scylla-capacity-local/hotspot.log)
+
+### 4.4 同提交认证迁移与执行恢复复验
+
+Platform 候选 `83062412186470ac0d0f38e5e4135fff78fe858b` 的九份独立回执均已核对提交、测试结果及夹具清理。SQL 065 覆盖普通 MySQL Run、写后审计、历史导入、独立读回与发布。检查点对账覆盖最终源围栏与日志写入拒绝后的回滚、精确重放、SQL 060 和 SQL 062 读回。原生需求回切验证 Runner HTTP、限定授权、越权拒绝及重启。原生 Worker 接手复现原 Runner 执行并释放 FIFO，检查点返工使用同提交的独立进程。PostgreSQL v2 迁移暂存通过四个测试事件，回切授权及撤销各通过五个事件并取得一份原生 CLI 回执。MongoDB 冻结 Issue v2 在认证双库上验证原归属、生命周期、冻结回放和目标复核。这些托管回执证明对应迁移或恢复场景。整仓发布准入和物理三节点容量继续按原门槛执行。 [认证复验回执](platform-83062412-authenticated-recovery-receipt.json) [Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/51242972723)
+
+### 4.4 MongoDB 已结算父子运行的迁移范围
+
+候选 `2035b418` 在真实 MySQL 和 MongoDB 上核对了现有正向归档边界。夹具构造两层子运行、共享 Runner 工作区与旧版父运行列为空的情况。悬空和出现在其他项目中的子引用均被拒绝。恢复有效父子链并持久冻结源库后，现有 v1 暂存拒绝这组运行，独立连接确认候选库没有留下回执和执行写入。原有的普通派发档案仍可暂存、独立校验和离线重放。 [认证双库作业](https://github.com/bingocatlion/agent-task/actions/runs/51277293920/job/158396124208)
+
+正向移植需增加独立版本的冻结清单及证明。清单保留原 Run ID、父运行和节点身份、当前子尝试与历史尝试、共享工作区身份、原派发键和清理回执。已发布的归档版本及回执格式保持兼容。MongoDB 投影按原身份读取父子链，并把全量子运行纳入暂存、源库断开后的重放检查和候选端篡改检查。反向导出仍需独立核对全部原子运行与工作区关系。验收覆盖别的项目引用、历史尝试、同工作区读取、产物与时间线、独立核验和受控回退。
+
+### 4.2 ScyllaDB 需求历史专项复验
+
+候选 18cb1b86 的专项通过 8 项，原需求双尝试用例失败，夹具清理成功。定位到派发夹具继承了一条没有时间戳的启动事件。e711ae1e 改用带时间戳的排队事件，并核对报表保留事件与脱敏结果。原报表校验保持严格，修订候选 e711ae1e 的九项单节点用例均通过，无跳过，已清理夹具。 [首次回执](scylladb-18cb1b86-native-issue-test-result.json) [专项复验](https://github.com/bingocatlion/agent-task/actions/runs/51247530325) [九项通过回执](scylladb-e711ae1e-native-issue-candidate-receipt.json)
+
+候选 1196f5ff 增加按项目分桶的需求完整性账本。可选数据库升级会离线回填原需求并独立核验数量。新建与移动时先写候选，再发布需求。读取复核范围、原记录版本和删除状态。中断的创建需以同一 ID 重试。公共报表仍等待 MR 与 Insight 的归因。
+
+同一候选的 11 项单节点 ScyllaDB 专项通过，完整清单覆盖普通与历史导入两条升级链。 [专项回执](platform-1196f5ff-domain-and-replay-receipt.json)
+
+已新增可选的冻结 Insight v2 离线导出。它沿用独立批准的冻结归档，校验原范围和两个原始标识，并提供逐条可复算的业务数据摘要。v1 维持原校验。跨来源统计仍需独立的别名授权。
+
+有数据的归档在 MySQL 与 MongoDB 双库通过，并核对真实 CLI 执行 v2 导出和摘要生成。空归档也通过同候选双库复验，附带两项参数与审批校验回执。 [空归档复验](https://github.com/bingocatlion/agent-task/actions/runs/51250117133) [专项回执](platform-1196f5ff-domain-and-replay-receipt.json)
+
+候选 83062412 的 ScyllaDB 首分片完成了全部用例。51 项通过，3 项均失败于专用键空间清理，容器清理成功。3b946b28 对可恢复的 DROP 短故障仅重试一次，并复查键空间消失。回执增加脱敏故障类别。修订后的真库首分片 56 项均通过，清理无异常。新候选真库复验待结果。 [修订分片回执](scylladb-65552eb7-storage-shard-pass-receipt.json) [原分片回执](scylladb-83062412-storage-shard-cleanup-result.json)
+
+Platform 候选 83062412 在 Hub MongoDB 联测中遇到 PostgreSQL 激活锁冲突。用例当时尚未执行篡改检查。65552eb7 只在夹具中重试该错误，仍要求实际失败码与两份并发成功回执匹配。65552eb7 已通过两套三成员 Hub 联测，各七项。 [原失败作业](https://github.com/bingocatlion/agent-task/actions/runs/51242972723/job/158283627611) [整仓复验](https://github.com/bingocatlion/agent-task/actions/runs/51250212335)
+
+旧制品的两轮物理测试中，第一轮 12 项达到或超过 150 ms，均触发 Runner 版本变化重读。第二轮有 13 项，其中 12 项触发重读。候选 65552eb7 将更新后的 Runner 快照用于下一轮派发授权检查。每轮仍重新校验项目、账户和 Runner 版本，关闭阶段读取完整 Runner 投影。四项授权竞态和匹配制品的三机对照均已通过。 [逐请求统计](scylladb-physical-dispatch-retry-tail-receipt.json) [授权竞态与对照制品](https://github.com/bingocatlion/agent-task/actions/runs/51250297812) [物理容量和恢复](scylladb-65552eb7-physical-capacity-and-recovery-receipt.json)
+
+候选 a73883d8 加入项目级原生执行证据读取。它复核需求清单、权限和执行版本。证据不完整或超出单次核验范围时，整次读取失败。MR 与 Insight 的交付归因仍待补齐。ScyllaDB 单节点专项通过 12 项，无跳过，已清理夹具。 [项目证据回执](scylladb-a73883d8-native-project-evidence-receipt.json)
+
+候选 a73883d8 在同一 MongoDB 派发事务复用已加锁的项目权限记录。三个兼容请求最多少写两次项目锁。每项仍复核写权限，每次新派发仍校验 Runner 会话。事务重试重新读取原权限。MongoDB 单成员专项通过三项，覆盖权限撤销、混合重放和事务回滚。 [专项回执](mongodb-a73883d8-fixed-dispatch-fence-receipt.json) [容量制品](https://github.com/bingocatlion/agent-task/actions/runs/51253214086)
+
+原生 Issue 反向迁移授权在候选 65552eb7 首次复验失败。添加脱敏定位后，6a9827c2 的专项通过，并取得真实 Worker 授权回执。 [双库复验回执](mongodb-65552eb7-6a9827c2-authorization-rechecks.json)
+
+候选 d0f94678 加入 ScyllaDB Insight 来源登记。凭据仅存摘要，撤销后保留来源历史。两种目录迁移均通过，单节点专项合计 13 项，无跳过。 [来源登记回执](scylladb-d0f94678-insight-source-registry-receipt.json)
+
+候选 848ebd2e 在同一来源分区写入执行事实和两个幂等凭据。写入同步核验撤销状态和数据库时间。两种迁移路径与原 HTTP 校验已通过 CI。项目级计数、分页与公开上报仍待完成。 [执行写入回执](scylladb-848ebd2e-insight-execution-write-receipt.json)
+
+### 4.3 新派发容量与故障恢复复验
+
+候选 65552eb7 通过三台物理 ScyllaDB RF3 对照。两轮新建派发 p95 为 116.978 和 127.734 ms，p99 为 119.909 和 130.603 ms。四轮 400 项原运行均由真实 Runner 结算。故障恢复读回并结算 201 项，原节点身份和 Writer 进程一致。测试令牌已撤销，三机夹具已清理。 [容量和恢复回执](scylladb-65552eb7-physical-capacity-and-recovery-receipt.json)
+
+候选 d0f94678 同次 Go 汇总为 83.1262%，覆盖 130,317 / 156,770 条语句。距 84.8% 门槛差 2,624 条。 [同次覆盖回执](platform-d0f94678-go-coverage-83-1262-receipt.json)

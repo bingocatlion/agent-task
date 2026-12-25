@@ -58,7 +58,12 @@ func TestMySQLPostgresMigrationBatchIssueDispatch(t *testing.T) {
 }
 
 func testMySQLPostgresMigrationBatchRecovery(t *testing.T, envPrefix string, withIssueDispatch bool) {
-	t.Helper()
+	phase := "credentials"
+	defer func() {
+		if t.Failed() {
+			t.Logf("postgres-v2-batch-stage=%s", phase)
+		}
+	}()
 	mysqlAdmin := os.Getenv(envPrefix + "MYSQL_ADMIN_DSN")
 	mysqlStage := os.Getenv(envPrefix + "MYSQL_READER_DSN")
 	pgAdmin := os.Getenv(envPrefix + "POSTGRES_ADMIN_DSN")
@@ -74,6 +79,7 @@ func testMySQLPostgresMigrationBatchRecovery(t *testing.T, envPrefix string, wit
 		t.Skip("requires separately disposable loopback MySQL and verified-TLS PostgreSQL batch fixtures")
 	}
 	ctx := t.Context()
+	phase = "fixture-isolation"
 	myTarget := guardedBatchMySQL(t, mysqlAdmin)
 	myReader := guardedBatchMySQL(t, mysqlStage)
 	defer myReader.Close()
@@ -127,6 +133,7 @@ func testMySQLPostgresMigrationBatchRecovery(t *testing.T, envPrefix string, wit
 			t.Fatal(err)
 		}
 	}
+	phase = "initialize-and-seed"
 	if err := (executionDatabase{driver: "mysql", mysql: mysqlAdmin}).administer(ctx, "init", io.Discard); err != nil {
 		t.Fatal(err)
 	}
@@ -153,6 +160,7 @@ func testMySQLPostgresMigrationBatchRecovery(t *testing.T, envPrefix string, wit
 	target.Close()
 	assertBatchFixtureReaderPermissions(t, myReader, pgStage)
 
+	phase = "source-plan"
 	config := executionDatabase{driver: "mysql", mysql: mysqlStage, postgres: pgStage, postgresStaging: pgStage,
 		migrationProject: "batch-fixture-project"}
 	var out bytes.Buffer
@@ -207,6 +215,7 @@ func testMySQLPostgresMigrationBatchRecovery(t *testing.T, envPrefix string, wit
 	} else if plan.Counts.IssueDispatchAttempts != 0 || plan.Counts.IssueDispatchTasks != 0 || plan.SourceDigestFormat != "sha256/mysql-project-plan-v1" {
 		t.Fatalf("pre-ledger migration plan changed format: %+v", plan)
 	}
+	phase = "freeze-and-drain"
 	reject(config, migrationVerifyAction, "no committed receipt")
 	reject(config, migrationStageAction, "CONNECT revoked")
 	pgExec("REVOKE CONNECT ON DATABASE " + dbName + " FROM PUBLIC")
@@ -238,6 +247,7 @@ func testMySQLPostgresMigrationBatchRecovery(t *testing.T, envPrefix string, wit
 	activeSession.Close()
 	activeTarget.Close()
 
+	phase = "staging-rollback"
 	stale := config
 	stale.migrationSourceSHA = strings.Repeat("0", 64)
 	reject(stale, migrationStageAction, "source digest changed")
@@ -260,6 +270,7 @@ func testMySQLPostgresMigrationBatchRecovery(t *testing.T, envPrefix string, wit
 	assertUnstaged()
 	pgExec("ALTER TABLE mantis_execution.execution_migration_batches DROP CONSTRAINT fixture_refuse_receipt")
 
+	phase = "commit-and-replay"
 	if err := config.administer(ctx, migrationStageAction, auditShortWriter{}); !errors.Is(err, io.ErrShortWrite) {
 		t.Fatalf("expected a lost command response after the durable commit: %v", err)
 	}
@@ -339,6 +350,7 @@ func testMySQLPostgresMigrationBatchRecovery(t *testing.T, envPrefix string, wit
 		t.Fatal("restoring exact target state must reproduce the original receipt")
 	}
 
+	phase = "independent-readback"
 	pgExec("REVOKE INSERT, UPDATE ON ALL TABLES IN SCHEMA mantis_execution FROM " + stageName)
 	reader := guardedPostgresReleaseConnection(t, pgStage)
 	_, err = reader.ExecContext(ctx, "UPDATE mantis_execution.runs SET status = status WHERE FALSE")
@@ -353,6 +365,7 @@ func testMySQLPostgresMigrationBatchRecovery(t *testing.T, envPrefix string, wit
 	}
 	t.Logf("staging rollback, lost acknowledgement recovery and target readback: %s", independent)
 	if mode := os.Getenv(envPrefix + "CUTOVER_MODE"); mode != "" {
+		phase = "cutover"
 		t.Run("cutover_"+mode, func(t *testing.T) {
 			testMySQLPostgresMigrationCutover(t, mode, myTarget, mysqlStage, config, pgAdmin, stageRole, envPrefix, withIssueDispatch)
 		})

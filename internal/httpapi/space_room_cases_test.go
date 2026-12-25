@@ -27,8 +27,8 @@ func TestSpaceAIPromptAndPureHelpers(t *testing.T) {
 	if err := f.s.PutSpaceMember(domain.SpaceMember{SpaceID: room.ID, UserID: f.user.ID, Name: "Member", Title: "Owner"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.PutSpaceArtifact(domain.SpaceArtifact{ID: "cvb-r2-doc", SpaceID: room.ID, Kind: "doc", Title: "Doc",
-		Summary: "summary", Body: "document body"}, 0); err != nil {
+	if _, err := f.s.WriteSpaceArtifact(t.Context(), room.ProjectID, domain.SpaceArtifact{ID: "cvb-r2-doc", SpaceID: room.ID, Kind: "doc", Title: "Doc",
+		Summary: "summary", Body: "document body"}, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	old := domain.ChatMessage{ID: "cvb-r2-old", RoomID: room.ID, Kind: "text", Author: "Member", Body: "Earlier",
@@ -42,13 +42,16 @@ func TestSpaceAIPromptAndPureHelpers(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &spacesHandlers{deps: &deps{repo: f.s}}
-	prompt := h.aiPrompt(room, space, msg)
+	prompt, err := h.aiPrompt(t.Context(), room, space, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{"Requirement", "Detailed requirement", "Space summary", "Member", "document body", "Earlier", "spec.md", spaceDeliverablePrompt} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt missing %q", want)
 		}
 	}
-	if got := h.aiPrompt(room, domain.RequirementSpace{ID: room.ID, ProjectID: room.ProjectID}, msg); !strings.Contains(got, "还没有关联需求") {
+	if got, err := h.aiPrompt(t.Context(), room, domain.RequirementSpace{ID: room.ID, ProjectID: room.ProjectID}, msg); err != nil || !strings.Contains(got, "还没有关联需求") {
 		t.Fatal("unlinked requirement prompt missing")
 	}
 

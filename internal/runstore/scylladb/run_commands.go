@@ -52,6 +52,8 @@ type RunsRepo struct {
 	session                    *gocql.Session
 	table, index, indexBuckets string
 	projectAutoQueue           string
+	reportRuns                 *businessReportRunIndex
+	nativeMRTracker            bool
 	mySQLRunAliases            string
 	mySQLRunPublications       string
 	mySQLStageRows             string
@@ -76,7 +78,12 @@ func OpenRunsRepo(ctx context.Context, session *gocql.Session, keyspace string) 
 	if audit.Version != audit.TargetVersion {
 		return nil, errors.New("ScyllaDB execution catalog requires explicit upgrade")
 	}
-	return versionedRunsRepo(session, keyspace, audit.Version), nil
+	repo := versionedRunsRepo(session, keyspace, audit.Version)
+	if hasBusinessReportRunCatalog(audit) {
+		repo.reportRuns = newBusinessReportRunIndex(session, keyspace)
+		repo.nativeMRTracker = isNativeMRTrackerCatalogRelease(audit.History[audit.Version-1])
+	}
+	return repo, nil
 }
 
 func versionedRunsRepo(session *gocql.Session, keyspace string, version int) *RunsRepo {
@@ -531,6 +538,11 @@ func (r *RunsRepo) reserveAuthorizedCommandOnce(ctx context.Context, dispatch ru
 			return runCommand{}, false, err
 		}
 		columns, bindings, values = columns+", run_header", bindings+", ?", append(values, header)
+	}
+	if r.reportRuns != nil {
+		if err := r.reportRuns.prepareCandidate(ctx, next.projectID, next.address); err != nil {
+			return runCommand{}, false, err
+		}
 	}
 	if next.fixedAdmission != nil {
 		if next.fixedAdmission.Auto != nil {

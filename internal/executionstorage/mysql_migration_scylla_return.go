@@ -32,6 +32,9 @@ func (intent ScyllaMySQLReturnIntent) Validate() error {
 	if err := intent.Stage.validateReconciliation(); err != nil {
 		return err
 	}
+	if intent.Stage.Source.Format == ScyllaMySQLReverseReportFormat {
+		return errors.New("ScyllaDB report return authorization requires the staged Insight history in format 5")
+	}
 	candidate := intent.Stage.Candidate
 	seen := make(map[string]bool)
 	for _, account := range []string{candidate.WriterAccount, candidate.ReaderAccount, intent.OperatorAccount, intent.RuntimeAccount} {
@@ -180,6 +183,7 @@ func processScyllaMySQLReturn(ctx context.Context, db *sql.DB, intent ScyllaMySQ
 		}()
 		if committed || recheck == nil || !migrationDigestPattern.MatchString(bindingSHA) ||
 			input.Proof != stage.Source || input.NativeSnapshotSHA256 != stage.NativeSnapshotSHA256 ||
+			input.OriginalSQLSHA256 != stage.OriginalSQLSHA256 || input.ReportApprovalSHA256 != stage.ReportApprovalSHA256 ||
 			mysqlReverseHash(input.OriginalServerUUID) != stage.OriginalMySQLServerSHA256 {
 			return errors.New("ScyllaDB reverse handoff requires the exact pinned original MySQL, sealed source snapshot and bound destination")
 		}
@@ -317,7 +321,7 @@ func scyllaMySQLReturnMatchesHistory(receipt ScyllaMySQLReturnReceipt, stage Scy
 	history ScyllaMySQLReconciliationReceipt,
 ) bool {
 	binding := receipt.Binding
-	if binding.Source.Format != 0 && binding.Source.Format != ScyllaMySQLReverseNativeIssueFormat {
+	if binding.Source.Format != 0 && binding.Source.Format != ScyllaMySQLReverseNativeIssueFormat && binding.Source.Format != ScyllaMySQLReverseInsightFormat {
 		return false
 	}
 	stageSHA, err := mysqlReverseReceiptSHA256(stage)

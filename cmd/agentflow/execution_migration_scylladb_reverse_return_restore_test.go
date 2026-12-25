@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore/scylladb"
 
@@ -30,7 +31,7 @@ const scyllaWorkerActivationFixtureEnv = scyllaMigrationFixturePrefix + "RESTORE
 
 func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candidate reverseCandidateFixture, plan scylladb.ScyllaMySQLReversePlan,
 	intent executionstorage.ScyllaMySQLReturnIntent, decision executionstorage.ScyllaMySQLReturnReceipt, terminal []byte,
-	operatorDSN, auditorPassword string,
+	operatorDSN, auditorPassword string, archivedRuns ...domain.Run,
 ) {
 	t.Helper()
 	controlPath := os.Getenv(scyllaProjectRestoreControlEnv)
@@ -86,7 +87,8 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 		if step == "recommission-worker-check" || step == "recommission-stage-work" || step == "recommission-seal-work" || strings.HasPrefix(step, "cutover-") {
 			cmd.Env = append(cmd.Env, scyllaRecommissionWorkerPasswordEnv+"="+workerPassword)
 		}
-		runtimePhase := step == "cutover-overgrant" || step == "cutover-runtime"
+		runtimePhase := step == "cutover-overgrant" || step == "cutover-runtime" || strings.HasPrefix(step, "cutover-report-") ||
+			strings.HasPrefix(step, "cutover-scope-") || strings.HasPrefix(step, "cutover-insight-") || strings.HasPrefix(step, "cutover-native-report-")
 		if step == "cutover-authorize" || step == "cutover-verify" || runtimePhase {
 			cmd.Env = append(cmd.Env, scyllaCutoverDecisionPasswordEnv+"="+cutoverPassword)
 		}
@@ -160,7 +162,10 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 	if err != nil || !bytes.Equal(verified, out) {
 		t.Fatalf("independent read-only verification did not reproduce the project restore: %v", err)
 	}
-	if plan.Version == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
+	if plan.Version == executionstorage.ScyllaMySQLReverseInsightFormat {
+		t.Log("SCYLLA_REPORT_RETURN_RESTORE verified the approved project change, immutable report history and independent replay")
+	}
+	if plan.Version == executionstorage.ScyllaMySQLReverseNativeIssueFormat || plan.Version == executionstorage.ScyllaMySQLReverseInsightFormat {
 		t.Run("worker_recommission_plan", func(t *testing.T) {
 			const nextRole = "fixture_scylla_recommission_worker"
 			digest := scyllaReverseReceiptDigest(verified)
@@ -204,10 +209,15 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 								}
 								if os.Getenv(scyllaRecommissionWorkloadFixtureBinaryEnv) != "" {
 									t.Run("business_workload", func(t *testing.T) {
-										control("recommission-stage-work")
-										workload := f.invokeScyllaRecommissionWorkload(t, "submit", cfg, auditorPassword, scyllaReverseReceiptDigest(receipt))
-										control("recommission-seal-work")
+										workload := func() scylladb.MySQLScyllaRecommissionWorkload {
+											control("recommission-stage-work")
+											defer control("recommission-seal-work")
+											return f.invokeScyllaRecommissionWorkload(t, "submit", cfg, auditorPassword, scyllaReverseReceiptDigest(receipt))
+										}()
 										cutover := f.testScyllaRecommissionWorkerRuntime(t, candidate, cfg, intent.ScyllaAuditor, auditorPassword, receipt, &workload)
+										if plan.Version == executionstorage.ScyllaMySQLReverseInsightFormat && !t.Failed() {
+											t.Log("SCYLLA_REPORT_RETURN_RECOMMISSION verified restored history, authorized Worker restart and real Runner settlement")
+										}
 										if os.Getenv(scyllaCutoverAuthorityFixtureEnv) == "1" {
 											t.Run("cutover_authority", func(t *testing.T) {
 												terminal := f.testScyllaCutoverAuthorityFixture(t, candidate, intent.ScyllaAuditor, auditorPassword, cutoverPassword,
@@ -215,14 +225,14 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 												if !t.Run("overgrant_refusal", func(t *testing.T) {
 													control("cutover-overgrant")
 													f.testScyllaCutoverRuntimeFixture(t, candidate, intent.ScyllaAuditor, auditorPassword,
-														cutoverAPI, cutoverWorker, terminal, workload.RunID, true)
+														cutoverAPI, cutoverWorker, terminal, workload.RunID, true, control)
 												}) {
 													return
 												}
 												t.Run("ordinary_runtime", func(t *testing.T) {
 													control("cutover-runtime")
 													f.testScyllaCutoverRuntimeFixture(t, candidate, intent.ScyllaAuditor, auditorPassword,
-														cutoverAPI, cutoverWorker, terminal, workload.RunID, false)
+														cutoverAPI, cutoverWorker, terminal, workload.RunID, false, control, reportCutoverArchivedRuns(t, plan.Version, archivedRuns)...)
 												})
 											})
 										}
@@ -360,4 +370,15 @@ func testScyllaWorkerActivationFixture(t *testing.T, invoke func(string, ...stri
 		t.Fatal("the ordinary runtime accepted the newly provisioned role on v28")
 	}
 	return body
+}
+
+func reportCutoverArchivedRuns(t *testing.T, format int, runs []domain.Run) []string {
+	t.Helper()
+	if format != executionstorage.ScyllaMySQLReverseInsightFormat {
+		return nil
+	}
+	if len(runs) != 1 || runs[0].ID == "" {
+		t.Fatal("report cutover requires the original sealed Runner settlement")
+	}
+	return []string{runs[0].ID}
 }

@@ -47,9 +47,11 @@ func PlanMySQLScyllaWorkerRecommission(ctx context.Context, candidate MySQLScyll
 func validateScyllaWorkerRecommissionPlan(candidate MySQLScyllaCandidate, handoff MySQLScyllaHandoffIntent,
 	restore MySQLScyllaProjectRestoreIntent, nextWorkerRole, verifiedRestoreSHA256 string,
 ) error {
-	if restore.Return.Stage.Source.Format != executionstorage.ScyllaMySQLReverseNativeIssueFormat ||
+	format := restore.Return.Stage.Source.Format
+	if (format != executionstorage.ScyllaMySQLReverseNativeIssueFormat && format != executionstorage.ScyllaMySQLReverseInsightFormat) ||
+		handoff.Stage.ReportHistory != (format == executionstorage.ScyllaMySQLReverseInsightFormat) ||
 		!validMySQLHistorySHA256(verifiedRestoreSHA256) {
-		return errors.New("ScyllaDB Worker recommission requires format 3 and the exact verified restore SHA-256")
+		return errors.New("ScyllaDB Worker recommission requires the matching native Issue or report return format and exact verified restore SHA-256")
 	}
 	if !mySQLStageRolePattern.MatchString(nextWorkerRole) || slices.Contains([]string{
 		candidate.Administrator.Username, candidate.Stager, candidate.Reader, handoff.RuntimeRole,

@@ -65,7 +65,7 @@ func (target *mySQLScyllaTarget) loadProjectCutoverCatalogForInstall(ctx context
 }
 
 func (target *mySQLScyllaTarget) readProjectCutoverCatalog(ctx context.Context, installing bool) (scyllaProjectCutoverCatalog, error) {
-	var zero, result scyllaProjectCutoverCatalog
+	var zero scyllaProjectCutoverCatalog
 	plan, err := readProjectCutoverCatalogPlan()
 	if err != nil {
 		return zero, err
@@ -81,7 +81,16 @@ func (target *mySQLScyllaTarget) readProjectCutoverCatalog(ctx context.Context, 
 	if err != nil {
 		return zero, err
 	}
-	audit := state.audit
+	return target.readCutoverCatalogState(ctx, db, plan, state.audit, installing)
+}
+
+// The caller must inspect the complete allowed schema before extracting the
+// v29 authority. An extension cannot replace the original release or journal.
+func (target *mySQLScyllaTarget) readCutoverCatalogState(ctx context.Context, db catalogDB, plan []catalogMigration,
+	audit executionstorage.Audit, installing bool,
+) (scyllaProjectCutoverCatalog, error) {
+	var zero, result scyllaProjectCutoverCatalog
+	var err error
 	step := plan[scyllaProjectCutoverCatalogVersion-1]
 	prepared := installing && audit.Version == scyllaProjectRecommissionCatalogVersion && len(audit.Attempts) == 1 &&
 		audit.Attempts[0].Version == step.Version && audit.Attempts[0].State == catalogPrepared
@@ -90,7 +99,7 @@ func (target *mySQLScyllaTarget) readProjectCutoverCatalog(ctx context.Context, 
 	}
 	restore := &result.recommission.restore
 	*restore = scyllaProjectRestoreCatalog{sourceCatalog: catalogMySQLIssueDispatchVersion,
-		sourceFormat: executionstorage.ScyllaMySQLReverseNativeIssueFormat, restoreVersion: scyllaNativeIssueProjectRestoreCatalogVersion}
+		sourceFormat: target.recommissionSourceFormat(), restoreVersion: scyllaNativeIssueProjectRestoreCatalogVersion}
 	restore.record, restore.tableID, err = target.recommissionStep(ctx, db, audit, plan[restore.restoreVersion-1])
 	if err != nil {
 		return zero, err

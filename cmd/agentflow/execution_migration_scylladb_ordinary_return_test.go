@@ -20,7 +20,7 @@ const scyllaOrdinaryReturnFixtureEnv = scyllaMigrationFixturePrefix + "ORDINARY_
 func (f mysqlScyllaHandoffFixture) testScyllaOrdinaryReturnCommands(t *testing.T, c reverseCandidateFixture, reader, operator, worker string,
 	verifiedBaseline []byte, scopedArgs []string, invoke func(string, bool, ...string) ([]byte, error),
 ) {
-	t.Helper()
+	markSQL065FixturePhase(t, "ordinary-return-preparation")
 	const apiUser = "reverse_e2e_api"
 	const api = "'" + apiUser + "'@'%'"
 	const otherAPI = "'reverse_e2e_other_api'@'%'"

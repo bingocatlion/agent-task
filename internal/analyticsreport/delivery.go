@@ -10,6 +10,16 @@ import (
 	"agentflow/internal/domain"
 )
 
+// MetricWorkflow retains frozen classification and node labels without
+// carrying prompts, executable configuration, or workflow edges into reports.
+func MetricWorkflow(workflow domain.WorkflowDefinition) domain.WorkflowDefinition {
+	out := domain.WorkflowDefinition{ID: workflow.ID, Name: workflow.Name, MetricCategory: workflow.MetricCategory, SOPLane: domain.InferSOPLane(workflow)}
+	for _, node := range workflow.Nodes {
+		out.Nodes = append(out.Nodes, domain.WorkflowNode{ID: node.ID, Name: node.Name, Type: node.Type, MetricStage: node.MetricStage})
+	}
+	return out
+}
+
 type deliveryAcc struct {
 	item        domain.AnalyticsDelivery
 	latestRun   domain.Run

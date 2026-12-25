@@ -310,7 +310,7 @@ func (r *FixedTargetLifecycle) advanceAutoQueuedRun(ctx context.Context, bucket 
 			proposed.ResponsibleUserID != 0 && proposed.ResponsibleUserID != run.ExecutionContext.ResponsibleUserID {
 			return zero, errors.New("invalid project-auto eligibility plan")
 		}
-		policy, err := r.fixedTargetAdmission(ctx, run, r.settings)
+		policy, err := r.fixedTargetAdmission(ctx, run, r.settings, nil)
 		if errors.Is(err, runstore.ErrRunDispatchForbidden) {
 			return r.rejectAutoQueuedRun(ctx, choice.snapshot, "项目执行权限已失效，运行未启动")
 		}

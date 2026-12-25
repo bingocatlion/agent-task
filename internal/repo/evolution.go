@@ -1090,9 +1090,17 @@ func (r *EvolutionRepo) PutRunAssetPins(pins []domain.RunAssetPin) error {
 }
 
 func (r *EvolutionRepo) RunAssetPins(runID string) []domain.RunAssetPin {
+	pins, err := r.ReadRunAssetPins(runID)
+	if err != nil {
+		return []domain.RunAssetPin{}
+	}
+	return pins
+}
+
+func (r *EvolutionRepo) ReadRunAssetPins(runID string) ([]domain.RunAssetPin, error) {
 	var rows []runAssetPinRow
 	if err := r.DB.Where("run_id = ?", runID).Find(&rows).Error; err != nil {
-		return []domain.RunAssetPin{}
+		return nil, err
 	}
 	out := make([]domain.RunAssetPin, 0, len(rows))
 	for _, row := range rows {
@@ -1108,7 +1116,7 @@ func (r *EvolutionRepo) RunAssetPins(runID string) []domain.RunAssetPin {
 		}
 		return out[i].AssetID < out[j].AssetID
 	})
-	return out
+	return out, nil
 }
 
 // RunIDsPinnedTo lists runs (newest first) that started with an asset.
@@ -1131,6 +1139,11 @@ func (r *EvolutionRepo) RunIDsPinnedTo(kind, id string, since time.Time, limit i
 // first. Zero bounds are open. Trials and post-release watches split the
 // runs by pin hash: the body each run actually started with.
 func (r *EvolutionRepo) AssetPinsBetween(kind, id string, since, until time.Time, limit int) []domain.RunAssetPin {
+	pins, _ := r.ReadAssetPinsBetween(kind, id, since, until, limit)
+	return pins
+}
+
+func (r *EvolutionRepo) ReadAssetPinsBetween(kind, id string, since, until time.Time, limit int) ([]domain.RunAssetPin, error) {
 	var rows []runAssetPinRow
 	q := r.DB.Model(&runAssetPinRow{}).Where("asset_kind = ? AND asset_id = ?", kind, id)
 	if !since.IsZero() {
@@ -1143,7 +1156,7 @@ func (r *EvolutionRepo) AssetPinsBetween(kind, id string, since, until time.Time
 		limit = 200
 	}
 	if err := q.Order("created_at DESC").Limit(limit).Find(&rows).Error; err != nil {
-		return nil
+		return nil, err
 	}
 	out := make([]domain.RunAssetPin, 0, len(rows))
 	for _, row := range rows {
@@ -1153,7 +1166,7 @@ func (r *EvolutionRepo) AssetPinsBetween(kind, id string, since, until time.Time
 		}
 		out = append(out, pin)
 	}
-	return out
+	return out, nil
 }
 
 // ---------- signals & samples ----------

@@ -118,14 +118,10 @@ func (h *assistantHandlers) runScheduleJobPromptResult(job domain.ScheduleJob, o
 		}
 		model = allowed
 	}
-	refs, err := h.normalizeScheduledReferencesIn(ctx, job.ProjectID, job.References)
-	if err != nil {
-		return result, err
-	}
 	task := assistantTask{
 		Name:          job.Name,
 		Prompt:        prompt,
-		References:    refs,
+		References:    job.References,
 		Model:         model,
 		ProjectID:     job.ProjectID,
 		Notifications: domain.CloneNotificationBindings(job.Notifications),
@@ -162,6 +158,25 @@ func (h *assistantHandlers) normalizeScheduledReferences(projectID string, refs 
 }
 
 func (h *assistantHandlers) normalizeScheduledReferencesIn(ctx context.Context, projectID string, refs []domain.AssistantReference) ([]domain.AssistantReference, error) {
+	resolved, err := h.resolveScheduledReferences(ctx, projectID, refs)
+	if err != nil {
+		return nil, err
+	}
+	return scheduledReferenceIDs(resolved), nil
+}
+
+func scheduledReferenceIDs(refs []domain.AssistantReference) []domain.AssistantReference {
+	if len(refs) == 0 {
+		return nil
+	}
+	ids := make([]domain.AssistantReference, len(refs))
+	for i, ref := range refs {
+		ids[i] = domain.AssistantReference{Type: ref.Type, ID: ref.ID}
+	}
+	return ids
+}
+
+func (h *assistantHandlers) resolveScheduledReferences(ctx context.Context, projectID string, refs []domain.AssistantReference) ([]domain.AssistantReference, error) {
 	if err := h.validateScheduledAssets(ctx, projectID); err != nil {
 		return nil, err
 	}
@@ -194,54 +209,20 @@ func (h *assistantHandlers) normalizeScheduledReferencesIn(ctx context.Context, 
 		if err != nil {
 			return nil, fmt.Errorf("定时任务引用资产 %s/%s 不可用：%w", typ, id, err)
 		}
-		out = append(out, domain.AssistantReference{Type: canonical.Type, ID: canonical.ID})
-	}
-	return out, nil
-}
-
-func (h *assistantHandlers) scheduledMessageReferences(projectID string, refs []domain.AssistantReference) ([]domain.AssistantReference, error) {
-	out := make([]domain.AssistantReference, 0, len(refs))
-	for _, ref := range refs {
-		canonical, _, err := h.workbenchReference(ref, projectID)
-		if err != nil {
-			return nil, err
+		// Projectless generic workflows keep the scheduled project's label.
+		if canonical.Type == "sop" && canonical.ProjectID == "" {
+			canonical.ProjectID = projectID
 		}
-		ownerProject := projectID
-		switch ref.Type {
-		case "issue":
-			if v, ok := h.repo.Issue(ref.ID); ok {
-				ownerProject = v.ProjectID
-			}
-		case "run":
-			if v, ok := h.repo.RunState(ref.ID); ok {
-				ownerProject = v.ExecutionContext.ProjectID
-			}
-		case "repository":
-			if v, ok := h.repo.Repository(ref.ID); ok {
-				ownerProject = v.ProjectID
-			}
-		case "agent":
-			if v, ok := h.repo.Agent(ref.ID); ok && v.Shared {
-				ownerProject = v.ProjectID
-			}
-		case "skill":
-			if v, ok := h.repo.Skill(ref.ID); ok && v.Shared {
-				ownerProject = v.ProjectID
-			}
-		case "sop":
-			if v, ok := h.repo.Workflow(ref.ID); ok && (v.Shared || v.Generic) {
-				if v.ProjectID != "" {
-					ownerProject = v.ProjectID
-				}
-			}
-		}
-		canonical.ProjectID = ownerProject
-		if p, ok := h.repo.Project(ownerProject); ok {
+		if p, ok := h.executionProject(canonical.ProjectID); ok {
 			canonical.ProjectName = p.Name
 		}
 		out = append(out, canonical)
 	}
 	return out, nil
+}
+
+func (h *assistantHandlers) scheduledMessageReferences(projectID string, refs []domain.AssistantReference) ([]domain.AssistantReference, error) {
+	return h.resolveScheduledReferences(context.Background(), projectID, refs)
 }
 
 // scheduleJobAssistantUser picks the saved run-as member, or the project or
@@ -260,7 +241,11 @@ func (h *assistantHandlers) scheduleJobAssistantUser(job domain.ScheduleJob, mod
 			candidates = append(candidates, user)
 		}
 	}
-	if project, ok := h.repo.Project(job.ProjectID); ok {
+	project, found, err := h.scheduleProjectMembership(job.ProjectID)
+	if err != nil {
+		return domain.User{}, nil, err
+	}
+	if found {
 		add(project.OwnerID)
 	}
 	if job.SharedTaskID == "" {
@@ -293,7 +278,11 @@ func (h *assistantHandlers) scheduleJobRunAsUser(job domain.ScheduleJob, model s
 	if !ok {
 		return domain.User{}, nil, fmt.Errorf("任务保存人 %s 的账号已不存在，请编辑并保存一次任务，以你的凭据执行", name)
 	}
-	if !scheduleProjectWriter(h.repo, job.ProjectID, user) {
+	project, found, err := h.scheduleProjectMembership(job.ProjectID)
+	if err != nil {
+		return domain.User{}, nil, err
+	}
+	if !(found && project.HasWritableMember(user.ID)) && !h.currentPlatformAdmin(user.LoginName, user.ID) {
 		return domain.User{}, nil, fmt.Errorf("%s 已不是该项目的可写成员，请编辑并保存一次任务，以你的凭据执行", name)
 	}
 	engine, _ := assistantModelEngine(scheduledAssistantDefault(h.repo, user, job.ProjectID, model))
@@ -379,14 +368,17 @@ func scheduleCredentialUser(r *repo.Store, user domain.User, projectID, engine s
 	return user, key.Models, true
 }
 
-// scheduleProjectWriter mirrors scheduleProjectAllowed for a stored user.
-func scheduleProjectWriter(r interface {
-	Project(string) (domain.Project, bool)
-	IsPlatformAdmin(string) bool
-}, projectID string, user domain.User) bool {
-	if r.IsPlatformAdmin(user.LoginName) {
-		return true
+var errScheduleProjectAuthorityUnavailable = errors.New("定时任务项目权限暂不可用，请稍后重试")
+
+// Read the owner and roster from the current execution authority. A store
+// outage must not let either a bound or legacy job choose another credential.
+func (h *assistantHandlers) scheduleProjectMembership(projectID string) (domain.Project, bool, error) {
+	if projectID == "" {
+		return domain.Project{}, false, nil
 	}
-	project, ok := r.Project(projectID)
-	return ok && project.HasWritableMember(user.ID)
+	project, found, err := h.projectAccessStore().ProjectMembership(projectID)
+	if err != nil {
+		return domain.Project{}, false, errScheduleProjectAuthorityUnavailable
+	}
+	return project, found, nil
 }

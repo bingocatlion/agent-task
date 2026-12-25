@@ -24,7 +24,7 @@ import (
 )
 
 type businessReportProjects interface {
-	Projects() []domain.Project
+	BusinessReportProjects(context.Context) ([]domain.Project, error)
 }
 
 type businessReportReader interface {
@@ -220,8 +220,13 @@ func (h *businessDomainsHandlers) report(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	available, err := h.reportProjects.BusinessReportProjects(c.Request.Context())
+	if err != nil {
+		respond(c, apperr.New(apperr.Unavailable, "业务域报表数据不可用").With("code", "business_report_storage_unavailable"))
+		return
+	}
 	var projects []domain.Project
-	for _, p := range h.reportProjects.Projects() {
+	for _, p := range available {
 		selected := requested == "all" || requested == p.BusinessDomainID || (requested == "unclassified" && p.BusinessDomainID == "")
 		allowed := admin || visible[p.BusinessDomainID] || (p.BusinessDomainID == "" && uid > 0 && p.OwnerID == uid)
 		if selected && allowed {

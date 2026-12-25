@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -158,24 +159,31 @@ func issueDispatchAnchorMatches(anchor executionstorage.MySQLIssueDispatchAnchor
 }
 
 type mysqlMongoIssueDispatchProof struct {
-	issueArchive []mysqlMongoOriginalIssueBSON
-	ledger       executionstorage.MySQLIssueDispatchLedger
-	anchors      []executionstorage.MySQLIssueDispatchAnchor
-	runIDs       []string
+	originalIssueID string
+	history         executionstorage.MySQLMongoProjectHistory
+	issueArchive    []mysqlMongoOriginalIssueBSON
+	ledger          executionstorage.MySQLIssueDispatchLedger
+	anchors         []executionstorage.MySQLIssueDispatchAnchor
+	runIDs          []string
+	families        mysqlMongoFamilyProof
 }
 
 func verifyMySQLMongoIssueDispatchProof(ctx context.Context, target mongoMigrationTarget, receipt MySQLMongoProjectReceipt,
 	proof mysqlMongoIssueDispatchProof,
 ) error {
 	db := target.execution
-	if receipt.Version == executionstorage.MySQLMongoProjectExportVersion {
+	families := receipt.Version == executionstorage.MySQLMongoSettledFamilyExportVersion
+	if receipt.Version == executionstorage.MySQLMongoProjectExportVersion || families {
 		if target.catalogVersion == mysqlMongoLegacyCatalogVersion {
 			return nil
 		}
 		for _, name := range mysqlMongoIssueDispatchCollections {
 			if err := requireEmptyMySQLMongoCollection(ctx, db.Collection(name)); err != nil {
-				return errors.New("MongoDB migration v1 candidate has unexpected Issue dispatch history")
+				return fmt.Errorf("MongoDB migration v%d candidate has unexpected Issue dispatch history", receipt.Version)
 			}
+		}
+		if families {
+			return proof.families.verifyNative(ctx, db, receipt, proof.runIDs)
 		}
 		return nil
 	}

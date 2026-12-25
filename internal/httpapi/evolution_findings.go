@@ -102,9 +102,13 @@ func (h *evolutionHandlers) findingRuns(c *gin.Context) {
 				return
 			}
 		} else {
-			primary, found := h.repo.RunState(id)
-			if found && !primary.ExecutionContext.IsEvolutionReplay() && h.runProject(primary) == f.ProjectID {
-				run = primary
+			snapshot, status := h.readEvolutionRun(id, f.ProjectID)
+			if status == http.StatusServiceUnavailable {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": errEvolutionRunStorageUnavailable.Error()})
+				return
+			}
+			if status == http.StatusOK && !snapshot.ExecutionContext.IsEvolutionReplay() {
+				run = snapshot
 			}
 		}
 		if run.ID != "" {
@@ -113,12 +117,8 @@ func (h *evolutionHandlers) findingRuns(c *gin.Context) {
 			item.Status = run.Status
 			item.WorkflowName = run.WorkflowSnapshot.Name
 			item.IssueTitle = domain.TrimEvoText(run.Input, 120)
-			if !f.SelectedSOPDetection || h.issueStore != nil {
-				issues := h.issueStorage()
-				if !f.SelectedSOPDetection {
-					issues = h.repo.IssuesRepo
-				}
-				if issue, exists := issues.Issue(run.ExecutionContext.IssueID); exists && issue.ProjectID == f.ProjectID {
+			if h.runHTTP == nil || h.issueStore != nil {
+				if issue, exists := h.issueStorage().Issue(run.ExecutionContext.IssueID); exists && issue.ProjectID == f.ProjectID {
 					item.IssueTitle = issue.Title
 				}
 			}

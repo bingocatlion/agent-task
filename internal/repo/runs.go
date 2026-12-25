@@ -1315,6 +1315,13 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *runDis
 // lockRunProjectEntry fences a new attempt or a Run entering a different
 // project. Updating or settling a Run already in that project stays allowed.
 func (r *RunsRepo) lockRunProjectEntry(tx *gorm.DB, run domain.Run, current runRow) error {
+	if native := r.nativeFamilyAPI; native != nil {
+		if run.ExecutionContext.ProjectID != native.proof.ProjectID ||
+			current.ID != "" && runFromRow(current).ExecutionContext.ProjectID != native.proof.ProjectID {
+			return executionstorage.ErrMongoMySQLNativeFamilyAPIAuthority
+		}
+		return r.lockRunDispatchProject(tx, native.proof.ProjectID)
+	}
 	if domain.TerminalRunStatus(run.Status) || run.ExecutionContext.IsEvolutionReplay() {
 		return nil
 	}
@@ -1371,8 +1378,14 @@ func (r *RunsRepo) persistRunWithTiming(tx *gorm.DB, run domain.Run, current run
 	if err != nil {
 		return err
 	}
+	return r.persistRunWithProjectLock(tx, run, current, dispatchTask, timing)
+}
+
+// persistRunWithProjectLock is called after checking and locking the project
+// entry in the same transaction when the operation creates dependent work.
+func (r *RunsRepo) persistRunWithProjectLock(tx *gorm.DB, run domain.Run, current runRow, dispatchTask domain.Task, timing *sqlDispatchTiming) error {
 	if timing != nil {
-		started = timing.start()
+		started := timing.start()
 		defer func() { timing.record("sql_persist", started) }()
 	}
 	var cur struct {
@@ -1396,6 +1409,7 @@ func (r *RunsRepo) persistRunWithTiming(tx *gorm.DB, run domain.Run, current run
 	// excluded: they are written exclusively via RequestRunControl/
 	// ClearRunControl, so a worker PutRun can never clobber an API-side
 	// cancel/pause request (master's writeRun has the same omission).
+	var err error
 	if current.ID == "" {
 		err = tx.Table("runs").Create(runRowValues(run)).Error
 	} else {

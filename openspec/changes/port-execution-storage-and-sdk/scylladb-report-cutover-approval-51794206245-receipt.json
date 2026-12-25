@@ -1,0 +1,65 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "status": "scylladb-report-cutover-approval-passed",
+  "source_commit": "3cda1905db573b9e8374ffe149c26ca6f3a3939c",
+  "workflow_commit": "65b66844290bb5474ed4f214b36b36f94e336907",
+  "run": 51794206245,
+  "results": {
+    "scylladb": {
+      "job": 160122333638,
+      "artifact": 17852416767,
+      "reported_artifact_zip_sha256": "cbe177a6a05e8d4e658bbbeb4956d879efe2b29da03a421e2257f5af400c5289",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "evidence_sha256": {
+        "provenance.txt": "38ac6231cf8a151ebc105e399da252bd50b06c0018ba3791ee4a04b6ff6a5ce6",
+        "fixture/test.log": "74de6292943627e1164ceed7554055aad1777e80f1db060a4b837be7c75e2402",
+        "fixture/fixture.log": "df6d35d9cb2fb763c387e61ff138caf698d5c3266ecd9208879d81c5fce27295",
+        "fixture/cleanup.log": "322aec8c3cc08e3254ead38bf8ca57de8ef9ad1dab222fe31f8e186d8561b6c7",
+        "fixture-v2/test.log": "c7bc826d7b8404a951537015aea09d50a81516b657fbe500e50f324ac9de2478",
+        "fixture-v2/fixture.log": "24c2659344b0150691c8961c189f7f4c7b90072f07d21a310abd114b8c49ff74",
+        "fixture-v2/cleanup.log": "25056fca0b0387bc4dc0941e5651426938ba24edd69b79a54415df9ea2d69f03"
+      },
+      "scope": "Linux arm64 hosted CI using frozen MySQL and authenticated TLS ScyllaDB RF1",
+      "binary_sha256": {
+        "mantis-execution": "055f8bc61cdaa1fbe3a2e0091e3fb8f7477cf7a7cecd46db667eb768e793169a",
+        "agentflow.test": "11a49c0e174acbc0f210d8eb156010fb85b9895dd60d152794eafcc4b3fe20d5"
+      },
+      "test_duration_seconds": {
+        "TestMySQLScyllaProjectMigrationOffline": 8.33,
+        "TestMySQLScyllaIssueDispatchReportHistory": 19.26
+      },
+      "verified": [
+        "Wrong approved preflight digest and verify-before-approve refused without a receipt",
+        "Two concurrent CLI approvals produced the same canonical receipt and one persisted audit row",
+        "Independent readback returned identical bytes",
+        "A changed original repository timestamp invalidated readback and an updated preflight could not replace the existing approval",
+        "Restoring the exact SQL values restored approval verification",
+        "Worker rejected the approval digest as authority; abort remained available and then refused active approval readback while retaining the audit row",
+        "The original MySQL resumed only after independent abort readback, and frozen reports, archives and replay evidence retained existing behavior"
+      ]
+    },
+    "mongodb": {
+      "job": 160122333300,
+      "artifact": 17852430625,
+      "reported_artifact_zip_sha256": "ad43d4215ddac1b40f4efee080dbb9962e0d2a5b48a1f3be0dcc85cd5099f1eb",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "evidence_sha256": {
+        "status.txt": "beb4829cf1e4b169c24aa117c318d99e071ae6e23de9db1a7c11def6a33d3c78",
+        "test-summary.json": "8eecea963a484d0d519cc95d18466e52ff8d6c6ff4894763a8cd252b038a8a4e",
+        "verified-source.txt": "6c6f51319ccfb2cd61e03130ac19a282ba47d2b35a850c59d48fa3fcb79bba56"
+      },
+      "verified": [
+        "Existing populated historical Insight HTTP, both CLI identity formats and covered shared projections"
+      ]
+    }
+  },
+  "remaining": [
+    "Terminal write authorization and first real write",
+    "Online source alias reconciliation and reports after cutover",
+    "Actual return migration after new writes",
+    "Integrated release coverage and three-node physical RF3 recovery and capacity"
+  ]
+}

@@ -118,7 +118,7 @@ func TestPublishWorkbenchArtifactBranches(t *testing.T) {
 		{validSession, `{"title":"x","imageBase64":"` + base64.StdEncoding.EncodeToString([]byte("not image")) + `"}`},
 	}
 	for i, tc := range cases {
-		if result, err := gateway.publishWorkbenchArtifact(tc.session, json.RawMessage(tc.raw)); err != nil || result == nil {
+		if result, err := gateway.publishWorkbenchArtifact(t.Context(), tc.session, json.RawMessage(tc.raw)); err != nil || result == nil {
 			t.Errorf("case %d result=%v err=%v", i, result, err)
 		}
 	}
@@ -129,7 +129,7 @@ func TestPublishWorkbenchArtifactBranches(t *testing.T) {
 		`{"title":"Image","imageBase64":"` + base64.StdEncoding.EncodeToString(png) + `"}`,
 		`{"title":"Browser","url":"https://example.test"}`,
 	} {
-		result, err := gateway.publishWorkbenchArtifact(validSession, json.RawMessage(raw))
+		result, err := gateway.publishWorkbenchArtifact(t.Context(), validSession, json.RawMessage(raw))
 		if err != nil || result == nil {
 			t.Errorf("publish %s: %v %#v", raw, err, result)
 		}

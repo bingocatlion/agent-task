@@ -11,15 +11,49 @@ import (
 
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore/scylladb"
+
+	"github.com/gocql/gocql"
 )
 
 const executionScyllaEnv = "MANTIS_EXECUTION_SCYLLADB_"
 const executionScyllaIssueDispatchUpgrade = "upgrade-scylladb-issue-dispatch"
+const executionScyllaBusinessDomainUpgrade = "upgrade-scylladb-business-domains"
+const executionScyllaBusinessDomainAssignmentUpgrade = "upgrade-scylladb-business-domain-assignments"
+const executionScyllaBusinessReportProjectUpgrade = "upgrade-scylladb-business-report-project-catalog"
+const executionScyllaBusinessReportIssueUpgrade = "upgrade-scylladb-business-report-issue-catalog"
+const executionScyllaInsightSourcesUpgrade = "upgrade-scylladb-insight-sources"
+const executionScyllaInsightExecutionWriteUpgrade = "upgrade-scylladb-insight-execution-write"
+const executionScyllaInsightSourceHistoryUpgrade = "upgrade-scylladb-insight-source-history"
+const executionScyllaInsightProjectHistoryUpgrade = "upgrade-scylladb-insight-project-history"
+const executionScyllaInsightManagementUpgrade = "upgrade-scylladb-insight-management"
+const executionScyllaNativeMRUpgrade = "upgrade-scylladb-native-mr-observations"
+const executionScyllaNativeMRDiscoveryUpgrade = "upgrade-scylladb-native-mr-discovery"
+const executionScyllaBusinessReportRunUpgrade = "upgrade-scylladb-business-report-run-catalog"
+const executionScyllaNativeMRTrackerUpgrade = "upgrade-scylladb-native-mr-tracker"
+const executionScyllaCutoverBusinessReportPlan = "plan-scylladb-cutover-business-report"
 
 func administerScyllaDB(ctx context.Context, action string) (executionstorage.Audit, error) {
 	status := executionstorage.Audit{Service: "execution", Driver: "scylladb", History: []executionstorage.Migration{}, Pending: []executionstorage.Migration{}}
-	if action != "status" && action != "init" && action != "upgrade" && action != executionScyllaIssueDispatchUpgrade {
-		return status, errors.New("unknown ScyllaDB execution database action; use status, init, upgrade, or " + executionScyllaIssueDispatchUpgrade)
+	switch action {
+	case executionScyllaCutoverBusinessReportPlan:
+		cfg, err := executionScyllaConfig(false)
+		if err != nil {
+			return status, err
+		}
+		var plan executionstorage.Audit
+		session, err := openScyllaCutoverRuntime(ctx, cfg, "api", func(ctx context.Context, session *gocql.Session) (func(), error) {
+			var err error
+			plan, err = scylladb.PlanCutoverBusinessReportCatalog(ctx, session, cfg.Keyspace)
+			return nil, err
+		})
+		if err != nil {
+			return status, err
+		}
+		session.Close()
+		return plan, nil
+	case "status", "init", "upgrade", executionScyllaIssueDispatchUpgrade, executionScyllaBusinessDomainUpgrade, executionScyllaBusinessDomainAssignmentUpgrade, executionScyllaBusinessReportProjectUpgrade, executionScyllaBusinessReportIssueUpgrade, executionScyllaInsightSourcesUpgrade, executionScyllaInsightExecutionWriteUpgrade, executionScyllaInsightSourceHistoryUpgrade, executionScyllaInsightProjectHistoryUpgrade, executionScyllaInsightManagementUpgrade, executionScyllaNativeMRUpgrade, executionScyllaNativeMRDiscoveryUpgrade, executionScyllaBusinessReportRunUpgrade, executionScyllaNativeMRTrackerUpgrade:
+	default:
+		return status, errors.New("unknown ScyllaDB execution database action; use status, init, upgrade, " + executionScyllaCutoverBusinessReportPlan + ", " + executionScyllaIssueDispatchUpgrade + ", " + executionScyllaBusinessDomainUpgrade + ", " + executionScyllaBusinessDomainAssignmentUpgrade + ", " + executionScyllaBusinessReportProjectUpgrade + ", " + executionScyllaBusinessReportIssueUpgrade + ", " + executionScyllaInsightSourcesUpgrade + ", " + executionScyllaInsightExecutionWriteUpgrade + ", " + executionScyllaInsightSourceHistoryUpgrade + ", " + executionScyllaInsightProjectHistoryUpgrade + ", " + executionScyllaInsightManagementUpgrade + ", " + executionScyllaNativeMRUpgrade + ", " + executionScyllaNativeMRDiscoveryUpgrade + ", " + executionScyllaBusinessReportRunUpgrade + ", or " + executionScyllaNativeMRTrackerUpgrade)
 	}
 	config, err := executionScyllaConfig(action != "status")
 	if err != nil {
@@ -35,6 +69,45 @@ func administerScyllaDB(ctx context.Context, action string) (executionstorage.Au
 	}
 	if action == executionScyllaIssueDispatchUpgrade {
 		return scylladb.ApplyCatalogWithMySQLIssueDispatch(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaBusinessDomainUpgrade {
+		return scylladb.ApplyBusinessDomainCatalog(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaBusinessDomainAssignmentUpgrade {
+		return scylladb.ApplyBusinessDomainAssignmentCatalog(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaBusinessReportProjectUpgrade {
+		return scylladb.ApplyBusinessReportProjectCatalog(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaBusinessReportIssueUpgrade {
+		return scylladb.ApplyBusinessReportIssueCatalog(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaInsightSourcesUpgrade {
+		return scylladb.ApplyInsightSourcesCatalog(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaInsightExecutionWriteUpgrade {
+		return scylladb.ApplyInsightExecutionWriteCatalog(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaInsightSourceHistoryUpgrade {
+		return scylladb.ApplyInsightSourceHistoryCatalog(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaInsightProjectHistoryUpgrade {
+		return scylladb.ApplyInsightProjectHistoryCatalog(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaInsightManagementUpgrade {
+		return scylladb.ApplyInsightManagementCatalog(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaNativeMRUpgrade {
+		return scylladb.ApplyNativeMRObservationsCatalog(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaNativeMRDiscoveryUpgrade {
+		return scylladb.ApplyNativeMRDiscoveryCatalog(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaBusinessReportRunUpgrade {
+		return scylladb.ApplyBusinessReportRunCatalog(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaNativeMRTrackerUpgrade {
+		return scylladb.ApplyNativeMRTrackerCatalog(ctx, session, config.Keyspace)
 	}
 	return scylladb.ApplyCatalog(ctx, session, config.Keyspace, action == "init")
 }

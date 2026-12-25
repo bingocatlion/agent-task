@@ -5,14 +5,14 @@ set -euo pipefail
 umask 077
 
 if (( $# != 2 )); then
-  printf 'usage: %s evidence-directory {store-0|store-1|http|enqueue}\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory {store-0|store-1|store-2|http|enqueue|target-fence|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker}\n' "${0##*/}" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
-  store-0|store-1|enqueue) package=agentflow/internal/runstore/scylladb ;;
+  store-0|store-1|store-2|enqueue|target-fence|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker) package=agentflow/internal/runstore/scylladb ;;
   http) package=agentflow/internal/httpapi ;;
-  *) printf 'Unknown ScyllaDB coverage shard. Use store-0, store-1, http or enqueue.\n' >&2; exit 2 ;;
+  *) printf 'Unknown ScyllaDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
 esac
 mkdir -p "$1"
 evidence=$(cd "$1" && pwd -P)
@@ -131,13 +131,29 @@ from pathlib import Path
 
 evidence, scratch = map(Path, sys.argv[1:3])
 shard, package, include, exclude = sys.argv[3:]
-anchors = {
+storage_anchors = {
     "store-0": "TestScyllaExecutionFixedNativeIntermediateApprovalFencesResume",
     "store-1": "TestScyllaExecutionAccountsConcurrentBootstrapAndPrivacy",
+    "store-2": "TestScyllaExecutionWorkflowGenericBundlePrecedenceAndHistory",
+}
+anchors = {
+    **storage_anchors,
     "http": "TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput",
     "enqueue": "TestScyllaExecutionFixedAdmissionEnqueueBatchReusesConfirmedHead",
+    "target-fence": "TestScyllaExecutionFixedAdmissionSubmitClosesAgainAfterRunnerChange",
+    "business-domains": "TestScyllaExecutionBusinessReportScopeRevalidatesBetweenAPIInstances",
+    "insight-management": "TestScyllaExecutionInsightManagementFencesAuthorityAndRecovers",
+    "native-mr": "TestScyllaExecutionNativeMRObservationKeepsExactSettledAuthority",
+    "native-mr-discovery": "TestScyllaExecutionNativeMRDiscoveryRecoversAuthorizedPolls",
+    "native-mr-report": "TestScyllaExecutionBusinessNativeMRRequiresCompleteDeliveryEvidence",
+    "business-run-catalog": "TestScyllaExecutionBusinessReportRunCatalogProvesNativeMembership",
+    "business-report-evidence": "TestScyllaExecutionBusinessReportEvidenceSealsRunMRAndInsight",
+    "native-mr-tracker": "TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority",
 }
 anchor = anchors[shard]
+native_mr_shards = {"native-mr", "native-mr-discovery", "native-mr-report", "business-report-evidence", "native-mr-tracker"}
+lineage_shards = {"native-mr-discovery", "business-run-catalog"}
+focused = shard in {"enqueue", "target-fence", "business-domains", "insight-management", "business-run-catalog"} | native_mr_shards
 if shard == "enqueue":
     required = {
         anchor,
@@ -147,9 +163,42 @@ if shard == "enqueue":
         "TestScyllaExecutionFixedAdmissionConcurrentOffersAndExactUnknownAck",
         "TestScyllaExecutionFixedAdmissionFIFOSlotAndPendingProof",
     }
-    include = "^(" + "|".join(sorted(required)) + ")$"
+elif shard == "target-fence":
+    required = {
+        anchor,
+        "TestScyllaExecutionFixedAdmissionSubmitClosingFence",
+        "TestScyllaExecutionFixedAdmissionSubmitOpeningCohort",
+        "TestScyllaExecutionFixedAdmissionSubmitMiddleCohorts",
+    }
+elif shard in {"native-mr", "native-mr-report", "business-run-catalog", "business-report-evidence", "native-mr-tracker"}:
+    required = {anchor}
+elif shard == "native-mr-discovery":
+    required = {anchor, "TestScyllaNativeMRHostCredentialRequiresLiveExactAuthority"}
+elif shard == "insight-management":
+    required = {anchor, "TestScyllaExecutionBusinessInsightEvidenceUsesOneAuthorizedWindow"}
+elif shard == "business-domains":
+    required = {
+        anchor,
+        "TestScyllaExecutionBusinessDomainCatalogResumesBothLineages",
+        "TestScyllaExecutionBusinessDomainsFenceVersionsAndNameClaims",
+        "TestScyllaExecutionBusinessDomainAssignmentUpgradeResumesBothLineages",
+        "TestScyllaExecutionBusinessDomainAssignmentsFenceDisableAndOwnerTransfer",
+        "TestScyllaExecutionBusinessReportProjectCatalogBackfillsAndFencesCompleteness",
+        "TestScyllaExecutionBusinessReportProjectCatalogProvesEmptyIssueImportLineage",
+        "TestScyllaExecutionBusinessNativeIssueEvidenceIncludesSettledOriginalAttempts",
+        "TestScyllaBusinessNativeIssueRejectsChangedRunnerTaskProof",
+        "TestScyllaExecutionBusinessReportIssueCatalogBackfillsAndVerifiesCurrentHeads",
+        "TestScyllaExecutionBusinessReportIssueCatalogPreservesIssueImportLineage",
+        "TestScyllaExecutionBusinessNativeProjectEvidenceRequiresEverySettledIssue",
+        "TestScyllaExecutionInsightSourceRegistryPreservesCatalogLineages",
+        "TestScyllaExecutionInsightWriteFencesBothIDsAndSourceAccess",
+        "TestScyllaExecutionInsightSourceHistoryProvesScopedSequenceCoverage",
+        "TestScyllaExecutionInsightProjectHistoryVerifiesRosterAndEverySource",
+    }
 else:
-    required = {anchor} if shard == "http" else {anchors["store-0"], anchors["store-1"]}
+    required = {anchor} if shard == "http" else set(storage_anchors.values())
+if focused:
+    include = "^(" + "|".join(sorted(required)) + ")$"
 go = [
     "go", "test", "-mod=readonly", "-p=1", "-count=1", "-timeout=18m", "-json",
     "-covermode=set", "-coverpkg=agentflow/internal/...", "-skip", exclude,
@@ -162,11 +211,11 @@ def write_json(filename, value):
     (evidence / filename).write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
 
 
-def read_events(arguments, log_name, handle):
+def read_events(arguments, log_name, handle, test_target=target):
     # Test and build output can contain fixture credentials and absolute paths.
     with (evidence / (log_name + ".jsonl")).open("wb") as raw, \
          (evidence / (log_name + ".stderr.log")).open("wb") as stderr:
-        with subprocess.Popen(go + arguments + [target], stdout=subprocess.PIPE, stderr=stderr) as process:
+        with subprocess.Popen(go + arguments + [test_target], stdout=subprocess.PIPE, stderr=stderr) as process:
             for line in process.stdout:
                 raw.write(line)
                 try:
@@ -196,12 +245,13 @@ if list_status or not required <= eligible:
     write_json("test-summary.json", summary)
     sys.exit(list_status or "Go test listing omitted a required ScyllaDB test.")
 
-if shard in {"http", "enqueue"}:
+if shard == "http" or focused:
     selected = sorted(eligible)
 else:
-    # Keep one required real test in each half as the eligible corpus grows.
-    offset = int(shard[-1])
-    selected = sorted([anchor, *sorted(eligible - required)[offset::2]])
+    # Each shard owns a real test and one disjoint share of the remaining inventory.
+    offset = list(storage_anchors).index(shard)
+    remaining = sorted(eligible - required)
+    selected = sorted([anchor, *remaining[offset::len(storage_anchors)]])
 write_json("test-plan.json", {
     "shard": shard,
     "package": package,
@@ -211,6 +261,22 @@ write_json("test-plan.json", {
 print(f"Running {len(selected)} of {len(eligible)} eligible Go tests for {shard}.")
 
 events = defaultdict(Counter)
+log_locations = defaultdict(set)
+keyspace_cleanup = defaultdict(set)
+native_mr_proof = defaultdict(set)
+catalog_lineages = {name: Counter() for name in ("ordinary", "issue-import")}
+go_test_location = re.compile(r"^\s+([A-Za-z0-9_]+_test\.go:[0-9]{1,6}):")
+cleanup_marker = re.compile(
+    r"^\s+[A-Za-z0-9_]+_test\.go:[0-9]{1,6}: ScyllaDB test keyspace cleanup (retry|failed) "
+    r"category=(driver_timeout|connection|cleanup_deadline|server_unavailable|server_timeout|still_present|other)\s*$"
+)
+native_mr_proof_marker = re.compile(
+    r"^\s+(?:native_mr_observations|business_native_mr_evidence|business_report_evidence|native_mr_tracker)_integration_test\.go:[0-9]{1,6}: ScyllaDB native MR proof failed stage="
+    r"(coordinates|issue_head|dispatch_receipt|settled_attempt|run_command|verified_checkout|direct_target|"
+    r"project_authority|account_authority|poll_grant|repository_head|repository_catalog|repository_identity|"
+    r"approved_mr_output|runner_artifact_receipt|artifact_open|artifact_digest|provider_identity|binding|"
+    r"receipt_read|receipt_missing|receipt_stale|receipt_recheck|binding_recheck|attempt_recheck)\s*$"
+)
 selected_set = set(selected)
 active = set()
 timed_out = set()
@@ -241,11 +307,22 @@ def report(event):
     root, _, nested = name.partition("/")
     if root not in selected_set:
         return
+    if action == "output":
+        # Export source locations and allowlisted synthetic markers only.
+        output = event.get("Output", "")
+        if len(log_locations[root]) < 8 and (location := go_test_location.match(output)):
+            log_locations[root].add(location[1])
+        if cleanup := cleanup_marker.fullmatch(output):
+            keyspace_cleanup[root].add(f"{cleanup[1]}:{cleanup[2]}")
+        if shard in native_mr_shards and (proof := native_mr_proof_marker.fullmatch(output)):
+            native_mr_proof[root].add(proof[1])
     if action == "skip":
         if root == anchor:
             events[root]["required_skip"] += 1
         else:
             optional_skips += 1
+    if shard in lineage_shards and root == anchor and nested in catalog_lineages and action in {"run", "pass", "skip", "fail"}:
+        catalog_lineages[nested][action] += 1
     if nested or action not in {"run", "pass", "fail", "skip"}:
         return
     events[root][action] += 1
@@ -257,6 +334,10 @@ def report(event):
         elapsed = event.get("Elapsed")
         duration = f" ({elapsed:.2f}s)" if type(elapsed) in (int, float) else ""
         print(f"{action.upper()} {root}{duration}")
+        if action == "fail" and log_locations[root]:
+            print(f"Test log locations: {', '.join(sorted(log_locations[root]))}")
+        if action == "fail" and native_mr_proof[root]:
+            print(f"Native MR proof stages: {', '.join(sorted(native_mr_proof[root]))}")
 
 
 run_selection = "^(" + "|".join(selected) + ")$"
@@ -272,11 +353,20 @@ summary.update(
     phase="tests", go_exit=test_status, package_result=package_result,
     build_failure=build_failure, timeout=timeout_seen, timed_out_tests=sorted(timed_out),
     failed_tests=failed, missing_results=missing, optional_skip_events=optional_skips,
+    failed_test_log_locations={name: sorted(log_locations[name]) for name in failed if log_locations[name]},
+    keyspace_cleanup={name: sorted(keyspace_cleanup[name]) for name in selected if keyspace_cleanup[name]},
     required_test_passed=anchor_passed,
     passed=sum(events[name]["pass"] for name in selected),
 )
+if shard in native_mr_shards:
+    summary["native_mr_proof_stages"] = {
+        name: sorted(native_mr_proof[name]) for name in failed if native_mr_proof[name]
+    }
+if shard in lineage_shards:
+    lineage_key = "native_mr_lineages" if shard == "native-mr-discovery" else "catalog_lineages"
+    summary[lineage_key] = {name: dict(events) for name, events in catalog_lineages.items()}
 write_json("test-summary.json", summary)
-if test_status or package_result != "pass" or missing or failed or not anchor_passed or (shard == "enqueue" and optional_skips):
+if test_status or package_result != "pass" or missing or failed or not anchor_passed or (focused and optional_skips):
     if build_failure:
         print("Go reported a build failure. Diagnostics are in the private fixture logs.")
     elif not timeout_seen:
@@ -284,7 +374,43 @@ if test_status or package_result != "pass" or missing or failed or not anchor_pa
     if not anchor_passed:
         print(f"Required real test did not run and pass without skips: {anchor}")
     sys.exit(test_status or 1)
+if shard in lineage_shards and not all(events == Counter({"run": 1, "pass": 1}) for events in catalog_lineages.values()):
+    sys.exit("The required ScyllaDB test did not verify both catalog lineages without skips.")
 print(f"Verified real ScyllaDB PASS: {package}::{anchor}")
+if shard == "native-mr-discovery":
+    auxiliary = {
+        "tracker": ("TestDirectMRObserverChecksProviderAndLiveCredential",
+                    ("same_repository", "different_branch", "fork", "credential_rotation")),
+        "scyllaworker": ("TestFixedRunnerWorkerCannotStartNativeMRDiscovery", ()),
+    }
+    results = {}
+    for component, (test, subtests) in auxiliary.items():
+        observed = Counter()
+        cases = {test: Counter(), **{test + "/" + subtest: Counter() for subtest in subtests}}
+
+        def collect_auxiliary(event):
+            action = event.get("Action")
+            if event.get("Package") != "agentflow/internal/" + component or action not in {"run", "pass", "skip", "fail"}:
+                return
+            name = event.get("Test")
+            if name is None:
+                observed["package_" + action] += 1
+            elif name in cases:
+                cases[name][action] += 1
+            else:
+                observed["unexpected"] += 1
+
+        status = read_events(["-run", "^" + test + "$"], "native-mr-" + component, collect_auxiliary,
+                             "./internal/" + component)
+        passed = (status == 0 and observed == Counter({"package_pass": 1}) and
+                  all(events == Counter({"run": 1, "pass": 1}) for events in cases.values()))
+        results[test] = {"pass": passed, "go_exit": status, "package_events": dict(observed),
+                         "test_events": {name: dict(events) for name, events in cases.items()}}
+        print(f"{'PASS' if passed else 'FAIL'} {test}")
+    summary["native_mr_auxiliary_tests"] = results
+    write_json("test-summary.json", summary)
+    if not all(result["pass"] for result in results.values()):
+        sys.exit("Native MR tracker or worker did not run and pass without skips.")
 PY
 
 phase=profile

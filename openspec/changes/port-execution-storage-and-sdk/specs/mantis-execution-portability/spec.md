@@ -187,6 +187,23 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** authorization permits only the bound isolated Worker identity to start with bounded grants while abort keeps the write path fenced
 - **AND** a changed source or candidate, another destination or the competing decision cannot authorize writes
 
+#### Scenario: Approve a waiting native child on the MySQL control plane
+
+- **WHEN** an authenticated approver with access to the project submits the current approval attempt and the verified child has no live Worker lease
+- **THEN** the control plane verifies the original project, candidate authority, parent chain, child attachment, Run revision, lease generation and gate attempt in one transaction
+- **AND** only the selected gate, its approval evidence and the child Run's resumable state change in that transaction
+- **AND** the Worker acquires the next lease before it resumes or settles the original child, including a gate at the end of the workflow
+- **AND** the original parent retains its dispatch, shared workspace and child identity, and can read the approved child's result
+- **AND** missing authorization, stale attempts, detached children, pending cancellation and an active Worker lease prevent the decision without changing the Run
+
+#### Scenario: Separately authorize the native family MySQL API and Worker
+
+- **WHEN** an operator enables the execution API for a verified native family MySQL destination
+- **THEN** an independent API authorization binds the exact verified destination, project, stage and existing Worker decision without rewriting the Worker authorization
+- **AND** each process uses its own exact operation grants and opens only the authorized project while the original MySQL writer and MongoDB writer remain fenced
+- **AND** the API uses its isolated authority for dispatch, Runner control and human approval, while Worker registration, leases and execution remain under the Worker identity
+- **AND** a changed grant set, wrong identity, revoked authorization or unexpected candidate session stops activation before writes
+
 #### Scenario: Export settled ScyllaDB execution rows and retain their native evidence
 
 - **WHEN** an operator supplies the exact sealed ScyllaDB history while the original MySQL source remains frozen

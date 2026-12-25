@@ -3,6 +3,7 @@
 package scyllaworker
 
 import (
+	"context"
 	"testing"
 
 	"agentflow/internal/runstore/scylladb"
@@ -30,5 +31,14 @@ func TestCommissionedWorkerOnlyReconcilesPinnedRun(t *testing.T) {
 		if !ordinary.allowsRun("other") {
 			t.Fatal("ordinary Worker inherited commissioned Run scope")
 		}
+	}
+}
+
+func TestFixedRunnerWorkerCannotStartNativeMRDiscovery(t *testing.T) {
+	worker := Service{FixedRunnerOnly: true, RunNativeMR: func(context.Context) {
+		t.Fatal("bounded Worker started the native MR observer")
+	}}
+	if err := worker.Run(t.Context()); err == nil || err.Error() != "invalid ScyllaDB execution Worker Run scope" {
+		t.Fatalf("unexpected rejection of bounded Worker native MR discovery: %v", err)
 	}
 }

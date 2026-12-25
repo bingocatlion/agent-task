@@ -45,14 +45,22 @@ func (intent MySQLScyllaHandoffIntent) Validate() error {
 	return nil
 }
 
+func (intent MySQLScyllaHandoffIntent) validateDecision(state string) error {
+	if intent.Stage.ReportHistory && state != "aborted" {
+		return errors.New("ScyllaDB report history stage cannot authorize a runtime writer")
+	}
+	return nil
+}
+
 type MySQLScyllaHandoffReceipt struct {
-	Kind                    string                   `json:"kind"`
-	Version                 int                      `json:"version"`
-	Scope                   string                   `json:"scope"`
-	State                   string                   `json:"state"`
-	Intent                  MySQLScyllaHandoffIntent `json:"intent"`
-	DecidedAt               time.Time                `json:"decidedAt"`
-	RuntimeWriterAuthorized bool                     `json:"runtimeWriterAuthorized"`
+	Kind                    string                      `json:"kind"`
+	Version                 int                         `json:"version"`
+	Scope                   string                      `json:"scope"`
+	State                   string                      `json:"state"`
+	Intent                  MySQLScyllaHandoffIntent    `json:"intent"`
+	DecidedAt               time.Time                   `json:"decidedAt"`
+	RuntimeWriterAuthorized bool                        `json:"runtimeWriterAuthorized"`
+	ReportCutover           *MySQLScyllaReportAuthority `json:"reportCutover,omitempty"`
 }
 
 type mySQLScyllaHandoffRoles struct {
@@ -120,6 +128,9 @@ func ApplyMySQLScyllaHandoff(ctx context.Context, candidate MySQLScyllaCandidate
 	default:
 		return MySQLScyllaHandoffReceipt{}, errors.New("unknown ScyllaDB migration handoff action")
 	}
+	if err := intent.validateDecision(state); err != nil {
+		return MySQLScyllaHandoffReceipt{}, err
+	}
 	target, err := openMySQLScyllaHandoff(ctx, candidate, readerPassword, intent.Stage.TargetIdentitySHA256)
 	if err != nil {
 		return MySQLScyllaHandoffReceipt{}, err
@@ -140,11 +151,16 @@ func ApplyMySQLScyllaHandoff(ctx context.Context, candidate MySQLScyllaCandidate
 		return MySQLScyllaHandoffReceipt{}, errors.New("ScyllaDB handoff source opener returned no MySQL connection")
 	}
 	defer source.Close()
-	err = executionstorage.WithMySQLMongoHandoffSourceWithIssueDispatch(ctx, source, intent.sourceBinding(), true,
-		func(snapshot executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
-			receipt, err = target.commitHandoff(ctx, intent, state, snapshot, checkSource)
-			return err
-		})
+	commit := func(snapshot executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
+		receipt, err = target.commitHandoff(ctx, intent, state, snapshot, checkSource)
+		return err
+	}
+	if intent.Stage.ReportHistory {
+		err = executionstorage.WithFrozenMySQLScyllaReportAbortSource(ctx, source, intent.sourceBinding(),
+			MySQLScyllaReportExportHistory(true), commit)
+	} else {
+		err = executionstorage.WithMySQLMongoHandoffSourceWithIssueDispatch(ctx, source, intent.sourceBinding(), true, commit)
+	}
 	if err != nil {
 		return MySQLScyllaHandoffReceipt{}, err
 	}
@@ -222,11 +238,15 @@ func (target *mySQLScyllaTarget) readHandoff(ctx context.Context) (MySQLScyllaHa
 	}
 	var receipt MySQLScyllaHandoffReceipt
 	if err != nil || len(raw) > maxRunGraphBytes || json.Unmarshal(raw, &receipt) != nil ||
-		receipt.Kind != mySQLHandoffKind || receipt.Version != 1 || receipt.Scope != mySQLHandoffScope ||
-		receipt.DecidedAt.IsZero() || receipt.State != "authorized" && receipt.State != "aborted" ||
-		receipt.RuntimeWriterAuthorized != (receipt.State == "authorized") ||
+		!receipt.validDecision() ||
 		receipt.Intent.Stage.TargetIdentitySHA256 != target.identity || receipt.Intent.validateCandidateIdentity(target.candidate) != nil {
 		return MySQLScyllaHandoffReceipt{}, errors.New("ScyllaDB candidate has an invalid terminal handoff record")
+	}
+	if receipt.ReportCutover != nil {
+		exact, err := json.Marshal(receipt)
+		if err != nil || !bytes.Equal(raw, exact) {
+			return MySQLScyllaHandoffReceipt{}, errors.New("ScyllaDB report handoff decision is not canonical")
+		}
 	}
 	return receipt, nil
 }
@@ -258,11 +278,19 @@ func (target *mySQLScyllaTarget) checkHandoff(ctx context.Context, want *MySQLSc
 		return zero, err
 	}
 	if receipt.Kind != "" {
-		if _, _, _, err := target.checkStageReceipt(ctx, receipt.Intent); err != nil {
+		if err := target.checkHandoffStage(ctx, receipt); err != nil {
 			return zero, err
 		}
 	}
 	return receipt, nil
+}
+
+func (target *mySQLScyllaTarget) checkHandoffStage(ctx context.Context, receipt MySQLScyllaHandoffReceipt) error {
+	stage, _, _, err := target.checkStageReceipt(ctx, receipt.Intent)
+	if err != nil || receipt.ReportCutover == nil {
+		return err
+	}
+	return target.checkReportHandoffProof(ctx, stage, *receipt.ReportCutover)
 }
 
 func (target *mySQLScyllaTarget) checkStageReceipt(ctx context.Context, intent MySQLScyllaHandoffIntent) (
@@ -368,45 +396,27 @@ func (target *mySQLScyllaTarget) commitHandoff(ctx context.Context, intent MySQL
 	snapshot executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error,
 ) (MySQLScyllaHandoffReceipt, error) {
 	var zero MySQLScyllaHandoffReceipt
+	if err := intent.validateDecision(state); err != nil {
+		return zero, err
+	}
 	existing, err := target.checkHandoff(ctx, &intent, state)
 	if err != nil || existing.Kind != "" {
 		return existing, err
 	}
-	if err := target.checkDecisionOffline(ctx); err != nil {
-		return zero, err
-	}
-	stage, proof, savedManifest, err := target.checkStageReceipt(ctx, intent)
-	if err != nil {
-		return zero, err
-	}
-	if !slices.EqualFunc(proof, snapshot.ProofRows, func(a, b executionstorage.MySQLMongoProofRow) bool {
-		return a.Kind == b.Kind && a.ID == b.ID && bytes.Equal(a.Encoded, b.Encoded)
-	}) || stage.Version != snapshot.Plan.Version || stage.Counts != snapshot.Plan.Counts || stage.OriginalRunID != snapshot.Plan.OriginalRunID {
-		return zero, errors.New("ScyllaDB staged proof differs from the original frozen export")
-	}
-	if err := target.verifyAnchors(ctx, intent.Stage.ProjectID, proof); err != nil {
-		return zero, err
-	}
-	manifest, native, err := target.digestNative(ctx, stage, proof)
-	if err != nil {
-		return zero, err
-	}
-	expected, err := json.Marshal(manifest)
-	if err != nil || !bytes.Equal(expected, savedManifest) || native != stage.NativeSHA256 {
-		return zero, errors.New("ScyllaDB native import history changed after staging")
-	}
-	if err := target.verifyHandoffProjection(ctx, intent.Stage, snapshot); err != nil {
-		return zero, err
-	}
-	if err := target.checkDecisionOffline(ctx); err != nil {
-		return zero, err
-	}
-	if err := checkSource(ctx); err != nil {
+	if err := target.verifyOfflineHandoffProjection(ctx, intent, snapshot, checkSource); err != nil {
 		return zero, err
 	}
 	receipt := MySQLScyllaHandoffReceipt{Kind: mySQLHandoffKind, Version: 1, Scope: mySQLHandoffScope,
 		State: state, Intent: intent, DecidedAt: time.Now().UTC().Truncate(time.Millisecond),
 		RuntimeWriterAuthorized: state == "authorized"}
+	return target.publishHandoff(ctx, receipt)
+}
+
+func (target *mySQLScyllaTarget) publishHandoff(ctx context.Context, receipt MySQLScyllaHandoffReceipt) (MySQLScyllaHandoffReceipt, error) {
+	var zero MySQLScyllaHandoffReceipt
+	if !receipt.validDecision() {
+		return zero, errors.New("ScyllaDB terminal handoff decision is invalid")
+	}
 	raw, err := json.Marshal(receipt)
 	if err != nil {
 		return zero, err
@@ -419,12 +429,56 @@ func (target *mySQLScyllaTarget) commitHandoff(ctx context.Context, intent MySQL
 	}
 	readback, stop := context.WithTimeout(context.WithoutCancel(ctx), commandTimeout)
 	defer stop()
-	winner, verifyErr := target.checkHandoff(readback, &intent, state)
+	winner, verifyErr := target.checkHandoff(readback, &receipt.Intent, receipt.State)
 	if winner.Kind != "" && verifyErr == nil {
+		if receipt.ReportCutover != nil && (winner.ReportCutover == nil || *winner.ReportCutover != *receipt.ReportCutover) {
+			return zero, errors.New("ScyllaDB candidate already has a different report cutover authorization")
+		}
 		return winner, nil
 	}
 	if err == nil && verifyErr != nil {
 		return zero, verifyErr
 	}
 	return zero, errors.Join(ErrRunCommitUnknown, verifyErr)
+}
+
+// verifyOfflineHandoffProjection is shared by the read-only preflight and
+// the terminal decision. It verifies the frozen source and native rows on
+// both sides of the candidate's drained-writer boundary.
+func (target *mySQLScyllaTarget) verifyOfflineHandoffProjection(ctx context.Context, intent MySQLScyllaHandoffIntent,
+	snapshot executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error,
+) error {
+	if err := target.checkDecisionOffline(ctx); err != nil {
+		return err
+	}
+	stage, proof, savedManifest, err := target.checkStageReceipt(ctx, intent)
+	if err != nil {
+		return err
+	}
+	if !slices.EqualFunc(proof, snapshot.ProofRows, func(a, b executionstorage.MySQLMongoProofRow) bool {
+		return a.Kind == b.Kind && a.ID == b.ID && bytes.Equal(a.Encoded, b.Encoded)
+	}) || stage.Version != snapshot.Plan.Version || stage.Counts != snapshot.Plan.Counts || stage.OriginalRunID != snapshot.Plan.OriginalRunID {
+		return errors.New("ScyllaDB staged proof differs from the original frozen export")
+	}
+	if err := target.verifyAnchors(ctx, intent.Stage.ProjectID, proof); err != nil {
+		return err
+	}
+	manifest, native, err := target.digestNative(ctx, stage, proof)
+	if err != nil {
+		return err
+	}
+	expected, err := json.Marshal(manifest)
+	if err != nil || !bytes.Equal(expected, savedManifest) || native != stage.NativeSHA256 {
+		return errors.New("ScyllaDB native import history changed after staging")
+	}
+	if err := target.verifyHandoffProjection(ctx, intent.Stage, snapshot); err != nil {
+		return err
+	}
+	if err := target.checkDecisionOffline(ctx); err != nil {
+		return err
+	}
+	if err := checkSource(ctx); err != nil {
+		return err
+	}
+	return nil
 }

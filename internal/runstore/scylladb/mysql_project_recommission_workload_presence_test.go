@@ -97,6 +97,17 @@ func TestRecommissionWorkloadPresenceTransitions(t *testing.T) {
 	if !validRecommissionPresence(before, direct, "succeeded", 3000) {
 		t.Fatal("rejected authenticated offline-only write")
 	}
+	disconnected := cloneRecommissionRow(before)
+	setPresenceCell(disconnected, "runner_status", []byte(domain.RunnerStatusOffline))
+	if !validRecommissionPresence(disconnected, online, "queued", 3000) ||
+		!validRecommissionPresence(disconnected, offline, "succeeded", 3000) ||
+		validRecommissionPresence(disconnected, direct, "succeeded", 3000) {
+		t.Fatal("a disconnected archive requires an actual renewal before reusing the Runner")
+	}
+	setPresenceCell(disconnected, "session_expires_ms", presenceMS(1999))
+	if validRecommissionPresence(disconnected, online, "queued", 3000) {
+		t.Fatal("a disconnected archive cannot revive an expired session")
+	}
 	for name, data := range map[string][]byte{
 		"runner_id": []byte("other"), "runner_state": []byte(runnerRegistryRevoked), "runner_status": []byte("busy"),
 		"owner_user_id": presenceMS(8), "shares": []byte("[]"), "session_hash": []byte(strings.Repeat("b", 64)),

@@ -52,7 +52,7 @@ func (target *mySQLScyllaTarget) validateRecommissionWorkloadRun(ctx context.Con
 	archived := baseline.rows[key]
 	runner, hasSession, err := readScyllaReconciliationDormantRunner(project, archived)
 	sandbox := run.WorkflowSnapshot.SandboxSnapshot
-	if err != nil || runner.ID != ec.ExecutionRunnerID || !hasSession || archived.text("runner_status") != domain.RunnerStatusOnline ||
+	if err != nil || runner.ID != ec.ExecutionRunnerID || !hasSession ||
 		!workerClaimTerminalOnline(runner) || !runner.SupportsBoundWorkspaceIdentity() || sandbox == nil ||
 		!supportsFixedAdmissionSandbox(sandbox.Profile) || !runner.SupportsNativeSandbox(sandbox.Profile.Driver) {
 		return zero, errors.New("ScyllaDB recommissioned Run requires its archived project Runner")
@@ -64,6 +64,8 @@ func (target *mySQLScyllaTarget) validateRecommissionWorkloadRun(ctx context.Con
 		if err != nil {
 			return zero, err
 		}
+	} else if archived.text("runner_status") != domain.RunnerStatusOnline {
+		return zero, errors.New("ScyllaDB recommissioned Run requires a verified heartbeat for the disconnected archived Runner")
 	}
 	// Confirm the restored membership and both accounts with the admission
 	// reader. A completed receipt outlives the archived Runner session.

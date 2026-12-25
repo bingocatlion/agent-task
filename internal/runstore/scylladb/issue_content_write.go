@@ -151,6 +151,12 @@ func (r *IssuesRepo) commitIssue(ctx context.Context, previous scyllaIssueRecord
 	if previous.revision == math.MaxInt64 {
 		return false, errIssueContentInvalid
 	}
+	// Stage the destination before publishing a new authoritative scope.
+	if r.reportCatalog != nil && proposed.ProjectID != "" && (!exists || previous.project != proposed.ProjectID) {
+		if err := r.reportCatalog.prepareCandidate(ctx, proposed.ProjectID, proposed.ID); err != nil {
+			return false, err
+		}
+	}
 	op, err := gocql.RandomUUID()
 	if err != nil {
 		return false, err

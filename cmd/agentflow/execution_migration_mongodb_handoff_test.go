@@ -158,6 +158,100 @@ func TestMySQLMongoProjectMigrationHandoff(t *testing.T) {
 		t.Fatal("a different batch replayed the durable handoff")
 	}
 	f.assertDecisionCount(t, 1)
+	if scenario == "authorize" {
+		assertLegacyMySQLMongoHandoffWire(t, f.intent, receipt.DecidedAt, raw)
+		f.assertNoNativeInsightRows(t)
+		f.assertSourceFrozen(t)
+		t.Log("mongo_forward_legacy_insight_handoff=byte_compatible")
+	}
+}
+
+func TestMySQLMongoProjectMigrationHandoffHistory(t *testing.T) {
+	mode := os.Getenv("MANTIS_EXECUTION_TEST_MYSQL_MONGODB_HANDOFF_HISTORY")
+	if mode == "" {
+		t.Skip("requires a fresh authenticated handoff fixture per history version or populated rejection")
+	}
+	if mode != "v1" && mode != "v2" && mode != "v2-populated" {
+		t.Fatal("use v1, v2, or v2-populated with a fresh dedicated fixture")
+	}
+	f := prepareMySQLMongoHandoffFixture(t, "history-"+mode)
+	f.narrowStager(t)
+	const authorize = string(executionmongo.AuthorizeMySQLMongoHandoff)
+	frozenRaw, err := f.client.run(t.Context(), migrationMongoVerifyAction, f.intent.Stage, f.client.source, "-"+mongoVerifyFrozenSourceFlag)
+	var frozen executionmongo.MySQLMongoFrozenSourceVerification
+	wantVersion, wantMRs := executionstorage.MySQLMongoMRHistoryVersion, 0
+	if mode != "v1" {
+		wantVersion = executionstorage.MySQLMongoMRLineageVersion
+	}
+	if mode == "v2-populated" {
+		wantMRs = 1
+	}
+	if err != nil || json.Unmarshal(frozenRaw, &frozen) != nil || frozen.Stage.MRHistoryVersion != wantVersion ||
+		frozen.Stage.MRHistoryRowCount != wantMRs || frozen.Stage.InsightHistoryVersion == 0 ||
+		frozen.Stage.InsightHistoryRowCount != 0 || frozen.Stage.IssueRosterRowCount != 1 || frozen.TargetWriteAuthorized {
+		t.Fatalf("incorrect approved immutable history input: %+v %v", frozen, err)
+	}
+	wrong := f.intent
+	wrong.VerifiedStageSHA256 = strings.Repeat("b", 64)
+	if _, raw, err := f.decision(t, authorize, f.client.source, wrong); err == nil || len(raw) != 0 ||
+		!strings.Contains(err.Error(), "independently verified receipt SHA-256") {
+		t.Fatalf("different stage approval authorized history: %v", err)
+	}
+	if mode == "v2-populated" {
+		// The typed archive is genuinely nonempty. It still cannot stand in
+		// for the uncopied operational MongoDB MR ledger.
+		f.rejectDecision(t, authorize, f.client.source, "relation mr_delivery_states contains data outside")
+		f.assertSourceFrozen(t)
+		f.assertDecisionCount(t, 0)
+		return
+	}
+	if mode == "v2" {
+		for _, row := range []struct{ query, cleanup, want string }{
+			{
+				query:   "INSERT INTO mr_delivery_states (mr_project,mr_iid,issue_id,state) VALUES ('hidden/review',1,'unlinked-source-issue','opened')",
+				cleanup: "DELETE FROM mr_delivery_states WHERE mr_project='hidden/review'",
+				want:    "relation mr_delivery_states contains data outside",
+			},
+			{
+				query:   "INSERT INTO repositories (id,project_id,payload) VALUES ('unsupported-repository','unrelated-sql-project','{}')",
+				cleanup: "DELETE FROM repositories WHERE id='unsupported-repository'",
+				want:    "relation repositories contains data outside",
+			},
+			{
+				query:   "INSERT INTO insight_sources (id,project_id,token_hash,payload) SELECT 'unused-insight-source',id,REPEAT('e',64),'{}' FROM projects",
+				cleanup: "DELETE FROM insight_sources WHERE id='unused-insight-source'",
+				want:    "relation insight_sources contains data outside",
+			},
+			{
+				query:   "INSERT INTO issues (id,project_id,payload) SELECT 'added-source-issue',id,JSON_OBJECT('id','added-source-issue','projectId',id) FROM projects",
+				cleanup: "DELETE FROM issues WHERE id='added-source-issue'",
+				want:    "source digest changed",
+			},
+		} {
+			f.unfreezeSource(t)
+			mysqlExecFixture(t, f.sourceAdmin, row.query)
+			mysqlExecFixture(t, f.sourceAdmin, "SET PERSIST super_read_only = ON")
+			f.rejectDecision(t, authorize, f.client.source, row.want)
+			f.assertDecisionCount(t, 0)
+			f.unfreezeSource(t)
+			mysqlExecFixture(t, f.sourceAdmin, row.cleanup)
+			mysqlExecFixture(t, f.sourceAdmin, "SET PERSIST super_read_only = ON")
+		}
+	}
+	receipt, raw, err := f.decision(t, authorize, f.client.source, f.intent)
+	if err != nil || !receipt.RuntimeWriterAuthorized || receipt.Intent != f.intent ||
+		receipt.Scope != "isolated-settled-project-worker" || receipt.Version != 1 {
+		t.Fatalf("failed to authorize the existing bounded Worker using a history-qualified proof: %+v %v", receipt, err)
+	}
+	f.assertDecisionCount(t, 1)
+	f.assertExactDecision(t, authorize, raw)
+	f.assertExactDecision(t, migrationMongoHandoffVerify, raw)
+	f.assertSourceFrozen(t)
+	authSHA := fmt.Sprintf("%x", sha256.Sum256(raw))
+	runtimeURI := f.installRuntime(t)
+	f.rejectWorker(t, "", runtimeURI, f.intent.Candidate.IdentitySHA256, authSHA, "api", "requires -role worker")
+	f.runWorker(t, runtimeURI, authSHA)
+	f.assertExactDecision(t, migrationMongoHandoffVerify, raw)
 }
 
 func prepareMySQLMongoHandoffFixture(t *testing.T, scenario string) mysqlMongoHandoffFixture {
@@ -197,7 +291,8 @@ func prepareMySQLMongoHandoffFixture(t *testing.T, scenario string) mysqlMongoHa
 	}
 	f.journal = journal.Collection(myMongoFixtureJournal)
 	seedMySQLMongoProjectFixture(t, f.sourceAdmin, admin)
-	if scenario == "issue-dispatch" {
+	historicalHTTP := scenario == "mr-http-empty" || scenario == "mr-http-populated"
+	if scenario == "issue-dispatch" || scenario == "mr-original-delivery" || historicalHTTP {
 		seedMySQLMongoIssueDispatch(t, f.sourceAdmin, admin)
 	}
 	if scenario != "abort" {
@@ -213,7 +308,40 @@ func prepareMySQLMongoHandoffFixture(t *testing.T, scenario string) mysqlMongoHa
 	if f.client == nil {
 		t.Fatal("the handoff fixture requires the native mantis-execution binary")
 	}
-	plan, err := executionstorage.PlanMySQLMongoProjectExportWithIssueDispatch(ctx, f.sourceReader, myMongoFixtureProject)
+	var history executionstorage.MySQLMongoOfflineHistory
+	var stageFlags []string
+	if scenario == "mr-original-delivery" || historicalHTTP {
+		if scenario != "mr-http-empty" {
+			seedMySQLMongoOriginalDelivery(t, f)
+		}
+		if historicalHTTP {
+			seedMongoHistoricalMRReportAccess(t, f, scenario == "mr-http-populated")
+		}
+		history.MRRepositoryAnchors = true
+		stageFlags = []string{"-" + mongoMRRepositoryAnchorsFlag}
+	}
+	if strings.HasPrefix(scenario, "history-") {
+		history.MR = scenario == "history-v1"
+		history.MRLineage = !history.MR
+		history.Insight, history.IssueRoster = true, true
+		stageFlags = []string{"-" + mongoInsightHistoryFlag, "-" + mongoIssueRosterFlag}
+		if history.MR {
+			stageFlags = append(stageFlags, "-"+mongoMRHistoryFlag)
+		} else {
+			stageFlags = append(stageFlags, "-"+mongoMRLineageFlag)
+		}
+		mysqlExecFixture(t, f.sourceAdmin, "UPDATE issues SET payload=JSON_OBJECT('id',id,'projectId',project_id) WHERE id=?", myMongoFixtureIssue)
+		if scenario == "history-v2-populated" {
+			mysqlExecFixture(t, f.sourceAdmin, `INSERT INTO mr_delivery_states (mr_project,mr_iid,issue_id,state)
+				VALUES ('gitlab:reviews.example.test/team/repository',3,?,'opened')`, myMongoFixtureIssue)
+		}
+	}
+	if scenario == "insight-coverage" {
+		history.Insight = true
+		stageFlags = []string{"-" + mongoInsightHistoryFlag}
+		seedMySQLMongoHandoffInsight(t, f.sourceAdmin, myMongoFixtureProject)
+	}
+	plan, err := executionstorage.PlanMySQLMongoProjectExportWithHistory(ctx, f.sourceReader, myMongoFixtureProject, history)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +364,7 @@ func prepareMySQLMongoHandoffFixture(t *testing.T, scenario string) mysqlMongoHa
 		intent.ProjectID, intent.BatchID, intent.SourceIdentitySHA256, intent.SourceSHA256, intent.TargetIdentitySHA256)
 	mysqlExecFixture(t, f.sourceAdmin, "SET PERSIST super_read_only = ON")
 	t.Cleanup(func() { f.unfreezeSource(t) })
-	stageRaw, err := f.client.run(ctx, migrationMongoStageAction, intent, f.client.source)
+	stageRaw, err := f.client.run(ctx, migrationMongoStageAction, intent, f.client.source, stageFlags...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,13 +378,17 @@ func prepareMySQLMongoHandoffFixture(t *testing.T, scenario string) mysqlMongoHa
 	return f
 }
 
-func (f mysqlMongoHandoffFixture) decision(t *testing.T, action, source string, intent executionmongo.MySQLMongoHandoffIntent) (executionmongo.MySQLMongoHandoffReceipt, []byte, error) {
+func (f mysqlMongoHandoffFixture) decision(t *testing.T, action, source string, intent executionmongo.MySQLMongoHandoffIntent, extra ...string) (executionmongo.MySQLMongoHandoffReceipt, []byte, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	flags := append(mysqlMongoMigrationCLIArgs(action, intent.Candidate, intent.Stage),
 		"-"+mongoRuntimeAccountFlag+"="+mongoMigrationFixtureAccount(intent.RuntimeAccount),
 		"-"+mongoVerifiedStageFlag+"="+intent.VerifiedStageSHA256)
+	if intent.FrozenInsightSHA256 != "" {
+		flags = append(flags, "-"+mongoHandoffInsightSHAFlag+"="+intent.FrozenInsightSHA256)
+	}
+	flags = append(flags, extra...)
 	cmd := exec.CommandContext(ctx, f.client.binary, flags...)
 	cmd.Dir = f.client.workdir
 	cmd.Env = []string{"MANTIS_MONGODB_URI=", "MANTIS_MONGODB_DATABASE=", mongoMigrationSourceEnv + "=" + source,

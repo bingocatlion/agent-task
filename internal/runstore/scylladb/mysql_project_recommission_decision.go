@@ -42,6 +42,7 @@ type MySQLScyllaWorkerRecommissionDecision struct {
 
 type scyllaWorkerRecommission struct {
 	catalog        scyllaProjectRecommissionCatalog
+	sourceFormat   int
 	writer         *gocql.Session
 	worker         *gocql.Session
 	decisionRole   string
@@ -63,7 +64,7 @@ func InstallMySQLScyllaWorkerRecommissionCatalog(ctx context.Context, candidate 
 	}
 	defer target.admin.Close()
 	var catalog scyllaProjectRecommissionCatalog
-	err = intent.Restore.withScyllaProjectRestoreEvidence(ctx, original, returned, handoff,
+	err = target.withScyllaProjectRestoreEvidence(ctx, original, returned, handoff, intent.Restore,
 		func(evidence executionstorage.ScyllaMySQLRestoreProjectEvidence, recheck func(context.Context) error) error {
 			catalog, err = target.installProjectRecommissionCatalog(ctx, func(ctx context.Context, current scyllaProjectRecommissionCatalog) error {
 				target.recommission.catalog = current
@@ -110,7 +111,7 @@ func DecideMySQLScyllaWorkerRecommission(ctx context.Context, candidate MySQLScy
 		}
 		defer state.writer.Close()
 	}
-	err = intent.Restore.withScyllaProjectRestoreEvidence(ctx, original, returned, handoff,
+	err = target.withScyllaProjectRestoreEvidence(ctx, original, returned, handoff, intent.Restore,
 		func(evidence executionstorage.ScyllaMySQLRestoreProjectEvidence, recheck func(context.Context) error) error {
 			if err := recheck(ctx); err != nil {
 				return err
@@ -164,11 +165,12 @@ func openWorkerRecommissionTarget(ctx context.Context, candidate MySQLScyllaCand
 	if err != nil {
 		return nil, err
 	}
+	sourceFormat, _ := scyllaReturnBindingSnapshotVersions(intent.Restore.Return.Stage.Source.Format)
 	target := &mySQLScyllaTarget{candidate: candidate, admin: connection, identity: handoff.Stage.TargetIdentitySHA256,
 		runs: versionedRunsRepo(connection, cfg.Keyspace, catalogMySQLIssueDispatchVersion),
 		handoff: &mySQLScyllaHandoffRoles{runtime: handoff.RuntimeRole, retiredRuntime: true,
 			returnAuditor: intent.Restore.Return.ScyllaAuditor, returnRestorer: intent.Restore.Restorer, restoreInstalling: installing},
-		recommission: &scyllaWorkerRecommission{nextWorkerRole: intent.NextWorkerRole}}
+		recommission: &scyllaWorkerRecommission{nextWorkerRole: intent.NextWorkerRole, sourceFormat: sourceFormat}}
 	catalog, err := target.loadProjectRecommissionCatalog(ctx, installing)
 	if err != nil {
 		connection.Close()

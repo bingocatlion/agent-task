@@ -67,7 +67,7 @@ func (f *sqlRecoveryFixture) stage(t *testing.T, task domain.RunnerTask) string 
 }
 
 func (f mysqlScyllaHandoffFixture) testRecoveryCommands(t *testing.T, c reverseCandidateFixture, reader, operator, runtime, auditor, password string, run domain.Run, invoke func(string, bool, ...string) ([]byte, error)) {
-	t.Helper()
+	markSQL065FixturePhase(t, "recovery-grant")
 	f.recoveryFixture.auditorPassword = password
 	c.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
 	for _, stmt := range strings.Split(migrations.ExecutionMySQLScyllaRecoveryRelease, ";") {
@@ -153,6 +153,7 @@ func (f mysqlScyllaHandoffFixture) testRecoveryCommands(t *testing.T, c reverseC
 	args = append(args, "-"+recoveryRootFlag+"="+f.recoveryFixture.root)
 	f.recoveryFixture.seed = strings.Repeat("a", 64)
 	deny(migrationRecoveryApply)
+	markSQL065FixturePhase(t, "recovery-publication")
 	f.recoveryFixture.seed = hex.EncodeToString(key.Seed())
 	deny(migrationRecoveryApply, "-"+recoveryRootFlag+"="+t.TempDir())
 	var result scylladb.RecoveryReport
@@ -213,7 +214,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaActivationBaselineCommands(t *testi
 	verifiedRaw []byte, verified scylladb.RecoveryVerificationReport, scopeArgs []string,
 	invoke func(string, bool, ...string) ([]byte, error),
 ) {
-	t.Helper()
+	markSQL065FixturePhase(t, "activation-baseline")
 	const prospectiveUser = "reverse_e2e_prospective"
 	const prospectiveAccount = "'" + prospectiveUser + "'@'%'"
 	const baselineTable = "execution_scylladb_activation_baseline"

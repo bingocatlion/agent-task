@@ -45,8 +45,12 @@ func OpenGitHTTPSRepo(ctx context.Context, session *gocql.Session, keyspace stri
 	if audit.Version < catalogGitHTTPSVersion || audit.Version != audit.TargetVersion {
 		return nil, errors.New("ScyllaDB Git HTTPS requires its audited execution catalog")
 	}
+	return newGitHTTPSRepo(session, keyspace, accounts, keys), nil
+}
+
+func newGitHTTPSRepo(session *gocql.Session, keyspace string, accounts *AccountsRepo, keys *credcrypt.Keyring) *GitHTTPSRepo {
 	return &GitHTTPSRepo{session: session, accounts: accounts, keys: keys, hosts: qualifiedTable(keyspace, gitHTTPSHostTable),
-		credentials: qualifiedTable(keyspace, gitHTTPSCredentialTable)}, nil
+		credentials: qualifiedTable(keyspace, gitHTTPSCredentialTable)}
 }
 
 func (r *GitHTTPSRepo) query(ctx context.Context, query string, args ...any) *gocql.Query {

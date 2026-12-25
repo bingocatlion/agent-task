@@ -1,0 +1,148 @@
+{
+  "source": "13d0b723404f9e80b88b2e1d403f8a71aaf5de50",
+  "job": "mantis-native-mongo-1797991596",
+  "capacity_passed": false,
+  "write_gate": {
+    "service_p95_strictly_below_ms": 100,
+    "minimum_samples_per_operation": 20,
+    "status": "failed",
+    "reason": null,
+    "operations": {
+      "dispatch_create": {
+        "service_p95_ms": 103.983,
+        "passed": false
+      },
+      "dispatch_replay": {
+        "service_p95_ms": 15.871,
+        "passed": true
+      }
+    }
+  },
+  "workload": {
+    "runs": 100,
+    "concurrency": 20,
+    "request_timeout_ms": 15000
+  },
+  "backend_version": "8.0.32",
+  "runtime_binary_hashes": {
+    "mantis-execution": "cd33d79e642a924084009ebdbf46af6fb24704e9dab4fabed3aa16136fd4e0ff",
+    "mantis-runner": "e08adbed8b03aa8a62286439325e287251a5fb36a3aedee7555798df7cdd1842"
+  },
+  "artifact_id": 17616386841,
+  "artifact_zip_sha256": "369b51c01fb411a5f1ac5358752c55907770aaae54320d2c0b663a3d9b27f009",
+  "package_sha256": "a84afd3b1c6138e4e13b4be7765cd433a53ee8749b9560bf486a941c80ca910e",
+  "healthy_capacity_sha256": "6e3f6b0bfcfd2ca0b743e25ccc8b9fc9968b063b39dd3266c9eef6ca2c315990",
+  "new_dispatch_service_stages": {
+    "execution_authentication": {
+      "samples": 100,
+      "p50_ms": 1.662,
+      "p95_ms": 2.974,
+      "p99_ms": 5.183,
+      "max_ms": 5.415
+    },
+    "execution_dispatch_prepare": {
+      "samples": 100,
+      "p50_ms": 12.178,
+      "p95_ms": 16.292,
+      "p99_ms": 17.696,
+      "max_ms": 18.244
+    },
+    "execution_dispatch_writer": {
+      "samples": 100,
+      "p50_ms": 0.956,
+      "p95_ms": 2.077,
+      "p99_ms": 2.436,
+      "max_ms": 2.669
+    },
+    "execution_dispatch_replay_lookup": {
+      "samples": 100,
+      "p50_ms": 2.202,
+      "p95_ms": 4.572,
+      "p99_ms": 5.475,
+      "max_ms": 6.588
+    },
+    "execution_dispatch_project": {
+      "samples": 100,
+      "p50_ms": 0.453,
+      "p95_ms": 1.232,
+      "p99_ms": 1.774,
+      "max_ms": 2.552
+    },
+    "execution_dispatch_workflow": {
+      "samples": 100,
+      "p50_ms": 3.515,
+      "p95_ms": 5.518,
+      "p99_ms": 7.362,
+      "max_ms": 7.569
+    },
+    "execution_dispatch_target": {
+      "samples": 100,
+      "p50_ms": 4.498,
+      "p95_ms": 5.642,
+      "p99_ms": 6.253,
+      "max_ms": 7.139
+    },
+    "execution_dispatch_engine": {
+      "samples": 100,
+      "p50_ms": 44.605,
+      "p95_ms": 86.588,
+      "p99_ms": 98.048,
+      "max_ms": 107.245
+    },
+    "execution_dispatch_engine_prepare": {
+      "samples": 100,
+      "p50_ms": 3.592,
+      "p95_ms": 4.841,
+      "p99_ms": 5.224,
+      "max_ms": 5.276
+    },
+    "execution_dispatch_engine_finalize": {
+      "samples": 100,
+      "p50_ms": 2.208,
+      "p95_ms": 3.736,
+      "p99_ms": 4.533,
+      "max_ms": 5.037
+    },
+    "execution_dispatch_mongo_admission_wait": {
+      "samples": 100,
+      "p50_ms": 26.488,
+      "p95_ms": 71.774,
+      "p99_ms": 79.116,
+      "max_ms": 89.137
+    },
+    "execution_dispatch_mongo_admission_batch": {
+      "samples": 92,
+      "p50_ms": 9.434,
+      "p95_ms": 21.664,
+      "p99_ms": 33.244,
+      "max_ms": 33.244
+    },
+    "execution_dispatch_mongo_transaction": {
+      "samples": 100,
+      "p50_ms": 9.086,
+      "p95_ms": 21.664,
+      "p99_ms": 33.244,
+      "max_ms": 33.244
+    },
+    "execution_dispatch_mongo_retry": {
+      "samples": 32,
+      "p50_ms": 5.151,
+      "p95_ms": 24.39,
+      "p99_ms": 24.39,
+      "max_ms": 24.39
+    }
+  },
+  "recovery": {
+    "degraded_sha256": "c61de4ebc6840a7d1a89f3e82a5e2b634fc7367ab045f4b7b09099d6988d06a7",
+    "quorum_lost_sha256": "378910e865812e41e7d9b7d03fac90b272751896cdc99232f3743e82e98a5b9f",
+    "recovered_sha256": "01c59f60e7fce81aabeb960d9e16b977c0d282f8d0f763baf947462278fda565",
+    "settled": 102
+  },
+  "credential_revoked": true,
+  "three_machine_cleanup_verified": true,
+  "ssh_control_session_preserved_by_fixture_peer": {
+    "1": false,
+    "2": false,
+    "3": false
+  }
+}

@@ -396,7 +396,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	ctx, cancelNode := context.WithCancel(ctx)
 	defer cancelNode()
 	defer e.registerNodeExecution(runID, node.ID, executionAttempt, cancelNode)()
-	if e.fixedRunnerRuntime && currentLease.ExecutionContext.ParentRunID != "" {
+	if (e.fixedRunnerRuntime || e.NestedRunnerWorkflowsAvailable()) && currentLease.ExecutionContext.ParentRunID != "" {
 		ctx = context.WithValue(ctx, fixedChildTaskFenceKey{}, fixedChildTaskFence{
 			owner: currentLease.OwnerInstanceID, generation: executionGeneration, runID: runID, nodeID: node.ID, attempt: executionAttempt,
 		})

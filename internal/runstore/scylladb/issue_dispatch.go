@@ -219,6 +219,9 @@ func (r *IssueDispatches) CreateIssueDispatchedRun(ctx context.Context, command 
 		if err := r.stageIssueDispatchRecovery(ctx, receipt); err != nil {
 			return issuestore.DispatchResult{}, err
 		}
+		if err := r.issues.stageNativeMRDispatch(ctx, receipt); err != nil {
+			return issuestore.DispatchResult{}, err
+		}
 		created, err := r.issues.beginIssueDispatch(ctx, row, receipt)
 		if err != nil {
 			return issuestore.DispatchResult{}, err

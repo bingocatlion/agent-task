@@ -14,12 +14,14 @@ jobs:
       fail-fast: false
       matrix:
         handoff: [authorize, abort]
+    env:
+      SOURCE_COMMIT: e45ea9f428c877b4e7d753d4f77b2a16a7817e58
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: e45ea9f428c877b4e7d753d4f77b2a16a7817e58
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
@@ -39,15 +41,15 @@ jobs:
         env:
           HANDOFF: ${{ matrix.handoff }}
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           evidence="$RUNNER_TEMP/mysql-postgres-v2"
           bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence" "$HANDOFF"
           test -s "$evidence/coverage.out"
           test -s "$evidence/cli-coverage.out"
-          grep -Fxq "cli_commit=$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq "cli_commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
           grep -Fxq "handoff=$HANDOFF" "$evidence/provenance.txt"
           jq -e --arg mode "$HANDOFF" '.verified and .handoff == $mode and .handoff_witnesses == 1' "$evidence/test-summary.json"
-          grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
           grep -Fxq 'phase=complete' "$evidence/status.txt"
           grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
           grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"

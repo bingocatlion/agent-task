@@ -83,35 +83,77 @@ func checkInitialRun(run domain.Run, dispatch runstore.Dispatch) error {
 	return nil
 }
 
+// dispatchAdmissionSnapshot summarizes the combined queue and held slots for
+// one exact admission scope within the current transaction callback.
+type dispatchAdmissionSnapshot struct {
+	bucket       string
+	limit        int
+	autoProjects []string
+	queued       bool
+	held         int64
+}
+
+func (s dispatchAdmissionSnapshot) matches(bucket string, limit int, autoProjects []string) bool {
+	return s.bucket != "" && s.bucket == bucket && s.limit == limit && slices.Equal(s.autoProjects, autoProjects)
+}
+
+func (s *dispatchAdmissionSnapshot) recordInsert(state string) {
+	if state == "queued" {
+		s.queued = true
+	} else if s.limit > 0 {
+		s.held++
+	}
+}
+
+func (r *RunsRepo) readDispatchAdmission(ctx context.Context, bucket string, limit int, autoProjects []string) (dispatchAdmissionSnapshot, error) {
+	snapshot := dispatchAdmissionSnapshot{bucket: bucket, limit: limit, autoProjects: autoProjects}
+	snapshots := r.db.Collection(runSnapshots)
+	queue := admissionFilter(bucket, "queued")
+	if len(autoProjects) != 0 {
+		// For slot admission we only need to know whether either queue has
+		// work. The scheduler still chooses the oldest compatible head.
+		queue = bson.D{{Key: "$or", Value: bson.A{queue, autoQueueFilter(autoProjects)}}}
+	}
+	err := snapshots.FindOne(ctx, queue, options.FindOne().SetProjection(bson.D{{Key: "_id", Value: 1}})).Err()
+	if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
+		return dispatchAdmissionSnapshot{}, err
+	}
+	snapshot.queued = err == nil
+	if !snapshot.queued && limit > 0 {
+		snapshot.held, err = snapshots.CountDocuments(ctx, admissionFilter(bucket, "held"), options.Count().SetLimit(int64(limit)))
+		if err != nil {
+			return dispatchAdmissionSnapshot{}, err
+		}
+	}
+	return snapshot, nil
+}
+
 // admitDispatch runs after the caller obtains the quota bucket lock.
-func (r *RunsRepo) admitDispatch(ctx context.Context, run *domain.Run, policy dispatchAdmission) error {
+func (r *RunsRepo) admitDispatch(ctx context.Context, run *domain.Run, policy dispatchAdmission, batch *dispatchAdmissionSnapshot) error {
 	if err := checkAdmissionPolicy(*run, policy); err != nil {
 		return err
 	}
-	run.ConcurrencyExempt = policy.ConcurrencyExempt
-	run.AdmissionState = "held"
-	snapshots := r.db.Collection(runSnapshots)
-	queue := admissionFilter(policy.Bucket, "queued")
+	var autoProjects []string
 	if policy.Runner.OwnerUserID > 0 && slices.ContainsFunc(policy.Runner.SharedProjectIDs, func(id string) bool { return id != "" }) {
-		// For slot admission we only need to know whether either queue has
-		// work. The scheduler still chooses the oldest compatible head.
-		queue = bson.D{{Key: "$or", Value: bson.A{queue, autoQueueFilter(policy.Runner.SharedProjectIDs)}}}
+		autoProjects = policy.Runner.SharedProjectIDs
 	}
-	alreadyQueued := snapshots.FindOne(ctx, queue, options.FindOne().SetProjection(bson.D{{Key: "_id", Value: 1}})).Err()
-	if alreadyQueued != nil && !errors.Is(alreadyQueued, mongo.ErrNoDocuments) {
-		return alreadyQueued
-	}
-	if alreadyQueued != nil {
-		if policy.Limit == 0 {
-			return nil
-		}
-		occupied, err := snapshots.CountDocuments(ctx, admissionFilter(policy.Bucket, "held"), options.Count().SetLimit(int64(policy.Limit)))
+	var observed dispatchAdmissionSnapshot
+	if batch != nil && batch.matches(policy.Bucket, policy.Limit, autoProjects) {
+		observed = *batch
+	} else {
+		var err error
+		observed, err = r.readDispatchAdmission(ctx, policy.Bucket, policy.Limit, autoProjects)
 		if err != nil {
 			return err
 		}
-		if occupied < int64(policy.Limit) {
-			return nil
+		if batch != nil {
+			*batch = observed
 		}
+	}
+	run.ConcurrencyExempt = policy.ConcurrencyExempt
+	run.AdmissionState = "held"
+	if !observed.queued && (observed.limit == 0 || observed.held < int64(observed.limit)) {
+		return nil
 	}
 	run.Status, run.AdmissionState = "queued", "queued"
 	run.QueueEnteredAt = run.UpdatedAt

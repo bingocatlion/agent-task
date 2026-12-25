@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 
 	"agentflow/internal/executionstorage"
@@ -27,6 +28,7 @@ type MySQLScyllaProjectMigration struct {
 	SourceIdentitySHA256 string `json:"sourceIdentitySha256"`
 	SourceSHA256         string `json:"sourceSha256"`
 	TargetIdentitySHA256 string `json:"targetIdentitySha256"`
+	ReportHistory        bool   `json:"reportHistory,omitempty"`
 }
 
 type MySQLScyllaProjectReceipt struct {
@@ -57,6 +59,69 @@ func (receipt MySQLScyllaProjectReceipt) validExportVersion() bool {
 }
 
 var errMySQLStageConflict = errors.New("ScyllaDB candidate already has a conflicting MySQL import identity or data row")
+
+// MySQLScyllaReportExportHistory is the archive profile shared by planning
+// and staging. A disabled profile preserves the original project export.
+func MySQLScyllaReportExportHistory(enabled bool) executionstorage.MySQLMongoOfflineHistory {
+	return executionstorage.MySQLMongoOfflineHistory{
+		MRRepositoryAnchors: enabled,
+		Insight:             enabled,
+		IssueReportHistory:  enabled,
+	}
+}
+
+func (receipt MySQLScyllaProjectReceipt) verifyReportHistory(rows []executionstorage.MySQLMongoProofRow) error {
+	if !receipt.ReportHistory {
+		return nil
+	}
+	_, err := receipt.readReportHistory(rows)
+	return err
+}
+
+func (receipt MySQLScyllaProjectReceipt) readReportHistory(rows []executionstorage.MySQLMongoProofRow) (executionstorage.MySQLMongoProjectHistory, error) {
+	var zero executionstorage.MySQLMongoProjectHistory
+	if !receipt.ReportHistory {
+		return zero, errors.New("ScyllaDB stage does not contain a verified report archive")
+	}
+	history, err := executionstorage.ReadMySQLMongoProjectHistory(executionstorage.MySQLMongoHistoryProof{
+		ProjectID:               receipt.ProjectID,
+		ProjectVersion:          receipt.Version,
+		SourceSHA256:            receipt.SourceSHA256,
+		MRVersion:               executionstorage.MySQLMongoMRRepositoryAnchorsVersion,
+		MRRowCount:              receipt.Counts.MRHistoryRows,
+		MRRepositoryAnchorCount: receipt.Counts.MRRepositoryAnchors,
+		InsightVersion:          executionstorage.MySQLMongoInsightHistoryVersion,
+		InsightRowCount:         receipt.Counts.InsightHistoryRows,
+		IssueRosterVersion:      executionstorage.MySQLMongoIssueReportHistoryVersion,
+		IssueRosterRowCount:     receipt.Counts.IssueRosterRows,
+	}, rows)
+	if err != nil {
+		return zero, fmt.Errorf("verify ScyllaDB MySQL report history: %w", err)
+	}
+	for _, row := range rows {
+		exists := true
+		switch row.Kind {
+		case "issue_scope":
+			var projectID string
+			if mySQLTuple(row.Encoded, &projectID) != nil || projectID != receipt.ProjectID {
+				return zero, errMySQLScyllaAnchors
+			}
+		case "issue_dispatch_anchor":
+			var anchor executionstorage.MySQLIssueDispatchAnchor
+			var payload []byte
+			if mySQLTuple(row.Encoded, &anchor, &payload) != nil || anchor.ID != row.ID {
+				return zero, errMySQLScyllaAnchors
+			}
+			exists = anchor.Exists
+		default:
+			continue
+		}
+		if _, found := slices.BinarySearch(history.IssueIDs, row.ID); found != exists {
+			return zero, errors.New("ScyllaDB report history Issue roster differs from the frozen Issue scope")
+		}
+	}
+	return history, nil
+}
 
 // Validate checks the exact batch and approved digests before opening either database.
 func (intent MySQLScyllaProjectMigration) Validate() error {
@@ -99,8 +164,8 @@ func StageMySQLScyllaProject(ctx context.Context, candidate MySQLScyllaCandidate
 	}
 	defer source.Close()
 	var receipt MySQLScyllaProjectReceipt
-	err = executionstorage.WithFrozenMySQLMongoProjectExportWithIssueDispatch(ctx, source, intent.ProjectID,
-		intent.SourceIdentitySHA256, intent.SourceSHA256, func(snapshot executionstorage.MySQLMongoProjectSnapshot,
+	err = executionstorage.WithFrozenMySQLMongoProjectExportWithHistory(ctx, source, intent.ProjectID,
+		intent.SourceIdentitySHA256, intent.SourceSHA256, MySQLScyllaReportExportHistory(intent.ReportHistory), func(snapshot executionstorage.MySQLMongoProjectSnapshot,
 			checkSource func(context.Context) error,
 		) error {
 			receipt, err = target.stage(ctx, intent, snapshot, checkSource)
@@ -136,9 +201,14 @@ func (target *mySQLScyllaTarget) stage(ctx context.Context, intent MySQLScyllaPr
 	if err != nil {
 		return MySQLScyllaProjectReceipt{}, err
 	}
+	receipt := MySQLScyllaProjectReceipt{Kind: mySQLScyllaStageKind, Version: source.Plan.Version, MySQLScyllaProjectMigration: intent,
+		OriginalRunID: projection.root.ID, Counts: source.Plan.Counts, ProofRowCount: len(source.ProofRows)}
+	if err := receipt.verifyReportHistory(source.ProofRows); err != nil {
+		return MySQLScyllaProjectReceipt{}, err
+	}
 	if source.Plan.Version == executionstorage.MySQLMongoIssueDispatchExportVersion {
 		audit, err := AuditCatalog(ctx, target.runs.session, target.candidate.Administrator.Keyspace)
-		if err != nil || audit.Version != audit.TargetVersion || audit.Version < catalogMySQLIssueDispatchVersion {
+		if err != nil || audit.Version != audit.TargetVersion || !hasMySQLIssueDispatchCatalog(audit) {
 			return MySQLScyllaProjectReceipt{}, errors.New("ScyllaDB Issue dispatch staging requires the audited v26 execution catalog")
 		}
 	}
@@ -186,8 +256,6 @@ func (target *mySQLScyllaTarget) stage(ctx context.Context, intent MySQLScyllaPr
 	if err := target.verifyAnchors(ctx, intent.ProjectID, proof); err != nil {
 		return MySQLScyllaProjectReceipt{}, err
 	}
-	receipt := MySQLScyllaProjectReceipt{Kind: mySQLScyllaStageKind, Version: source.Plan.Version, MySQLScyllaProjectMigration: intent,
-		OriginalRunID: projection.root.ID, Counts: source.Plan.Counts, ProofRowCount: len(proof)}
 	receipt.NativeIssueDispatchSHA256, err = target.verifyMySQLIssueDispatchLedger(ctx, receipt, proof)
 	if err != nil {
 		return MySQLScyllaProjectReceipt{}, err
@@ -327,32 +395,42 @@ func (target *mySQLScyllaTarget) readPublishedProof(ctx context.Context, intent 
 	if err != nil || proofSHA != intent.SourceSHA256 {
 		return MySQLScyllaProjectReceipt{}, nil, nil, errors.New("ScyllaDB MySQL source proof changed after staging")
 	}
+	if err := receipt.verifyReportHistory(proof); err != nil {
+		return MySQLScyllaProjectReceipt{}, nil, nil, err
+	}
 	return receipt, proof, storedManifest, nil
 }
 
 func (target *mySQLScyllaTarget) verifyPublished(ctx context.Context, intent MySQLScyllaProjectMigration) (MySQLScyllaProjectReceipt, error) {
+	receipt, _, err := target.verifyPublishedWithProof(ctx, intent)
+	return receipt, err
+}
+
+func (target *mySQLScyllaTarget) verifyPublishedWithProof(ctx context.Context, intent MySQLScyllaProjectMigration) (
+	MySQLScyllaProjectReceipt, []executionstorage.MySQLMongoProofRow, error,
+) {
 	receipt, proof, storedManifest, err := target.readPublishedProof(ctx, intent)
 	if err != nil || receipt.Kind == "" {
-		return receipt, err
+		return receipt, nil, err
 	}
 	if err := target.verifyAnchors(ctx, intent.ProjectID, proof); err != nil {
-		return MySQLScyllaProjectReceipt{}, err
+		return MySQLScyllaProjectReceipt{}, nil, err
 	}
 	if err := target.verifyStageIssueDispatch(ctx, receipt, proof); err != nil {
-		return MySQLScyllaProjectReceipt{}, err
+		return MySQLScyllaProjectReceipt{}, nil, err
 	}
 	manifest, nativeDigest, err := target.digestNative(ctx, receipt, proof)
 	if err != nil {
-		return MySQLScyllaProjectReceipt{}, err
+		return MySQLScyllaProjectReceipt{}, nil, err
 	}
 	expected, err := json.Marshal(manifest)
 	if err != nil || !bytes.Equal(expected, storedManifest) || nativeDigest != receipt.NativeSHA256 {
-		return MySQLScyllaProjectReceipt{}, errors.New("ScyllaDB native import history changed after staging")
+		return MySQLScyllaProjectReceipt{}, nil, errors.New("ScyllaDB native import history changed after staging")
 	}
 	if err := target.checkOffline(ctx); err != nil {
-		return MySQLScyllaProjectReceipt{}, err
+		return MySQLScyllaProjectReceipt{}, nil, err
 	}
-	return receipt, nil
+	return receipt, proof, nil
 }
 
 func (target *mySQLScyllaTarget) writeProjection(ctx context.Context, projection mySQLStageProjection) error {

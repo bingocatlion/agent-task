@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/accountstore"
 	"agentflow/internal/domain"
 	"agentflow/internal/evolution"
 	"agentflow/internal/runstore"
@@ -23,15 +24,13 @@ type evolutionHandlers struct {
 	*deps
 	jobs chan struct{}
 	// Serialize feedback materialization and explicit diagnosis reconciliation.
-	findingsM sync.Mutex
-	healthM   sync.Mutex
-	health    map[string]evoHealthCache
-	// trial / watch sweep throttle and per-run score+metrics cache
-	trialM      sync.Mutex
-	trialAt     time.Time
-	trialScores map[string]evoTrialRunSample
-	sopBatchM   sync.Mutex
-	sopBatchAt  time.Time
+	findingsM  sync.Mutex
+	healthM    sync.Mutex
+	health     map[string]evoHealthCache
+	trialM     sync.Mutex
+	trialAt    time.Time
+	sopBatchM  sync.Mutex
+	sopBatchAt time.Time
 }
 
 type evoTrialRunSample struct {
@@ -57,7 +56,7 @@ const (
 )
 
 func newEvolutionHandlers(d *deps) *evolutionHandlers {
-	return &evolutionHandlers{deps: d, jobs: make(chan struct{}, evoMaxConcurrentJobs), health: map[string]evoHealthCache{}, trialScores: map[string]evoTrialRunSample{}}
+	return &evolutionHandlers{deps: d, jobs: make(chan struct{}, evoMaxConcurrentJobs), health: map[string]evoHealthCache{}}
 }
 
 func registerEvolutionRoutes(g *gin.Engine, h *evolutionHandlers) {
@@ -253,7 +252,12 @@ func (h *evolutionHandlers) overview(c *gin.Context) {
 			}
 		}
 	}
-	out.SOPs = h.buildSOPSummaries(projectID, days, budget)
+	sops, err := h.buildSOPSummaries(projectID, days, budget)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		return
+	}
+	out.SOPs = sops
 	c.JSON(http.StatusOK, out)
 }
 
@@ -402,8 +406,17 @@ func (h *evolutionHandlers) diagnose(c *gin.Context) {
 	h.findingsM.Lock()
 	defer h.findingsM.Unlock()
 	days := evoWindowDays(strconv.Itoa(req.Days))
-	runs := h.loadWindowRuns(req.ProjectID, days, evoMaxDiagnoseRuns)
-	found := evolution.Diagnose(h.diagnoseInput(req.ProjectID, days, runs, h.repo.EvoLevel))
+	runs, err := h.queryEvolutionWindowRuns(req.ProjectID, days, evoMaxDiagnoseRuns)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		return
+	}
+	input, err := h.diagnoseInput(req.ProjectID, days, runs, h.repo.EvoLevel)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	found := evolution.Diagnose(input)
 	saved := make([]domain.EvoFinding, 0, len(found))
 	keep := map[string]bool{}
 	activeFindings := h.repo.EvoFindings(req.ProjectID, domain.EvoFindingOpen, domain.EvoFindingProposed)
@@ -438,27 +451,23 @@ func (h *evolutionHandlers) diagnose(c *gin.Context) {
 }
 
 // diagnoseInput loads evals, feedback and version pins for a diagnosis.
-func (h *evolutionHandlers) diagnoseInput(projectID string, days int, runs []domain.Run, level func(kind, id string) int) evolution.DiagnoseInput {
-	evals := map[string]domain.RunEvalRecord{}
-	ids := make([]string, 0, len(runs))
-	for _, run := range runs {
-		ids = append(ids, run.ID)
-		if rec, ok := h.runEvaluations().LatestRunEval(run.ID); ok && rec.Status == domain.RunEvalSucceeded {
-			evals[run.ID] = rec
-		}
+func (h *evolutionHandlers) diagnoseInput(projectID string, days int, runs []domain.Run, level func(kind, id string) int) (evolution.DiagnoseInput, error) {
+	evals, detections, err := h.loadSOPRunEvals(runs)
+	if err != nil {
+		return evolution.DiagnoseInput{}, err
 	}
 	return evolution.DiagnoseInput{
 		ProjectID:     projectID,
 		Runs:          runs,
 		Evals:         evals,
-		SOPDetections: h.repo.SOPDetectionEvaluations(ids),
+		SOPDetections: detections,
 		Feedback:      h.repo.EvoSignals(projectID, time.Now().UTC().AddDate(0, 0, -days)),
 		Agent:         h.evolvableAgent,
 		Rule:          h.repo.Rule,
 		Level:         level,
 		WindowDays:    days,
 		Pins:          h.repo.RunAssetPins,
-	}
+	}, nil
 }
 
 func evoFindingQueued(items []domain.EvoQueueItem, findingID string) bool {
@@ -733,13 +742,17 @@ func (h *evolutionHandlers) createProposal(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录后再生成提案"})
 		return
 	}
-	user, ok := h.repo.User(current.ID)
+	user, ok := h.readEvolutionAccount(current.ID)
 	if !ok || strings.TrimSpace(user.CodeBuddyAPIKey) == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请先在个人配置中配置自己的 CodeBuddy API Key"})
 		return
 	}
 	if finding.ID == "" {
-		f, found := h.findingForAsset(req.ProjectID, asset)
+		f, found, err := h.findingForAsset(req.ProjectID, asset)
+		if err != nil {
+			respond(c, err)
+			return
+		}
 		if !found {
 			c.JSON(http.StatusConflict, gin.H{"error": "近 14 天没有该资产的失败、打回或反馈信号，没有可用来验证的样本"})
 			return
@@ -778,8 +791,28 @@ func (h *evolutionHandlers) createProposal(c *gin.Context) {
 		c.JSON(http.StatusOK, evoProposalView(p, false))
 		return
 	}
-	h.launchProposalJob(p, finding, user)
+	h.launchProposalJob(p, finding, false)
 	c.JSON(http.StatusAccepted, p)
+}
+
+func (h *evolutionHandlers) readEvolutionAccount(id int64) (domain.User, bool) {
+	accounts, ok := h.accountStorage().(accountstore.EvaluationAccounts)
+	if !ok {
+		return domain.User{}, false
+	}
+	user, found, err := accounts.ReadRunEvalAccount(id)
+	if err != nil || !found || user.ID != id {
+		return domain.User{}, false
+	}
+	if h.accountStore != nil && h.accountStore != h.repo.UsersRepo {
+		// The proposal and policy audit records still use primary account IDs.
+		primary, found, err := h.repo.UsersRepo.Identity(id)
+		if err != nil || !found || primary.StaffID != user.StaffID ||
+			accountstore.CanonicalLogin(primary.LoginName) != accountstore.CanonicalLogin(user.LoginName) {
+			return domain.User{}, false
+		}
+	}
+	return user, true
 }
 
 // approveProposal releases a pending proposal or promotes a trial to every
@@ -820,6 +853,21 @@ func (h *evolutionHandlers) approveProposal(c *gin.Context) {
 	if mode == "canary" {
 		out, err = h.startCanary(p, asset, h.currentUserID(c), req.Percent, req.MinRuns, req.Note, false)
 	} else {
+		if p.TrialActive() && p.Canary.Status == domain.EvoCanaryPassed && (h.runHTTP != nil || h.projectSettings != nil) {
+			if !h.trialProjectAvailable(p.ProjectID) {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": errEvolutionRunStorageUnavailable.Error()})
+				return
+			}
+			observed, readErr := h.judgeCanaryEvidence(p, asset)
+			if readErr != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": readErr.Error()})
+				return
+			}
+			if observed.Status != domain.EvoCanaryPassed {
+				respondEvoError(c, evoConflict("灰度尚未通过，不能发布"))
+				return
+			}
+		}
 		out, err = h.releaseProposal(p, asset, h.currentUserID(c), strings.TrimSpace(req.Note), req.Force && (!authRequired() || h.isPlatformAdmin(c.Request)))
 	}
 	if err != nil {
@@ -1030,6 +1078,44 @@ func (h *evolutionHandlers) runProject(run domain.Run) string {
 	return domain.RunProjectID(run, issueProject)
 }
 
+// evolutionProjectRun reads the Run and its legacy Issue scope through the
+// same execution adapter. The signal and sample ledgers remain project-scoped.
+func (h *evolutionHandlers) evolutionProjectRun(c *gin.Context) (domain.Run, string, bool) {
+	id := c.Param("id")
+	var run domain.Run
+	var projectID string
+	if h.runHTTP == nil {
+		if stored, found := h.repo.RunState(id); found {
+			run, projectID = stored, h.runProject(stored)
+		}
+	} else {
+		var err error
+		run, err = h.runHTTP.RunWithNodes(id)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": errEvolutionRunStorageUnavailable.Error()})
+			return domain.Run{}, "", false
+		}
+		if run.ID == id {
+			projectID = strings.TrimSpace(run.ExecutionContext.ProjectID)
+			if projectID == "" {
+				scope, found, err := h.runHTTP.RunAccess(id)
+				if err != nil {
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": errEvolutionRunStorageUnavailable.Error()})
+					return domain.Run{}, "", false
+				}
+				if found && scope.ID == id && !scope.PersonalWorkspace {
+					projectID = scope.ProjectID
+				}
+			}
+		}
+	}
+	if run.ID == "" || run.ID != id {
+		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
+		return domain.Run{}, "", false
+	}
+	return run, projectID, true
+}
+
 func (h *evolutionHandlers) runFeedback(c *gin.Context) {
 	var req struct {
 		NodeID string `json:"nodeId"`
@@ -1038,9 +1124,8 @@ func (h *evolutionHandlers) runFeedback(c *gin.Context) {
 	if !decode(c, &req) {
 		return
 	}
-	run, ok := h.repo.RunState(c.Param("id"))
+	run, projectID, ok := h.evolutionProjectRun(c)
 	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
 		return
 	}
 	if run.ExecutionContext.IsEvolutionReplay() {
@@ -1052,7 +1137,6 @@ func (h *evolutionHandlers) runFeedback(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请写下哪里不好"})
 		return
 	}
-	projectID := h.runProject(run)
 	if projectID == "" {
 		c.JSON(http.StatusConflict, gin.H{"error": "该运行没有所属项目"})
 		return
@@ -1069,12 +1153,10 @@ func (h *evolutionHandlers) runFeedback(c *gin.Context) {
 }
 
 func (h *evolutionHandlers) pinSample(c *gin.Context) {
-	run, ok := h.repo.RunState(c.Param("id"))
+	run, projectID, ok := h.evolutionProjectRun(c)
 	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
 		return
 	}
-	projectID := h.runProject(run)
 	if projectID == "" {
 		c.JSON(http.StatusConflict, gin.H{"error": "该运行没有所属项目"})
 		return

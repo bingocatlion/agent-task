@@ -1,0 +1,91 @@
+{
+  "candidate": "65276ebd521b51f9b054195bc3855c42ac2caefc",
+  "workflow_run": "https://github.com/bingocatlion/agent-task/actions/runs/51729461823",
+  "scope": "authenticated MySQL and MongoDB in an isolated reverse migration fixture through independent API and Worker processes",
+  "checks": [
+    "Runner binds to the account and shares into the authorized project",
+    "Root and both descendants preserve the owned Runner admission bucket",
+    "New dispatch and replay use the same original Run ID",
+    "Real Runner executes three tasks in the original workspace",
+    "Stale attempt, anonymous request, and duplicate nested approval are rejected",
+    "Child and root approvals and the original decision artifact read back",
+    "Authority drift returns 503, restoration resumes API availability"
+  ],
+  "jobs": {
+    "offline-native-family-return": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51729461823/job/159914842547",
+      "verified": true,
+      "test_events": {
+        "run": 1,
+        "pass": 1
+      },
+      "phase": "complete",
+      "fixture_exit": "0",
+      "cleanup_exit": "0"
+    },
+    "reverse-native-issue-authorize": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51729461823/job/159914842880",
+      "verified": true,
+      "test_events": {
+        "run": 1,
+        "pass": 1
+      },
+      "phase": "complete",
+      "fixture_exit": "0",
+      "cleanup_exit": "0"
+    },
+    "offline-native-family-handoff": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51729461823/job/159914842900",
+      "verified": true,
+      "test_events": {
+        "run": 1,
+        "pass": 1
+      },
+      "phase": "complete",
+      "fixture_exit": "0",
+      "cleanup_exit": "0",
+      "runtime_phases": [
+        "invalid-start-refused",
+        "concurrent-api-worker",
+        "authority-drift-fenced",
+        "clean-stop"
+      ],
+      "business_phases": [
+        "worker-ready",
+        "catalog-published",
+        "runner-registered",
+        "runner-shared",
+        "dispatch-written",
+        "dispatch-replayed",
+        "child-waiting-approval",
+        "child-stale-rejected",
+        "child-owner-approved",
+        "child-settled",
+        "waiting-approval",
+        "owner-approved",
+        "original-settled",
+        "runner-results"
+      ],
+      "child_approval_cli_coverage": {
+        "covered": 49,
+        "statements": 69
+      }
+    },
+    "offline-settled-family-return": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51729461823/job/159914842942",
+      "verified": true,
+      "test_events": {
+        "run": 1,
+        "pass": 1
+      },
+      "phase": "complete",
+      "fixture_exit": "0",
+      "cleanup_exit": "0"
+    }
+  },
+  "pending": [
+    "final integrated coverage gate",
+    "final physical release revalidation",
+    "production activation"
+  ]
+}

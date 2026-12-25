@@ -19,15 +19,23 @@ const (
 )
 
 type MongoMySQLReverseHandoffIntent struct {
-	Stage               MongoMySQLReverseCandidateIntent
-	OperatorAccount     string
-	RuntimeAccount      string
-	VerifiedStageSHA256 string
+	Stage                      MongoMySQLReverseCandidateIntent
+	OperatorAccount            string
+	RuntimeAccount             string
+	VerifiedStageSHA256        string
+	NativeFamilyReadbackSHA256 string
 }
 
 func (intent MongoMySQLReverseHandoffIntent) Validate() error {
 	if err := intent.Stage.Validate(); err != nil {
 		return err
+	}
+	if intent.Stage.Source.Format == MongoMySQLReverseNativeFamilyFormat {
+		if !migrationDigestPattern.MatchString(intent.NativeFamilyReadbackSHA256) {
+			return errors.New("MongoDB fenced native family return has no MySQL runtime write authority without an exact ordinary SQL readback SHA-256")
+		}
+	} else if intent.NativeFamilyReadbackSHA256 != "" {
+		return errors.New("MongoDB reverse handoff accepts a native-family readback only for a v6 stage")
 	}
 	candidate := intent.Stage.Candidate
 	accounts := []string{candidate.WriterAccount, candidate.ReaderAccount, intent.OperatorAccount, intent.RuntimeAccount}
@@ -45,24 +53,30 @@ func (intent MongoMySQLReverseHandoffIntent) Validate() error {
 }
 
 type MongoMySQLReverseHandoffReceipt struct {
-	Kind                      string                       `json:"kind"`
-	Version                   int                          `json:"version"`
-	State                     string                       `json:"state"`
-	Scope                     string                       `json:"scope"`
-	Source                    MongoMySQLReverseSourceProof `json:"source"`
-	MongoSnapshotSHA256       string                       `json:"mongoSnapshotSha256"`
-	OriginalMySQLServerSHA256 string                       `json:"originalMySqlServerSha256"`
-	CandidateIdentitySHA256   string                       `json:"candidateIdentitySha256"`
-	VerifiedStageSHA256       string                       `json:"verifiedStageSha256"`
-	StageWriterAccount        string                       `json:"stageWriterAccount"`
-	StageReaderAccount        string                       `json:"stageReaderAccount"`
-	OperatorAccount           string                       `json:"operatorAccount"`
-	RuntimeAccount            string                       `json:"runtimeAccount"`
-	DecidedAt                 time.Time                    `json:"decidedAt"`
-	RuntimeWriterAuthorized   bool                         `json:"runtimeWriterAuthorized"`
+	Kind                       string                       `json:"kind"`
+	Version                    int                          `json:"version"`
+	State                      string                       `json:"state"`
+	Scope                      string                       `json:"scope"`
+	Source                     MongoMySQLReverseSourceProof `json:"source"`
+	MongoSnapshotSHA256        string                       `json:"mongoSnapshotSha256"`
+	OriginalMySQLServerSHA256  string                       `json:"originalMySqlServerSha256"`
+	CandidateIdentitySHA256    string                       `json:"candidateIdentitySha256"`
+	VerifiedStageSHA256        string                       `json:"verifiedStageSha256"`
+	NativeFamilyReadbackSHA256 string                       `json:"nativeFamilyReadbackSha256,omitempty"`
+	StageWriterAccount         string                       `json:"stageWriterAccount"`
+	StageReaderAccount         string                       `json:"stageReaderAccount"`
+	OperatorAccount            string                       `json:"operatorAccount"`
+	RuntimeAccount             string                       `json:"runtimeAccount"`
+	DecidedAt                  time.Time                    `json:"decidedAt"`
+	RuntimeWriterAuthorized    bool                         `json:"runtimeWriterAuthorized"`
 }
 
-const mongoMySQLReverseHandoffScope = "isolated-settled-project-worker"
+const (
+	mongoMySQLReverseHandoffScope      = "isolated-settled-project-worker"
+	mongoMySQLNativeFamilyHandoffScope = "isolated-native-family-project-worker"
+)
+
+type MongoMySQLNativeFamilyHandoffReadback func(context.Context, *sql.Tx, MongoMySQLReverseCandidateReceipt) (string, error)
 
 // DecideMongoMySQLReverseHandoff commits one terminal decision while the old
 // databases are still fenced. It never modifies any account, MongoDB block or
@@ -74,7 +88,7 @@ func DecideMongoMySQLReverseHandoff(ctx context.Context, candidate *sql.DB, inte
 	if authorize {
 		state = "authorized"
 	}
-	receipt, err := processMongoMySQLReverseHandoff(ctx, candidate, intent, state, source)
+	receipt, err := processMongoMySQLReverseHandoff(ctx, candidate, intent, state, source, nil)
 	return receipt, sanitizeMySQLReverseCandidateError(err)
 }
 
@@ -83,16 +97,47 @@ func DecideMongoMySQLReverseHandoff(ctx context.Context, candidate *sql.DB, inte
 func VerifyMongoMySQLReverseHandoff(ctx context.Context, candidate *sql.DB,
 	intent MongoMySQLReverseHandoffIntent,
 ) (MongoMySQLReverseHandoffReceipt, error) {
-	receipt, err := processMongoMySQLReverseHandoff(ctx, candidate, intent, "", nil)
+	receipt, err := processMongoMySQLReverseHandoff(ctx, candidate, intent, "", nil, nil)
+	return receipt, sanitizeMySQLReverseCandidateError(err)
+}
+
+// DecideMongoMySQLNativeFamilyHandoff records the exact v6 handoff while all
+// runtime accounts outside the operation remain locked. Starting an execution
+// process requires separate runtime authorization and grant checks.
+func DecideMongoMySQLNativeFamilyHandoff(ctx context.Context, candidate *sql.DB, intent MongoMySQLReverseHandoffIntent,
+	authorize bool, source MongoMySQLReverseCandidateSource, readback MongoMySQLNativeFamilyHandoffReadback,
+) (MongoMySQLReverseHandoffReceipt, error) {
+	if readback == nil {
+		return MongoMySQLReverseHandoffReceipt{}, errors.New("MongoDB v6 handoff requires its dedicated ordinary SQL readback verifier")
+	}
+	state := "aborted"
+	if authorize {
+		state = "authorized"
+	}
+	receipt, err := processMongoMySQLReverseHandoff(ctx, candidate, intent, state, source, readback)
+	return receipt, sanitizeMySQLReverseCandidateError(err)
+}
+
+func VerifyMongoMySQLNativeFamilyHandoff(ctx context.Context, candidate *sql.DB, intent MongoMySQLReverseHandoffIntent,
+	readback MongoMySQLNativeFamilyHandoffReadback,
+) (MongoMySQLReverseHandoffReceipt, error) {
+	if readback == nil {
+		return MongoMySQLReverseHandoffReceipt{}, errors.New("MongoDB v6 handoff requires its dedicated ordinary SQL readback verifier")
+	}
+	receipt, err := processMongoMySQLReverseHandoff(ctx, candidate, intent, "", nil, readback)
 	return receipt, sanitizeMySQLReverseCandidateError(err)
 }
 
 func processMongoMySQLReverseHandoff(ctx context.Context, candidate *sql.DB, intent MongoMySQLReverseHandoffIntent,
-	state string, source MongoMySQLReverseCandidateSource,
+	state string, source MongoMySQLReverseCandidateSource, readback MongoMySQLNativeFamilyHandoffReadback,
 ) (MongoMySQLReverseHandoffReceipt, error) {
 	var zero MongoMySQLReverseHandoffReceipt
 	if err := intent.Validate(); err != nil {
 		return zero, err
+	}
+	nativeFamily := intent.Stage.Source.Format == MongoMySQLReverseNativeFamilyFormat
+	if nativeFamily != (readback != nil) {
+		return zero, errors.New("MongoDB v6 handoff requires its dedicated ordinary SQL readback verifier")
 	}
 	if candidate == nil {
 		return zero, errors.New("MongoDB reverse handoff requires its isolated MySQL candidate connection")
@@ -139,7 +184,7 @@ func processMongoMySQLReverseHandoff(ctx context.Context, candidate *sql.DB, int
 		}
 		var staged MongoMySQLReverseCandidateReceipt
 		if readOnly {
-			staged, err = verifyMongoMySQLHandoffStage(ctx, tx, intent)
+			staged, err = verifyMongoMySQLHandoffStage(ctx, tx, intent, readback)
 			if err != nil {
 				return zero, err
 			}
@@ -173,7 +218,7 @@ func processMongoMySQLReverseHandoff(ctx context.Context, candidate *sql.DB, int
 	if readOnly || source == nil {
 		return zero, errors.New("MongoDB reverse MySQL handoff requires a committed decision or both fenced source connections")
 	}
-	staged, err := verifyMongoMySQLHandoffStage(ctx, tx, intent)
+	staged, err := verifyMongoMySQLHandoffStage(ctx, tx, intent, readback)
 	if err != nil {
 		return zero, err
 	}
@@ -198,10 +243,14 @@ func processMongoMySQLReverseHandoff(ctx context.Context, candidate *sql.DB, int
 			VerifiedStageSHA256: intent.VerifiedStageSHA256, StageWriterAccount: candidate.WriterAccount, StageReaderAccount: candidate.ReaderAccount,
 			OperatorAccount: intent.OperatorAccount, RuntimeAccount: intent.RuntimeAccount, RuntimeWriterAuthorized: state == "authorized",
 			DecidedAt: time.Now().UTC().Truncate(time.Microsecond)}
+		if nativeFamily {
+			decision.Scope = mongoMySQLNativeFamilyHandoffScope
+			decision.NativeFamilyReadbackSHA256 = intent.NativeFamilyReadbackSHA256
+		}
 		if err := insertMongoMySQLHandoffDecision(ctx, tx, decision); err != nil {
 			return err
 		}
-		if _, err := verifyMongoMySQLHandoffStage(ctx, tx, intent); err != nil {
+		if _, err := verifyMongoMySQLHandoffStage(ctx, tx, intent, readback); err != nil {
 			return err
 		}
 		if err := checkMongoMySQLHandoffAccount(ctx, tx, intent, true); err != nil {
@@ -245,7 +294,7 @@ func checkMongoMySQLHandoffAccount(ctx context.Context, conn mysqlReverseQueries
 }
 
 func verifyMongoMySQLHandoffStage(ctx context.Context, tx *sql.Tx,
-	intent MongoMySQLReverseHandoffIntent,
+	intent MongoMySQLReverseHandoffIntent, readback MongoMySQLNativeFamilyHandoffReadback,
 ) (MongoMySQLReverseCandidateReceipt, error) {
 	var zero MongoMySQLReverseCandidateReceipt
 	if err := checkMySQLReverseJournalTable(ctx, tx, mongoMySQLReverseCandidateJournal); err != nil {
@@ -258,12 +307,24 @@ func verifyMongoMySQLHandoffStage(ctx context.Context, tx *sql.Tx,
 	if !found {
 		return zero, errors.New("MongoDB reverse handoff requires a committed MySQL candidate stage")
 	}
+	if staged.Source.offlineFamily() && staged.Source.Format != MongoMySQLReverseNativeFamilyFormat {
+		return zero, errors.New("MongoDB offline settled family return has no MySQL runtime write authority")
+	}
 	digest, err := mysqlReverseReceiptSHA256(staged)
 	if err != nil || digest != intent.VerifiedStageSHA256 {
 		return zero, errors.New("MongoDB reverse handoff differs from the independently verified stage receipt SHA-256")
 	}
 	if err := verifyMongoMySQLCandidateReceipt(ctx, tx, intent.Stage, staged); err != nil {
 		return zero, err
+	}
+	if readback != nil {
+		digest, err := readback(ctx, tx, staged)
+		if err != nil {
+			return zero, err
+		}
+		if digest != intent.NativeFamilyReadbackSHA256 {
+			return zero, errors.New("MongoDB native family handoff differs from the independently verified ordinary SQL readback")
+		}
 	}
 	return staged, nil
 }
@@ -295,7 +356,11 @@ func readMongoMySQLReverseHandoffReceipt(ctx context.Context, conn mysqlReverseQ
 }
 
 func validMongoMySQLReverseHandoffReceipt(receipt MongoMySQLReverseHandoffReceipt) bool {
-	return receipt.Kind == mongoMySQLReverseHandoffKind && receipt.Version == receipt.Source.receiptVersion() && receipt.Scope == mongoMySQLReverseHandoffScope &&
+	validScope := receipt.Scope == mongoMySQLReverseHandoffScope && receipt.NativeFamilyReadbackSHA256 == ""
+	if receipt.Source.Format == MongoMySQLReverseNativeFamilyFormat {
+		validScope = receipt.Scope == mongoMySQLNativeFamilyHandoffScope && migrationDigestPattern.MatchString(receipt.NativeFamilyReadbackSHA256)
+	}
+	return receipt.Kind == mongoMySQLReverseHandoffKind && receipt.Version == receipt.Source.receiptVersion() && validScope &&
 		(receipt.State == "authorized" && receipt.RuntimeWriterAuthorized || receipt.State == "aborted" && !receipt.RuntimeWriterAuthorized) &&
 		!receipt.DecidedAt.IsZero() && receipt.Source.validate() == nil && migrationDigestPattern.MatchString(receipt.VerifiedStageSHA256) &&
 		migrationDigestPattern.MatchString(receipt.MongoSnapshotSHA256) && migrationDigestPattern.MatchString(receipt.OriginalMySQLServerSHA256) &&
@@ -306,6 +371,7 @@ func checkMongoMySQLHandoffReplay(intent MongoMySQLReverseHandoffIntent, receipt
 	candidate := intent.Stage.Candidate
 	if !validMongoMySQLReverseHandoffReceipt(receipt) || !receipt.Source.matchesIntent(intent.Stage.Source) ||
 		receipt.CandidateIdentitySHA256 != mysqlReverseCandidateIdentity(candidate) || receipt.VerifiedStageSHA256 != intent.VerifiedStageSHA256 ||
+		receipt.NativeFamilyReadbackSHA256 != intent.NativeFamilyReadbackSHA256 ||
 		receipt.OperatorAccount != intent.OperatorAccount || receipt.RuntimeAccount != intent.RuntimeAccount ||
 		receipt.StageWriterAccount != candidate.WriterAccount || receipt.StageReaderAccount != candidate.ReaderAccount {
 		return errors.New("MongoDB reverse MySQL candidate already has a different handoff decision")
@@ -321,7 +387,8 @@ func checkMongoMySQLHandoffReplay(intent MongoMySQLReverseHandoffIntent, receipt
 
 func mongoMySQLDecisionMatchesStage(decision MongoMySQLReverseHandoffReceipt, stage MongoMySQLReverseCandidateReceipt) bool {
 	digest, err := mysqlReverseReceiptSHA256(stage)
-	return err == nil && validMongoMySQLStageReceiptFormat(stage) && decision.Version == stage.Version &&
+	return err == nil && (!stage.Source.offlineFamily() || stage.Source.Format == MongoMySQLReverseNativeFamilyFormat) &&
+		validMongoMySQLStageReceiptFormat(stage) && decision.Version == stage.Version &&
 		decision.VerifiedStageSHA256 == digest && decision.Source == stage.Source &&
 		decision.MongoSnapshotSHA256 == stage.MongoSnapshotSHA256 && decision.OriginalMySQLServerSHA256 == stage.OriginalMySQLServerSHA256 &&
 		decision.CandidateIdentitySHA256 == stage.CandidateIdentitySHA256

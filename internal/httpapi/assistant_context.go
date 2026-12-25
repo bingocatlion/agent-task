@@ -14,7 +14,7 @@ func (h *assistantHandlers) validateSessionIssue(c *gin.Context, projectID, issu
 	if projectID == "" || !h.workbenchProjectAllowed(c, projectID, userID) {
 		return fmt.Errorf("请先选择有权限的项目，再关联需求")
 	}
-	issue, ok := h.repo.Issue(issueID)
+	issue, ok := h.issueStorage().Issue(issueID)
 	if !ok || issue.ProjectID != projectID {
 		return fmt.Errorf("需求不存在或不属于当前项目")
 	}

@@ -1,12 +1,46 @@
 package repo
 
 import (
-	"agentflow/internal/domain"
 	"errors"
 	"sync"
 	"testing"
 	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/insightstore"
 )
+
+func TestInsightHistoricalSourceCannotIngest(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	now := time.Now().UTC()
+	source := domain.InsightSource{ID: "historical", ProjectID: "alpha", ExpiresAt: now.Add(time.Hour)}
+	if err := store.CreateInsightSource(source, "fixture-source-hash"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB.Model(&insightSourceRow{}).Where("id = ?", source.ID).Update("token_hash", nil).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.InsightSource(source.ID); err != nil {
+		t.Fatalf("historical source is unavailable to readers: %v", err)
+	}
+	if _, err := store.ActiveInsightSource("fixture-source-hash", now); !errors.Is(err, insightstore.ErrNotFound) {
+		t.Fatalf("old historical credential remained valid: %v", err)
+	}
+	observation := domain.InsightExecution{ID: "historical-next", ExternalExecutionID: "next", FinishedAt: now}
+	if _, err := store.IngestInsightExecution(source, observation); !errors.Is(err, insightstore.ErrNotFound) {
+		t.Fatalf("trusted ingest accepted a historical source: %v", err)
+	}
+	if _, err := store.CommitInsightExecution(t.Context(), source.ID, "", observation); !errors.Is(err, insightstore.ErrNotFound) {
+		t.Fatalf("external ingest accepted a historical source without a credential: %v", err)
+	}
+	if data, err := store.InsightExecutions(t.Context(), domain.AnalyticsFilter{ProjectID: source.ProjectID}); err != nil || len(data) != 0 {
+		t.Fatalf("refused ingest changed the Insight observations: %v", err)
+	}
+}
 
 func TestInsightIdempotencyAndAnalytics(t *testing.T) {
 	s, err := OpenTest()

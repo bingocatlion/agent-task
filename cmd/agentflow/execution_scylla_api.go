@@ -71,9 +71,16 @@ func runScyllaExecutionAPI(ctx context.Context, address, basicUser, basicPass, c
 		return cleanup, nil
 	}
 	var session *gocql.Session
-	version := scyllaCutoverCatalogVersion
+	var version int
 	if !recoverHeartbeat {
-		session, err = openScyllaCutoverRuntime(startup, connection, "api", prepare)
+		session, err = openScyllaCutoverRuntime(startup, connection, "api", func(ctx context.Context, runtime *gocql.Session) (func(), error) {
+			audit, err := scylladb.AuditCatalog(ctx, runtime, connection.Keyspace)
+			if err != nil {
+				return nil, err
+			}
+			version = audit.Version
+			return prepare(ctx, runtime)
+		})
 		if err != nil {
 			return err
 		}
@@ -239,9 +246,30 @@ func openScyllaExecutionAPIResources(ctx context.Context, session *gocql.Session
 	if err != nil {
 		return result, err
 	}
-	result.storage, err = openScyllaExecutionHTTPStorage(ctx, session, keyspace, core, keys)
+	repositories, err := scylladb.OpenRepositoriesRepo(ctx, session, keyspace, core.projects)
 	if err != nil {
 		return result, err
+	}
+	result.storage, err = openScyllaExecutionHTTPStorage(ctx, session, keyspace, core, repositories, keys)
+	if err != nil {
+		return result, err
+	}
+	// Only API admission binds the independently verified cutover report archive.
+	businessDomains, businessReports, err := scylladb.OpenBusinessDomainHTTPStorage(ctx, session, keyspace, core.projects,
+		core.issueDispatch, repositories, core.artifacts)
+	if err != nil {
+		return result, fmt.Errorf("open ScyllaDB business domain HTTP storage: %w", err)
+	}
+	if businessDomains != nil {
+		result.storage.BusinessDomains = businessDomains
+	}
+	if businessReports != nil {
+		result.storage.BusinessReports = businessReports
+	}
+	result.storage.InsightManagement, result.storage.InsightIntake, err =
+		scylladb.OpenInsightHTTPStorage(ctx, session, keyspace, core.projects, core.accounts)
+	if err != nil {
+		return result, fmt.Errorf("open ScyllaDB Insight source management and intake: %w", err)
 	}
 	checkpoints, err := scylladb.OpenCheckpointArchivesRepo(ctx, session, keyspace)
 	if err != nil {
@@ -257,7 +285,7 @@ func openScyllaExecutionAPIResources(ctx context.Context, session *gocql.Session
 }
 
 func openScyllaExecutionHTTPStorage(ctx context.Context, session *gocql.Session, keyspace string, core scyllaRunStores,
-	keys *credcrypt.Keyring,
+	repositories *scylladb.RepositoriesRepo, keys *credcrypt.Keyring,
 ) (httpapi.ExecutionHTTPStorage, error) {
 	tokens, err := scylladb.OpenTokensRepo(ctx, session, keyspace, core.accounts)
 	if err != nil {
@@ -283,10 +311,6 @@ func openScyllaExecutionHTTPStorage(ctx context.Context, session *gocql.Session,
 		return httpapi.ExecutionHTTPStorage{}, err
 	}
 	calendar, err := scylladb.OpenIssueCalendar(ctx, session, keyspace, core.issueDispatch, workflows)
-	if err != nil {
-		return httpapi.ExecutionHTTPStorage{}, err
-	}
-	repositories, err := scylladb.OpenRepositoriesRepo(ctx, session, keyspace, core.projects)
 	if err != nil {
 		return httpapi.ExecutionHTTPStorage{}, err
 	}

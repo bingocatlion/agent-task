@@ -112,8 +112,11 @@ func loadScyllaRecommissionStartup(ctx context.Context, candidate MySQLScyllaCan
 	if err != nil {
 		return decision, handoff, intent, errors.New("ScyllaDB recommissioned Worker requires the immutable reverse source fence")
 	}
+	sourceFormat, sourceCatalog := scyllaReturnBindingSnapshotVersions(binding.Source.Format)
 	fence, err := decodeReverseSourceFence(raw, time.Time{}, binding.Source.FenceSHA256)
-	if err != nil || fence.Keyspace != cfg.Keyspace || fence.Version != executionstorage.ScyllaMySQLReverseNativeIssueFormat ||
+	if err != nil || sourceCatalog != catalogMySQLIssueDispatchVersion || fence.Keyspace != cfg.Keyspace ||
+		fence.Version != sourceFormat || fence.CatalogVersion != sourceCatalog ||
+		fence.Handoff.Stage.ReportHistory != (sourceFormat == executionstorage.ScyllaMySQLReverseReportFormat) ||
 		fence.Handoff.VerifiedStageSHA256 != plan.ForwardVerifiedStageSHA256 || fence.Handoff.RuntimeRole != plan.RetiredWorkerRole {
 		return decision, handoff, intent, errors.New("ScyllaDB recommissioned Worker decision does not bind the exact native source fence")
 	}

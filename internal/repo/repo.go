@@ -187,6 +187,7 @@ type RunsRepo struct {
 	runners            *RunnersRepo
 	notifications      *NotificationsRepo
 	*BotInteractionsRepo
+	nativeFamilyAPI *MySQLNativeFamilyChildLifecycle
 }
 
 // RunnersRepo owns the CLI runner registry, runner tasks and runner events.
@@ -194,6 +195,7 @@ type RunnersRepo struct {
 	*deps
 	projects             *ProjectsRepo
 	scyllaMySQLProjectID string
+	mysqlNativeFamily    *MySQLNativeFamilyChildLifecycle
 }
 
 // DeliveryRepo owns MR delivery state and the delivery locking that follows.
@@ -276,7 +278,7 @@ func newStore(db *gorm.DB) *Store {
 	s.PreviewsRepo = &PreviewsRepo{deps: d}
 	s.EngineInstancesRepo = &EngineInstancesRepo{deps: d}
 	s.RoomsRepo = &RoomsRepo{deps: d}
-	s.SpacesRepo = &SpacesRepo{deps: d}
+	s.SpacesRepo = &SpacesRepo{deps: d, projects: s.ProjectsRepo}
 	s.KnowledgeRepo = &KnowledgeRepo{deps: d}
 	s.EvolutionRepo = &EvolutionRepo{deps: d, catalog: s.CatalogRepo, projects: s.ProjectsRepo}
 	s.PlatformSettingsRepo = &PlatformSettingsRepo{deps: d}

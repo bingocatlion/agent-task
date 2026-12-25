@@ -1,0 +1,329 @@
+{
+  "status": "candidate-scylladb-physical-rf3-capacity-and-recovery-passed",
+  "test_fixture": "mantis-rf3-int-1798212961",
+  "build_run": "https://github.com/bingocatlion/agent-task/actions/runs/51805191613",
+  "builds": {
+    "control": {
+      "source_commit": "ebb12775d1065e7ba0670abf8332645cae029514",
+      "source_tree": "1e05f7cb6fc39fcd0d39eaa730c2cd393b4999ab",
+      "artifact_id": 17856585458,
+      "github_artifact_digest": "sha256:2371ca7fd5f01e62ecbfc2acaaf9e51da5fbfa0ef601cd14fea11a33927b06ff",
+      "inner_archive_sha256": "a6a9bdc56c6128d8fe4344e887f123d19dce2705986771e5caa359686d673113",
+      "execution_sha256": "59e64ceb0081433cd56acec8b8f17113c422e8e0ef4e58311d3044caf63ae522",
+      "runner_sha256": "21f5ee914e67ce358fb204296808e9b6816e6192c7a48406683896d4edb3fded"
+    },
+    "candidate": {
+      "source_commit": "e47cf0b485cc40f9c3faf720dc48b19d1b3c1968",
+      "source_tree": "45ae9f3af41e190c4435372f8a91248d6df898d7",
+      "artifact_id": 17855964888,
+      "github_artifact_digest": "sha256:777f646ced194d24add2c5445a9e25efce6304290c1d84f29a106686cd20bc7b",
+      "inner_archive_sha256": "d87e5d5eb0c253338e440fc13a2ea97052e9af1c211d14d97b8ba08320d56b15",
+      "execution_sha256": "324f6a11eb9d569a9fdc74e7947a5843c35d252f15c80a24350ce0d24281e5dc",
+      "runner_sha256": "885705c3b761e20cc9ab2aad20acd9604225d380d29c087c548cefbe3b351db6"
+    }
+  },
+  "remote_artifact_attestation_sha256": "2cfdd980d22a8565a471a426761e4fea1cb31a6878ee6f22d08d28d0a4149f35",
+  "topology": {
+    "physical_hosts": [
+      "Server2",
+      "Server3",
+      "Server4"
+    ],
+    "fixture": "ScyllaDB 2025.1.17 RF3 in three racks, authenticated CQL TLS and quorum, four shards and 6 GiB per node",
+    "writer_and_runner": "Server3",
+    "wireguard_jump": "Server1"
+  },
+  "workload": {
+    "runs_per_round": 100,
+    "concurrency": 20,
+    "rounds": "A/B/B/A",
+    "timing": "Execution server processing, with client round-trip recorded separately"
+  },
+  "database": "ScyllaDB 2025.1.17",
+  "p95_strictly_below_ms": 150,
+  "p99_strictly_below_ms": 200,
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "passing_service_latency": true,
+      "terminal_original_runs": 100,
+      "create_service": {
+        "samples": 100,
+        "p50_ms": 99.867,
+        "p95_ms": 128.153,
+        "p99_ms": 132.345,
+        "max_ms": 133.148
+      },
+      "replay_service": {
+        "samples": 100,
+        "p50_ms": 18.867,
+        "p95_ms": 39.002,
+        "p99_ms": 41.299,
+        "max_ms": 45.979
+      },
+      "client_create": {
+        "samples": 100,
+        "p50_ms": 102.82351400000016,
+        "p95_ms": 131.43620399999998,
+        "p99_ms": 136.33403799999996,
+        "max_ms": 136.3713660000003
+      },
+      "service_create_p95_request": {
+        "service_ms": 128.153,
+        "client_over_service_ms": 2.097,
+        "native_stage_ms": {
+          "execution_authentication": 13.945,
+          "execution_dispatch_prepare": 41.394,
+          "execution_dispatch_writer": 4.162,
+          "execution_dispatch_replay_lookup": 4.455,
+          "execution_dispatch_project": 0.007,
+          "execution_dispatch_workflow": 26.927,
+          "execution_dispatch_sandbox": 5.816,
+          "execution_dispatch_target": 43.089,
+          "execution_dispatch_target_opening": 18.473,
+          "execution_dispatch_target_project_accounts": 5.427,
+          "execution_dispatch_target_closing": 19.184,
+          "execution_dispatch_target_opening_wait": 1.079,
+          "execution_dispatch_target_opening_cql": 17.36,
+          "execution_dispatch_target_opening_overhead": 0.034,
+          "execution_dispatch_target_closing_wait": 1.245,
+          "execution_dispatch_target_closing_cql": 17.905,
+          "execution_dispatch_target_closing_overhead": 0.032,
+          "execution_dispatch_command": 9.305,
+          "execution_dispatch_enqueue": 10.934,
+          "execution_dispatch_enqueue_wait": 5.537,
+          "execution_dispatch_enqueue_batch": 5.35,
+          "execution_dispatch_enqueue_head": 0,
+          "execution_dispatch_enqueue_cas": 5.333,
+          "execution_dispatch_attach": 9.389
+        }
+      },
+      "capacity_sha256": "7f8cac2b762d14cdb7c0c9e8f4ebf9ba554c942f55ba6939c020e10910b4b78c",
+      "settlement_sha256": "73daaa827ab5850cc751731fb50683b97ea18150194af8f10978feb66b611a82"
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "passing_service_latency": true,
+      "terminal_original_runs": 100,
+      "create_service": {
+        "samples": 100,
+        "p50_ms": 89.507,
+        "p95_ms": 112.523,
+        "p99_ms": 119.138,
+        "max_ms": 119.765
+      },
+      "replay_service": {
+        "samples": 100,
+        "p50_ms": 17.449,
+        "p95_ms": 33.984,
+        "p99_ms": 34.689,
+        "max_ms": 38.477
+      },
+      "client_create": {
+        "samples": 100,
+        "p50_ms": 92.74073399999997,
+        "p95_ms": 116.02850999999987,
+        "p99_ms": 120.89955600000008,
+        "max_ms": 121.67674999999986
+      },
+      "service_create_p95_request": {
+        "service_ms": 112.523,
+        "client_over_service_ms": 3.421,
+        "native_stage_ms": {
+          "execution_authentication": 11.446,
+          "execution_dispatch_prepare": 26.119,
+          "execution_dispatch_writer": 6.225,
+          "execution_dispatch_replay_lookup": 3.341,
+          "execution_dispatch_project": 0.015,
+          "execution_dispatch_workflow": 11.745,
+          "execution_dispatch_sandbox": 4.77,
+          "execution_dispatch_target": 37.783,
+          "execution_dispatch_target_opening": 5.299,
+          "execution_dispatch_target_project_accounts": 24.303,
+          "execution_dispatch_target_closing": 8.177,
+          "execution_dispatch_target_opening_wait": 1.613,
+          "execution_dispatch_target_opening_cql": 3.656,
+          "execution_dispatch_target_opening_overhead": 0.03,
+          "execution_dispatch_target_closing_wait": 1.073,
+          "execution_dispatch_target_closing_cql": 7.051,
+          "execution_dispatch_target_closing_overhead": 0.051,
+          "execution_dispatch_command": 11.388,
+          "execution_dispatch_enqueue": 16.841,
+          "execution_dispatch_enqueue_wait": 12.385,
+          "execution_dispatch_enqueue_batch": 4.437,
+          "execution_dispatch_enqueue_head": 0,
+          "execution_dispatch_enqueue_cas": 4.42,
+          "execution_dispatch_attach": 8.81
+        }
+      },
+      "capacity_sha256": "b83514131e51981adb15f86e518477f0140aa4da2a0b2c1ddea83f85e22bfacf",
+      "settlement_sha256": "9fde155a072348e2afc415b620e6a64e6abf797ca1917cb5e0b01b63ffa998f4"
+    },
+    {
+      "round": 3,
+      "arm": "candidate",
+      "passing_service_latency": true,
+      "terminal_original_runs": 100,
+      "create_service": {
+        "samples": 100,
+        "p50_ms": 104.654,
+        "p95_ms": 129.459,
+        "p99_ms": 131.856,
+        "max_ms": 135.566
+      },
+      "replay_service": {
+        "samples": 100,
+        "p50_ms": 19.288,
+        "p95_ms": 40.347,
+        "p99_ms": 46.479,
+        "max_ms": 47.032
+      },
+      "client_create": {
+        "samples": 100,
+        "p50_ms": 107.884771,
+        "p95_ms": 132.7096819999997,
+        "p99_ms": 133.693037,
+        "max_ms": 138.1658269999998
+      },
+      "service_create_p95_request": {
+        "service_ms": 129.459,
+        "client_over_service_ms": 2.809,
+        "native_stage_ms": {
+          "execution_authentication": 13.68,
+          "execution_dispatch_prepare": 25.635,
+          "execution_dispatch_writer": 11.454,
+          "execution_dispatch_replay_lookup": 4.578,
+          "execution_dispatch_project": 0.008,
+          "execution_dispatch_workflow": 3.742,
+          "execution_dispatch_sandbox": 5.838,
+          "execution_dispatch_target": 30.756,
+          "execution_dispatch_target_opening": 11.872,
+          "execution_dispatch_target_project_accounts": 4.115,
+          "execution_dispatch_target_closing": 14.765,
+          "execution_dispatch_target_opening_wait": 0.013,
+          "execution_dispatch_target_opening_cql": 11.808,
+          "execution_dispatch_target_opening_overhead": 0.05,
+          "execution_dispatch_target_closing_wait": 0.024,
+          "execution_dispatch_target_closing_cql": 14.685,
+          "execution_dispatch_target_closing_overhead": 0.055,
+          "execution_dispatch_command": 12.931,
+          "execution_dispatch_enqueue": 31.524,
+          "execution_dispatch_enqueue_wait": 27.443,
+          "execution_dispatch_enqueue_batch": 4.058,
+          "execution_dispatch_enqueue_head": 0,
+          "execution_dispatch_enqueue_cas": 4.03,
+          "execution_dispatch_attach": 14.8
+        }
+      },
+      "capacity_sha256": "3520b14963076393af581365c2c79c88a946031805b59632cc2d46a4a0ea781f",
+      "settlement_sha256": "60975fd6585ba0ae130974ed57341f59670e8d113a4f83e17d23c8029a08f204"
+    },
+    {
+      "round": 4,
+      "arm": "control",
+      "passing_service_latency": true,
+      "terminal_original_runs": 100,
+      "create_service": {
+        "samples": 100,
+        "p50_ms": 98.743,
+        "p95_ms": 118.813,
+        "p99_ms": 126.711,
+        "max_ms": 132.837
+      },
+      "replay_service": {
+        "samples": 100,
+        "p50_ms": 21.777,
+        "p95_ms": 33.546,
+        "p99_ms": 34.518,
+        "max_ms": 34.902
+      },
+      "client_create": {
+        "samples": 100,
+        "p50_ms": 102.3348309999999,
+        "p95_ms": 122.34741999999983,
+        "p99_ms": 128.8734029999996,
+        "max_ms": 134.87742900000012
+      },
+      "service_create_p95_request": {
+        "service_ms": 118.813,
+        "client_over_service_ms": 4.164,
+        "native_stage_ms": {
+          "execution_authentication": 23.96,
+          "execution_dispatch_prepare": 22.504,
+          "execution_dispatch_writer": 12.474,
+          "execution_dispatch_replay_lookup": 3.278,
+          "execution_dispatch_project": 0.021,
+          "execution_dispatch_workflow": 2.982,
+          "execution_dispatch_sandbox": 3.731,
+          "execution_dispatch_target": 39.189,
+          "execution_dispatch_target_opening": 5.249,
+          "execution_dispatch_target_project_accounts": 26.943,
+          "execution_dispatch_target_closing": 6.99,
+          "execution_dispatch_target_opening_wait": 1.067,
+          "execution_dispatch_target_opening_cql": 4.147,
+          "execution_dispatch_target_opening_overhead": 0.035,
+          "execution_dispatch_target_closing_wait": 1.213,
+          "execution_dispatch_target_closing_cql": 5.736,
+          "execution_dispatch_target_closing_overhead": 0.041,
+          "execution_dispatch_command": 9.974,
+          "execution_dispatch_enqueue": 14.335,
+          "execution_dispatch_enqueue_wait": 9.542,
+          "execution_dispatch_enqueue_batch": 4.72,
+          "execution_dispatch_enqueue_head": 0,
+          "execution_dispatch_enqueue_cas": 4.705,
+          "execution_dispatch_attach": 8.771
+        }
+      },
+      "capacity_sha256": "d46aaac974eeae9e914bc4b91ec96e9054dab693ae7ddf737dae8a3874b449b1",
+      "settlement_sha256": "6b0d7e8e6f2866370633c6818a6ced887924f491f585e26f7abfedf45d045a54"
+    }
+  ],
+  "recovery": {
+    "degraded": {
+      "verified": {
+        "read_run": 200,
+        "read_dispatch_key": 200,
+        "probe_absence": 1
+      },
+      "receipt_sha256": "132ac96565cdc587a516adf306abb9363db713282bba50bf045b360e9286c866"
+    },
+    "quorum-lost": {
+      "verified": {
+        "prior_lookup": 1,
+        "probe_lookup": 1,
+        "prior_replay": 1,
+        "probe_dispatch": 1
+      },
+      "receipt_sha256": "d471eaab1356f4513ae37ee85d69aa78f509b0fab92be742e28d453ebdf9d631"
+    },
+    "recovered": {
+      "verified": {
+        "read_run": 200,
+        "read_dispatch_key": 200,
+        "probe_absence": 1,
+        "prior_replay": 1,
+        "probe_dispatch": 1,
+        "probe_replay": 1,
+        "probe_read_run": 1,
+        "probe_read_dispatch_key": 1,
+        "native_settlement": 201
+      },
+      "receipt_sha256": "aa4d90dfc795bfed9ff38d7191e3e2de0d215eb29f7ec3d77e57e13320940fbf"
+    }
+  },
+  "all_candidate_capacity_rounds_passed": true,
+  "cleanup": {
+    "runnerExit": "exited (0)",
+    "credentialRevoked": true
+  },
+  "owned_fixture_directories_removed_on": [
+    "Server2",
+    "Server3",
+    "Server4"
+  ],
+  "owned_fixture_firewall_removed": true,
+  "cleanup_log_sha256": "faffed42e276e927d88632d820d40b58a230cd56d78e590290c2a56a981d6d76",
+  "scope": "Frozen e47cf0b4 candidate. Final integrated commit and release binaries require separate verification."
+}

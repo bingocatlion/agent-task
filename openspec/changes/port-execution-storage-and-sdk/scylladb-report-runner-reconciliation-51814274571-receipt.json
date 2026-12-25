@@ -1,0 +1,90 @@
+{
+  "status": "verified-offline-report-runner-reconciliation",
+  "source_commit": "53070f3dcdd8c43cc130892b4f56d930338cd12c",
+  "workflow_commit": "8793934a73c29f92ea3059a6c14cf35f43c78a66",
+  "run_id": 51814274571,
+  "run_url": "https://github.com/bingocatlion/agent-task/actions/runs/51814274571",
+  "jobs": {
+    "report-history": 160186178628,
+    "historical-insight-mongodb-compatibility": 160186178918
+  },
+  "artifacts": {
+    "mongodb-historical-insight-compatibility": {
+      "id": 17859597251,
+      "digest": "sha256:017aaf6ada5793047d8fbfd1e98ce91aa9c5c84d7509b17c33442befef0ea77d"
+    },
+    "scylla-report-history-receipts": {
+      "id": 17859479924,
+      "digest": "sha256:62fd62b206e4afe03d28899e7883c09c3de956a5bb41a26c1018d9b52bf95440"
+    }
+  },
+  "scylladb": {
+    "topology": "authenticated TLS RF1, original and candidate MySQL 8.4, native Linux ARM64 Runner",
+    "binary_sha256": {
+      "mantis-execution": "e48325731a7047b70127147850aa7e7d16bb8e8dffe5e5aa8eee9d2eab2e0f67",
+      "mantis-runner": "9715984f4e9c61090aca99357103337d8b915730adccd30b8ffa01dd96045354",
+      "agentflow.test": "ff2d33a34e3228597d84d353141a6c5985ecd9ae69b3bcb3d7b94ef2560ab319"
+    },
+    "fixtures": {
+      "fixture": {
+        "markers": [
+          "SCYLLA_REPORT_HISTORY verified"
+        ],
+        "test_log_sha256": "b1faa6c98816ae3d973a2f50c8624fa96018c9c5c4e93d4871495c02f0b16297",
+        "cleanup_log_sha256": "73c1573702cf185d4c01e88f2c68629a2ce1b40b2538a32ff65a8c67dd016c07",
+        "test_exit": 0,
+        "harness_exit": 0,
+        "cleanup_exit": 0
+      },
+      "fixture-v2": {
+        "markers": [
+          "SCYLLA_REPORT_HISTORY_ABORT verified",
+          "SCYLLA_FROZEN_INSIGHT_HTTP verified"
+        ],
+        "test_log_sha256": "523501a910619c184cbc2307b4dc27094b751c894ee142e4279ce81292fed723",
+        "cleanup_log_sha256": "0f5fa17d4c76dc2e85752a930d5f1d67d80bbc5ddcd2ba5bba8d3192e0252af9",
+        "test_exit": 0,
+        "harness_exit": 0,
+        "cleanup_exit": 0
+      },
+      "fixture-authorize": {
+        "markers": [
+          "SCYLLA_REPORT_RUNNER_SETTLEMENT verified",
+          "SCYLLA_REPORT_REVERSE_SEAL verified",
+          "SCYLLA_REPORT_REVERSE_CANDIDATE verified",
+          "SCYLLA_REPORT_REVERSE_RECONCILIATION verified"
+        ],
+        "test_log_sha256": "f541fd584ad5222b9062826c94ac154b088828eb8a25c818e2b57aac2c6b3d60",
+        "cleanup_log_sha256": "0f482f5f6437a7ceff42767da6b1a05fafdaaa3adfae56a1f8b8db0042911372",
+        "test_exit": 0,
+        "harness_exit": 0,
+        "cleanup_exit": 0
+      }
+    },
+    "report_format": 4,
+    "candidate_history_releases": [
+      54,
+      55
+    ],
+    "checks": [
+      "the stage SHA binds the report-specific Runner plan",
+      "one succeeded Run, one dormant Runner, two terminal tasks and all archived Runner events",
+      "original session retired",
+      "source-free reconciliation replay and independent candidate verification return byte-identical receipts",
+      "ordinary MySQL remains fenced"
+    ]
+  },
+  "mongodb": {
+    "test": "TestMySQLMongoFrozenInsightCoverageHTTP",
+    "test_summary_sha256": "0a74b409c6302b14dca99d42f2bffbaa0ce72c8786359d4840fd7e0026a5b99a",
+    "http_fixture_result": "route_assertions_passed",
+    "fixture_exit": 0,
+    "cleanup_exit": 0
+  },
+  "pending": [
+    "original Insight data migration",
+    "online reporting with archived and live data",
+    "report-aware return authorization",
+    "final integrated physical RF3 acceptance"
+  ]
+}

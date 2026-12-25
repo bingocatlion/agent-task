@@ -1,0 +1,79 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "status": "scylladb-report-handoff-authorization-and-first-worker-task-passed",
+  "source_commit": "bcd4cf451b71958e52413c172a8760f5f53e469e",
+  "workflow_commit": "ff083539d6c31030f912a164d513a25d7fa005e8",
+  "run": 51796309290,
+  "results": {
+    "scylladb": {
+      "job": 160129033877,
+      "artifact": 17853250534,
+      "reported_artifact_zip_sha256": "ab9b133e5a5c451a1c0b0564fcbf246f57d2fa9d0d351e4976be553c34ca67f2",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "evidence_sha256": {
+        "provenance.txt": "413345b1e377e57be02b4e926cda86c4b3a587cb5daead1b333a515199867ae6",
+        "fixture/test.log": "b8352530e07dbbad083f15a0d1f7d79ca907b9dae56c163f3e68f8ac007f5b6e",
+        "fixture/fixture.log": "e86acd75aa12e9affb8d65fad8d3189109355d9071e94f9d6e06612cddf47f1d",
+        "fixture/cleanup.log": "7680064c8c8eda5eae32944446fbe21df9c03f37f0e3b7642cf4fefdaf9b33c3",
+        "fixture-v2/test.log": "0359d5025311a949a9cd282486e323dd2dc95ec91b385df7bc5d7a14756e6c02",
+        "fixture-v2/fixture.log": "c1213de5086c171f4b9e33013f5fe12c385906a4a831b4fe0a5aae04dc623ab5",
+        "fixture-v2/cleanup.log": "c5cad5b97d64e26308baead6d0f87f9904dbe7a1aad52f863ed2450c7abb61c3",
+        "fixture-authorize/test.log": "4691efcb28898dc19df4a4f29fc927046095737307f56e7744adb286181cdaa3",
+        "fixture-authorize/fixture.log": "340283f49ea09ba8894fdfd2b374bd963c2f486b1372a1da5f69b5e1857248a0",
+        "fixture-authorize/cleanup.log": "eddc22b640e8ab5fc2acf82d3b895a5a35f88abaac981aa702b275eab527333a"
+      },
+      "scope": "Linux arm64 hosted CI with frozen MySQL, authenticated TLS ScyllaDB RF1 and a real dedicated Worker process",
+      "binary_sha256": {
+        "mantis-execution": "d8e1492d866566116d93c074eec718cdeb8ec7a3549f981e0166543981735660",
+        "agentflow.test": "33ff2c1d42427f52918093071e8f06f00ee03a3b89426063fc8428ce1b570eea"
+      },
+      "fixtures": {
+        "fixture": {
+          "test": "TestMySQLScyllaProjectMigrationOffline",
+          "seconds": 5.16
+        },
+        "fixture-v2": {
+          "test": "TestMySQLScyllaIssueDispatchReportHistory",
+          "seconds": 12.21
+        },
+        "fixture-authorize": {
+          "test": "TestMySQLScyllaIssueDispatchReportHistory",
+          "seconds": 13.64
+        }
+      },
+      "verified": [
+        "Incorrect approval SHA was rejected before any terminal authorization",
+        "Two concurrent CLI requests returned the same terminal v2 record, bound to the exact persisted approval and stage",
+        "The independent reader reproduced the terminal record before and after Worker writes",
+        "Abort after terminal authorization was rejected; the separate v2 abort fixture still passed",
+        "The previous reverse format rejected the report handoff",
+        "Worker startup refused the approval digest as authority and rejected an unfrozen MySQL source or original SQL baseline drift",
+        "Restoring exact SQL values allowed the authorized Worker to publish a heartbeat, claim the new run and materialize its first exact same-project Runner task",
+        "The Worker role could not modify the migration evidence, could not cancel the imported Run and retired its heartbeat at shutdown",
+        "All three MySQL/ScyllaDB fixtures cleaned up"
+      ]
+    },
+    "mongodb": {
+      "job": 160129033582,
+      "artifact": 17853351786,
+      "reported_artifact_zip_sha256": "206575b2c86a582f04d0b87ecd47d0b0f2e00917f103731789415b4f485166e8",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "evidence_sha256": {
+        "status.txt": "beb4829cf1e4b169c24aa117c318d99e071ae6e23de9db1a7c11def6a33d3c78",
+        "test-summary.json": "1ef6884621a5bb2363a601c8ff8f0529f9c31b6d861fc0f553729a0919d374f5",
+        "verified-source.txt": "b88df025b34e11dc3b7818dbe02b92e5f830e4178276b795a4510756a63f9e83"
+      },
+      "verified": [
+        "Existing populated historical Insight HTTP and migration coverage gates passed"
+      ]
+    }
+  },
+  "remaining": [
+    "Complete native source alias approval and mixed online reporting",
+    "Settle a real Runner and reconcile and return post-authorization business changes using a report-aware reverse format",
+    "Integrated coverage and physical RF3 recovery and capacity"
+  ]
+}

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   evaluateWriteGate, latencyDistribution, readExecutionTiming, readNativeDispatchTiming, readRequestBodyTiming, request,
+  runCapacity,
 } from './execution-capacity.mjs';
 import { nativeRunnerProfile, revokeFixtureToken } from './execution-scylladb-capacity-fixture.mjs';
 
@@ -41,6 +42,11 @@ test('keeps the Runner bootstrap scoped to the expected native sandbox on each h
   assert.equal(nativeRunnerProfile('scylladb-linux', 'linux').proof, 'scylladb-capacity-runner-proof');
   assert.equal(nativeRunnerProfile('mysql-linux', 'linux').executablePath, '/usr/bin/bwrap');
   assert.equal(nativeRunnerProfile('mysql-linux', 'linux').proof, 'mysql-capacity-runner-proof');
+  assert.equal(nativeRunnerProfile('mongodb-macos', 'darwin').executablePath, '/usr/bin/sandbox-exec');
+  assert.equal(nativeRunnerProfile('mongodb-linux', 'linux').executablePath, '/usr/bin/bwrap');
+  assert.equal(nativeRunnerProfile('mongodb-macos', 'darwin').proof, 'mongodb-capacity-runner-proof');
+  assert.equal(nativeRunnerProfile('mongodb-linux', 'linux').proof, 'mongodb-capacity-runner-proof');
+  assert.throws(() => nativeRunnerProfile('mongodb-linux', 'darwin'), /must match its host/);
   assert.throws(() => nativeRunnerProfile('scylladb-macos', 'linux'), /must match its host/);
   assert.throws(() => nativeRunnerProfile('scylladb-linux', 'darwin'), /must match its host/);
   assert.throws(() => nativeRunnerProfile('mysql-linux', 'darwin'), /must match its host/);
@@ -192,6 +198,121 @@ test('reports unrounded nearest-rank percentiles and null for empty distribution
   assert.deepEqual(latencyDistribution([150, ...Array(18).fill(1.001), 99.999]),
     { samples: 20, p50_ms: 1.001, p95_ms: 99.999, p99_ms: 150, max_ms: 150 });
   assert.deepEqual(latencyDistribution([]), { samples: 0, p50_ms: null, p95_ms: null, p99_ms: null, max_ms: null });
+});
+
+const tailFixtureDispatchPrefix = 'execution-capacity-tail';
+
+function runMockCapacity(t, { backend = 'mongodb', create, replay, concurrency = 1 }) {
+  const stored = new Map();
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (options.method === 'GET') {
+      const payload = stored.get(url.pathname.split('/').at(-1));
+      return Response.json(payload ?? { code: 'dispatch_not_found' }, {
+        status: payload ? 200 : 404,
+        headers: { 'server-timing': 'execution_system;dur=1' },
+      });
+    }
+
+    const body = JSON.parse(options.body);
+    const key = body.dispatchKey;
+    const timings = stored.has(key) ? replay : create;
+    const index = Number(key.split('-').at(-1)) - 1;
+    const { service = 1, client = 1, stage, invalidIdentity } = timings[index] ?? {};
+    const payload = {
+      id: key, workflowId: body.workflowId, input: body.input, dispatchSettled: true,
+      executionContext: { projectId: body.projectId, executionRunnerId: body.runnerId },
+    };
+    stored.set(key, payload);
+    now += client;
+    const timing = [];
+    if (service !== null) timing.push(`execution_system;dur=${service}`);
+    if (stage !== undefined) timing.push(`execution_dispatch_prepare;dur=${stage}`);
+    const response = invalidIdentity ? { ...payload, input: 'wrong fixture' } : payload;
+    return Response.json(response, { status: 201, headers: { 'server-timing': timing.join(', ') } });
+  });
+
+  return runCapacity({ origin: 'http://127.0.0.1', token: 'fixture', project: 'project', workflow: 'workflow',
+    runner: 'runner', batch: 'tail', backend, backendVersion: 'fixture', topology: 'mock',
+    runs: create.length, concurrency, timeoutMs: 1000 });
+}
+
+test('links Mongo tail percentiles to stable service ranks and uses only the strict p95 limit', async t => {
+  const report = await runMockCapacity(t, {
+    create: [{ service: 100, client: 800, stage: 90 }, { service: 130, client: 4 },
+      { service: 100, client: 2, stage: 0 }, ...Array(17).fill({ service: 15 })],
+    replay: [{ service: 250 }, { service: 99.999 }, ...Array(18).fill({ service: 20 })],
+  });
+  const create = report.operations.dispatch_create;
+  assert.equal(report.format, 'mantis-execution-capacity-v1');
+  assert.equal(report.write_gate.status, 'failed');
+  assert.equal(create.service.p95_ms, 100);
+  assert.equal(create.service.p99_ms, 130);
+  assert.equal(create.client_round_trip.p95_ms, 4);
+  assert.deepEqual(create.tail_diagnostics, {
+    sample_status: 'complete', expected_samples: 20, verified_service_samples: 20, gate_passed: false,
+    p95: { rank: 19, samples_at_or_above_limit: 3, sample: {
+      dispatch_key: `${tailFixtureDispatchPrefix}-0003`, service_ms: 100,
+      native_dispatch_stages_ms: { execution_dispatch_prepare: 0 }, client_round_trip_ms: 2,
+    } },
+    p99: { rank: 20, sample: {
+      dispatch_key: `${tailFixtureDispatchPrefix}-0002`, service_ms: 130,
+      native_dispatch_stages_ms: null, client_round_trip_ms: 4,
+    } },
+  });
+  const replay = report.operations.dispatch_replay.tail_diagnostics;
+  assert.equal(replay.gate_passed, true);
+  assert.equal(replay.p95.sample.service_ms, 99.999);
+  assert.equal(replay.p95.samples_at_or_above_limit, 1);
+  assert.equal(replay.p99.sample.service_ms, 250);
+  assert.equal(Object.hasOwn(replay.p99, 'samples_at_or_above_limit'), false);
+  assert.equal(Object.hasOwn(report.operations.read_run, 'tail_diagnostics'), false);
+  assert.equal(Object.hasOwn(report.operations.read_dispatch_key, 'tail_diagnostics'), false);
+});
+
+test('counts Scylla samples at and above the strict p99 boundary', async t => {
+  const report = await runMockCapacity(t, {
+    backend: 'scylladb',
+    create: [{ service: 200 }, { service: 149.999 }, ...Array(18).fill({ service: 20 })],
+    replay: [{ service: 201 }, { service: 200 }, ...Array(18).fill({ service: 20 })],
+  });
+  const create = report.operations.dispatch_create.tail_diagnostics;
+  assert.equal(create.gate_passed, false);
+  assert.equal(create.p95.sample.service_ms, 149.999);
+  assert.equal(create.p95.samples_at_or_above_limit, 1);
+  assert.equal(create.p99.sample.service_ms, 200);
+  assert.equal(create.p99.samples_at_or_above_limit, 1);
+  const replay = report.operations.dispatch_replay.tail_diagnostics;
+  assert.equal(replay.p99.samples_at_or_above_limit, 2);
+});
+
+test('labels partial ranks and excludes requests with missing service measurements or failed verification', async t => {
+  const report = await runMockCapacity(t, {
+    create: [{ service: 110, stage: 'NaN' }, { service: 400, invalidIdentity: true }, { service: null }],
+    replay: [{ service: null }, {}, { service: null }],
+    concurrency: 3,
+  });
+  const create = report.operations.dispatch_create;
+  assert.equal(report.write_gate.reason, 'incomplete_evidence');
+  assert.equal(create.attempted, 3);
+  assert.equal(create.verified, 2);
+  assert.deepEqual(create.samples[1].errors, ['unexpected_run_identity']);
+  assert.deepEqual(create.samples[2].errors, ['missing_execution_system']);
+  const rankedSample = {
+    dispatch_key: `${tailFixtureDispatchPrefix}-0001`, service_ms: 110,
+    native_dispatch_stages_ms: null, client_round_trip_ms: create.samples[0].client_round_trip_ms,
+  };
+  assert.deepEqual(create.tail_diagnostics, {
+    sample_status: 'partial', expected_samples: 3, verified_service_samples: 1, gate_passed: null,
+    p95: { rank: 1, samples_at_or_above_limit: 1, sample: rankedSample },
+    p99: { rank: 1, sample: rankedSample },
+  });
+  const replay = report.operations.dispatch_replay.tail_diagnostics;
+  assert.equal(replay.sample_status, 'partial');
+  assert.equal(replay.verified_service_samples, 0);
+  assert.deepEqual(replay.p95, { rank: null, sample: null, samples_at_or_above_limit: 0 });
+  assert.deepEqual(replay.p99, { rank: null, sample: null });
 });
 
 test('reads both Runner read phases and rejects repeated or malformed durations', () => {

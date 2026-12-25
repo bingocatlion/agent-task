@@ -98,6 +98,11 @@ mantis-hub:
 	out="$$(cd "$(MANTIS_OUT)" && pwd)" && cd mantis && go build -trimpath -o "$$out/mantis-hub" ./cmd/mantis-hub
 
 .PHONY: mantis-execution mantis-execution-db-status mantis-execution-db-init mantis-execution-db-upgrade mantis-execution-db-upgrade-scylladb-issue-dispatch
+.PHONY: mantis-execution-db-upgrade-scylladb-business-domains mantis-execution-db-upgrade-scylladb-business-domain-assignments
+.PHONY: mantis-execution-db-upgrade-scylladb-business-report-project-catalog mantis-execution-db-upgrade-scylladb-business-report-issue-catalog
+.PHONY: mantis-execution-db-upgrade-scylladb-business-report-run-catalog
+.PHONY: mantis-execution-db-upgrade-scylladb-native-mr-tracker
+.PHONY: mantis-execution-db-upgrade-scylladb-insight-sources mantis-execution-db-upgrade-scylladb-insight-execution-write mantis-execution-db-upgrade-scylladb-insight-source-history mantis-execution-db-upgrade-scylladb-insight-project-history mantis-execution-db-upgrade-scylladb-insight-management mantis-execution-db-upgrade-scylladb-native-mr-observations mantis-execution-db-upgrade-scylladb-native-mr-discovery
 mantis-execution:
 	mkdir -p "$(MANTIS_OUT)"
 	go build -trimpath -o "$(MANTIS_OUT)/mantis-execution" ./cmd/agentflow
@@ -114,6 +119,45 @@ mantis-execution-db-upgrade: mantis-execution
 
 mantis-execution-db-upgrade-scylladb-issue-dispatch: mantis-execution
 	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-issue-dispatch
+
+mantis-execution-db-upgrade-scylladb-business-domains: mantis-execution
+	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-business-domains
+
+mantis-execution-db-upgrade-scylladb-business-domain-assignments: mantis-execution
+	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-business-domain-assignments
+
+mantis-execution-db-upgrade-scylladb-business-report-project-catalog: mantis-execution
+	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-business-report-project-catalog
+
+mantis-execution-db-upgrade-scylladb-business-report-issue-catalog: mantis-execution
+	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-business-report-issue-catalog
+
+mantis-execution-db-upgrade-scylladb-insight-sources: mantis-execution
+	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-insight-sources
+
+mantis-execution-db-upgrade-scylladb-insight-execution-write: mantis-execution
+	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-insight-execution-write
+
+mantis-execution-db-upgrade-scylladb-insight-source-history: mantis-execution
+	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-insight-source-history
+
+mantis-execution-db-upgrade-scylladb-insight-project-history: mantis-execution
+	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-insight-project-history
+
+mantis-execution-db-upgrade-scylladb-insight-management: mantis-execution
+	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-insight-management
+
+mantis-execution-db-upgrade-scylladb-native-mr-observations: mantis-execution
+	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-native-mr-observations
+
+mantis-execution-db-upgrade-scylladb-native-mr-discovery: mantis-execution
+	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-native-mr-discovery
+
+mantis-execution-db-upgrade-scylladb-business-report-run-catalog: mantis-execution
+	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-business-report-run-catalog
+
+mantis-execution-db-upgrade-scylladb-native-mr-tracker: mantis-execution
+	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-native-mr-tracker
 
 .PHONY: mantis-execution-db-reverse-stage mantis-execution-db-reverse-verify
 export MANTIS_EXECUTION_REVERSE_PROJECT_ID MANTIS_EXECUTION_REVERSE_FORWARD_BATCH_ID
@@ -183,6 +227,7 @@ mantis-execution-db-mongodb-stage mantis-execution-db-mongodb-verify:
 export MANTIS_EXECUTION_SCYLLADB_OFFLINE_PROJECT_ID MANTIS_EXECUTION_SCYLLADB_OFFLINE_BATCH_ID
 export MANTIS_EXECUTION_SCYLLADB_OFFLINE_SOURCE_SHA256 MANTIS_EXECUTION_SCYLLADB_OFFLINE_SOURCE_IDENTITY_SHA256
 export MANTIS_EXECUTION_SCYLLADB_OFFLINE_CANDIDATE_IDENTITY_SHA256 MANTIS_EXECUTION_SCYLLADB_OFFLINE_BINARY
+export MANTIS_EXECUTION_SCYLLADB_OFFLINE_REPORT_HISTORY
 
 # An existing native release binary can execute the same operator commands.
 # Only the operation JSON goes to stdout. Supply credentials in the environment.
@@ -196,7 +241,8 @@ mantis-execution-db-scylladb-binary:
 
 mantis-execution-db-scylladb-plan: mantis-execution-db-scylladb-binary
 	@$(MANTIS_SCYLLADB_OFFLINE_COMMAND) -db-driver mysql -db-action migration-scylladb-plan \
-		-db-project "$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_PROJECT_ID"
+		-db-project "$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_PROJECT_ID" \
+		$${MANTIS_EXECUTION_SCYLLADB_OFFLINE_REPORT_HISTORY:+-db-scylladb-report-history="$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_REPORT_HISTORY"}
 
 mantis-execution-db-scylladb-identity: mantis-execution-db-scylladb-binary
 	@$(MANTIS_SCYLLADB_OFFLINE_COMMAND) -db-driver scylladb -db-action migration-scylladb-identity
@@ -207,7 +253,8 @@ mantis-execution-db-scylladb-stage mantis-execution-db-scylladb-verify: mantis-e
 		-db-migration-batch "$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_BATCH_ID" \
 		-db-migration-source-sha256 "$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_SOURCE_SHA256" \
 		-db-scylladb-source-identity-sha256 "$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_SOURCE_IDENTITY_SHA256" \
-		-db-scylladb-candidate-identity-sha256 "$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_CANDIDATE_IDENTITY_SHA256"
+		-db-scylladb-candidate-identity-sha256 "$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_CANDIDATE_IDENTITY_SHA256" \
+		$${MANTIS_EXECUTION_SCYLLADB_OFFLINE_REPORT_HISTORY:+-db-scylladb-report-history="$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_REPORT_HISTORY"}
 
 mantis-web-deps:
 	npm --prefix packages/mantis-sdk ci --no-audit --no-fund

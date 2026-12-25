@@ -461,8 +461,8 @@ func verifyScyllaCandidateInventoryMode(ctx context.Context, tx *sql.Tx, intent 
 	if intent.Source.Format == ScyllaMySQLReverseIssueDispatchFormat && (reconciled || allowReturn) {
 		return errors.New("ScyllaDB reverse Issue dispatch receipt only supports verified offline staging")
 	}
-	if IsScyllaMySQLReverseReportFormat(intent.Source.Format) && allowReturn {
-		return errors.New("ScyllaDB reverse report history requires report-aware return authorization")
+	if intent.Source.Format == ScyllaMySQLReverseReportFormat && allowReturn {
+		return errors.New("ScyllaDB report return authorization requires the staged Insight history in format 5")
 	}
 	if scyllaMySQLReverseWithIssueDispatch(intent.Source.Format) && receipt.MySQLRows[reverseIssueDispatchManifestRelation.name] == 0 {
 		return errors.New("ScyllaDB reverse Issue dispatch receipt lacks its exact typed ledger")

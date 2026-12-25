@@ -445,7 +445,8 @@ if (( report_history )); then
        ! grep -Fq 'SCYLLA_REPORT_REVERSE_SEAL verified original report history, settled Runner results, deterministic reverse plan and the closed writer' "$scratch/test.raw" ||
        ! grep -Fq 'SCYLLA_REPORT_REVERSE_CANDIDATE verified isolated MySQL stage, exact original delivery SQL, source-free readback and the closed writer' "$scratch/test.raw" ||
        ! grep -Fq 'SCYLLA_REPORT_REVERSE_INSIGHT verified original and unused Insight sources, original usage and actor, revoked ingest authority and URL removal' "$scratch/test.raw" ||
-       ! grep -Fq 'SCYLLA_REPORT_REVERSE_RECONCILIATION verified recovered Runner identities, exact terminal task events, source-free readback and the closed writer' "$scratch/test.raw"; }; then
+       ! grep -Fq 'SCYLLA_REPORT_REVERSE_RECONCILIATION verified recovered Runner identities, exact terminal task events, source-free readback and the closed writer' "$scratch/test.raw" ||
+       ! grep -Fq 'SCYLLA_REPORT_REVERSE_RETURN verified exclusive MySQL destination, retired ScyllaDB authority and native MySQL Worker activation' "$scratch/test.raw"; }; then
     printf 'Missing ScyllaDB report Runner settlement, reverse seal, MySQL stage or reconciliation evidence\n' >> "$scratch/test.raw"
     exit 1
   fi

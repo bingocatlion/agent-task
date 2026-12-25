@@ -41,7 +41,7 @@ func seedScyllaReportReverseInsightAttribution(t *testing.T, db *sql.DB) {
 		raw, fmt.Sprintf("%x", sha256.Sum256(raw)), myScyllaFixtureUser, fixtureOriginalInsightSource)
 }
 
-func verifyScyllaReportHandoffAuthorization(t *testing.T, f mysqlScyllaHandoffFixture, coverage []byte, approvalSHA string) {
+func verifyScyllaReportHandoffAuthorization(t *testing.T, f mysqlScyllaHandoffFixture, coverage []byte, approvalSHA string, assertApprovalClosed func()) {
 	t.Helper()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "approved-coverage.json")
@@ -113,13 +113,16 @@ func verifyScyllaReportHandoffAuthorization(t *testing.T, f mysqlScyllaHandoffFi
 	changeBaseline(created)
 	if runnerBinary := os.Getenv(scyllaReportRunnerFixtureBinaryEnv); runnerBinary != "" {
 		run := verifyScyllaReportRunnerSettlement(t, f, password, authorization, runnerBinary)
+		f.assertReplay(t, migrationScyllaHandoffVerify, first.body)
+		assertApprovalClosed()
 		verifyScyllaReportReverseSeal(t, f, decision, authorization, password, run.ID, func() { changeBaseline(changed) },
 			func() { changeBaseline(created) })
 	} else {
 		f.runWorker(t, password, authorization)
+		f.assertReplay(t, migrationScyllaHandoffVerify, first.body)
+		assertApprovalClosed()
 	}
 	f.assertSourceFrozen(t)
-	f.assertReplay(t, migrationScyllaHandoffVerify, first.body)
 	t.Log("SCYLLA_REPORT_HANDOFF_AUTHORIZATION verified one terminal decision, rejected stale or wrong authority, and wrote the first same-project Runner task")
 }
 
@@ -280,6 +283,13 @@ func verifyScyllaReportReverseCandidate(t *testing.T, f mysqlScyllaHandoffFixtur
 	t.Log("SCYLLA_REPORT_REVERSE_CANDIDATE verified isolated MySQL stage, exact original delivery SQL, source-free readback and the closed writer")
 	t.Log("SCYLLA_REPORT_REVERSE_INSIGHT verified original and unused Insight sources, original usage and actor, revoked ingest authority and URL removal")
 	verifyScyllaReportRunnerReconciliation(t, f, candidate, plan, staged, writer, reader)
+	intent, err := f.intent.ReverseCandidateIntentForFormat(candidate.binding, plan.Keyspace, plan.AuthorizationSHA256,
+		plan.FenceSHA256, plan.SourceSHA256, plan.NativeEvidenceSHA256, plan.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.testScyllaReverseReturn(t, candidate, intent, plan, staged, reader, "authorize", domain.Run{ID: runID})
+	t.Log("SCYLLA_REPORT_REVERSE_RETURN verified exclusive MySQL destination, retired ScyllaDB authority and native MySQL Worker activation")
 }
 
 func verifyScyllaReportReturnedInsight(t *testing.T, f mysqlScyllaHandoffFixture, candidate reverseCandidateFixture) {

@@ -280,7 +280,23 @@ func (f mysqlScyllaHandoffFixture) testScyllaReturnFixtureRuntime(t *testing.T, 
 	}
 	t.Cleanup(store.Close)
 	for _, run := range runs {
+		if decision.Binding.Source.Format == executionstorage.ScyllaMySQLReverseInsightFormat {
+			restored, found := store.RunProgress(run.ID)
+			if !found || restored.Status != "succeeded" || restored.AdmissionState != scylladb.FixedAdmissionReleased || restored.WorkspaceCleanedAt.IsZero() {
+				t.Fatal("authorized MySQL Worker could not read the original settled report Run")
+			}
+			continue
+		}
 		assertScyllaReturnFixtureRunHistory(t, store, run)
+	}
+	if decision.Binding.Source.Format == executionstorage.ScyllaMySQLReverseInsightFormat {
+		observations, err := store.InsightExecutions(ctx, domain.AnalyticsFilter{ProjectID: f.intent.Stage.ProjectID})
+		if err != nil || len(observations) != 1 || observations[0].SourceID != fixtureOriginalInsightSource || observations[0].UserID != myScyllaFixtureUser {
+			t.Fatalf("activated Worker lost the frozen report observation: %v", err)
+		}
+		if err := store.DB.Exec("UPDATE insight_sources SET token_hash='unexpected' WHERE id=?", fixtureOriginalInsightSource).Error; err == nil {
+			t.Fatal("bounded runtime acquired Insight ingestion authority")
+		}
 	}
 	if decision.Binding.Source.Format == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
 		assertScyllaReturnFixtureScopedArtifacts(t, store, runs)

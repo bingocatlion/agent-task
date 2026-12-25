@@ -208,9 +208,11 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 								}
 								if os.Getenv(scyllaRecommissionWorkloadFixtureBinaryEnv) != "" {
 									t.Run("business_workload", func(t *testing.T) {
-										control("recommission-stage-work")
-										workload := f.invokeScyllaRecommissionWorkload(t, "submit", cfg, auditorPassword, scyllaReverseReceiptDigest(receipt))
-										control("recommission-seal-work")
+										workload := func() scylladb.MySQLScyllaRecommissionWorkload {
+											control("recommission-stage-work")
+											defer control("recommission-seal-work")
+											return f.invokeScyllaRecommissionWorkload(t, "submit", cfg, auditorPassword, scyllaReverseReceiptDigest(receipt))
+										}()
 										cutover := f.testScyllaRecommissionWorkerRuntime(t, candidate, cfg, intent.ScyllaAuditor, auditorPassword, receipt, &workload)
 										if plan.Version == executionstorage.ScyllaMySQLReverseInsightFormat && !t.Failed() {
 											t.Log("SCYLLA_REPORT_RETURN_RECOMMISSION verified restored history, authorized Worker restart and real Runner settlement")

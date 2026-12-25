@@ -63,7 +63,7 @@ func WithMySQLMongoHandoffSourceWithHistory(ctx context.Context, source *sql.DB,
 func WithFrozenMySQLScyllaReportAbortSource(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,
 	history MySQLMongoOfflineHistory, consume func(MySQLMongoProjectSnapshot, func(context.Context) error) error,
 ) error {
-	return withMySQLMongoHandoffSource(ctx, source, intent, false, true, false, nil, nil,
+	return withMySQLMongoHandoffSource(ctx, source, intent, false, true, true, nil, nil,
 		func(conn *sql.Conn, _ MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
 			snapshot, err := readMySQLMongoProjectSnapshotWithHistory(ctx, conn, intent.ProjectID, true, history)
 			if err != nil {
@@ -78,13 +78,14 @@ func WithFrozenMySQLScyllaReportAbortSource(ctx context.Context, source *sql.DB,
 
 // WithScyllaReportCutoverBaseline verifies the complete frozen source scope
 // and binds the original reversible SQL rows to the exact archived handoff.
+// Approval and abort share the same bound source decision lock.
 func WithScyllaReportCutoverBaseline(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,
 	history MySQLMongoOfflineHistory, approved MySQLMongoFrozenInsightCoverage,
 	consume func(MySQLMongoProjectSnapshot, string, func(context.Context) error) error,
 ) error {
 	var roster []MySQLMongoFrozenInsightSource
 	coverage := &mysqlMongoHandoffInsightCoverage{approved: approved, roster: &roster}
-	return withMySQLMongoHandoffSource(ctx, source, intent, true, true, false,
+	return withMySQLMongoHandoffSource(ctx, source, intent, true, true, true,
 		func(context.Context) (MySQLMongoOfflineHistory, error) { return history, nil }, coverage,
 		func(conn *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
 			if snapshot.Plan.Version != MySQLMongoIssueDispatchExportVersion {

@@ -187,7 +187,7 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 	}
 	f.query(t, "REVOKE MODIFY ON TABLE "+ledger+" FROM "+fmt.Sprintf("%q", f.candidate.Stager))
 	f.sealStaging(t)
-	verifyScyllaReportCutoverPreflight(t, f, coverageBytes)
+	assertApprovalClosed := verifyScyllaReportCutoverPreflight(t, f, coverageBytes)
 	checkEvidence := verifyScyllaFrozenInsightReplayEvidence(t, f, coverage, coverageBytes)
 	setUnusedRevocation("2026-10-13 00:00:00.000")
 	checkEvidence("roster differs from its approved coverage")
@@ -200,16 +200,17 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 	wrong := f.intent
 	wrong.VerifiedStageSHA256 = strings.Repeat("a", 64)
 	f.rejectDecision(t, abort, f.cli.source, wrong, "independently verified receipt SHA-256")
-	f.assertDecisionRows(t, 0)
+	f.assertDecisionRows(t, 1)
 	decision, raw, err := f.decision(ctx, abort, f.cli.source, f.intent)
 	if err != nil || decision.State != "aborted" || decision.Intent != f.intent || decision.RuntimeWriterAuthorized {
 		t.Fatalf("could not record the guarded report archive abort: %+v %v", decision, err)
 	}
-	f.assertDecisionRows(t, 1)
+	f.assertDecisionRows(t, 2)
 	f.assertReplay(t, abort, raw)
 	f.assertReplay(t, migrationScyllaHandoffVerify, raw)
 	f.assertSourceFrozen(t)
 	checkEvidence("requires an undecided offline candidate")
+	assertApprovalClosed()
 	f.unfreezeSource(t)
 	mysqlExecFixture(t, f.sourceAdmin, "UPDATE projects SET name='source resumed after archive abort' WHERE id=?", f.intent.Stage.ProjectID)
 	checkReport(false, false)

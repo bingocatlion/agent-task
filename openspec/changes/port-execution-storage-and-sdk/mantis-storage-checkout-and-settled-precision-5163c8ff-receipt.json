@@ -33,7 +33,9 @@
     "linux_arm64_verified_job": {
       "job": 160652613409,
       "artifact_id": 17918132289,
-      "artifact_sha256_reported_by_github": "2303c1385cbe4d1327a1dbeb92774ce9154b59e06c9775235a6da15401af836c",
+      "verified_artifact_sha256": "2303c1385cbe4d1327a1dbeb92774ce9154b59e06c9775235a6da15401af836c",
+      "process_profile_sha256": "d5042da030daeef76752f260490ae80ac8ed446ead6e1ad359515036c8b53125",
+      "settled_test_log_sha256": "c53dffeac54da2051f4096d2f464780da963f022967f669c2a586b928fdf2424",
       "job_conclusion": "success",
       "verified_steps": [
         "historical report staging, abort and return of cancelled Runs",

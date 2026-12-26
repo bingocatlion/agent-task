@@ -23,7 +23,8 @@
   "linux_amd64_verified_job": {
     "job": 160658635645,
     "artifact_id": 17918082310,
-    "artifact_sha256_reported_by_github": "222c67e71759d9486cb2d00c393e92bd13842c32577425a7432fdbf91956f713",
+    "verified_artifact_sha256": "222c67e71759d9486cb2d00c393e92bd13842c32577425a7432fdbf91956f713",
+    "coverage_sha256": "c0f4923259b97c2e0e98de3d9c6f058d831780d52bf14f816d05f902c12b5534",
     "job_conclusion": "success",
     "native_builds": 2,
     "native_counter_files": 3,

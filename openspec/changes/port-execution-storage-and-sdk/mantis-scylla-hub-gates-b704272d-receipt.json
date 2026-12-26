@@ -1,0 +1,41 @@
+{
+  "workflow_commit": "b704272dee17ecdc458e112d7719137875c54486",
+  "local_test_source_commit": "315888cda8555ab9f7ef1d9347b54ff4ecd51f3e",
+  "local_fixture": "ScyllaDB 2025.1.17 loopback container, two independent Execution API processes, replaceable Worker, native Runner and real Hub process with its own temporary SQLite store",
+  "local_binaries": {
+    "execution": {
+      "source_commit": "5163c8ff20ea840d7a7dff252386d711d4fb112f",
+      "sha256": "254fd34be9b2ac4a1fb778694ad7f247c0547486a44bac4347074c8f5b132f2a"
+    },
+    "runner": {
+      "source_commit": "1e46115186d139f1c7256d7b0a62cea276a0c180",
+      "sha256": "160cabf62fcd84f307739188e5d684b2ae8b7519c13b32ad5b171bc5b4d90134"
+    },
+    "hub": {
+      "source_commit": "e89576fca2e4528a5d6aaec7cd37e9e2ff0ced37",
+      "sha256": "112c0032245333a319e004142cbd1bdffa31e479dc6fc029b5a3ee9c1c81cb40"
+    }
+  },
+  "local_source_verification": "No relevant Go, schema or embedded web source changes between the Execution build and the test checkout. No Hub source changes between its build and the test checkout.",
+  "pass_count_including_subtests": 15,
+  "top_level_groups": 4,
+  "local_verified": {
+    "original_hub_approval_writebacks": 4,
+    "active_cancellation_receipts": 1,
+    "terminal_intermediate_and_multiple_gate_approve_reject_cancel": true,
+    "unsuccessful_gate_preserves_original_checklist": true,
+    "issue_close_and_reopen_through_two_apis": true,
+    "removed_owned_scylladb_container": true
+  },
+  "test_exit": 0,
+  "cleanup_exit": 0,
+  "go_package_elapsed_seconds": 136.788,
+  "native_coverage_builds": 2,
+  "native_counter_files": 59,
+  "tests_events_sha256": "f56b31d638ab529d9c753c9911d098df9cb22cf6c5bdb13f6078e0f511db356c",
+  "coverage_profile_sha256": "bee2fd892660c58dd2745f5dff8faf657e272b96df1a9a340f947f41d3ca6de8",
+  "test_summary_sha256": "5bdf61be90b64de0a4088694930de7229cb641bc62651d02287bd19dde15a9cc",
+  "deduplicated_matching_local_statements_against_formal_and_latest_mongodb_and_git_chain_profiles": 27,
+  "linux_amd64_qa_run": 51965152176,
+  "qualification": "Local service and persistence verification. Exact Linux artifacts, final source coverage and physical RF3 acceptance remain separate."
+}

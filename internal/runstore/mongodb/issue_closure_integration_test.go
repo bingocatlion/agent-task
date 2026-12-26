@@ -5,6 +5,7 @@ package mongodb
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -187,6 +188,70 @@ func TestMongoIssueClosureRefusesIncompleteHistoryAndExternalReopen(t *testing.T
 	}
 	if _, err := api.ReopenExecutionIssue(f.ctx, intent.IssueID, intent.ProjectID, actor); !errors.Is(err, issuestore.ErrIssueReopenTracker) {
 		t.Fatalf("platform reopened a tracker-closed issue: %v", err)
+	}
+}
+
+func TestMongoIssueClosurePreservesAuditAndChecksCurrentScope(t *testing.T) {
+	f, issues, api, intent := newMongoIssueDispatchFixture(t)
+	peer := openFixedAdmissionTestStore(t, f.runs.db, FixedTargetSettings{})
+	actor := issuestore.ClosureActor{ID: intent.ActorID, Name: "writer"}
+	original, found := issues.Issue(intent.IssueID)
+	if !found {
+		t.Fatal("fixture issue is missing")
+	}
+	if state, err := peer.IssueClosureState(f.ctx, original); err != nil || !state.CanClose || state.CanReopen {
+		t.Fatalf("unstarted issue did not offer closure: %+v %v", state, err)
+	}
+	if _, err := api.ReopenExecutionIssue(f.ctx, intent.IssueID, intent.ProjectID, actor); !errors.Is(err, issuestore.ErrIssueReopenUnavailable) {
+		t.Fatalf("an open issue accepted reopen: %v", err)
+	}
+	if _, err := api.CloseExecutionIssue(f.ctx, "missing-issue", intent.ProjectID, actor); !errors.Is(err, issuestore.ErrIssueNotFound) {
+		t.Fatalf("missing issue did not return not found: %v", err)
+	}
+	if _, err := peer.CloseExecutionIssue(f.ctx, intent.IssueID, "stale-project", actor); !errors.Is(err, issuestore.ErrIssueScopeChanged) {
+		t.Fatalf("closure accepted stale project scope: %v", err)
+	}
+
+	closed, err := api.CloseExecutionIssue(f.ctx, intent.IssueID, intent.ProjectID, actor)
+	if err != nil || closed.Status != "closed" || closed.CloseSource != "manual" || closed.AutomationState != "ignored" ||
+		len(closed.Operations) != len(original.Operations)+1 {
+		t.Fatalf("closure did not persist its state and one audit event: %+v %v", closed, err)
+	}
+	closeEvent := closed.Operations[len(closed.Operations)-1]
+	if closeEvent.Action != "close" || closeEvent.ActorUserID != actor.ID || closeEvent.Actor != actor.Name || closeEvent.At.IsZero() {
+		t.Fatalf("closure audit attribution is incomplete: %+v", closeEvent)
+	}
+	if state, err := peer.IssueClosureState(f.ctx, closed); err != nil || state.CanClose || !state.CanReopen {
+		t.Fatalf("manually closed issue did not offer reopen: %+v %v", state, err)
+	}
+	replay, err := peer.CloseExecutionIssue(f.ctx, intent.IssueID, intent.ProjectID, actor)
+	if err != nil || !slices.Equal(replay.Operations, closed.Operations) {
+		t.Fatalf("replayed close changed the audit trail: %v", err)
+	}
+
+	if _, err := issues.PatchIssue(intent.IssueID, func(issue *domain.Issue) error {
+		issue.DeliveryState = "merged"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.projectRole(t, intent.ProjectID, intent.ActorID, domain.ProjectRoleViewer)
+	if _, err := peer.ReopenExecutionIssue(f.ctx, intent.IssueID, intent.ProjectID, actor); !errors.Is(err, issuestore.ErrIssueEditForbidden) {
+		t.Fatalf("revoked writer reopened the issue: %v", err)
+	}
+	f.projectRole(t, intent.ProjectID, intent.ActorID, domain.ProjectRoleMember)
+	if _, err := peer.ReopenExecutionIssue(f.ctx, intent.IssueID, intent.ProjectID, actor); err != nil {
+		t.Fatal(err)
+	}
+	reopened, found := issues.Issue(intent.IssueID)
+	if !found || reopened.Status != "todo" || reopened.CloseSource != "" || reopened.AutomationState != "eligible" ||
+		reopened.DeliveryState != "reopened" || reopened.DeliveryUpdatedAt.IsZero() || len(reopened.Operations) != len(closed.Operations)+1 ||
+		!slices.Equal(reopened.Operations[:len(closed.Operations)], closed.Operations) {
+		t.Fatalf("reopen failed to preserve original closure or unlock delivery: %+v", reopened)
+	}
+	reopenEvent := reopened.Operations[len(reopened.Operations)-1]
+	if reopenEvent.Action != "reopen" || reopenEvent.ActorUserID != actor.ID || reopenEvent.Actor != actor.Name || reopenEvent.At.Before(closeEvent.At) {
+		t.Fatalf("reopen audit attribution is incomplete: %+v", reopenEvent)
 	}
 }
 

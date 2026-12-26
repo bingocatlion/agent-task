@@ -168,3 +168,86 @@ func TestScyllaExecutionAssetSkillMarketReplacesExactSource(t *testing.T) {
 		t.Fatal("market metadata and file snapshot did not commit together")
 	}
 }
+
+func TestScyllaExecutionAssetSkillConcurrentReplacementAndRecreation(t *testing.T) {
+	_, first, peer := testScyllaAssetPackages(t)
+	skill := domain.SkillDefinition{ID: "concurrent-skill", Name: "Concurrent Skill", ProjectID: "scope-one", Content: "original"}
+	if err := first.CreateSkill(skill); err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.CreateSkill(skill); !errors.Is(err, assetstore.ErrSkillExists) {
+		t.Fatalf("duplicate legacy creation must preserve the original Skill: %v", err)
+	}
+	listed := peer.Skills()
+	if len(listed) != 1 || listed[0].ID != skill.ID || listed[0].ProjectID != skill.ProjectID {
+		t.Fatalf("created Skill was not listed in the expected scope: %#v", listed)
+	}
+	previous := listed[0]
+	if body := first.SkillFileContents(skill.ID)["SKILL.md"]; string(body) != "original" {
+		t.Fatalf("legacy content was not committed as a package file: %q", body)
+	}
+
+	type replacement struct {
+		body string
+		err  error
+	}
+	start := make(chan struct{})
+	results := make(chan replacement, 2)
+	write := func(repo *AssetsRepo, body string) {
+		<-start
+		err := repo.PutSkillFilesForSnapshot(previous, []assetstore.FileInput{
+			{Path: "SKILL.md", Content: []byte(body)},
+			{Path: "companion", Content: []byte(body + " companion")},
+		})
+		results <- replacement{body: body, err: err}
+	}
+	go write(first, "first replacement")
+	go write(peer, "peer replacement")
+	close(start)
+	winner, loser := <-results, <-results
+	if winner.err != nil {
+		winner, loser = loser, winner
+	}
+	if winner.err != nil || !errors.Is(loser.err, assetstore.ErrChanged) {
+		t.Fatalf("expected one winner and one stale snapshot: winner=%v, loser=%v", winner.err, loser.err)
+	}
+	active, found := peer.Skill(skill.ID)
+	if !found || !active.UpdatedAt.After(previous.UpdatedAt) {
+		t.Fatal("replacement did not advance the published Skill revision")
+	}
+	contents, err := first.SkillFileContentsForSnapshot(active)
+	if err != nil || len(contents) != 2 || string(contents["SKILL.md"]) != winner.body ||
+		string(contents["companion"]) != winner.body+" companion" {
+		t.Fatalf("published Skill was not the complete winning replacement: %v", err)
+	}
+
+	if err := peer.DeleteSkillFileForSnapshot(active, "companion"); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := first.SkillFileContent(skill.ID, "companion"); found {
+		t.Fatal("deleted file remained reachable")
+	}
+	if err := first.DeleteSkillFileForSnapshot(active, "SKILL.md"); !errors.Is(err, assetstore.ErrChanged) {
+		t.Fatalf("stale revision deleted the remaining file: %v", err)
+	}
+	if err := first.DeleteSkill(skill.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := peer.Skill(skill.ID); found || len(peer.Skills()) != 0 {
+		t.Fatal("deleted Skill remained visible")
+	}
+	if stale, err := peer.SkillFileContentsForSnapshot(active); stale != nil || !errors.Is(err, assetstore.ErrChanged) {
+		t.Fatalf("deleted Skill still authorized reads: %v", err)
+	}
+	skill.Content = "recreated"
+	if err := peer.CreateSkill(skill); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.PutSkillFilesForSnapshot(active, []assetstore.FileInput{{Path: "SKILL.md"}}); !errors.Is(err, assetstore.ErrChanged) {
+		t.Fatalf("prior revision overwrote the recreated Skill: %v", err)
+	}
+	contents = first.SkillFileContents(skill.ID)
+	if len(contents) != 1 || string(contents["SKILL.md"]) != "recreated" {
+		t.Fatal("recreated Skill inherited the prior revision's files")
+	}
+}

@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 2124c4ea 用真实 MySQL 8.4.13 验证 SQL 001 第一段 DDL 已提交后的报错与安装中断。启动审计拒绝未结迁移，显式升级保留两条原尝试记录和旧日志，并补齐生成列。账本摘要或物理索引偏移时启动均被拒绝，恢复后完整审核与启动成功。原派发审计和旧 Run 回归两项均通过，夹具已清理。相对 7d0ea119 的正式明细去重后新增 13 条本地命中。 [双库回执](mantis-startup-and-runner-storage-dc5ba6b2-receipt.json)
   - 7d0ea119 的正式 Go 语句覆盖率为 84.1352%（138,283 / 164,358）。99 项上游作业通过，覆盖率和最终放行检查仍失败。与 50eda556 的逐语句明细对齐后，新命中 87 条、少命中 31 条，净增 56 条，距 84.8% 还差 1,093 条。 [整仓回执](mantis-platform-go-coverage-51944772791-receipt.json) [正式汇总](https://github.com/bingocatlion/agent-task/actions/runs/51944772791/job/160616887790)
   - becf6a22 的澄清 SSE 回归以确定的顺序验证订阅后作业完成、取消和权限撤销，原有 3 项断开与重连用例也通过。新增用例连跑 10 次。澄清与 ScyllaDB 历史派发专项相对 7d0ea119 的正式明细分别新增 11 和 12 条本地命中。正式结果由后续同提交 CI 汇总。
   - 50eda556 的正式 Go 语句覆盖率为 84.1012%（138,227 / 164,358）。99 项上游作业通过，较 e1890f17 新增 265 条，距 84.8% 还差 1,149 条。 [整仓回执](mantis-platform-go-coverage-51938561722-receipt.json)
@@ -108,6 +109,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 7c4e3ebf 新增可选的 v2 冻结 Issue 证据，涵盖原项目全部需求，包括没有 Run 和 MR 的历史需求。导出保留原身份、归属、生命周期、完成与澄清事实、操作和可核对 MR 引用。原 v1 回执仍可复验。v2 原生 CLI、冻结源重放及目标只读验证已在候选 83062412 的认证双库通过。完整历史报表继续等待 Insight 去重证明与交付归因。 [认证双库证据](platform-83062412-authenticated-recovery-receipt.json) [Platform 双库复验](https://github.com/bingocatlion/agent-task/actions/runs/51242972723)
   - 已新增可选的冻结 Insight v2 离线导出。它沿用独立批准的冻结归档，校验原范围和两个原始标识，并提供逐条可复算的业务数据摘要。v1 维持原校验。跨来源统计仍需独立的别名授权。有数据的归档在 MySQL 与 MongoDB 双库通过，并核对真实 CLI 执行 v2 导出和摘要生成。空归档也通过同候选双库复验，附带两项参数与审批校验回执。 [空归档复验](https://github.com/bingocatlion/agent-task/actions/runs/51250117133) [专项回执](platform-1196f5ff-domain-and-replay-receipt.json)
 - [ ] 4.2 Implement ScyllaDB conditional writes and partitioned projections.
+  - dc5ba6b2 的本地 ScyllaDB 真库通过执行机器清册、会话轮换、模型目录三项回归。独立连接读回已发布的 Runner，过滤未发布和已撤销的记录，并确认清册未泄漏会话材料。新用例进入正式存储分片 2，编译后核对 195 项分配无重叠。相对 7d0ea119 去重后另新增 16 条本地命中。 [双库回执](mantis-startup-and-runner-storage-dc5ba6b2-receipt.json)
   - 53e50223 在本地 ScyllaDB 2025.1.17 通过 10 项历史目录专项，无跳过。新增用例从 v9 真实队列升级，确认冲突索引使 v10 停在已准备状态，修复夹具冲突后沿用原审计批次续跑。原四份队列及操作回执、持有顺序与排队头保持一致，Worker 在同一原 Run 上取得首代租约。编译后核对三分片 194 项且无重叠，真库夹具已清理。相对 7d0ea119 的正式明细去重后新增 25 条本地命中。 [Worker 索引迁移回执](mantis-scylla-worker-index-53e50223-receipt.json)
   - f430a5d8 将原 Task 接续和失败尝试的工作流隔离纳入正式 ScyllaDB 存储分片的必跑清单。编译后核对 193 项分片用例，无重叠。9 项历史目录与派发用例在本地真库通过，无跳过。发布前拒绝读取历史任务和新建派发回执。发布后，原失败仅限制对应工作流，其他工作流可正常派发。相对 50eda556 的整仓明细去重后新增 12 条本地命中。Linux 同提交汇总待验证。 [历史派发回执](mantis-scylla-imported-dispatch-f430a5d8-receipt.json)
   - 本地三容器 ScyllaDB 2025.1.17 的 RF3 专项通过 6 项不同用例，覆盖报表授权、原生 MR 证据、Run／Insight 联合报表、Issue 清册和历史导入。`6d17ebfa` 为多副本测试夹具留出目录初始化和 schema 一致时间，`08d127c1` 将普通和历史导入两条目录分支统一接到 RF3 选择器，历史导入下的 Issue 和项目清册均通过 RF3 及 RF1。三个批次的夹具均已清理。物理三机容量和故障恢复继续按 4.3 验收。 [本地 RF3 回执](mantis-scylla-report-rf3-local-08d127c1-receipt.json)

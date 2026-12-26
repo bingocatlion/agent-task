@@ -1,0 +1,63 @@
+{
+  "mysql": {
+    "source_commit": "2124c4ea16475713c30df8e524f384cd3557063d",
+    "tested_base_commit": "9821a93383676861ab499767cc5c91fefedccb16",
+    "tested_diff_sha256": "ede7e75187e575922e4fbaf9e4b6678f0ee85d59ace090e442b62c53d93c1fe3",
+    "go": "go version go1.26.12 darwin/arm64",
+    "engine_version": "8.4.13",
+    "passed": {
+      "TestMySQLMantisDispatchMigrationPreservesExistingRun": 2.38,
+      "TestMySQLDispatchMigrationAudit": 2.57
+    },
+    "skipped": 0,
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "test_events_sha256": "4d253881a0443b4f1448bd49646d1da636392c67d94b9a6f1cd26aa37e24aedc",
+    "coverage_sha256": "07f31c561c531b4724187a1463a2c1916ed5acb2b4c39201ddc7e5e147c076f5",
+    "verified_behaviors": [
+      "Empty catalog rejected by upgrade.",
+      "After the first DDL phase, MySQL recorded the actual error number without the raw diagnostic.",
+      "A canceled installer left a running attempt that blocked startup. Explicit upgrade kept both prior audit attempts, marked the stale attempt as interrupted, and preserved the original log with its generated level.",
+      "Startup denied both a changed migration checksum and a missing release index. Both were restored and the audit and normal startup succeeded."
+    ]
+  },
+  "scylladb": {
+    "source_commit": "dc5ba6b2a8bedc6804016205c878bc8cbf085be8",
+    "tested_base_commit": "2124c4ea16475713c30df8e524f384cd3557063d",
+    "tested_diff_sha256": "83410b102801cffd717dddf3efcec72e0ab86f47ca91fbc660733da4ed5370d1",
+    "go": "go version go1.26.12 darwin/arm64",
+    "engine_version": "2025.1.17-0.20261111.ba0acfcb6d74",
+    "passed": {
+      "TestScyllaExecutionRunnerInventoryVerifiesPublishedSessions": 4.82,
+      "TestScyllaExecutionRunnerLoginModelCatalogOwnerAndSession": 4.81,
+      "TestScyllaExecutionRunnerSessionRotationAndCurrentDaemonFence": 4.86
+    },
+    "skipped": 0,
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "test_events_sha256": "6bbdc391e5c5d2d378dd9b87a4a8a890ce9d935c99f3b49f95d44e2be1588ad5",
+    "coverage_sha256": "190cdfedb735b54d06b4a03598d50d26f046a19bb506f64ecc317901c7834e50",
+    "verified_behaviors": [
+      "The registry lists published runner identities across owners and strips session material.",
+      "Unpublished inventory candidates do not appear. Revocation removes the runner and the old session hash cannot restore it."
+    ],
+    "storage_shards": {
+      "cases": 195,
+      "sizes": [
+        65,
+        65,
+        65
+      ],
+      "runner_inventory_shard": "store-2"
+    }
+  },
+  "local_coverage_comparison": {
+    "official_baseline_run": 51944772791,
+    "official_baseline_commit": "7d0ea11964396fe3cfd5f078c855bd0eee08916b",
+    "additional_matched_statements_after_deduplication": {
+      "mysql": 13,
+      "scylladb": 16
+    }
+  },
+  "qualification": "Two local, separate database fixtures. The Platform aggregate and the physical RF3 release workload remain open."
+}

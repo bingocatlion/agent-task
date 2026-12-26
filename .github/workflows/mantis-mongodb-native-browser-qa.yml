@@ -1,0 +1,73 @@
+name: Mantis MongoDB native browser workflow QA
+
+on:
+  push:
+    branches: [codex/mantis-mongodb-native-browser-coverage]
+
+permissions:
+  contents: read
+
+jobs:
+  mongodb-native-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            mantis/go.sum
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Prepare the native sandbox and Playwright
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          google-chrome --version
+          npm --prefix e2e ci --no-audit --no-fund
+      - name: Build packaged native Execution, Runner and Hub
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+          go build -mod=readonly -trimpath -p=2 -cover -covermode=set \
+            -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+          go build -mod=readonly -trimpath -p=2 -cover -covermode=set \
+            -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+          go -C mantis build -mod=readonly -trimpath -p=2 -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
+      - name: Verify approval, rework and Issue lifecycle through Chrome and a real Runner
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/mongodb-native-browser"
+          MANTIS_EXECUTION_BIN="$RUNNER_TEMP/mantis-execution" \
+            MANTIS_RUNNER_BIN="$RUNNER_TEMP/mantis-runner" \
+            MANTIS_HUB_BIN="$RUNNER_TEMP/mantis-hub" \
+            MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" \
+            bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" http-native-browser
+          grep -Fxq "$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq 'suite=http-native-browser' "$evidence/provenance.txt"
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.fixed_http.passed and (.fixed_http.test_results | length == 6 and all(. == "pass")) and
+            .native_processes.builds_with_counters >= 2' "$evidence/test-summary.json" >/dev/null
+          sha256sum "$evidence/coverage.out" | cut -d' ' -f1 > "$evidence/coverage.sha256"
+      - name: Publish validated counters and sanitized fixture evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-mongodb-native-browser-coverage
+          path: |
+            ${{ runner.temp }}/mongodb-native-browser/coverage.out
+            ${{ runner.temp }}/mongodb-native-browser/coverage.sha256
+            ${{ runner.temp }}/mongodb-native-browser/fixture-resources.txt
+            ${{ runner.temp }}/mongodb-native-browser/provenance.txt
+            ${{ runner.temp }}/mongodb-native-browser/status.txt
+            ${{ runner.temp }}/mongodb-native-browser/test-summary.json
+          if-no-files-found: error

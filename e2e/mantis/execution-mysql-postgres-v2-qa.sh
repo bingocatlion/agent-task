@@ -526,6 +526,7 @@ subtests = Counter()
 failed = set()
 skipped = set()
 locations = set()
+replay_failures = {}
 with Path(input_path).open() as stream:
     for line in stream:
         event = json.loads(line)
@@ -544,9 +545,14 @@ with Path(input_path).open() as stream:
         elif name and action == "skip":
             skipped.add(name)
         elif name and action == "output" and mode in {"repository-transactions", "execution-continuity"}:
-            location = re.match(r"\s*(\w+_test\.go:\d+):", event.get("Output", ""))
+            output = event.get("Output", "")
+            location = re.match(r"\s*(\w+_test\.go:\d+):", output)
             if location:
                 locations.add(location.group(1))
+            if mode == "execution-continuity" and name.endswith("/SelectedReplay"):
+                failure = re.search(r"\bevolution_selected_replay_failure=([a-z_]+)\s*$", output)
+                if failure:
+                    replay_failures[name] = failure.group(1)
 required_subtests = set()
 if mode == "repository-transactions":
     for test in expected:
@@ -568,6 +574,8 @@ result = {"verified": passed, "expected": expected,
           "passed": sorted(test_pass), "failed": sorted(failed), "skipped": sorted(skipped)}
 if mode in {"repository-transactions", "execution-continuity"}:
     result.update(subtests=sorted(subtests), missing_subtests=missing_subtests, locations=sorted(locations))
+if mode == "execution-continuity":
+    result["replay_failures"] = replay_failures
 Path(report_path).write_text(json.dumps(result, indent=2) + "\n")
 sys.exit(not passed)
 PY

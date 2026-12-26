@@ -21,6 +21,12 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: '22'
+      - name: Prepare the native Linux replay sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --version
       - name: Build the embedded web assets
         run: |
           rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown

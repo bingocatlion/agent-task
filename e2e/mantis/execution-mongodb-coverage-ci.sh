@@ -594,6 +594,11 @@ def read_events(path, target_package):
                     package_timeout = True
                 if not name:
                     continue
+                if name == "TestMongoExecutionBinaryBrowserDeletesSettledIssue":
+                    for checkpoint in re.findall(r"(?m)^\s*(?:\w+_test\.go:\d+:\s*)?issue_deletion_checkpoint=(fixture-started|invoke-browser|verify-browser-receipt|confirmation-busy-observed|verify-deletion-ledger|verify-original-dispatch|verify-runner-cleanup)\s*$", output):
+                        diagnostics[name].add(f"issue_deletion_checkpoint:{checkpoint}")
+                    for stage, failure in re.findall(r"(?m)^\s*issue_deletion_browser_stage=(open-issue|authorize|dispatch|active-guard|approve|settlement|confirmation-guard|confirm-delete|peer-authorization|continue-delete|verify-deleted|check-page-errors):(timeout|assertion|other)\s*$", output):
+                        diagnostics[name].add(f"issue_deletion_browser:{stage}:{failure}")
                 for source, message in re.findall(r"(?m)^\s*(\w+_test\.go:\d+):\s*([^\n]*)", output):
                     locations[name].add(source)
                     for prefix, operation in fixture_operations.items():

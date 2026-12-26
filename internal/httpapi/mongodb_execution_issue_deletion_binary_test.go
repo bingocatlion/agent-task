@@ -26,6 +26,7 @@ func TestMongoExecutionBinaryBrowserDeletesSettledIssue(t *testing.T) {
 	if os.Getenv("MANTIS_EXECUTION_PLAYWRIGHT") == "" {
 		t.Skip("provide MANTIS_EXECUTION_PLAYWRIGHT for the native Runner issue deletion fixture")
 	}
+	t.Log("issue_deletion_checkpoint=fixture-started")
 	testMongoExecutionBinaryHubApproval(t, mongoExecutionBinaryScenario{separateWorker: true, issueDispatch: true, issueDeletion: true})
 }
 
@@ -33,6 +34,7 @@ func verifyMongoBinaryIssueDeletion(t *testing.T, ctx context.Context, db *mongo
 	issue domain.Issue, runnerID string, writer, viewer *http.Cookie, writerID int64,
 ) {
 	t.Helper()
+	t.Log("issue_deletion_checkpoint=invoke-browser")
 	browser := exec.CommandContext(ctx, "node", "../../e2e/mantis/mongodb-execution-issue-deletion.mjs")
 	browser.Env = append(os.Environ(), "MANTIS_TEST_EXECUTION_URL="+apiURL, "MANTIS_TEST_EXECUTION_PEER_URL="+peerURL,
 		"MANTIS_TEST_EXECUTION_ISSUE="+issue.ID, "MANTIS_TEST_EXECUTION_ISSUE_TITLE="+issue.Title,
@@ -44,17 +46,19 @@ func verifyMongoBinaryIssueDeletion(t *testing.T, ctx context.Context, db *mongo
 	if err != nil {
 		t.Fatalf("packaged MongoDB issue deletion: %v\n%s", err, clean)
 	}
+	t.Log("issue_deletion_checkpoint=verify-browser-receipt")
 	var result struct {
-		Issue        string
-		TaskID       string
-		RunID        string
-		Active       int
-		Confirmation int
-		FirstStatus  int
-		Deleted      int
-		ViewerDelete int
-		SDKDelete    bool
-		NativeProof  bool
+		Issue                   string
+		TaskID                  string
+		RunID                   string
+		Active                  int
+		Confirmation            int
+		ConfirmationBusyReplies int
+		FirstStatus             int
+		Deleted                 int
+		ViewerDelete            int
+		SDKDelete               bool
+		NativeProof             bool
 	}
 	if err := json.Unmarshal([]byte(clean), &result); err != nil || result.Issue != issue.ID || result.TaskID == "" || result.RunID == "" ||
 		result.Active != http.StatusConflict || result.Confirmation != http.StatusConflict || result.Deleted != http.StatusNoContent ||
@@ -62,7 +66,11 @@ func verifyMongoBinaryIssueDeletion(t *testing.T, ctx context.Context, db *mongo
 		result.ViewerDelete != http.StatusForbidden || !result.SDKDelete || !result.NativeProof {
 		t.Fatalf("packaged issue deletion did not return the exact acceptance receipt: %v\n%s", err, clean)
 	}
+	if result.ConfirmationBusyReplies > 0 {
+		t.Log("issue_deletion_checkpoint=confirmation-busy-observed")
+	}
 
+	t.Log("issue_deletion_checkpoint=verify-deletion-ledger")
 	var command struct {
 		ProjectID   string    `bson:"project_id"`
 		ActorID     int64     `bson:"actor_id"`
@@ -90,6 +98,7 @@ func verifyMongoBinaryIssueDeletion(t *testing.T, ctx context.Context, db *mongo
 		t.Fatalf("the deletion manifest lost the original settled native Run or its cleanup proof: %+v %v", member, err)
 	}
 
+	t.Log("issue_deletion_checkpoint=verify-original-dispatch")
 	commands := db.Collection("execution_issue_dispatches")
 	filter = bson.D{{Key: "_id.issue_id", Value: issue.ID}}
 	count, err := commands.CountDocuments(ctx, filter)
@@ -110,6 +119,7 @@ func verifyMongoBinaryIssueDeletion(t *testing.T, ctx context.Context, db *mongo
 	if _, err := runs.RunForDispatch(issue.ProjectID, key, ""); !errors.Is(err, runstore.ErrRunDispatchDeleted) {
 		t.Fatalf("original dispatch did not return its retained Run tombstone: %v", err)
 	}
+	t.Log("issue_deletion_checkpoint=verify-runner-cleanup")
 	registry, err := executionmongo.OpenRunnersRepo(ctx, db)
 	if err != nil {
 		t.Fatal(err)

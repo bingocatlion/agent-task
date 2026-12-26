@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - b50bd41e 将普通需求页的运行历史、进度和 LOOP 套餐读写接入选定仓储。进度从同一只读快照取得运行、冻结节点和时间线，保留原任务及子流程，拒绝旧项目和个人工作区的记录，读取中检测到迁移时返回冲突。双 SQLite、MySQL 8.4.13 以及持独立运行角色和校验 TLS 的 PostgreSQL 16.15 均通过。HTTP 整包 2,337 项、仓储整包 750 项通过，零失败。本机 ARM64 的 MySQL 覆盖流程 25 项通过并清理。两套真库用例均纳入 Platform 证据校验。 [验收回执](mantis-issue-history-selected-storage-b50bd41e-receipt.json)
   - 096cc6c1 将工作台引用筛选、任务关联、角色与技能挂载、MCP 目录和 LOOP 编排上下文接到选定仓储。双 SQLite 和独立 SQLite / MySQL 8.4.13 夹具均通过，覆盖同 ID 影子记录、移动到其他项目、丢失原记录和运行摘要不可用。旧代码在两项相同回归中分别拒绝有效任务、把缺失的运行摘要能力当作成功空列表。本机 HTTP 整包 2,336 项通过、117 项跳过、零失败。MySQL 专项已纳入 Platform 的同提交证据校验。本机用同版本 ARM64 镜像完整执行 MySQL 覆盖脚本，24 项必需测试通过，覆盖文件和清理回执已核对，Linux amd64 正式结果待整仓 CI。 [验收回执](mantis-workbench-selected-storage-096cc6c1-receipt.json)
   - dc90d2ec 的 99 个 Platform 上游作业通过。正式覆盖率为 84.2515%（138,517 / 164,409），覆盖率与最终放行检查未通过。对比上一整仓回执，覆盖语句净增 234 条，距 84.8% 的差距从 1,093 条缩到 902 条。复核了同次归档摘要并从合并明细重新计算总数。 [正式汇总](https://github.com/bingocatlion/agent-task/actions/runs/51974882381/job/160711501257) [覆盖率回执](mantis-platform-go-coverage-51974882381-receipt.json)
   - 个人模型目录、凭据保存、对话和生成入口、续接身份以及原生审批脱敏统一读取选定账号仓储。双 SQLite 回归核对旧库仍存有凭据时选定库的凭据撤销、界面保存、模型列举和原会话完成，并验证同 ID 的账号归属不匹配时拒绝访问。macOS HTTP 整包含子用例 2,334 项通过、117 项跳过、零失败。安装在本机的 Codex 0.179.0 协议夹具通过，Claude Code 2.1.308 的 Main Bot MCP 探针在候选及变更前基线均失败，固定版本结果以整仓 CI 为准。

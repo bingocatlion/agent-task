@@ -1,0 +1,48 @@
+{
+  "source_commit": "b50bd41efd5e3b383c9eeec565d2991f9e268dbe",
+  "baseline_handler_commit": "6d08a3b8f08c9a86419662046e020c5ab3d707d4",
+  "baseline_reproduction": {
+    "method": "Run the same dual SQLite case with only the previous HTTP handler overlaid.",
+    "observed": "The previous handler returned the control store's run instead of the selected store's scoped history.",
+    "log_sha256": "f3a7af1a03eab88acd902ead0828695b7f2011c598ee4475150735d95d138d5f"
+  },
+  "verified_scope": [
+    "Run history and progress use the selected run, issue, project and workflow catalogs.",
+    "The selected read-only run snapshot preserves frozen node order, nested runs, task links and usage without sending full workflow graphs in the history response.",
+    "A frozen run from the previous project and a private workspace are excluded. Legacy unstamped non-workspace runs can inherit the current issue project.",
+    "A scope move during a read is rejected. A selected backend missing the required read contract does not fall through to the control store."
+  ],
+  "local_regression": {
+    "httpapi_passed_tests_and_subtests": 2337,
+    "httpapi_skipped_tests_and_subtests": 120,
+    "repo_passed_tests_and_subtests": 750,
+    "repo_skipped_tests_and_subtests": 132,
+    "failed_tests_and_subtests": 0,
+    "test_log_sha256": "2828e1e5e650d6a173023068cbbe8543a1dad366971b46c1ee110f005f93bd2e",
+    "coverage_profile_sha256": "a2845f253484b3ec65b563e86dfaca8b66060324aeb4f09d12793bc48e9f9901"
+  },
+  "local_mysql": {
+    "version": "8.4.13",
+    "test": "TestIssueHistoryUsesSelectedMySQL",
+    "test_log_sha256": "3456e6aa7e6ebb44a3ea68b6cf582142869e65c10753a9651de09145b9bb6c69",
+    "owned_containers_remaining": 0
+  },
+  "local_postgres": {
+    "version": "16.15",
+    "transport": "Loopback TLS verify-full with a separate audited runtime role",
+    "test": "TestIssueHistoryUsesSelectedPostgres",
+    "test_log_sha256": "07414657e308abbae5532d771ee6b134aeaf5ea04ac6d78b4ffdea895eff43b5",
+    "migration_log_sha256": "0ed8abc0789b2937c0d1b06d72c8574a3d2189d62826cad0ed75a52a2c86713d",
+    "cleanup_log_sha256": "ca19178a35ab4153b75b494963b66ce8243e1b94c173107c87b44d09db23652d",
+    "fixture_running_after_cleanup": 0
+  },
+  "local_mysql_coverage_fixture": {
+    "environment": "Temporary local runner used the cached linux/arm64 MySQL 8.4.13 image and retained the release test and evidence checks.",
+    "passed_required_tests": 25,
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "test_summary_sha256": "d7c075042b0eee1a72e76ff0d93cc022b8b38907d413e33ca32585afd86c829e",
+    "coverage_sha256": "7b04cf471a91f97dfad01e65b82e21cfc564938dde57ffe2bc4a70f647dee0e5",
+    "status_sha256": "921a6a10110f8977a963a07f1ce2bfe391aac00feaba34e1126e2eb85e3ca346"
+  }
+}

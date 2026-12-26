@@ -1,0 +1,23 @@
+{
+  "status": "linux-amd64-binaries-and-full-archive-verified",
+  "source_commit": "50eda55607af075f884d84021b235ecc268a6549",
+  "source_tree": "e5b395c4f5e363f113953853c6d2e2aa35e3ed65",
+  "run": 51939658259,
+  "job": 160587068904,
+  "artifact_id": 17909301007,
+  "github_artifact_size": 57385648,
+  "github_artifact_sha256": "3c496b7dc6ea72b88418804d03d0059b74481a8fddd6ad3dd9668cb17d915eb1",
+  "archive_sha256": "8988fcf377cbba793358073efbb5d018d4c3b435a2381dcd098bfc97dd83bda8",
+  "provenance": [
+    "source_commit=50eda55607af075f884d84021b235ecc268a6549",
+    "source_tree=e5b395c4f5e363f113953853c6d2e2aa35e3ed65",
+    "comparison_arm=candidate",
+    "go version go1.26.12 linux/amd64",
+    "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "v22.23.5"
+  ],
+  "full_archive_sha256_verification": "passed",
+  "physical_capacity_run": "pending",
+  "execution_sha256": "74aab13837c36eab8365ded21db7cd6c135cac4d1d0a14406b35bb486a172a4c",
+  "runner_sha256": "b18715971ff6530ed439a63ce98e63499f565d946d8d804b4ad91a7867842880"
+}

@@ -20,5 +20,17 @@
   "process_profile_sha256": "e3defc00e15ae48ccc49db80523e5f805b69363c886f6d104e9d48533d89ea22",
   "local_statements_added_against_prior_linux_aggregate_and_mongodb_native_artifact": 13,
   "linux_amd64_qa_run": 51962470136,
-  "qualification": "The local test verifies Runner continuity and private Git behavior. The hosted exact candidate and physical RF3 release acceptance remain separate."
+  "linux_amd64_verified_job": {
+    "job": 160658635645,
+    "artifact_id": 17918082310,
+    "artifact_sha256_reported_by_github": "222c67e71759d9486cb2d00c393e92bd13842c32577425a7432fdbf91956f713",
+    "job_conclusion": "success",
+    "native_builds": 2,
+    "native_counter_files": 3,
+    "worker_generation_before_approval": 1,
+    "worker_generation_after_approval": 2,
+    "authenticated_pack_requests_before_revocation": 2,
+    "authenticated_pack_requests_after_continuation": 2
+  },
+  "qualification": "The same checkout continuation passed both locally and in the Linux AMD64 job. Final source aggregate and physical RF3 acceptance remain separate."
 }

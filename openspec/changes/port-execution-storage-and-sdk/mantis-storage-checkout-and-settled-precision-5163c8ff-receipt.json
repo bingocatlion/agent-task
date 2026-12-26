@@ -29,7 +29,19 @@
         "test_and_cleanup_exit": 0
       }
     },
-    "linux_arm64_retest": 51960560391
+    "linux_arm64_retest": 51960560391,
+    "linux_arm64_verified_job": {
+      "job": 160652613409,
+      "artifact_id": 17918132289,
+      "artifact_sha256_reported_by_github": "2303c1385cbe4d1327a1dbeb92774ce9154b59e06c9775235a6da15401af836c",
+      "job_conclusion": "success",
+      "verified_steps": [
+        "historical report staging, abort and return of cancelled Runs",
+        "settled native history and refusals before reverse staging",
+        "native return, recommission and ordinary runtime restart",
+        "historical business report return with instrumented native binaries"
+      ]
+    }
   },
   "mongodb_private_git": {
     "workflow_commit": "c66cfbd4c1423689ae75f78ce16855c59b754e22",
@@ -62,5 +74,5 @@
       "fixture_and_cleanup_checks_passed": true
     }
   },
-  "qualification": "The MongoDB Linux artifact and local fixtures are verified. The separate ScyllaDB ARM64 run, final source aggregate and physical RF3 release acceptance remain open."
+  "qualification": "The MongoDB Linux artifact, the ScyllaDB ARM64 job and the local fixtures passed. The final source aggregate and physical RF3 release acceptance remain open."
 }

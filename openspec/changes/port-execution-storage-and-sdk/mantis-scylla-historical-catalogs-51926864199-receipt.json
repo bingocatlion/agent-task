@@ -1,0 +1,32 @@
+{
+  "status": "passed-scylladb-historical-migration-storage-contracts",
+  "source_commit": "661fadf1a2b15c594e04d1fe532fe8770f056e93",
+  "run": 51926864199,
+  "job": 160546728977,
+  "artifact_id": 17903784687,
+  "artifact_sha256": "068f0660a90c22ea824d9eca56f94021b50f3a871e7d2c04fc4cf892e460593f",
+  "coverage_sha256": "14ec1f974a7d92b97185efb8194bf86921ea42525de02ac956005e4a74dc98d1",
+  "database_version": "2025.1.17",
+  "fixture_cleanup_verified": true,
+  "cases": [
+    "TestMySQLScyllaRuntimeRestoreConditionalWireInsert",
+    "TestScyllaCutoverCatalogReadback",
+    "TestScyllaIssueDispatchImportCatalogPreservesV25AndResumesPreparedRelease",
+    "TestScyllaIssueDispatchImportCatalogRejectsLegacyRestoreReceipt",
+    "TestScyllaNativeIssueProjectRestoreCatalogPreservesSealedSnapshot",
+    "TestScyllaProjectRecommissionCatalogResume",
+    "TestScyllaProjectRestoreV26CASPersistsOneVersionAndOldFence"
+  ],
+  "diagnostic_baseline": "247838bf354d727dbf0c4d9d9bc0c1747b98bdf1",
+  "additional_unique_statement_hits": 34,
+  "additional_statement_hits_by_file": {
+    "agentflow/internal/runstore/scylladb/mysql_project_cutover_catalog.go": 9,
+    "agentflow/internal/runstore/scylladb/mysql_project_runtime_restore_native_replay.go": 7,
+    "agentflow/internal/runstore/scylladb/mysql_project_reverse_snapshot.go": 6,
+    "agentflow/internal/runstore/scylladb/mysql_project_restore_catalog.go": 4,
+    "agentflow/internal/runstore/scylladb/mysql_project_recommission_catalog.go": 3,
+    "agentflow/internal/runstore/scylladb/mysql_project_restore.go": 3,
+    "agentflow/internal/runstore/scylladb/catalog_cql.go": 1,
+    "agentflow/internal/runstore/scylladb/run_commands.go": 1
+  }
+}

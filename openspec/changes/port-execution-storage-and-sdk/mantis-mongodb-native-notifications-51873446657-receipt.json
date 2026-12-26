@@ -1,0 +1,56 @@
+{
+  "status": "passed",
+  "source_commit": "bccd3687fafe5c8fa575b23a74a1a86eeddcbd3b",
+  "run": 51873446657,
+  "job": 160375812649,
+  "artifact": {
+    "id": 17883245859,
+    "size_in_bytes": 872519,
+    "digest": "sha256:e0a26d5204a018570d1a12e8a9f0999186ba73ba8159d6f6ab3ab4724fe69ec9"
+  },
+  "verified_test": "TestMongoFixedExecutionBindsDingTalkAndDeliversWorkflow",
+  "passed": 1,
+  "skipped": 0,
+  "cleanup_exit": 0,
+  "proof_files": {
+    "agentflow/internal/httpapi/fixed_execution_bindings.go": {
+      "statements": 77,
+      "covered": 45
+    },
+    "agentflow/internal/httpapi/fixed_execution_notifications.go": {
+      "statements": 56,
+      "covered": 44
+    },
+    "agentflow/internal/runstore/mongodb/notification_actions.go": {
+      "statements": 89,
+      "covered": 55
+    },
+    "agentflow/internal/runstore/mongodb/notification_binding_accounts.go": {
+      "statements": 66,
+      "covered": 51
+    },
+    "agentflow/internal/runstore/mongodb/notification_outbox.go": {
+      "statements": 81,
+      "covered": 66
+    }
+  },
+  "covered_statements_new_against_run_51865827847": 51,
+  "new_coverage_by_file": {
+    "agentflow/internal/httpapi/fixed_execution_notifications.go": 24,
+    "agentflow/internal/notification/execution_receiver.go": 6,
+    "agentflow/internal/engine/node_execute.go": 3,
+    "agentflow/internal/engine/runner_dispatch.go": 3,
+    "agentflow/internal/httpapi/notifications.go": 3,
+    "agentflow/internal/engine/fixed_git_checkout.go": 2,
+    "agentflow/internal/notification/execution_worker.go": 2,
+    "agentflow/internal/engine/engine.go": 1,
+    "agentflow/internal/engine/git_auth.go": 1,
+    "agentflow/internal/engine/run_control.go": 1,
+    "agentflow/internal/engine/run_environment.go": 1,
+    "agentflow/internal/httpapi/catalog.go": 1,
+    "agentflow/internal/runstore/mongodb/notification_intent.go": 1,
+    "agentflow/internal/runstore/mongodb/runner_registry.go": 1,
+    "agentflow/internal/runstore/mongodb/runner_task_leases.go": 1
+  },
+  "scope": "MongoDB replica-set fixture, actual candidate Runner and Hub, and loopback DingTalk Stream provider. Coverage overlap is measured independently from the full Platform gate."
+}

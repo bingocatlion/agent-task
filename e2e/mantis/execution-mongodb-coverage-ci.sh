@@ -5,14 +5,14 @@ set -euo pipefail
 umask 077
 
 if [[ $# != 2 ]]; then
-  printf 'usage: %s evidence-directory runstore-0|runstore-1|runstore-2|fixed-dispatch|issue-dispatch-recovery|child-authority|http|http-notifications\n' "$0" >&2
+  printf 'usage: %s evidence-directory runstore-0|runstore-1|runstore-2|fixed-dispatch|issue-dispatch-recovery|child-authority|http|http-notifications|http-native-recovery\n' "$0" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
   runstore-[0-2]|fixed-dispatch|issue-dispatch-recovery) suite=runstore ;;
   child-authority) suite=child-authority ;;
-  http|http-notifications) suite=$shard ;;
+  http|http-notifications|http-native-recovery) suite=$shard ;;
   *) printf 'Unknown MongoDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
 esac
 
@@ -49,6 +49,18 @@ if [[ $suite == http-notifications ]]; then
     exit 2
   fi
   http_tests=(TestMongoFixedExecutionBindsDingTalkAndDeliversWorkflow)
+fi
+if [[ $suite == http-native-recovery ]]; then
+  if [[ ! -x ${MANTIS_EXECUTION_BIN:-} || ! -x ${MANTIS_RUNNER_BIN:-} || ! -x ${MANTIS_HUB_BIN:-} ]]; then
+    printf 'Set MANTIS_EXECUTION_BIN, MANTIS_RUNNER_BIN and MANTIS_HUB_BIN to the candidate binaries.\n' >&2
+    exit 2
+  fi
+  http_tests=(
+    TestMongoExecutionBinarySeparateAPIAndWorker
+    TestMongoExecutionBinaryProjectAutoAssignsAndRecoversQueue
+    TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt
+    TestMongoExecutionBinaryRestoresRunnerCheckpointThroughPeerAPI
+  )
 fi
 if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
   printf 'The pinned MongoDB fixture binary requires Linux x86-64.\n' >&2
@@ -158,6 +170,23 @@ snapshot_resources before_startup
 } > "$evidence/provenance.txt"
 
 go_flags=(-mod=readonly "-p=$parallelism" -count=1 -json -covermode=set -coverpkg=agentflow/internal/...)
+if [[ $suite == http-notifications || $suite == http-native-recovery ]]; then
+  candidate=$(git rev-parse HEAD)
+  go_version=$(go env GOVERSION)
+  programs=("runner:$MANTIS_RUNNER_BIN" "hub:$MANTIS_HUB_BIN")
+  if [[ $suite == http-native-recovery ]]; then
+    programs+=("execution:$MANTIS_EXECUTION_BIN")
+  fi
+  for entry in "${programs[@]}"; do
+    role=${entry%%:*}
+    program=${entry#*:}
+    metadata=$(go version -m "$program")
+    grep -Fxq "$program: $go_version" <<< "$metadata"
+    grep -Fxq $'\tbuild\tvcs.revision='"$candidate" <<< "$metadata"
+    grep -Fxq $'\tbuild\tvcs.modified=false' <<< "$metadata"
+    printf 'candidate_build=%s %s %s\n' "$role" "$go_version" "$candidate" >> "$evidence/provenance.txt"
+  done
+fi
 if [[ $suite == runstore ]]; then
   # Discover from the linked test binary so build tags and package tests are reflected.
   if ! go test "${go_flags[@]}" -list '^Test' ./internal/runstore/mongodb \
@@ -353,6 +382,16 @@ elif [[ $suite == child-authority ]]; then
     go test "${go_flags[@]}" -parallel=1 -timeout=5m -coverprofile="$scratch/tests.out" \
       -run "$child_authority_pattern" ./internal/runstore/mongodb ./internal/engine \
       > "$log_dir/tests.jsonl" 2> "$log_dir/go-test.stderr.log" || test_status=$?
+elif [[ $suite == http-native-recovery ]]; then
+  http_pattern=$(IFS='|'; printf '^(%s)$' "${http_tests[*]}")
+  mkdir -- "$scratch/process-coverage"
+  GOCOVERDIR="$scratch/process-coverage" MANTIS_EXECUTION_TEST_MONGODB_URI="$uri" MANTIS_EXECUTION_PLAYWRIGHT='' \
+    go test -mod=readonly -p=1 -parallel=1 -count=1 -json -timeout=8m \
+      -run "$http_pattern" ./internal/httpapi \
+      > "$evidence/tests.jsonl" 2> "$evidence/go-test.stderr.log" || test_status=$?
+  if (( test_status == 0 )); then
+    go tool covdata textfmt -i="$scratch/process-coverage" -o="$scratch/process.out" || test_status=$?
+  fi
 else
   http_pattern=$(IFS='|'; printf '^(%s)$' "${http_tests[*]}")
   # The provider is isolated on loopback. The notification test uses the supplied native binaries.
@@ -388,6 +427,9 @@ if suite == "http":
         "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_model_catalog",
         "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/workflow_metrics",
     })
+elif suite == "http-native-recovery":
+    nested = "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt"
+    http_required.update({nested + "/automatic", nested + "/fixed"})
 http_files = (
     http_package + "/business_domains.go",
     http_package + "/fixed_execution_bindings.go",
@@ -412,6 +454,14 @@ if suite == "http-notifications":
         package + "/notification_actions.go",
         package + "/notification_binding_accounts.go",
         package + "/notification_outbox.go",
+    )
+elif suite == "http-native-recovery":
+    http_files = (
+        http_package + "/fixed_execution_server.go",
+        package + "/run_children.go",
+        package + "/project_auto_queue.go",
+        package + "/run_workspaces.go",
+        "agentflow/internal/runner/workspace.go",
     )
 required = {
     "TestDispatchCatalogReplicaSet",
@@ -645,7 +695,18 @@ def child_authority_summary(blocks):
             "build_failure_locations": sorted(build_locations), "packages": packages}, passed
 
 
-blocks = read_profile(scratch / "tests.out")
+native_processes = None
+if suite == "http-native-recovery":
+    blocks = read_profile(scratch / "process.out")
+    directory = scratch / "process-coverage"
+    metadata_ids = {path.name.split(".")[1] for path in directory.glob("covmeta.*")}
+    counter_ids = {path.name.split(".")[1] for path in directory.glob("covcounters.*")}
+    native_processes = {
+        "builds_with_counters": len(metadata_ids & counter_ids),
+        "counter_files": len(list(directory.glob("covcounters.*"))),
+    }
+else:
+    blocks = read_profile(scratch / "tests.out")
 if suite == "child-authority":
     summary, passed = child_authority_summary(blocks)
 else:
@@ -663,6 +724,10 @@ else:
                                            package_timeout, diagnostics, blocks)
     else:
         summary, passed = http_summary(results, failed_locations, runs, package_result, blocks)
+        if native_processes is not None:
+            summary["native_processes"] = native_processes
+            passed = passed and native_processes["builds_with_counters"] >= 2 and native_processes["counter_files"] >= 4
+            summary["fixed_http"]["passed"] = passed
 (evidence / "test-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 if not passed:
     raise SystemExit(1)

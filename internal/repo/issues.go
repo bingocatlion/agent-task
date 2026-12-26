@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -256,6 +257,71 @@ func (r *IssuesRepo) PutSyncedIssue(v domain.Issue) error {
 	return r.saveIssueLocked(v, true, false)
 }
 
+// PutProjectSyncedIssue commits the provider refresh and the request's local
+// edits together. A resync requires the original issue to still exist.
+func (r *IssuesRepo) PutProjectSyncedIssue(ctx context.Context, v, existing domain.Issue, projectID string, edit func(*domain.Issue) error) error {
+	if v.ProjectID != projectID {
+		return issuestore.ErrIssueScopeChanged
+	}
+	if v.Source != "tapd" || v.ExternalRef == nil || v.ExternalRef.ExternalID == "" {
+		return apperr.New(apperr.Invalid, "缺少 TAPD 工作项标识")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var row issueRow
+	err := r.DB.WithContext(ctx).Where("id = ?", v.ID).Take(&row).Error
+	exists := err == nil
+	var old domain.Issue
+	previous := issueWriteScope{}
+	switch {
+	case exists:
+		old, err = row.toIssue()
+		if err != nil {
+			return err
+		}
+		project, err := row.executionProjectID()
+		if err != nil {
+			return err
+		}
+		if old.ID != existing.ID || project != existing.ProjectID || project != "" && project != projectID ||
+			old.Source != v.Source || !sameTrackerWorkItem(old.ExternalRef, existing.ExternalRef) {
+			return issuestore.ErrIssueScopeChanged
+		}
+		previous = issueWriteScope{projectID: project, exists: true, payload: row.Payload}
+		synced := old
+		synced.ProjectID = projectID
+		synced.Title, synced.Description, synced.Priority = v.Title, v.Description, v.Priority
+		ref := *v.ExternalRef
+		ref.Imported = ref.Imported || old.ExternalRef != nil && old.ExternalRef.Imported
+		synced.ExternalRef = &ref
+		if synced.AssigneeUserID == 0 {
+			synced.AssigneeUserID = v.AssigneeUserID
+		}
+		v = synced
+	case !errors.Is(err, gorm.ErrRecordNotFound):
+		return err
+	case existing.ID != "":
+		return issuestore.ErrIssueNotFound
+	}
+	issue, err := r.prepareIssueForSaveFrom(v, old, exists, true)
+	if err != nil {
+		return err
+	}
+	if err := edit(&issue); err != nil {
+		return err
+	}
+	return r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return r.writeIssueInScope(tx, issue, previous)
+	}, r.admissionTxOptions()...)
+}
+
+func sameTrackerWorkItem(a, b *domain.ExternalRef) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.ExternalID == b.ExternalID && a.ExternalType == b.ExternalType && a.ExternalURL == b.ExternalURL
+}
+
 // PatchIssue loads the current row, applies fn, and writes it back under the
 // same lock as PutIssue so a clarification job cannot clobber a concurrent save.
 func (r *IssuesRepo) PatchIssue(id string, fn func(*domain.Issue) error) (domain.Issue, error) {
@@ -302,6 +368,7 @@ func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool
 type issueWriteScope struct {
 	projectID string
 	exists    bool
+	payload   []byte
 }
 
 func (r *IssuesRepo) lockIssueProjectScope(tx *gorm.DB, issueID string) (string, error) {
@@ -346,7 +413,7 @@ func (r *IssuesRepo) prepareIssueWrite(v domain.Issue, fromSync, existingOnly bo
 		return v, issueWriteScope{}, err
 	}
 	issue, err := r.prepareIssueForSaveFrom(v, old, true, fromSync)
-	return issue, issueWriteScope{projectID, true}, err
+	return issue, issueWriteScope{projectID: projectID, exists: true}, err
 }
 
 func (r *IssuesRepo) writeIssueInScope(tx *gorm.DB, v domain.Issue, previous issueWriteScope) error {
@@ -378,6 +445,9 @@ func (r *IssuesRepo) writeIssueInScope(tx *gorm.DB, v domain.Issue, previous iss
 	}
 	if project != previous.projectID {
 		return issuestore.ErrIssueScopeChanged
+	}
+	if previous.payload != nil && !bytes.Equal(previous.payload, row.Payload) {
+		return issuestore.ErrIssueEditStale
 	}
 	if moving {
 		var pending int64

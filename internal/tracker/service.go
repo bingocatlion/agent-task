@@ -62,17 +62,22 @@ func (h *syncConfigHolder) Set(cfg domain.SyncConfig) {
 	h.data = cfg
 }
 
-// IssueStoreAdapter abstracts the store operations the sync service needs.
-type IssueStoreAdapter interface {
+// TAPDIssueStore supplies the issue operations for a single work item.
+type TAPDIssueStore interface {
 	Issues() []domain.Issue
 	Issue(id string) (domain.Issue, bool)
+	Project(id string) (domain.Project, bool)
+	PutSyncedIssue(v domain.Issue) error
+}
+
+// IssueStoreAdapter supplies the operations for tracker pulls and pushes.
+type IssueStoreAdapter interface {
+	TAPDIssueStore
 	Repositories() []domain.Repository
 	Repository(id string) (domain.Repository, bool)
 	Projects() []domain.Project
-	Project(id string) (domain.Project, bool)
 	PutIssue(v domain.Issue) error
 	PutIssueWithCopiedImages(v domain.Issue, previousID string) error
-	PutSyncedIssue(v domain.Issue) error
 	DeleteIssue(id string) error
 	PutSyncConfig(cfg domain.SyncConfig) error
 	SyncConfig() domain.SyncConfig
@@ -81,11 +86,24 @@ type IssueStoreAdapter interface {
 // ProjectAuthStore provides the ownership and credential context needed to
 // authenticate project-scoped external synchronization.
 type ProjectAuthStore interface {
+	projectTrackerAuthority
 	Projects() []domain.Project
-	Project(id string) (domain.Project, bool)
 	Repositories() []domain.Repository
+}
+
+type projectTrackerAuthority interface {
+	Project(id string) (domain.Project, bool)
 	User(id int64) (domain.User, bool)
 	MCPServers() []domain.MCPServerDefinition
+}
+
+// ProjectTAPDIssueStore supplies the same execution scope for provider
+// credentials, assignee lookup and issue storage.
+type ProjectTAPDIssueStore interface {
+	TAPDIssueStore
+	projectTrackerAuthority
+	tapdUserDirectory
+	PutTAPDSyncedIssue(issue, existing domain.Issue) error
 }
 
 func NewService() *Service {
@@ -142,18 +160,22 @@ func (s *Service) trackerClientForProject(kind, projectID string) (*MCPClient, s
 		}
 		return s.gongfeng, s.gfSource, nil
 	}
-	project, ok := s.projectAuth.Project(strings.TrimSpace(projectID))
+	return projectTrackerClient(kind, projectID, s.cfg.Get(), s.projectAuth)
+}
+
+func projectTrackerClient(kind, projectID string, cfg domain.SyncConfig, authority projectTrackerAuthority) (*MCPClient, string, error) {
+	project, ok := authority.Project(strings.TrimSpace(projectID))
 	if !ok {
 		return nil, "none", fmt.Errorf("项目 %s 不存在", projectID)
 	}
 	if project.OwnerID <= 0 {
 		return nil, "none", fmt.Errorf("项目 %s 未设置 Owner", project.ID)
 	}
-	owner, ok := s.projectAuth.User(project.OwnerID)
+	owner, ok := authority.User(project.OwnerID)
 	if !ok {
 		return nil, "none", fmt.Errorf("项目 %s 的 Owner 不存在", project.ID)
 	}
-	binding, err := bindProjectOwnerTrackerMCP(kind, s.cfg.Get(), s.projectAuth.MCPServers(), project.ID, owner)
+	binding, err := bindProjectOwnerTrackerMCP(kind, cfg, authority.MCPServers(), project.ID, owner)
 	if err != nil {
 		return nil, binding.Source, err
 	}
@@ -970,6 +992,20 @@ func (s *Service) pullTAPDBugs(client *MCPClient, store IssueStoreAdapter, pool 
 // project's configured iteration pool. fallbackUserID is used as the issue
 // responsible user when the TAPD handler cannot be matched to a platform user.
 func (s *Service) ImportTAPDStory(store IssueStoreAdapter, projectID, rawURL string, fallbackUserID int64) (domain.Issue, error) {
+	return s.importTAPDStory(context.Background(), store, s.trackerClientForProject, projectID, rawURL, fallbackUserID)
+}
+
+func (s *Service) ImportProjectTAPDStory(ctx context.Context, store ProjectTAPDIssueStore, cfg domain.SyncConfig, projectID, rawURL string, fallbackUserID int64) (domain.Issue, error) {
+	return s.importTAPDStory(ctx, store, projectTAPDClient(store, cfg), projectID, rawURL, fallbackUserID)
+}
+
+func projectTAPDClient(store ProjectTAPDIssueStore, cfg domain.SyncConfig) func(string, string) (*MCPClient, string, error) {
+	return func(kind, projectID string) (*MCPClient, string, error) {
+		return projectTrackerClient(kind, projectID, cfg, store)
+	}
+}
+
+func (s *Service) importTAPDStory(ctx context.Context, store TAPDIssueStore, openClient func(string, string) (*MCPClient, string, error), projectID, rawURL string, fallbackUserID int64) (domain.Issue, error) {
 	started := time.Now().UTC()
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
@@ -986,12 +1022,12 @@ func (s *Service) ImportTAPDStory(store IssueStoreAdapter, projectID, rawURL str
 		existing.ProjectID != "" && existing.ProjectID != projectID {
 		return domain.Issue{}, apperr.New(apperr.Conflict, "该 TAPD 工作项已绑定其他项目")
 	}
-	client, _, err := s.trackerClientForProject("tapd", projectID)
+	client, _, err := openClient("tapd", projectID)
 	if err != nil {
 		s.addLog(domain.SyncLog{ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "pull", Source: "tapd", Action: "import_story", Status: "failed", Message: actionableAuthError("TAPD", err), ProjectID: projectID, StartedAt: started, FinishedAt: time.Now().UTC()})
 		return domain.Issue{}, err
 	}
-	raw, err := callTAPDRecordGet(client, ref.Kind, ref.WorkspaceID, ref.StoryID)
+	raw, err := callTAPDRecordGetContext(ctx, client, ref.Kind, ref.WorkspaceID, ref.StoryID)
 	if err != nil {
 		s.addLog(domain.SyncLog{ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "pull", Source: "tapd", Action: "import_story", Status: "failed", Message: actionableAuthError("TAPD", err), ProjectID: projectID, StartedAt: started, FinishedAt: time.Now().UTC()})
 		return domain.Issue{}, err
@@ -1015,6 +1051,14 @@ func (s *Service) ImportTAPDStory(store IssueStoreAdapter, projectID, rawURL str
 // preserved by applyExistingIssue; a manual resync never re-enters the
 // clarification gate.
 func (s *Service) ResyncTAPDIssue(store IssueStoreAdapter, issue domain.Issue) (domain.Issue, error) {
+	return s.resyncTAPDIssue(context.Background(), store, s.trackerClientForProject, issue)
+}
+
+func (s *Service) ResyncProjectTAPDIssue(ctx context.Context, store ProjectTAPDIssueStore, cfg domain.SyncConfig, issue domain.Issue) (domain.Issue, error) {
+	return s.resyncTAPDIssue(ctx, store, projectTAPDClient(store, cfg), issue)
+}
+
+func (s *Service) resyncTAPDIssue(ctx context.Context, store TAPDIssueStore, openClient func(string, string) (*MCPClient, string, error), issue domain.Issue) (domain.Issue, error) {
 	started := time.Now().UTC()
 	if strings.TrimSpace(issue.ProjectID) == "" {
 		return domain.Issue{}, fmt.Errorf("projectId is required")
@@ -1033,12 +1077,12 @@ func (s *Service) ResyncTAPDIssue(store IssueStoreAdapter, issue domain.Issue) (
 	if workspaceID == "" {
 		return domain.Issue{}, fmt.Errorf("无法确定 TAPD 项目 ID，请先在项目设置中配置 TAPD 工作空间")
 	}
-	client, _, err := s.trackerClientForProject("tapd", issue.ProjectID)
+	client, _, err := openClient("tapd", issue.ProjectID)
 	if err != nil {
 		s.addLog(domain.SyncLog{ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "pull", Source: "tapd", Action: "resync", Status: "failed", Message: actionableAuthError("TAPD", err), ProjectID: issue.ProjectID, StartedAt: started, FinishedAt: time.Now().UTC()})
 		return domain.Issue{}, err
 	}
-	raw, err := callTAPDRecordGet(client, kind, workspaceID, ref.ExternalID)
+	raw, err := callTAPDRecordGetContext(ctx, client, kind, workspaceID, ref.ExternalID)
 	if err != nil {
 		s.addLog(domain.SyncLog{ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "pull", Source: "tapd", Action: "resync", Status: "failed", Message: actionableAuthError("TAPD", err), ProjectID: issue.ProjectID, StartedAt: started, FinishedAt: time.Now().UTC()})
 		return domain.Issue{}, err
@@ -1056,12 +1100,8 @@ func (s *Service) ResyncTAPDIssue(store IssueStoreAdapter, issue domain.Issue) (
 	return updated, nil
 }
 
-// callTAPDRecordGet fetches the single TAPD story/bug/task id through the
+// callTAPDRecordGetContext fetches the single TAPD story/bug/task id through the
 // kind-specific *_get tool and returns the raw tool result.
-func callTAPDRecordGet(client *MCPClient, kind, workspaceID, id string) (string, error) {
-	return callTAPDRecordGetContext(context.Background(), client, kind, workspaceID, id)
-}
-
 func callTAPDRecordGetContext(ctx context.Context, client *MCPClient, kind, workspaceID, id string) (string, error) {
 	toolName, fields := tapdReadTool(kind)
 	return client.CallToolContext(ctx, "proxy_execute_tool", map[string]any{
@@ -1091,7 +1131,7 @@ func pickTAPDRecord(raw, kind, id string) (tapdStory, error) {
 
 // upsertTAPDByKind stores st with the upsert matching its TAPD record kind;
 // anything other than task or bug is treated as a story.
-func (s *Service) upsertTAPDByKind(store IssueStoreAdapter, kind, projectID, workspaceID string, st tapdStory, fallbackUserID int64, gateClarification bool) (domain.Issue, error) {
+func (s *Service) upsertTAPDByKind(store TAPDIssueStore, kind, projectID, workspaceID string, st tapdStory, fallbackUserID int64, gateClarification bool) (domain.Issue, error) {
 	switch kind {
 	case "task":
 		return s.upsertTAPDTask(store, projectID, workspaceID, st, fallbackUserID, gateClarification)
@@ -1134,24 +1174,24 @@ func pickTAPDStory(stories []tapdStory, storyID string) (tapdStory, bool) {
 	return tapdStory{}, false
 }
 
-func (s *Service) upsertTAPDStory(store IssueStoreAdapter, projectID, workspaceID string, st tapdStory, fallbackUserID int64, gateClarification bool) (domain.Issue, error) {
+func (s *Service) upsertTAPDStory(store TAPDIssueStore, projectID, workspaceID string, st tapdStory, fallbackUserID int64, gateClarification bool) (domain.Issue, error) {
 	return s.upsertTAPDRecord(store, projectID, workspaceID, st, "requirement", fallbackUserID, gateClarification)
 }
 
 // upsertTAPDBug stores a TAPD bug ticket as a kind=bug issue. Bugs follow the
 // same upsert rules as stories: sync never clobbers local assignee or
 // clarification state (see applyExistingIssue).
-func (s *Service) upsertTAPDBug(store IssueStoreAdapter, projectID, workspaceID string, bg tapdStory, fallbackUserID int64, gateClarification bool) (domain.Issue, error) {
+func (s *Service) upsertTAPDBug(store TAPDIssueStore, projectID, workspaceID string, bg tapdStory, fallbackUserID int64, gateClarification bool) (domain.Issue, error) {
 	return s.upsertTAPDRecord(store, projectID, workspaceID, bg, "bug", fallbackUserID, gateClarification)
 }
 
 // TAPD tasks share the requirement intake and execution flow locally. Keep
 // ExternalType=task so refreshes and comments still target the TAPD task.
-func (s *Service) upsertTAPDTask(store IssueStoreAdapter, projectID, workspaceID string, task tapdStory, fallbackUserID int64, gateClarification bool) (domain.Issue, error) {
+func (s *Service) upsertTAPDTask(store TAPDIssueStore, projectID, workspaceID string, task tapdStory, fallbackUserID int64, gateClarification bool) (domain.Issue, error) {
 	return s.upsertTAPDRecord(store, projectID, workspaceID, task, "task", fallbackUserID, gateClarification)
 }
 
-func (s *Service) upsertTAPDRecord(store IssueStoreAdapter, projectID, workspaceID string, st tapdStory, kind string, fallbackUserID int64, gateClarification bool) (domain.Issue, error) {
+func (s *Service) upsertTAPDRecord(store TAPDIssueStore, projectID, workspaceID string, st tapdStory, kind string, fallbackUserID int64, gateClarification bool) (domain.Issue, error) {
 	st.ID = strings.TrimSpace(st.ID)
 	if st.ID == "" {
 		return domain.Issue{}, fmt.Errorf("TAPD 需求缺少 ID")
@@ -1197,7 +1237,13 @@ func (s *Service) upsertTAPDRecord(store IssueStoreAdapter, projectID, workspace
 		issue.AssigneeUserID = s.resolveTAPDAssignee(store, projectID, assignee, fallbackUserID)
 	}
 	issue.UpdatedAt = time.Now().UTC()
-	if err := store.PutSyncedIssue(issue); err != nil {
+	var err error
+	if scoped, ok := store.(ProjectTAPDIssueStore); ok {
+		err = scoped.PutTAPDSyncedIssue(issue, existing)
+	} else {
+		err = store.PutSyncedIssue(issue)
+	}
+	if err != nil {
 		return domain.Issue{}, err
 	}
 	stored, ok := store.Issue(issue.ID)
@@ -1247,7 +1293,7 @@ type tapdUserDirectory interface {
 	UserByLoginName(string) (domain.User, bool)
 }
 
-func (s *Service) tapdUserDirectory(store IssueStoreAdapter) tapdUserDirectory {
+func (s *Service) tapdUserDirectory(store TAPDIssueStore) tapdUserDirectory {
 	if dir, ok := store.(tapdUserDirectory); ok {
 		return dir
 	}
@@ -1303,7 +1349,7 @@ func matchUserByTAPDOwner(dir tapdUserDirectory, owner string) (domain.User, boo
 	return domain.User{}, false
 }
 
-func (s *Service) resolveTAPDAssignee(store IssueStoreAdapter, projectID, owner string, fallbackUserID int64) int64 {
+func (s *Service) resolveTAPDAssignee(store TAPDIssueStore, projectID, owner string, fallbackUserID int64) int64 {
 	if user, ok := matchUserByTAPDOwner(s.tapdUserDirectory(store), owner); ok {
 		return user.ID
 	}
@@ -1836,7 +1882,7 @@ func findTAPDIssue(store IssueStoreAdapter, storyID string) (domain.Issue, bool)
 	return findTAPDRecord(store, storyID, "", "")
 }
 
-func findTAPDRecord(store IssueStoreAdapter, recordID, kind, workspaceID string) (domain.Issue, bool) {
+func findTAPDRecord(store TAPDIssueStore, recordID, kind, workspaceID string) (domain.Issue, bool) {
 	stableID := "tapd-" + recordID
 	if kind == "task" {
 		stableID = "tapd-task-" + recordID

@@ -101,33 +101,37 @@ func (h issuesHandlers) importTAPD(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "TAPD 同步未配置"})
 		return
 	}
-	h.configureSync(h.repo.SyncConfig())
 	var fallbackUserID int64
 	if current, ok := h.requestUser(c.Request, true); ok {
 		fallbackUserID = current.ID
 	}
-	issue, err := h.sync.ImportTAPDStory(h.repo, req.ProjectID, req.URL, fallbackUserID)
+	storage, err := h.projectTAPDIssueStorage(c.Request.Context(), req.ProjectID, "", func(issue *domain.Issue) error {
+		previous := *issue
+		if probe.WorkflowID != "" {
+			issue.WorkflowID = probe.WorkflowID
+		}
+		h.bindRequirementPlaybook(issue)
+		h.applyTAPDImportRepositories(issue, previous, probe, req.BaseBranch != nil || req.RepositoryBranches != nil)
+		if err := h.bindIssueRepositories(issue); err != nil {
+			return err
+		}
+		h.invalidateIssueClarifySessionOnRepositoryChange(issue, previous)
+		return nil
+	})
 	if err != nil {
 		respond(c, err)
 		return
 	}
-	previous := issue
-	if probe.WorkflowID != "" {
-		issue.WorkflowID = probe.WorkflowID
-	}
-	h.bindRequirementPlaybook(&issue)
-	h.applyTAPDImportRepositories(&issue, previous, probe, req.BaseBranch != nil || req.RepositoryBranches != nil)
-	if err := h.bindIssueRepositories(&issue); err != nil {
-		c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+	issue, err := h.sync.ImportProjectTAPDStory(c.Request.Context(), storage, h.repo.SyncConfig(), req.ProjectID, req.URL, fallbackUserID)
+	if err != nil {
+		respondIssueContent(c, err)
 		return
 	}
-	h.invalidateIssueClarifySessionOnRepositoryChange(&issue, previous)
-	if err := h.issueStorage().PutIssue(issue); err != nil {
-		respond(c, err)
+	if issue.ProjectID != req.ProjectID {
+		respondIssueContent(c, issuestore.ErrIssueScopeChanged)
 		return
 	}
-	stored, _ := h.issueStorage().Issue(issue.ID)
-	c.JSON(http.StatusOK, stored)
+	c.JSON(http.StatusOK, issue)
 }
 
 // tapdImportRepositoryIDs trims and deduplicates the requested repositories,

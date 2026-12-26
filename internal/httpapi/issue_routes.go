@@ -285,18 +285,24 @@ func (h issuesHandlers) resyncTAPDIssue(c *gin.Context, issue domain.Issue) {
 		c.JSON(400, map[string]string{"error": "TAPD 同步未配置"})
 		return
 	}
-	h.configureSync(h.repo.SyncConfig())
-	updated, err := h.sync.ResyncTAPDIssue(h.repo, issue)
+	storage, err := h.projectTAPDIssueStorage(c.Request.Context(), issue.ProjectID, issue.ID, func(current *domain.Issue) error {
+		h.recordIssueOperation(c, current, "resync-tapd", "从 TAPD 重新同步需求内容")
+		return nil
+	})
 	if err != nil {
 		respond(c, err)
 		return
 	}
-	saved, err := h.appendStoredOperation(c, updated.ID, "resync-tapd", "从 TAPD 重新同步需求内容")
+	updated, err := h.sync.ResyncProjectTAPDIssue(c.Request.Context(), storage, h.repo.SyncConfig(), issue)
 	if err != nil {
-		respond(c, err)
+		respondIssueContent(c, err)
 		return
 	}
-	h.writeIssueView(c, 200, saved)
+	if updated.ProjectID != issue.ProjectID {
+		respondIssueContent(c, issuestore.ErrIssueScopeChanged)
+		return
+	}
+	h.writeIssueView(c, 200, updated)
 }
 
 func (h issuesHandlers) issueRequirement(c *gin.Context, issue domain.Issue) {

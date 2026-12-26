@@ -990,7 +990,8 @@ jobs:
               "TestPostgresExecutionRunPages",
               "TestPostgresWorkspaceCheckpointChunks",
               "TestRelationalExecutionContinuity",
-              "TestSOPSelectionUsesSelectedPostgres"
+              "TestSOPSelectionUsesSelectedPostgres",
+              "TestTAPDUsesSelectedPostgres"
             ] and (.subtests | length >= 8)
           ' "$continuity/test-summary.json" >/dev/null
           profiles+=(--profile "$continuity/coverage.out")
@@ -1122,7 +1123,8 @@ jobs:
               index("TestWorkbenchReferencesAndAssetsUseSelectedMySQL") != null and
               index("TestIssueHistoryUsesSelectedMySQL") != null and
               index("TestCatalogApprovalUsesSelectedMySQL") != null and
-              index("TestSOPSelectionUsesSelectedMySQL") != null' \
+              index("TestSOPSelectionUsesSelectedMySQL") != null and
+              index("TestTAPDUsesSelectedMySQL") != null' \
             "$mysql_execution/test-summary.json" >/dev/null
           profiles+=(--profile "$mysql_execution/coverage.out")
           for contract in workbench space-timeline space-registration insight-replay; do

@@ -1,0 +1,51 @@
+{
+  "status": "ci-three-container-tls-rf3-startup-and-recovery-verified",
+  "source_commit": "c79b2dbd4cdf7ce5815d2156bdd0e9d1e4d9ee34",
+  "run": 51913180908,
+  "job": 160502947052,
+  "artifact_id": 17898956114,
+  "artifact_sha256": "11609e92fbd5b89f9ee7aae6ec5c8fb4b5f10307bd434aa081c204c5b02aad45",
+  "hub_binary_sha256": "b2a8bccba8b05a01680a9b101b050235c62cb0ea134d8f0a653496df052feb1d",
+  "hub_startup": [
+    {
+      "hub": 1,
+      "schema_mode": "auto",
+      "status": "ready",
+      "elapsed_ms": 9232,
+      "timeout_ms": 60000,
+      "migration_stage": "audit-passed"
+    },
+    {
+      "hub": 2,
+      "schema_mode": "audit",
+      "status": "ready",
+      "elapsed_ms": 56,
+      "timeout_ms": 15000,
+      "migration_stage": "audit-passed"
+    }
+  ],
+  "passed_cases": [
+    "same-task contention and lease-generation fencing",
+    "authoritative dependency and stable queue order",
+    "commit survives response disconnect, stable key rejects different input",
+    "read-only and cross-project authorization",
+    "versioned document receipt survives peers and fences stale leases",
+    "memory receipt recovers the original version and respects deletion",
+    "project-scoped cursor and rejected mutations publish no partial effects"
+  ],
+  "quorum": {
+    "active_members": [
+      3,
+      2,
+      1,
+      3
+    ],
+    "minority_http_status": 503,
+    "minority_code": "STORAGE_UNAVAILABLE",
+    "minority_elapsed_ms": 3,
+    "minority_task_count_before_retry": 0,
+    "original_receipts_replayed": 2,
+    "created_events": 3
+  },
+  "scope": "Hosted three-container, single-host TLS RF3 Hub contract. The physical three-host packaged Execution and Runner acceptance remains open."
+}

@@ -1,0 +1,14 @@
+{
+  "status": "mysql-bootstrap-failed-before-migration-test",
+  "source_commit": "f177f81ffcbf9bd9886eef256c03fe7665b0ef87",
+  "run": 51903304896,
+  "job": 160471581005,
+  "artifact_id": 17895727172,
+  "artifact_sha256": "617a42ca6e081910cdb435dd56f6a3927a3291ae85e95a4a4c16e9fbe5e11a46",
+  "fixture_exit": 1,
+  "cleanup_exit": 0,
+  "phase": "mysql",
+  "migration_test_executed": false,
+  "diagnostic_run": 51907671856,
+  "scope": "Existing artifact only identifies the original shared MySQL bootstrap phase. The rerun reports pinned image pull, container launch, loopback port and readiness without raw Docker logs."
+}

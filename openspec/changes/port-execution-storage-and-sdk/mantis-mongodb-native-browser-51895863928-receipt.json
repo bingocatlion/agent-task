@@ -1,0 +1,46 @@
+{
+  "status": "verified",
+  "scope": "Chrome drives the packaged Mantis execution UI with MongoDB 8.0.32 in an isolated single-member fixture. Matching native Execution, Runner and Hub binaries are verified. Coverage comes from Execution and Runner processes. The physical RF3 and whole-Platform gates are independent.",
+  "run": 51895863928,
+  "job": 160447764859,
+  "source_commit": "54999a6969ffe281a363151d6051a6bc7b39602f",
+  "platform_source_commit": "57b758926321285ff5721343fa2a6be7394f4a57",
+  "platform_run": 51887351191,
+  "index_run": 51893213380,
+  "artifact_id": 17892415684,
+  "artifact_sha256": "2bbce4cf7adf7eda01016041a8e146936ede3d8af7388031cffd1a2b39d10205",
+  "coverage_sha256": "81838f3f184a6cd13b9c33c642144654545dba197dc59bee8c15933c81e616bb",
+  "passed_cases": [
+    "TestMongoExecutionBinaryAuditsThenRunsHubApproval",
+    "TestMongoExecutionBinaryBrowserClosesAndReopensIssue",
+    "TestMongoExecutionBinaryBrowserDeletesSettledIssue",
+    "TestMongoExecutionBinaryBrowserDispatchesIssue",
+    "TestMongoExecutionBinaryBrowserRejectsAndReworks",
+    "TestMongoExecutionBinaryWorkerReconcilesHistoricalIssueTask"
+  ],
+  "verified_source_files": [
+    "agentflow/internal/httpapi/fixed_execution_server.go",
+    "agentflow/internal/httpapi/issue_fixed_dispatch.go",
+    "agentflow/internal/httpapi/run_gate_rejection.go",
+    "agentflow/internal/runner/daemon.go",
+    "agentflow/internal/runstore/mongodb/gate_rejection.go",
+    "agentflow/internal/runstore/mongodb/issue_dispatch.go"
+  ],
+  "native_processes": {
+    "builds_with_counters": 2,
+    "counter_files": 43
+  },
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "unmatched_covered_blocks_excluded": 0,
+  "browser_additional_statements": 39,
+  "additional_after_prior_scopes": 29,
+  "combined_unique_additional_statements": 204,
+  "additional_by_file": {
+    "agentflow/internal/runstore/mongodb/run_http_list.go": 20,
+    "agentflow/internal/httpapi/fixed_execution_server.go": 4,
+    "agentflow/internal/runstore/mongodb/issue_closure.go": 2,
+    "agentflow/internal/httpapi/gin_helpers.go": 2,
+    "agentflow/internal/runstore/mongodb/issue_task_reconciliation.go": 1
+  }
+}

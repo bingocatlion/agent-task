@@ -1,0 +1,28 @@
+{
+  "status": "same-commit-scoped-contract-artifacts-verified",
+  "source_commit": "7a88cfe6d32f6acf0268cccf94fb5129235d4eac",
+  "run": 51912031021,
+  "comparison_run": 51907785093,
+  "contracts": {
+    "postgres-http-contract": {
+      "job": 160499309093,
+      "artifact_id": 17897858363,
+      "artifact_sha256": "69ac9a80fbd8f7e51b6c9e1f581cf05a002f7adf15d4910739ceceb59450c6c2",
+      "new_matching_statements": 12
+    },
+    "mongodb-runner-contract": {
+      "job": 160499308692,
+      "artifact_id": 17898675787,
+      "artifact_sha256": "391efa5164d82739de1da6b74b6a21e84fb118496f8111c8d987bd0529116917",
+      "new_matching_statements": 13
+    },
+    "mui-runner-modes": {
+      "job": 160499309154,
+      "artifact_id": 17897449203,
+      "artifact_sha256": "8aeecce690b57a3249713a08253ae9a56d6a69d72f7ba9f15022145ff1959330",
+      "new_matching_statements": 27
+    }
+  },
+  "deduplicated_new_matching_statements": 52,
+  "scope": "Three passing reports from this exact Platform run. Official aggregate and physical RF3 acceptance remain open."
+}

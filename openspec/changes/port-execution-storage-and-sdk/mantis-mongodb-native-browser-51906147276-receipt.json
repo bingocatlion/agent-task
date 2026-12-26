@@ -1,0 +1,34 @@
+{
+  "status": "six-browser-cases-and-runner-profiles-passed",
+  "source_commit": "2b1536b1624d4e93346331d11e055b0848486700",
+  "run": 51906147276,
+  "job": 160480605211,
+  "artifact_id": 17895108972,
+  "artifact_sha256": "bf9b7c02d281b29827747e26550c4b3c330ed18e0e7989fb307e178e8f36e879",
+  "coverage_sha256": "e6f1bfb13b066ecae30a7b82c2cbb5f5670cea84d69232c21e7549081265987d",
+  "test_results": {
+    "TestMongoExecutionBinaryAuditsThenRunsHubApproval": "pass",
+    "TestMongoExecutionBinaryBrowserRejectsAndReworks": "pass",
+    "TestMongoExecutionBinaryBrowserDispatchesIssue": "pass",
+    "TestMongoExecutionBinaryWorkerReconcilesHistoricalIssueTask": "pass",
+    "TestMongoExecutionBinaryBrowserClosesAndReopensIssue": "pass",
+    "TestMongoExecutionBinaryBrowserDeletesSettledIssue": "pass"
+  },
+  "native_processes": {
+    "builds_with_counters": 2,
+    "counter_files": 43
+  },
+  "deletion_diagnostics": [
+    "issue_deletion_checkpoint:confirmation-busy-observed",
+    "issue_deletion_checkpoint:fixture-started",
+    "issue_deletion_checkpoint:invoke-browser",
+    "issue_deletion_checkpoint:verify-browser-receipt",
+    "issue_deletion_checkpoint:verify-deletion-ledger",
+    "issue_deletion_checkpoint:verify-original-dispatch",
+    "issue_deletion_checkpoint:verify-runner-cleanup"
+  ],
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "matching_additional_statements_against_platform_51896549351": 27,
+  "scope": "Single-node replica-set Chrome/Execution/Runner/Hub workflows. The deletion scenario observed the expected busy response before confirmation and verified the original Runner cleanup and retained dispatch evidence. Official same-commit aggregate and physical RF3 are open."
+}

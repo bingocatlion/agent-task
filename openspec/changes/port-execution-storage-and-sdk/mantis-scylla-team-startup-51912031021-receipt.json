@@ -1,0 +1,23 @@
+{
+  "status": "startup-failed-before-baseline-write",
+  "source_commit": "7a88cfe6d32f6acf0268cccf94fb5129235d4eac",
+  "run": 51912031021,
+  "job": 160499308625,
+  "artifact_id": 17898495753,
+  "artifact_sha256": "24ad76af6d51b4cbaa6a27cfa3a74133d19c7f1414cefa05e3032f7cc9a63543",
+  "reported_failure": [
+    {
+      "name": "fixture setup",
+      "status": "failed",
+      "reason": "AssertionError: Hub did not announce a listener"
+    },
+    {
+      "name": "fixture shutdown",
+      "status": "failed"
+    }
+  ],
+  "fixture_topology": "scylladb-three-rack-tls-rf3-two-process-one-host",
+  "follow_up_source_commit": "c79b2dbd4cdf7ce5815d2156bdd0e9d1e4d9ee34",
+  "follow_up_run": 51913180908,
+  "scope": "Hosted three-member Docker fixture. The failing report did not distinguish a timeout from a process exit. The follow-up keeps the quorum checks and measures bootstrap, audit readiness, and shutdown separately."
+}

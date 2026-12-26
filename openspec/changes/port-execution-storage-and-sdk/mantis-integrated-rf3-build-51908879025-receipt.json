@@ -1,0 +1,29 @@
+{
+  "status": "candidate-and-control-builds-verified",
+  "build_run": 51908879025,
+  "build_job": 160489286524,
+  "workflow_commit": "1408afa2aaf4913bdcddfa200a2a38c8f773814a",
+  "control_original_build_run": 51887332482,
+  "control_matches_previous_dual_backend_physical_binary_sha256": true,
+  "builds": {
+    "candidate": {
+      "source_commit": "f184a1cbbeb82fa766ffe73ef75990416eea3369",
+      "source_tree": "5b4f8b86cf1c788f0835f5a9f2db1d3bb91d248b",
+      "artifact_id": 17896897592,
+      "github_artifact_digest": "sha256:6e0e98b23c5993f73dd814b04890d23e27c5f86683f652a8439aa4d3ad8cf879",
+      "inner_archive_sha256": "08623a9f7912447d658dcf5e11d37d0f7135e982f3f5bc700345adaffe8d56a4",
+      "execution_sha256": "0073f348c915c3f2c05003bb67be8afcb638261d111a877622c0a8bb195b6045",
+      "runner_sha256": "1c367e58e9169459c6420fce2d91a75ed0bcae5198f158ac61fd55bf7caa60f0"
+    },
+    "control": {
+      "source_commit": "aacca503c99c6b5989d72fb8a25cfa25252158af",
+      "source_tree": "bf9b0dab70f0e4790680918596597e68cefebe3e",
+      "artifact_id": 17888242912,
+      "github_artifact_digest": "sha256:571d1d94d336623093695325a8c52f264bd4db705dc124ad6d9e6b86f70cecc8",
+      "inner_archive_sha256": "fedaf4f8b1272a4bc341927c4685533dc53013a10d9c923113cdabdcf7cff5e6",
+      "execution_sha256": "f6210e65e003215c227bb7e1615a4189564733bc3843c097c0a9b933a080c1fc",
+      "runner_sha256": "86a5aafd037b73963c2fa79b7b1693e56b93c532d6d242d973e3ef87b69367dc"
+    }
+  },
+  "scope": "Verified release-mode Linux amd64 Execution and Runner for the exact integrated candidate and the previously verified control. Fresh TLS fixture prepared locally; WireGuard preflight and both physical RF3 measurements remain open."
+}

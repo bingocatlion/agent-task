@@ -176,7 +176,7 @@ Runner 属主调整并发上限的 HTTP 入口使用选定存储的 `runnerstore
 
 候选 `7bbd81f8` 把 CLI 启用状态与认证方式合并为选定 Runner 仓储的归属校验事务。普通和固定 HTTP 入口共用命令。双 SQLite 验证同 ID 主库隔离、外账户拒绝、错误组合不部分落库及心跳保留配置。隔离 MongoDB 7.0.34 副本集和 ScyllaDB 2025.1.17 分别以事务和注册代次条件写入通过实库回归。共 5 项 Go race 用例通过，无跳过，夹具均清理。9 个文件逐项核对后合入 `4ee69f86`。后续候选 `6ecce0e4` 在 SQLite、MySQL 8.4.13 与经过 TLS `verify-full` 的 PostgreSQL 16.15 上使用两组连接测试心跳与配置并发更新。三个后端均保留两项配置、CLI 版本和沙箱能力，跨账号及无效组合均拒绝。3 项顶层和 6 项子用例通过，无跳过。合同已合入 `be415966`。 [Runner 权限与偏好回执](runner-runtime-preferences-verification-receipt.json)。
 
-候选 `4f9fb872` 把 Codex 和 Claude Code 的账号模型目录接到普通及固定执行 API。归属人可保存、读取和清空各提供方目录，事务内重新核对账号登录模式。固定执行的实时探测校验本 API 上的 Runner 连接归属与会话，轮换后的旧结果被拒绝。现有跨 API 工作区转发没有这组授权凭证，实时模型发现需要 Runner 连接在处理请求的 API。MongoDB、ScyllaDB 和 MySQL 真库及 HTTP 竞态共通过 8 项顶层和 4 项子用例，无跳过。12 个文件核对后合入 `9f1529b6`。PostgreSQL 的模型目录专项实库仍待核对。 [Runner 模型目录回执](runner-login-model-catalog-verification-receipt.json)。
+候选 `4f9fb872` 把 Codex 和 Claude Code 的账号模型目录接到普通及固定执行 API。归属人可保存、读取和清空各提供方目录，事务内重新核对账号登录模式。固定执行的实时探测校验本 API 上的 Runner 连接归属与会话，轮换后的旧结果被拒绝。现有跨 API 工作区转发没有这组授权凭证，实时模型发现需要 Runner 连接在处理请求的 API。MongoDB、ScyllaDB 和 MySQL 真库及 HTTP 竞态共通过 8 项顶层和 4 项子用例，无跳过。12 个文件核对后合入 `9f1529b6`。PostgreSQL TLS 和 SQLite、MySQL 的模型目录已通过仓储合同复验。 [模型目录三库回执](mantis-runner-model-catalog-51913939525-receipt.json)。 [Runner 模型目录回执](runner-login-model-catalog-verification-receipt.json)。
 
 固定执行模式已接入 Runner 和 CLI 维护路由。主库和执行库出现同名机器时按选定注册库核对归属，发送更新请求前复核已连接会话，外部账号和旧连接无法发送更新。MongoDB 真实 HTTP 入口通过权限用例，ScyllaDB 完整执行 API 通过新构建 Runner 的维护状态查询与终端输出回归。首轮 ScyllaDB 夹具只挂载机器领单路由，维护请求返回 404，改用完整服务后两项复跑通过。共 7 项顶层用例通过，无跳过，已合入 `d4689687`。真机仅查询维护状态，未执行实际升级。 [固定维护验收回执](runner-fixed-maintenance-verification-receipt.json)。
 
@@ -2127,3 +2127,7 @@ Platform 候选 83062412 在 Hub MongoDB 联测中遇到 PostgreSQL 激活锁冲
 候选 65552eb7 通过三台物理 ScyllaDB RF3 对照。两轮新建派发 p95 为 116.978 和 127.734 ms，p99 为 119.909 和 130.603 ms。四轮 400 项原运行均由真实 Runner 结算。故障恢复读回并结算 201 项，原节点身份和 Writer 进程一致。测试令牌已撤销，三机夹具已清理。 [容量和恢复回执](scylladb-65552eb7-physical-capacity-and-recovery-receipt.json)
 
 候选 d0f94678 同次 Go 汇总为 83.1262%，覆盖 130,317 / 156,770 条语句。距 84.8% 门槛差 2,624 条。 [同次覆盖回执](platform-d0f94678-go-coverage-83-1262-receipt.json)
+
+### 原生执行 Runner 工作区接力与返工
+
+ScyllaDB 在单节点真库通过连续脚本接力、审批驳回返工和清理后释放执行槽。三项各核对 Execution 与 Runner 的四份进程计数，返工覆盖实际原生拒绝处理器，临时夹具全部清理。相对 554ec628 的整仓基线，ScyllaDB 专项新增 22 条覆盖语句，与 MongoDB 网页专项去重后合计新增 49 条。整仓同提交汇总与物理三节点验收继续开放。 [真库复验](https://github.com/bingocatlion/agent-task/actions/runs/51901074523/job/160464454209) [专项回执](mantis-scylladb-workspace-continuity-51901074523-receipt.json)

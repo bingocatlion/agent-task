@@ -1,0 +1,43 @@
+{
+  "status": "rollout-passed-admin-and-workbench-fixtures-need-updates",
+  "run": 51907078980,
+  "job": 160483530606,
+  "artifact_id": 17896745638,
+  "artifact_sha256": "d2b0951f31193fbdf88a2540b4c9b32edd871962ec9fb39515f7509c81cce8ad",
+  "source_commit": "97405fc721d71e1d0f41f407e920197746f1c818",
+  "modes": {
+    "administration": {
+      "mode": "administration",
+      "test": "TestMantisExecutionUIWithRunner",
+      "go_test_exit": 1,
+      "passed": false,
+      "fixture_failure_locations": [
+        "admin-ui.mjs:89:39",
+        "execution-ui.mjs:109:29"
+      ],
+      "coverage_sha256": "2340d664643528a5fdee82413183f1494fcfcc27933c74cd6d07e4ccc5433813"
+    },
+    "workbench": {
+      "mode": "workbench",
+      "test": "TestMantisExecutionUIWithRunner",
+      "go_test_exit": 1,
+      "passed": false,
+      "fixture_failure_locations": [
+        "execution-ui.mjs:112:23",
+        "execution-ui.mjs:60:33",
+        "workbench-ui.mjs:118:9"
+      ],
+      "coverage_sha256": "2016cd26c504cfee62f16aa14cf048aaf5b9e4618a3466bd96fdca66e361d11e"
+    },
+    "rollout": {
+      "mode": "rollout",
+      "test": "TestMantisExecutionUIWithRunner",
+      "go_test_exit": 0,
+      "passed": true,
+      "fixture_failure_locations": [],
+      "coverage_sha256": "9d6edcf53583f4598cb725031b07d8b5a453e78bcce8088ad0982d8cbb2a61e2"
+    }
+  },
+  "rollout_new_matching_covered_statements_against_platform_51896549351": 3,
+  "scope": "Chrome and the in-process Runner client against the hosted SQLite Execution fixture. The workbench uses a controlled local Codex protocol fixture. Failed modes are excluded from the qualified coverage comparison; none is yet admitted by the official aggregate."
+}

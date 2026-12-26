@@ -1,0 +1,49 @@
+{
+  "status": "same-commit-scylladb-scenarios-and-profiles-verified",
+  "run": 51907785093,
+  "job": 160485812719,
+  "artifact_id": 17896792266,
+  "artifact_sha256": "a11a717b940ab0cc296b3f4c83dbee8bb71b019444db31911f2270a95b03794d",
+  "source_commit": "f184a1cbbeb82fa766ffe73ef75990416eea3369",
+  "baseline_run": 51896549351,
+  "verified_scenarios": {
+    "script-chain": {
+      "test": "TestScyllaNativeChainThroughHTTPAndProductionRunner",
+      "test_passed": true,
+      "cleanup_exit": 0,
+      "counter_files": 4,
+      "native_commands": [
+        "agentflow",
+        "agentflow-runner"
+      ],
+      "coverage_sha256": "ecbe998e9f8ed0eff03fb88991abde46f3a1a6eaf924422f98533b8bf8cf504a",
+      "new_matching_statements": 6
+    },
+    "gate-rework": {
+      "test": "TestScyllaNativeGateReworkThroughHTTPAndProductionRunner",
+      "test_passed": true,
+      "cleanup_exit": 0,
+      "counter_files": 4,
+      "native_commands": [
+        "agentflow",
+        "agentflow-runner"
+      ],
+      "coverage_sha256": "23a174cc7cd86ccfba981392a88dbd87456025a07f3f29b2cb185736d89ee284",
+      "new_matching_statements": 21
+    },
+    "cleanup-recovery": {
+      "test": "TestScyllaExecutionBinaryRunnerRecoversCleanupBeforeRelease",
+      "test_passed": true,
+      "cleanup_exit": 0,
+      "counter_files": 4,
+      "native_commands": [
+        "agentflow",
+        "agentflow-runner"
+      ],
+      "coverage_sha256": "905d31aa412563f51fe4708074bebc727f51bdf8a0ed3411bd8a7f1c006f26d7",
+      "new_matching_statements": 0
+    }
+  },
+  "new_matching_statements": 23,
+  "scope": "Same-source Linux amd64 Execution and Runner on a single ScyllaDB node. Official aggregate and three-server RF3 acceptance are separate checks."
+}

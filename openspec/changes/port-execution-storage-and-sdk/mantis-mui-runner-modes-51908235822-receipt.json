@@ -1,0 +1,42 @@
+{
+  "status": "admin-and-rollout-passed-workbench-artifact-download-fixture-failed",
+  "source_commit": "86bcac12eac0156c6ea893163c91c3d07cee8e52",
+  "run": 51908235822,
+  "job": 160487245482,
+  "artifact_id": 17896567499,
+  "artifact_sha256": "7efef2b47d44884767addc25e289f0bb982dd2179a5a31e947d92b7f624bcb64",
+  "modes": {
+    "administration": {
+      "mode": "administration",
+      "test": "TestMantisExecutionUIWithRunner",
+      "go_test_exit": 0,
+      "passed": true,
+      "fixture_failure_locations": [],
+      "coverage_sha256": "26ecd82372a7f03787d4de3fd7a758a54226e46d057ff5880ad419e62d176905",
+      "matching_additional_statements": 3
+    },
+    "workbench": {
+      "mode": "workbench",
+      "test": "TestMantisExecutionUIWithRunner",
+      "go_test_exit": 1,
+      "passed": false,
+      "fixture_failure_locations": [
+        "execution-ui.mjs:112:23",
+        "workbench-ui.mjs:144:26"
+      ],
+      "coverage_sha256": "af92c9f447f8fde57725c215eac8b6415789a787a4e3c696c719324ca2e31a57"
+    },
+    "rollout": {
+      "mode": "rollout",
+      "test": "TestMantisExecutionUIWithRunner",
+      "go_test_exit": 0,
+      "passed": true,
+      "fixture_failure_locations": [],
+      "coverage_sha256": "196215b360f6dca98c1abf6720ec8cf266e6678544f8546bfeee72ae3761fb45",
+      "matching_additional_statements": 3
+    }
+  },
+  "matching_additional_statements": 3,
+  "next_run": 51909712320,
+  "scope": "Coverage comparison includes only the passed Chrome/Runner administration and rollout modes. The failed workbench mode used a local controlled Codex protocol fixture and is excluded."
+}

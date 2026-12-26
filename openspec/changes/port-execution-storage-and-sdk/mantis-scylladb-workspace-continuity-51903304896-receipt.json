@@ -1,0 +1,53 @@
+{
+  "status": "same-commit-scylladb-scenarios-and-profiles-verified",
+  "run": 51903304896,
+  "job": 160471581215,
+  "artifact_id": 17895690248,
+  "artifact_sha256": "864d6f13948f8729863143889be868ec4ac38321de262293c15e65c2c2813ce7",
+  "source_commit": "f177f81ffcbf9bd9886eef256c03fe7665b0ef87",
+  "baseline_run": 51896549351,
+  "baseline_source_commit": "554ec62845f40848d6f0943128b9a0e9557edf39",
+  "verified_scenarios": {
+    "script-chain": {
+      "test": "TestScyllaNativeChainThroughHTTPAndProductionRunner",
+      "test_passed": true,
+      "cleanup_exit": 0,
+      "counter_files": 4,
+      "native_commands": [
+        "agentflow",
+        "agentflow-runner"
+      ],
+      "coverage_sha256": "fddb121a9891afea0b77b4436cef7f24660a53115da66fcb33d65be503569116",
+      "new_matching_statements": 5,
+      "unmatched_covered_blocks_excluded": 240
+    },
+    "gate-rework": {
+      "test": "TestScyllaNativeGateReworkThroughHTTPAndProductionRunner",
+      "test_passed": true,
+      "cleanup_exit": 0,
+      "counter_files": 4,
+      "native_commands": [
+        "agentflow",
+        "agentflow-runner"
+      ],
+      "coverage_sha256": "7439524c5cee225507b76894c408485098a71ad2f21512bc0be37e64bbd4575a",
+      "new_matching_statements": 21,
+      "unmatched_covered_blocks_excluded": 240
+    },
+    "cleanup-recovery": {
+      "test": "TestScyllaExecutionBinaryRunnerRecoversCleanupBeforeRelease",
+      "test_passed": true,
+      "cleanup_exit": 0,
+      "counter_files": 4,
+      "native_commands": [
+        "agentflow",
+        "agentflow-runner"
+      ],
+      "coverage_sha256": "3dad588827db2bec3dc57e6a19aa6f560090f4b266a5e7d89fab0c2ba4cadd99",
+      "new_matching_statements": 0,
+      "unmatched_covered_blocks_excluded": 240
+    }
+  },
+  "new_matching_statements": 22,
+  "scope": "Linux amd64 Execution and Runner on single-node ScyllaDB. The published aggregate remains gated by the required MongoDB browser case and physical RF3 remains a separate acceptance."
+}

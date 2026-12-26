@@ -1,0 +1,39 @@
+{
+  "status": "all-three-chrome-runner-modes-verified",
+  "source_commit": "c403fe3a670d58ff75daa5209b37f079142057ff",
+  "run": 51909712320,
+  "job": 160491922334,
+  "artifact_id": 17897547161,
+  "artifact_sha256": "72f46c07ff2312cea784149fbb51c9f3c2ec9dfe0655e5add8e71edbf9b2b1ca",
+  "modes": {
+    "administration": {
+      "mode": "administration",
+      "test": "TestMantisExecutionUIWithRunner",
+      "go_test_exit": 0,
+      "passed": true,
+      "fixture_failure_locations": [],
+      "coverage_sha256": "f6446381076a192b9c2f4820132ad3bfd9caf8dbbf41e36d2eb77f6a61c40651",
+      "matching_additional_statements": 3
+    },
+    "workbench": {
+      "mode": "workbench",
+      "test": "TestMantisExecutionUIWithRunner",
+      "go_test_exit": 0,
+      "passed": true,
+      "fixture_failure_locations": [],
+      "coverage_sha256": "b0b7f70f12c06a806fbcd61a29f26887b72d6d80210e5af58c37ff7bda7bae86",
+      "matching_additional_statements": 26
+    },
+    "rollout": {
+      "mode": "rollout",
+      "test": "TestMantisExecutionUIWithRunner",
+      "go_test_exit": 0,
+      "passed": true,
+      "fixture_failure_locations": [],
+      "coverage_sha256": "9a62af640be66951e60f11bae79af0373ccd5b981544e4dbba9508fb605fd005",
+      "matching_additional_statements": 3
+    }
+  },
+  "matching_additional_statements": 26,
+  "scope": "Real Google Chrome and Runner with a controlled local Codex protocol fixture. Separate QA commit, excluded from the official same-commit aggregate."
+}

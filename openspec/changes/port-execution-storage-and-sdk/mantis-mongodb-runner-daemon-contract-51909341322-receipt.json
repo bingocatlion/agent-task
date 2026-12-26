@@ -1,0 +1,17 @@
+{
+  "source_commit": "da23c9109227e1658bf62f5a7c0c8d01eb1ce09d",
+  "github_run_id": 51909341322,
+  "github_job_id": 160490776220,
+  "artifact_id": 17897243044,
+  "artifact_sha256": "c517e0fd39f616c14b33ede830ff6778c826f5644dac5e63d4e0cf76835331af",
+  "coverage_sha256": "8ea9346707460b1ac514aab177e2e1f05dc2d3fe50d7d8f92931461de4dac6ba",
+  "passed_cases": [
+    "TestMongoHubDispatchActualRunnerApprovalAndTasksWriteback",
+    "TestMongoRunnerDaemonTerminalAndOutput",
+    "TestMongoWorkbenchActualRunnerDispatchAndApproval"
+  ],
+  "fixture_cleaned": true,
+  "matched_new_statements_vs_51896549351": 12,
+  "scope": "Authenticated MongoDB 8.0.32 replica-set fixture, actual in-process Go Runner and same-commit built Hub, with no Linux package or physical RF3 claim.",
+  "coverage_use": "Supplemental result from a separate source commit. Excluded from official same-commit coverage totals."
+}

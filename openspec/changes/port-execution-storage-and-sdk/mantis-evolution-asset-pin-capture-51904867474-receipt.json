@@ -1,0 +1,22 @@
+{
+  "status": "five-engine-regressions-passed",
+  "run": 51904867474,
+  "job": 160476533917,
+  "artifact_id": 17894934052,
+  "source_commit": "7ca2b6baaaac74c602ac52727167537be5b69d5b",
+  "artifact_sha256": "2f7e157e8e754ac993c80b2b46ab89e75bba982cfef07746905f5732dac336a1",
+  "coverage_sha256": "0bc93cca85b243a446e5e795ad7a0b3f461327b93a9313bb99cd33a744acb0cc",
+  "test_flags": [
+    "-race",
+    "-count=1"
+  ],
+  "passed_tests": [
+    "TestEvolutionCanarySplitsNewRuns",
+    "TestGenericCatalogAssetsIgnoreStoredCrossProjectCollisions",
+    "TestGlobalRuleInjectsIntoEveryNodeOfBoundWorkflow",
+    "TestStartEvolutionReplayReusesUpstreamNodes",
+    "TestStartEvolutionReplayUsesSelectedWorkflowAndAssets"
+  ],
+  "contract": "Two isolated SQLite catalogs. Persist the selected runtime role and rule body hashes in the evolution ledger. Reject a foreign rule from the selected catalog and a global rule that exists only in the primary catalog.",
+  "scope": "Engine and asset lookup coverage. Same-commit Platform and physical RF3 acceptance remain open."
+}

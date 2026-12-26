@@ -1,0 +1,19 @@
+{
+  "status": "browser-confirmation-guard-assertion-localized",
+  "run": 51905118250,
+  "job": 160477327687,
+  "artifact_id": 17895383626,
+  "artifact_sha256": "a4debb24ea73ea24f3ebce822b194101e3a3041eee643e9597efe872217f085b",
+  "source_commit": "66e21d5ea13f8d5f30b61abac29696dd9f1990f9",
+  "test": "TestMongoExecutionBinaryBrowserDeletesSettledIssue",
+  "fixture_exit": 1,
+  "cleanup_exit": 0,
+  "diagnostics": [
+    "issue_deletion_browser:confirmation-guard:assertion",
+    "issue_deletion_checkpoint:fixture-started",
+    "issue_deletion_checkpoint:invoke-browser"
+  ],
+  "next_run": 51906147276,
+  "next_source_commit": "2b1536b1624d4e93346331d11e055b0848486700",
+  "scope": "The failure is before the browser confirms deletion. The diagnostic receipt does not identify the exact unexpected HTTP status or body. The revised browser fixture requires the original Run to succeed and permits bounded retries only for the explicit busy response before requiring confirmation."
+}

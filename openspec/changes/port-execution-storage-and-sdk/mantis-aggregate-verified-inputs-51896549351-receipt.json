@@ -1,0 +1,89 @@
+{
+  "status": "same-candidate-scoped-evidence-verified",
+  "platform_run": 51896549351,
+  "source_commit": "554ec62845f40848d6f0943128b9a0e9557edf39",
+  "checks": {
+    "relational": {
+      "job": 160449942002,
+      "artifact_id": 17891144672,
+      "artifact_sha256": "1905d2fba10004ef937f924e57cbec9cd87bbef63805ed8bf49c1a0e10e0d7dc",
+      "coverage_sha256": "8ceab136bbda07e3101aae85ea089206334562ed6e04745389cb02a918ed4e61",
+      "same_profile_bytes_as_independent_qa": false,
+      "cases": [
+        "TestMySQLAccessStoreContract",
+        "TestMySQLAdmissionStoreContract",
+        "TestMySQLAssetStoreContract",
+        "TestMySQLExecutionAccountStoreContract",
+        "TestMySQLIssueStoreContract",
+        "TestMySQLPreviewStoreContract",
+        "TestMySQLProjectStoreContract",
+        "TestMySQLRunEvalStoreContract",
+        "TestMySQLRunStoreContract",
+        "TestMySQLWorkflowStoreContract",
+        "TestPostgresAccessStoreContract",
+        "TestPostgresAdmissionStoreContract",
+        "TestPostgresAssetStoreContract",
+        "TestPostgresExecutionAccountStoreContract",
+        "TestPostgresIssueStoreContract",
+        "TestPostgresPreviewStoreContract",
+        "TestPostgresProjectStoreContract",
+        "TestPostgresRunEvalStoreContract",
+        "TestPostgresRunStoreContract",
+        "TestPostgresWorkflowStoreContract",
+        "TestSQLiteAccessStoreContract",
+        "TestSQLiteAdmissionStoreContract",
+        "TestSQLiteAssetStoreContract",
+        "TestSQLiteExecutionAccountStoreContract",
+        "TestSQLiteIssueStoreContract",
+        "TestSQLitePreviewStoreContract",
+        "TestSQLiteProjectStoreContract",
+        "TestSQLiteRunEvalStoreContract",
+        "TestSQLiteRunStoreContract",
+        "TestSQLiteWorkflowStoreContract"
+      ],
+      "fixture_cleanup_verified": true
+    },
+    "mongodb-engine": {
+      "job": 160449941912,
+      "artifact_id": 17891099820,
+      "artifact_sha256": "f03f03973f34e390ed802f442c16b0253c510c7531ad95553ab27d2051605cdd",
+      "coverage_sha256": "718d9a7f289c41109e340b39f6ee7bcb4ea35de594bc800026cd0a10eba05175",
+      "same_profile_bytes_as_independent_qa": false,
+      "cases": [
+        "TestMongoEngineApprovalCommitsAcrossWaitingWorkerRelease",
+        "TestMongoEngineFixedAdmissionStartsFIFOOnWorkerStartup",
+        "TestMongoEngineRuntimeFixedDispatchDecisionAndInstanceControl",
+        "TestMongoEngineWorkspaceBindsAndFencesWorkerTakeover",
+        "TestMongoExecutionCatalogRuntimeBundleAndFrozenSandbox",
+        "TestMongoExecutionConfigurationRuntimeCredentialAndRepository",
+        "TestMongoFixedRunnerRuntimeWithoutSQLScriptApprovalAndCleanup",
+        "TestMongoProjectAutoRunnerEngineWaitsAndPreservesFrozenCheckout"
+      ],
+      "fixture_cleanup_verified": true
+    },
+    "postgres-runner": {
+      "job": 160449942053,
+      "artifact_id": 17892083898,
+      "artifact_sha256": "9279f8189d7c983d7355c3f30303b6929d3ae54bbb506cf9ead13dff20ac617f",
+      "coverage_sha256": "80abe0a6d5d1967dfac21c8463f1146a38ee0663558d37b1e135e063d0adde36",
+      "cases": [
+        "TestMantisHubAutomaticDispatchRecoversAfterRestart",
+        "TestMantisHubDispatchBlocksAfterRunnerConfirmsCancellation",
+        "TestMantisHubDispatchBlocksAfterRunnerFailure",
+        "TestMantisHubDispatchRecordsLateRunnerResultAfterLeaseExpiry",
+        "TestMantisHubDispatchRecoversRunnerAfterLostReceipt",
+        "TestMantisHubDispatchRecoversRunnerInSameRequestAfterGatewayError",
+        "TestMantisHubDispatchSendsReviewNotice",
+        "TestMantisPostgresDispatchAutomaticRecoversAcrossWorkers",
+        "TestMantisPostgresDispatchBlocksAfterRunnerFailure",
+        "TestMantisPostgresDispatchFencesResultAfterAgentRevocation",
+        "TestMantisPostgresDispatchRecoversCancellationAfterRestart",
+        "TestMantisPostgresDispatchRecoversRunnerAfterLostReceipt",
+        "TestMantisPostgresDispatchRecoversRunnerInSameRequestAfterGatewayError",
+        "TestMantisPostgresDispatchSealsCancellationBeforeCreation",
+        "TestMantisPostgresDispatchSendsReviewNotice"
+      ],
+      "fixture_cleanup_verified": true
+    }
+  }
+}

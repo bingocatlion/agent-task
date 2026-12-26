@@ -1,0 +1,30 @@
+{
+  "status": "business-tests-passed-coverage-capture-failed",
+  "source_commit": "bb523de278314524b4090ec9ed3f0457cae465e4",
+  "run": 51897327087,
+  "job": 160452437338,
+  "artifact_id": 17892476858,
+  "artifact_sha256": "4bea804939a4fd7388276e2fb58e1dc07b9302789960fd12200706e24a12e71e",
+  "scenarios": {
+    "script-chain": {
+      "test": "TestScyllaNativeChainThroughHTTPAndProductionRunner",
+      "test_passed": true,
+      "coverage_available": false,
+      "cleanup_exit": 0
+    },
+    "gate-rework": {
+      "test": "TestScyllaNativeGateReworkThroughHTTPAndProductionRunner",
+      "test_passed": true,
+      "coverage_available": false,
+      "cleanup_exit": 0
+    },
+    "cleanup-recovery": {
+      "test": "TestScyllaExecutionBinaryRunnerRecoversCleanupBeforeRelease",
+      "test_passed": true,
+      "coverage_available": false,
+      "cleanup_exit": 0
+    }
+  },
+  "diagnosis": "The instrumented Go test command overrides GOCOVERDIR for the test process. Child Execution and Runner counters were not retained in the fixture scope. The repeat run sets a separate child coverage directory. No statement counts from the failed capture are admitted.",
+  "repeat_run": 51900070489
+}

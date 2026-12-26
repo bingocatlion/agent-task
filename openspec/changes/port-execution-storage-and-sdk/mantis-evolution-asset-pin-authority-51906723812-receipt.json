@@ -1,0 +1,11 @@
+{
+  "status": "selected-run-pin-authorization-passed",
+  "run": 51906723812,
+  "job": 160482404045,
+  "source_commit": "cf8e61ffacdddfd809af93b61689935c5ad8e369",
+  "artifact_id": 17895473399,
+  "artifact_sha256": "10ee72f750080626cef1da3d3aa3698e2740f95fd981e5990937aa4a846e5700",
+  "coverage_sha256": "3bbe1c91ced0a418bacbe9de17ffd9ef3edc984844674c29eac204b3a3a31413",
+  "passed_test": "TestEvolutionAssetPinsUseSelectedRunAuthorization",
+  "scope": "Two isolated SQLite stores, authenticated HTTP route, legacy unstamped Run following the current Issue scope, authorization recheck after a real Issue move, personal workspace, and explicit unavailable error when the evolution ledger read fails. The test verifies that ordinary admission freezes the project and uses a genuinely unstamped row for the historical case."
+}

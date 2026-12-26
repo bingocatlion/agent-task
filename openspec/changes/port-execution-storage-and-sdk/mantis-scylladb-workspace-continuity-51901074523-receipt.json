@@ -1,0 +1,98 @@
+{
+  "status": "all-three-scenarios-and-native-profiles-verified",
+  "run": 51901074523,
+  "job": 160464454209,
+  "source_commit": "31946620fad279a11d9e2ac4b1a1aeab286989b8",
+  "artifact_id": 17893898190,
+  "artifact_sha256": "3df7dfd2444202fc173e67a6a4df7b881ebbb5734e3eb63474cb460ba5480a3e",
+  "platform_run": 51896549351,
+  "platform_source_commit": "554ec62845f40848d6f0943128b9a0e9557edf39",
+  "platform_statements": 164315,
+  "platform_covered_statements": 137559,
+  "scenarios": {
+    "script-chain": {
+      "test": "TestScyllaNativeChainThroughHTTPAndProductionRunner",
+      "test_passed": true,
+      "cleanup_exit": 0,
+      "candidate_builds": [
+        "agentflow",
+        "agentflow-runner"
+      ],
+      "counter_files": 4,
+      "coverage_sha256": "5e4ba5c47f801505f2c1c2c85329bfef275612c18c58abf17e62791a5371c0ce",
+      "files": {
+        "agentflow/internal/runstore/scylladb/fixed_native_script.go": {
+          "covered": 88,
+          "statements": 176
+        },
+        "agentflow/internal/scyllaworker/service.go": {
+          "covered": 129,
+          "statements": 235
+        }
+      },
+      "additional_statements": 5,
+      "unmatched_covered_blocks_excluded": 240
+    },
+    "gate-rework": {
+      "test": "TestScyllaNativeGateReworkThroughHTTPAndProductionRunner",
+      "test_passed": true,
+      "cleanup_exit": 0,
+      "candidate_builds": [
+        "agentflow",
+        "agentflow-runner"
+      ],
+      "counter_files": 4,
+      "coverage_sha256": "e1c3806ea266b45b581b4a0cc850225fbb102398b10764d8aafae56fecc53788",
+      "files": {
+        "agentflow/internal/httpapi/fixed_execution_native.go": {
+          "covered": 133,
+          "statements": 241
+        },
+        "agentflow/internal/runstore/scylladb/fixed_native_rework.go": {
+          "covered": 77,
+          "statements": 126
+        }
+      },
+      "additional_statements": 21,
+      "unmatched_covered_blocks_excluded": 240
+    },
+    "cleanup-recovery": {
+      "test": "TestScyllaExecutionBinaryRunnerRecoversCleanupBeforeRelease",
+      "test_passed": true,
+      "cleanup_exit": 0,
+      "candidate_builds": [
+        "agentflow",
+        "agentflow-runner"
+      ],
+      "counter_files": 4,
+      "coverage_sha256": "cc4b21a6bd2fff57c2fd8154d9c4b5e5070f6ea01b91889d74e8935741decc06",
+      "files": {
+        "agentflow/internal/runstore/scylladb/fixed_native_cleanup.go": {
+          "covered": 98,
+          "statements": 151
+        },
+        "agentflow/internal/runstore/scylladb/fixed_native_cleanup_coordinator.go": {
+          "covered": 32,
+          "statements": 53
+        }
+      },
+      "additional_statements": 0,
+      "unmatched_covered_blocks_excluded": 240
+    }
+  },
+  "scylla_additional_statements": 22,
+  "mongodb_browser_additional_statements_against_latest_platform": 27,
+  "combined_unique_additional_statements_against_latest_platform": 49,
+  "top_files": {
+    "agentflow/internal/runstore/mongodb/run_http_list.go": 20,
+    "agentflow/internal/runstore/scylladb/run_http.go": 7,
+    "agentflow/internal/runstore/scylladb/artifacts.go": 7,
+    "agentflow/internal/httpapi/fixed_execution_server.go": 5,
+    "agentflow/internal/runstore/scylladb/fixed_native_rework.go": 3,
+    "agentflow/internal/httpapi/fixed_execution_native.go": 2,
+    "agentflow/internal/httpapi/runs.go": 2,
+    "agentflow/internal/runstore/mongodb/issue_closure.go": 2,
+    "agentflow/internal/runstore/mongodb/issue_task_reconciliation.go": 1
+  },
+  "scope": "Exact Linux amd64 CI QA commit with single-node ScyllaDB. Cross-candidate comparison only admits identical coverage block coordinates and statement counts. The profiles are not yet admitted by the official same-commit Platform aggregate and do not establish physical RF3."
+}

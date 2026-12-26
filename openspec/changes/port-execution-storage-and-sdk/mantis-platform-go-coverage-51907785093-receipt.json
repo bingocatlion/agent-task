@@ -1,0 +1,22 @@
+{
+  "status": "threshold-failed-compact-report-verified",
+  "source_commit": "f184a1cbbeb82fa766ffe73ef75990416eea3369",
+  "run": 51907785093,
+  "coverage_job": 160499691580,
+  "platform_required_job": 160502205747,
+  "passed_jobs": 95,
+  "artifact_id": 17897954406,
+  "artifact_sha256": "3cddd0ac5906ab09d23e37349c76680abdc1838f4aea7fcd87acdf491a5ae54c",
+  "statement_threshold_percent": 84.8,
+  "statement_percent": 83.7531,
+  "statements_covered": 137649,
+  "statements_total": 164351,
+  "statements_to_threshold": 1721,
+  "matched_new_statements_from_separate_QA_profiles": {
+    "postgres_execution_http": 12,
+    "mongodb_runner": 12,
+    "mui_runner_modes": 27
+  },
+  "supplemental_exact_matching_statements_deduplicated": 51,
+  "scope": "Verified exact statement blocks and every per-file subtotal against the published Platform artifact. Other-source QA profiles are used only to locate gaps."
+}

@@ -1,0 +1,33 @@
+{
+  "status": "same-commit-six-mongodb-browser-workflows-verified",
+  "source_commit": "f184a1cbbeb82fa766ffe73ef75990416eea3369",
+  "run": 51907785093,
+  "job": 160485812504,
+  "artifact_id": 17896896330,
+  "artifact_sha256": "84e765429ee6ac13a3388a29757cb7d2f8f0c700271b57266655f0b63882037d",
+  "coverage_sha256": "eaf745f716f13e56a80a0b19fd2e696fe29f3bb73727e3028a883f09b2ebeba7",
+  "test_results": {
+    "TestMongoExecutionBinaryAuditsThenRunsHubApproval": "pass",
+    "TestMongoExecutionBinaryBrowserRejectsAndReworks": "pass",
+    "TestMongoExecutionBinaryBrowserDispatchesIssue": "pass",
+    "TestMongoExecutionBinaryWorkerReconcilesHistoricalIssueTask": "pass",
+    "TestMongoExecutionBinaryBrowserClosesAndReopensIssue": "pass",
+    "TestMongoExecutionBinaryBrowserDeletesSettledIssue": "pass"
+  },
+  "native_processes": {
+    "builds_with_counters": 2,
+    "counter_files": 43
+  },
+  "deletion_diagnostics": [
+    "issue_deletion_checkpoint:confirmation-busy-observed",
+    "issue_deletion_checkpoint:fixture-started",
+    "issue_deletion_checkpoint:invoke-browser",
+    "issue_deletion_checkpoint:verify-browser-receipt",
+    "issue_deletion_checkpoint:verify-deletion-ledger",
+    "issue_deletion_checkpoint:verify-original-dispatch",
+    "issue_deletion_checkpoint:verify-runner-cleanup"
+  ],
+  "cleanup_exit": 0,
+  "matching_additional_statements": 27,
+  "scope": "Same-commit Platform job with real Execution and Runner process counters. The full Platform gate and physical RF3 measurements remain pending."
+}

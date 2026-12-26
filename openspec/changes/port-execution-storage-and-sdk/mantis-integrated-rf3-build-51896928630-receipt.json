@@ -1,0 +1,28 @@
+{
+  "status": "candidate-and-control-builds-verified",
+  "scope": "Verified release-mode Linux amd64 executable identity and archive contents. Candidate physical RF3 measurements and final Platform validation remain open.",
+  "build_run": 51896928630,
+  "workflow_commit": "c88bbf67b220195e434c99fa642069af3c511e19",
+  "control_original_build_run": 51887332482,
+  "control_matches_previous_dual_backend_physical_binary_sha256": true,
+  "builds": {
+    "candidate": {
+      "source_commit": "554ec62845f40848d6f0943128b9a0e9557edf39",
+      "source_tree": "a13774d0d7ca001a85ec046ea52bed39fcfc52f6",
+      "artifact_id": 17892581506,
+      "github_artifact_digest": "sha256:a49cc6263aab5937e247a2e7d7ae04c006adb9478ecde75a7a4c81c33c6a5073",
+      "inner_archive_sha256": "b63fc4204d8d4dc8fdbbaaf75ce7fff5cba985a1858fcaa91263d72a6e43d402",
+      "execution_sha256": "8316db342804e822aa4cc64fcc265da1d2ea67ac777efd040861cf9164ffb700",
+      "runner_sha256": "a74a5d1dd02309413863b526e7fccccb7a744dba83f6973806b0438a7c5106e2"
+    },
+    "control": {
+      "source_commit": "aacca503c99c6b5989d72fb8a25cfa25252158af",
+      "source_tree": "bf9b0dab70f0e4790680918596597e68cefebe3e",
+      "artifact_id": 17888242912,
+      "github_artifact_digest": "sha256:571d1d94d336623093695325a8c52f264bd4db705dc124ad6d9e6b86f70cecc8",
+      "inner_archive_sha256": "fedaf4f8b1272a4bc341927c4685533dc53013a10d9c923113cdabdcf7cff5e6",
+      "execution_sha256": "f6210e65e003215c227bb7e1615a4189564733bc3843c097c0a9b933a080c1fc",
+      "runner_sha256": "86a5aafd037b73963c2fa79b7b1693e56b93c532d6d242d973e3ef87b69367dc"
+    }
+  }
+}

@@ -5,13 +5,13 @@ set -euo pipefail
 umask 077
 
 if [[ $# != 2 ]]; then
-  printf 'usage: %s evidence-directory runstore-0|runstore-1|runstore-2|fixed-dispatch|issue-dispatch-recovery|child-authority|engine-recovery|http|http-notifications|http-native-recovery\n' "$0" >&2
+  printf 'usage: %s evidence-directory runstore-0|runstore-1|runstore-2|fixed-dispatch|issue-dispatch-recovery|child-authority|engine-recovery|http|http-notifications|http-native-recovery|http-native-browser\n' "$0" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
   runstore-[0-2]|fixed-dispatch|issue-dispatch-recovery) suite=runstore ;;
-  child-authority|engine-recovery|http|http-notifications|http-native-recovery) suite=$shard ;;
+  child-authority|engine-recovery|http|http-notifications|http-native-recovery|http-native-browser) suite=$shard ;;
   *) printf 'Unknown MongoDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
 esac
 
@@ -49,16 +49,35 @@ if [[ $suite == http-notifications ]]; then
   fi
   http_tests=(TestMongoFixedExecutionBindsDingTalkAndDeliversWorkflow)
 fi
-if [[ $suite == http-native-recovery ]]; then
+browser_module=''
+native_processes=false
+if [[ $suite == http-native-recovery || $suite == http-native-browser ]]; then
+  native_processes=true
   if [[ ! -x ${MANTIS_EXECUTION_BIN:-} || ! -x ${MANTIS_RUNNER_BIN:-} || ! -x ${MANTIS_HUB_BIN:-} ]]; then
     printf 'Set MANTIS_EXECUTION_BIN, MANTIS_RUNNER_BIN and MANTIS_HUB_BIN to the candidate binaries.\n' >&2
     exit 2
   fi
+fi
+if [[ $suite == http-native-recovery ]]; then
   http_tests=(
     TestMongoExecutionBinarySeparateAPIAndWorker
     TestMongoExecutionBinaryProjectAutoAssignsAndRecoversQueue
     TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt
     TestMongoExecutionBinaryRestoresRunnerCheckpointThroughPeerAPI
+  )
+elif [[ $suite == http-native-browser ]]; then
+  browser_module=${MANTIS_EXECUTION_PLAYWRIGHT:-}
+  if [[ ! -f $browser_module ]]; then
+    printf 'Set MANTIS_EXECUTION_PLAYWRIGHT to the installed Playwright module.\n' >&2
+    exit 2
+  fi
+  http_tests=(
+    TestMongoExecutionBinaryAuditsThenRunsHubApproval
+    TestMongoExecutionBinaryBrowserRejectsAndReworks
+    TestMongoExecutionBinaryBrowserDispatchesIssue
+    TestMongoExecutionBinaryWorkerReconcilesHistoricalIssueTask
+    TestMongoExecutionBinaryBrowserClosesAndReopensIssue
+    TestMongoExecutionBinaryBrowserDeletesSettledIssue
   )
 fi
 if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
@@ -171,11 +190,11 @@ snapshot_resources before_startup
 } > "$evidence/provenance.txt"
 
 go_flags=(-mod=readonly "-p=$parallelism" -count=1 -json -covermode=set -coverpkg=agentflow/internal/...)
-if [[ $suite == http-notifications || $suite == http-native-recovery ]]; then
+if [[ $suite == http-notifications || $native_processes == true ]]; then
   candidate=$(git rev-parse HEAD)
   go_version=$(go env GOVERSION)
   programs=("runner:$MANTIS_RUNNER_BIN" "hub:$MANTIS_HUB_BIN")
-  if [[ $suite == http-native-recovery ]]; then
+  if [[ $native_processes == true ]]; then
     programs+=("execution:$MANTIS_EXECUTION_BIN")
   fi
   for entry in "${programs[@]}"; do
@@ -409,10 +428,10 @@ elif [[ $suite == engine-recovery ]]; then
     go test "${go_flags[@]}" -parallel=1 -timeout=8m -coverprofile="$scratch/tests.out" \
       -run "$engine_recovery_pattern" ./internal/engine \
       > "$log_dir/tests.jsonl" 2> "$log_dir/go-test.stderr.log" || test_status=$?
-elif [[ $suite == http-native-recovery ]]; then
+elif [[ $native_processes == true ]]; then
   http_pattern=$(IFS='|'; printf '^(%s)$' "${http_tests[*]}")
   mkdir -- "$scratch/process-coverage"
-  GOCOVERDIR="$scratch/process-coverage" MANTIS_EXECUTION_TEST_MONGODB_URI="$uri" MANTIS_EXECUTION_PLAYWRIGHT='' \
+  GOCOVERDIR="$scratch/process-coverage" MANTIS_EXECUTION_TEST_MONGODB_URI="$uri" MANTIS_EXECUTION_PLAYWRIGHT="$browser_module" \
     go test -mod=readonly -p=1 -parallel=1 -count=1 -json -timeout=8m \
       -run "$http_pattern" ./internal/httpapi \
       > "$evidence/tests.jsonl" 2> "$evidence/go-test.stderr.log" || test_status=$?
@@ -489,6 +508,15 @@ elif suite == "http-native-recovery":
         package + "/project_auto_queue.go",
         package + "/run_workspaces.go",
         "agentflow/internal/runner/workspace.go",
+    )
+elif suite == "http-native-browser":
+    http_files = (
+        http_package + "/fixed_execution_server.go",
+        http_package + "/issue_fixed_dispatch.go",
+        http_package + "/run_gate_rejection.go",
+        package + "/issue_dispatch.go",
+        package + "/gate_rejection.go",
+        "agentflow/internal/runner/daemon.go",
     )
 required = {
     "TestDispatchCatalogReplicaSet",
@@ -731,7 +759,7 @@ def strict_plan_summary(blocks):
 
 
 native_processes = None
-if suite == "http-native-recovery":
+if suite in {"http-native-recovery", "http-native-browser"}:
     blocks = read_profile(scratch / "process.out")
     directory = scratch / "process-coverage"
     metadata_ids = {path.name.split(".")[1] for path in directory.glob("covmeta.*")}

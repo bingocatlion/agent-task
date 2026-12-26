@@ -8,6 +8,7 @@
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
   - 50eda556 的正式 Go 语句覆盖率为 84.1012%（138,227 / 164,358）。99 项上游作业通过，较 e1890f17 新增 265 条，距 84.8% 还差 1,149 条。 [整仓回执](mantis-platform-go-coverage-51938561722-receipt.json)
+  - 508d4190 的本地 ScyllaDB Skill 并发替换和 MongoDB 需求关闭审计专项共通过 7 项，两项新增用例各额外连跑 3 次。按语句位置和语句数核对，较 50eda556 的正式明细新增 40 条命中。正式整仓覆盖率待 CI 汇总。 [本地双库回执](mantis-local-storage-regressions-508d4190-receipt.json)
   - 38802329 的 Linux 关系库专项通过 6 项用例和 8 项子用例，涵盖 API 重开、旧租约拒写、SQL 启动审计、历史产物、日志分页和检查点。夹具已清理。相对 50eda556 官方覆盖率记录，独立核对到 20 条新增语句命中，下一候选仍须按同一提交汇总。 [专项回执](mantis-relational-continuity-51941642703-receipt.json) [真库作业](https://github.com/bingocatlion/agent-task/actions/runs/51941642703/job/160593316598)
   - e1890f17 的正式 Go 语句覆盖率为 83.9399%（137,962 / 164,358）。99 项上游作业通过，覆盖率门禁仍差 1,414 条语句。两个关系库专项与同次统计对齐去重后，样本合计为 84.1006%，距门槛仍差 1,150 条。4745c6f0 已启动同提交整仓汇总。 [覆盖回执](mantis-platform-go-coverage-51928663751-receipt.json) [正式汇总](https://github.com/bingocatlion/agent-task/actions/runs/51928663751/job/160564248684) [新候选 CI](https://github.com/bingocatlion/agent-task/actions/runs/51932551289)
   - 247838bf 的整仓 Go 语句覆盖率为 83.8700%（137,847 / 164,358）。99 项作业通过，覆盖率和最终放行检查未通过。逐文件核对后确认覆盖数增加 49，距 84.8% 门槛还差 1,529 条。 [整仓回执](mantis-platform-go-coverage-51924055600-receipt.json) [正式汇总](https://github.com/bingocatlion/agent-task/actions/runs/51924055600/job/160549108811)
@@ -80,6 +81,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
 ## 4. MongoDB and ScyllaDB
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
+  - 508d4190 在本地 MongoDB 7.0.34 单成员副本集验证需求手动关闭、重复关闭、跨项目拒绝、写权限撤销与显式重开，原关闭审计和操作者均保留。发布线 MongoDB 8.0.32 和物理容量复验继续开放。 [本地双库回执](mantis-local-storage-regressions-508d4190-receipt.json)
   - 4745c6f0 的 Linux amd64 同提交复跑在 MongoDB 8.0.32 通过全部六项浏览器与真实 Runner 用例，捕获 43 份进程计数，夹具已清理。汇总下载的是首次失败的同名制品，未进入覆盖率计算。已让通过的覆盖计数和失败诊断以不同的制品名发布。 [复跑回执](mantis-mongodb-browser-rerun-51932551289-receipt.json) [复跑作业](https://github.com/bingocatlion/agent-task/actions/runs/51932551289/job/160577931081)
   - 247838bf 的 MongoDB 三个 Runstore 分片通过，同提交复核确认 207 项测试的分片清单完整。工作区编辑与事务中止两项回归及其子用例合计 11 项通过，命中工作区编辑文件的 38 条语句。三个测试夹具均已清理。 [同提交回执](mantis-mongodb-runstore-workspace-51924055600-receipt.json) [分片 1](https://github.com/bingocatlion/agent-task/actions/runs/51924055600/job/160537857682) [分片 2](https://github.com/bingocatlion/agent-task/actions/runs/51924055600/job/160537857936)
   - MongoDB 8.0.32 副本集上的 Runner 专项通过终端与产物、执行台派发与审批，以及 Hub 原任务和 tasks.md 回写。使用进程内的实际 Go Runner 与同提交 Hub，三项均通过，夹具已清理。另已核对 f184a1cb 同提交的六项 Chrome 与独立 Runner 进程验收和 43 份覆盖计数。 [Runner 回执](mantis-mongodb-runner-daemon-contract-51909341322-receipt.json) [同提交 Chrome 回执](mantis-mongodb-native-browser-51907785093-receipt.json)
@@ -104,6 +106,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 7c4e3ebf 新增可选的 v2 冻结 Issue 证据，涵盖原项目全部需求，包括没有 Run 和 MR 的历史需求。导出保留原身份、归属、生命周期、完成与澄清事实、操作和可核对 MR 引用。原 v1 回执仍可复验。v2 原生 CLI、冻结源重放及目标只读验证已在候选 83062412 的认证双库通过。完整历史报表继续等待 Insight 去重证明与交付归因。 [认证双库证据](platform-83062412-authenticated-recovery-receipt.json) [Platform 双库复验](https://github.com/bingocatlion/agent-task/actions/runs/51242972723)
   - 已新增可选的冻结 Insight v2 离线导出。它沿用独立批准的冻结归档，校验原范围和两个原始标识，并提供逐条可复算的业务数据摘要。v1 维持原校验。跨来源统计仍需独立的别名授权。有数据的归档在 MySQL 与 MongoDB 双库通过，并核对真实 CLI 执行 v2 导出和摘要生成。空归档也通过同候选双库复验，附带两项参数与审批校验回执。 [空归档复验](https://github.com/bingocatlion/agent-task/actions/runs/51250117133) [专项回执](platform-1196f5ff-domain-and-replay-receipt.json)
 - [ ] 4.2 Implement ScyllaDB conditional writes and partitioned projections.
+  - 508d4190 在本地 ScyllaDB 2025.1.17 用两个独立连接并发替换同一 Skill 包。只有一份完整包发布，旧快照在删除和重建后仍被拒绝。临时测试 keyspace 已清理。 [本地双库回执](mantis-local-storage-regressions-508d4190-receipt.json)
   - 968ae482 在 ScyllaDB 2025.1.17 的空库和已初始化目录中拒绝 25 个跳级请求。复查确认表结构和迁移账本保持原样，随后合法的下一步升级成功并保留原历史。升级顺序、历史目录和 MySQL 原运行证据三组专项相对 247838bf 去重后新增 111 条语句命中，下一轮整仓 CI 将汇总正式覆盖率。 [ScyllaDB 回执](mantis-scylla-catalog-order-51927655695-receipt.json) [真库复验](https://github.com/bingocatlion/agent-task/actions/runs/51927655695/job/160549249340)
   - e1890f17 的三个正式 ScyllaDB 存储分片通过 189 项，分片无重叠且无跳过。八项历史目录和升级顺序检查均执行，三套夹具已清理。逐块比对相对 247838bf 增加 57 条语句命中。该回执记录存储分片的结果，三机物理复验仍待执行。 [同提交回执](mantis-platform-scylla-storage-51928663751-receipt.json) [正式 CI](https://github.com/bingocatlion/agent-task/actions/runs/51928663751)
   - 661fadf1 在 ScyllaDB 2025.1.17 通过七项历史目录与原生恢复回归，核对 v25 至 v29 迁移续跑、目录谱系隔离、原快照保留及条件写保护。测试夹具已清理。相对 247838bf，专项新增 34 条语句命中。后续按三分片执行相同合同。 [ScyllaDB 回执](mantis-scylla-historical-catalogs-51926864199-receipt.json) [真库复验](https://github.com/bingocatlion/agent-task/actions/runs/51926864199/job/160546728977)

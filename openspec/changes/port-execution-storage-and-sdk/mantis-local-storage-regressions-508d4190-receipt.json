@@ -1,0 +1,41 @@
+{
+  "source_commit": "508d41908b412016e1769dc191c838b2c8c5a35e",
+  "environment": {
+    "test_host": "darwin/arm64",
+    "go_version": "1.26.12",
+    "database_topology": "two separate loopback fixtures, each with one database node"
+  },
+  "scylladb": {
+    "version": "2025.1.17-0.20261111.ba0acfcb6d74",
+    "docker_image_id": "sha256:ccc8b90808dae716921398b35bb97cdd2f62a4b91454d35a58d0ce2884053c30",
+    "selected_test_pattern": "^TestScyllaExecutionAssetSkill",
+    "passed": 3,
+    "skipped": 0,
+    "additional_repeats_of_new_test_passed": 3,
+    "coverage_sha256": "f2779c17e6d37354bfebe0b5c34bab81f402d46fb28d04ad1a68ca85db6ab2f0",
+    "additional_matched_statements": 37,
+    "test_keyspaces_remaining": 0,
+    "fixture_removed": true
+  },
+  "mongodb": {
+    "version": "7.0.34",
+    "docker_image_id": "sha256:f7be895df85631e56b9f0e1852858049a2796c9505c1f82abd5bd1470695ca73",
+    "selected_test_pattern": "^TestMongoIssueClosure",
+    "passed": 4,
+    "skipped": 0,
+    "additional_repeats_of_new_test_passed": 3,
+    "coverage_sha256": "75c27c2633abce5f44e65dae48ddbd36912d6edf608bf180fee0160265cad574",
+    "additional_matched_statements": 3,
+    "test_databases_remaining": 0,
+    "fixture_removed": true
+  },
+  "coverage_comparison": {
+    "baseline_commit": "50eda55607af075f884d84021b235ecc268a6549",
+    "baseline_platform_run_id": 51938561722,
+    "baseline_platform_covered": 138227,
+    "baseline_platform_total": 164358,
+    "comparator": "exact source span and statement count with zero baseline hits",
+    "additional_matched_statements": 40,
+    "qualification": "Local targeted coverage comparison only. A same-commit Platform aggregate and the physical RF3 capacity and recovery gate are still required."
+  }
+}

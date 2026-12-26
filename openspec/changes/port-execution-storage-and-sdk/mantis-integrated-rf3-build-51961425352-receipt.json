@@ -1,0 +1,28 @@
+{
+  "status": "candidate-and-control-capacity-binaries-verified",
+  "candidate": {
+    "source_commit": "1e46115186d139f1c7256d7b0a62cea276a0c180",
+    "source_tree": "4ded6fc8bd5b17381c1cf4f96642c05ca8d461a2",
+    "workflow_commit": "af4d89647ce7a283a36eae85aef07fa4c948daf6",
+    "run": 51961425352,
+    "job": 160655365931,
+    "artifact_id": 17917745775,
+    "github_artifact_size": 57377830,
+    "github_artifact_sha256": "c4ae108b9966135d2a6224b7ad31618b464db87dc9187f45d08e8b3e23e01308",
+    "inner_archive_sha256": "c481a89314d800a9af2cbc5cfe98308194fbd740d5eef29ef16d0afd1db0e373",
+    "execution_sha256": "aaa7e830b5bb84796deb358309013409c177ccfe224e366ca2360b2eef101bbe",
+    "runner_sha256": "dc8eed3aec7bb6e3ebd0d2edff64cf7352864909560b01cdcd958aea340b18a6",
+    "go_toolchain": "go1.26.12 linux/amd64",
+    "verification": ["outer artifact SHA-256", "compressed archive SHA-256 and zstd integrity", "all five file SHA-256 entries", "ELF x86-64", "clean exact VCS revision", "coverage instrumentation absent"]
+  },
+  "control": {
+    "source_commit": "aacca503c99c6b5989d72fb8a25cfa25252158af",
+    "source_tree": "bf9b0dab70f0e4790680918596597e68cefebe3e",
+    "artifact_id": 17888242912,
+    "inner_archive_sha256": "fedaf4f8b1272a4bc341927c4685533dc53013a10d9c923113cdabdcf7cff5e6",
+    "execution_sha256": "f6210e65e003215c227bb7e1615a4189564733bc3843c097c0a9b933a080c1fc",
+    "runner_sha256": "86a5aafd037b73963c2fa79b7b1693e56b93c532d6d242d973e3ef87b69367dc"
+  },
+  "physical_preflight_and_acceptance": "pending",
+  "qualification": "Frozen candidate and historical control artifacts for physical preflight. The current controller still lacks a route through WireGuard, and final release qualification requires the exact published commit and binaries."
+}

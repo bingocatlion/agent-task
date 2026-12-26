@@ -1,0 +1,98 @@
+name: Mantis MySQL run artifact contract
+on:
+  workflow_call:
+  push:
+    branches: [codex/mantis-next-verified-regressions]
+
+permissions:
+  contents: read
+
+jobs:
+  run-artifact-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    env:
+      MYSQL_IMAGE: mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build production embed assets and prepare the native sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Verify the legacy artifact upgrade and interrupted upload replay
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/mantis-mysql-artifact"
+          fixture="mantis-mysql-artifact-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -m 700 "$evidence"
+          cleanup() {
+            result=$?
+            if docker container inspect "$fixture" >/dev/null 2>&1; then
+              docker container rm -f -v "$fixture" >/dev/null || exit 1
+            fi
+            if docker container inspect "$fixture" >/dev/null 2>&1; then
+              exit 1
+            fi
+            printf 'fixture_removed=true\ntest_exit=%s\n' "$result" > "$evidence/status.txt"
+            exit "$result"
+          }
+          trap cleanup EXIT
+          export MYSQL_ROOT_PASSWORD
+          MYSQL_ROOT_PASSWORD=$(openssl rand -hex 24)
+          printf '::add-mask::%s\n' "$MYSQL_ROOT_PASSWORD"
+          docker run --detach --name "$fixture" -p 127.0.0.1::3306 \
+            -e MYSQL_ROOT_PASSWORD -e 'MYSQL_ROOT_HOST=%' -e MYSQL_DATABASE=mantis_test_artifact_blobs \
+            "$MYSQL_IMAGE" >/dev/null
+          for _ in $(seq 1 45); do
+            if docker exec -e MYSQL_PWD="$MYSQL_ROOT_PASSWORD" "$fixture" mysql --protocol=TCP \
+                -h 127.0.0.1 -u root -N -e 'SELECT VERSION()' mantis_test_artifact_blobs \
+                > "$evidence/mysql-version.txt" 2>/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          grep -Fx '8.4.13' "$evidence/mysql-version.txt"
+          docker inspect --format '{{.Image}}' "$fixture" > "$evidence/mysql-image-id.txt"
+          port=$(docker port "$fixture" 3306/tcp | cut -d: -f2)
+          export AGENTFLOW_RUN_ARTIFACT_TEST_DSN="root:$MYSQL_ROOT_PASSWORD@tcp(127.0.0.1:$port)/?parseTime=true"
+          export MANTIS_EXECUTION_TEST_MYSQL_ARTIFACT_DSN="root:$MYSQL_ROOT_PASSWORD@tcp(127.0.0.1:$port)/mantis_test_artifact_blobs?parseTime=true"
+          { git rev-parse HEAD; go version; } > "$evidence/provenance.txt"
+          go test -mod=readonly -p=2 -count=1 -timeout=5m -json -covermode=set \
+            -coverpkg=agentflow/internal/... -coverprofile="$evidence/coverage.out" \
+            ./internal/engine ./internal/repo \
+            -run '^TestMySQL(NodeArtifactCommit|ArtifactBlobInterruptedUpload)$' \
+            > "$RUNNER_TEMP/mysql-artifact-tests.jsonl" || {
+              jq -r 'select(.Action=="build-output" or (.Action=="output" and
+                (.Output|test("FAIL|[.]go:[0-9]+:")))) | .Output' "$RUNNER_TEMP/mysql-artifact-tests.jsonl"
+              exit 1
+            }
+          jq -es '([.[]|select(.Test != null and (.Action=="pass" or .Action=="fail" or .Action=="skip"))|
+            [.Package,.Test,.Action]]|sort) ==
+            [["agentflow/internal/engine","TestMySQLNodeArtifactCommit","pass"],
+             ["agentflow/internal/repo","TestMySQLArtifactBlobInterruptedUpload","pass"]] and
+            ([.[]|select(.Test == null and .Action=="pass")|.Package]|sort) ==
+            ["agentflow/internal/engine","agentflow/internal/repo"]' \
+            "$RUNNER_TEMP/mysql-artifact-tests.jsonl" > "$evidence/test-pass.json"
+          sha256sum "$evidence/coverage.out" | cut -d ' ' -f 1 > "$evidence/coverage.sha256"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mysql-artifact-contract
+          path: ${{ runner.temp }}/mantis-mysql-artifact/
+          if-no-files-found: warn

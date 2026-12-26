@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - ffe91ac9 的 SQLite、MySQL 8.4.13 和认证 TLS PostgreSQL 16.15 共通过 33 项仓储合同。Runner 账号模型目录三库均验证跨账号写入拒绝、重新注册保留目录、按提供方清空以及切换到 API Key 认证后拒绝写入账号目录。三套夹具已清理。 [三库回执](mantis-runner-model-catalog-51913939525-receipt.json) [真库作业](https://github.com/bingocatlion/agent-task/actions/runs/51913939525/job/160505364924)
   - 已核对 7a88cfe6 同提交的 PostgreSQL TLS 执行、MongoDB Runner 回写和 MUI 三模式产物。五份覆盖文件通过提交、用例结果及摘要校验，相比 f184a1cb 精确基线去重后新增 52 条语句。新增 SQLite、MySQL、PostgreSQL 的 Runner 账号模型目录合同，验证跨账号写入拒绝、重新绑定后目录保留、按提供方清空及切换认证方式后的拒绝。真库专项 ffe91ac9 已提交运行。 [同提交回执](mantis-execution-contracts-51912031021-verified-receipt.json) [账号模型目录专项](https://github.com/bingocatlion/agent-task/actions/runs/51913939525)
   - f184a1cb 整仓 CI 的 95 项作业通过。已逐文件核对官方语句明细，覆盖率为 83.7531%（137,649 / 164,351），距 84.8% 还差 1,721 条。新接入的三组已通过专项按相同位置去重后，对本次基线另有 51 条增量。正式覆盖率仍以新候选同提交汇总为准。 [整仓回执](mantis-platform-go-coverage-51907785093-receipt.json) [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/51907785093/job/160499691580)
   - 集成候选 7a88cfe6 已将 PostgreSQL TLS 执行接口、MongoDB Runner 回写及 MUI 三模式接入同提交整仓门禁。本机用原专项制品核对三条证据链，旧提交及改动的覆盖文件均被拒绝。五份专项证据与 554ec628 的整仓基线按语句位置和数量核对，去重后新增 100 条。正式覆盖率由新 Platform CI 汇总，f184a1cb 仍为已冻结的三机预验候选。 [集成回执](mantis-execution-contract-platform-51912031021-receipt.json) [Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/51912031021)

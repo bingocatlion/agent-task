@@ -1,0 +1,25 @@
+{
+  "status": "verified",
+  "source_commit": "ffe91ac9f0ac5a45e88687f050382590c6f76c8a",
+  "run": 51913939525,
+  "job": 160505364924,
+  "artifact_id": 17898583809,
+  "artifact_sha256": "bb30d76a06b60846097f6371cb571ff91a77882353a89393e73b5a101ec5c5b7",
+  "coverage_sha256": "229d087dd2570fc35c19718e846b46975c46fdc3f0a02d50dbed2a9d5f4bfb3a",
+  "passed_contracts": 33,
+  "runner_login_catalog_cases": [
+    "TestMySQLRunnerLoginCatalogContract",
+    "TestPostgresRunnerLoginCatalogContract",
+    "TestSQLiteRunnerLoginCatalogContract"
+  ],
+  "fixture_cleanup_exit": 0,
+  "postgres_version": "16.15",
+  "postgres_verify_full_roles": 5,
+  "mysql_version": "8.4.13",
+  "baseline_run": 51907785093,
+  "new_matching_statements": 2,
+  "new_statement_files": {
+    "agentflow/internal/repo/runner_models.go": 2
+  },
+  "scope": "Real SQLite, MySQL and authenticated loopback PostgreSQL TLS domain-store contracts. The count against a separate source commit is supplemental."
+}

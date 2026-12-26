@@ -176,7 +176,7 @@ Runner 属主调整并发上限的 HTTP 入口使用选定存储的 `runnerstore
 
 候选 `7bbd81f8` 把 CLI 启用状态与认证方式合并为选定 Runner 仓储的归属校验事务。普通和固定 HTTP 入口共用命令。双 SQLite 验证同 ID 主库隔离、外账户拒绝、错误组合不部分落库及心跳保留配置。隔离 MongoDB 7.0.34 副本集和 ScyllaDB 2025.1.17 分别以事务和注册代次条件写入通过实库回归。共 5 项 Go race 用例通过，无跳过，夹具均清理。9 个文件逐项核对后合入 `4ee69f86`。后续候选 `6ecce0e4` 在 SQLite、MySQL 8.4.13 与经过 TLS `verify-full` 的 PostgreSQL 16.15 上使用两组连接测试心跳与配置并发更新。三个后端均保留两项配置、CLI 版本和沙箱能力，跨账号及无效组合均拒绝。3 项顶层和 6 项子用例通过，无跳过。合同已合入 `be415966`。 [Runner 权限与偏好回执](runner-runtime-preferences-verification-receipt.json)。
 
-候选 `4f9fb872` 把 Codex 和 Claude Code 的账号模型目录接到普通及固定执行 API。归属人可保存、读取和清空各提供方目录，事务内重新核对账号登录模式。固定执行的实时探测校验本 API 上的 Runner 连接归属与会话，轮换后的旧结果被拒绝。现有跨 API 工作区转发没有这组授权凭证，实时模型发现需要 Runner 连接在处理请求的 API。MongoDB、ScyllaDB 和 MySQL 真库及 HTTP 竞态共通过 8 项顶层和 4 项子用例，无跳过。12 个文件核对后合入 `9f1529b6`。PostgreSQL 的模型目录专项实库仍待核对。 [Runner 模型目录回执](runner-login-model-catalog-verification-receipt.json)。
+候选 `4f9fb872` 把 Codex 和 Claude Code 的账号模型目录接到普通及固定执行 API。归属人可保存、读取和清空各提供方目录，事务内重新核对账号登录模式。固定执行的实时探测校验本 API 上的 Runner 连接归属与会话，轮换后的旧结果被拒绝。现有跨 API 工作区转发没有这组授权凭证，实时模型发现需要 Runner 连接在处理请求的 API。MongoDB、ScyllaDB 和 MySQL 真库及 HTTP 竞态共通过 8 项顶层和 4 项子用例，无跳过。12 个文件核对后合入 `9f1529b6`。PostgreSQL TLS 和 SQLite、MySQL 的模型目录已通过仓储合同复验。 [模型目录三库回执](mantis-runner-model-catalog-51913939525-receipt.json)。 [Runner 模型目录回执](runner-login-model-catalog-verification-receipt.json)。
 
 固定执行模式已接入 Runner 和 CLI 维护路由。主库和执行库出现同名机器时按选定注册库核对归属，发送更新请求前复核已连接会话，外部账号和旧连接无法发送更新。MongoDB 真实 HTTP 入口通过权限用例，ScyllaDB 完整执行 API 通过新构建 Runner 的维护状态查询与终端输出回归。首轮 ScyllaDB 夹具只挂载机器领单路由，维护请求返回 404，改用完整服务后两项复跑通过。共 7 项顶层用例通过，无跳过，已合入 `d4689687`。真机仅查询维护状态，未执行实际升级。 [固定维护验收回执](runner-fixed-maintenance-verification-receipt.json)。
 

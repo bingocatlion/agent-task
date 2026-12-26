@@ -62,5 +62,24 @@
     "database_status": "passed",
     "api_health_http_status": 200
   },
-  "local_instrumented_chain_validator_statements_reached": 40
+  "local_instrumented_chain_validator_statements_reached": 40,
+  "hosted_arm64_verified_job": {
+    "id": 160706589197,
+    "conclusion": "success",
+    "artifact_id": 17925445850,
+    "artifact_sha256": "cf70f4f1fcfc5237bb18390a3733379b86fafcd8f22042a8371fdd847f94a35a",
+    "shell_chain_elapsed_seconds": 29.47,
+    "shell_chain_test_log_sha256": "a95dc13ea9508197134bc590604bd080545f2ae0b1fbe8432f947211bfeecdeb",
+    "shell_chain_cleanup_log_sha256": "6ecb52bc69b408fdd65f17818fecdbaf6bd5283a16015df359fe238e2aed0bca",
+    "process_profile_sha256": "e9fa821387ca607fc20faa79bf1291c6510064129986d6a7882c1fb3afc5ae00",
+    "chain_validator_statements_reached": 41,
+    "native_return_verdict_sha256": "2837265ceed90466acce01967820cfae908ae70b0e13b00ec1802fcce825f3e3",
+    "report_return_verdict_sha256": "6787fbf57cea2900feb265195a8ced97749ea554d5d90b919836f5c4e355220e",
+    "verified": [
+      "settled Shell chain staging and source-free MySQL readback",
+      "legacy reverse refusals and cancelled-run return",
+      "native Issue recovery with a real Runner and ordinary runtime restart",
+      "historical report return and clean fixture teardown"
+    ]
+  }
 }

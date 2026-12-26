@@ -1,0 +1,66 @@
+{
+  "suite": "http-native-recovery",
+  "fixed_http": {
+    "package": "agentflow/internal/httpapi",
+    "go_test_exit": 0,
+    "package_result": "pass",
+    "passed": true,
+    "test_results": {
+      "TestMongoExecutionBinarySeparateAPIAndWorker": "pass",
+      "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt/automatic": "pass",
+      "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt/fixed": "pass",
+      "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt": "pass",
+      "TestMongoExecutionBinaryProjectAutoAssignsAndRecoversQueue": "pass",
+      "TestMongoExecutionBinaryRestoresRunnerCheckpointThroughPeerAPI": "pass"
+    },
+    "test_runs": {
+      "TestMongoExecutionBinarySeparateAPIAndWorker": 1,
+      "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt": 1,
+      "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt/automatic": 1,
+      "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt/fixed": 1,
+      "TestMongoExecutionBinaryProjectAutoAssignsAndRecoversQueue": 1,
+      "TestMongoExecutionBinaryRestoresRunnerCheckpointThroughPeerAPI": 1
+    },
+    "required_tests_not_passed_once": [],
+    "unexpected_tests": [],
+    "failed_test_locations": {},
+    "fixture_diagnostics": {},
+    "files": {
+      "agentflow/internal/httpapi/fixed_execution_server.go": {
+        "statements": 357,
+        "covered": 270
+      },
+      "agentflow/internal/runstore/mongodb/run_children.go": {
+        "statements": 305,
+        "covered": 206
+      },
+      "agentflow/internal/runstore/mongodb/project_auto_queue.go": {
+        "statements": 240,
+        "covered": 188
+      },
+      "agentflow/internal/runstore/mongodb/run_workspaces.go": {
+        "statements": 140,
+        "covered": 67
+      },
+      "agentflow/internal/runner/workspace.go": {
+        "statements": 617,
+        "covered": 133
+      }
+    },
+    "files_without_hits": []
+  },
+  "native_processes": {
+    "builds_with_counters": 2,
+    "counter_files": 28
+  },
+  "source_commit": "5ff5022a1f36c01e01f3e9362a341518021505c2",
+  "run": 51885902589,
+  "job": 160415895208,
+  "artifact_id": 17887259807,
+  "artifact_size": 893710,
+  "artifact_sha256": "79c766359003be98a19c7720a7e443df750049e696e17e2ab8711402dac52270",
+  "coverage_sha256": "ea8e24161f1ce8d16f61928d3fd22ece04b67a450965db91488f6ebc77fcc9c8",
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "scope": "Live MongoDB replica set fixture and native Execution, Runner and Hub binaries. This is not physical RF3 capacity evidence."
+}

@@ -1,0 +1,17 @@
+{
+  "source_commit": "5ff5022a1f36c01e01f3e9362a341518021505c2",
+  "cases": [
+    "TestAssistantSessionListDecoratesRunSessions",
+    "TestProjectConversationsAreReadOnlyForNonMembers",
+    "TestSharedConversationUsesSelectedExecutionStorage",
+    "TestSharedRunConversationVisibilityAndAttribution"
+  ],
+  "coverage_sha256": "60837e98057f775caad00656a67640fb7511f2a670b4254210a3f85dd0554727",
+  "status": "passed",
+  "run": 51885902589,
+  "job": 160415894894,
+  "artifact_id": 17887647475,
+  "artifact_size": 875066,
+  "artifact_sha256": "a9c37240cbf98cb208adc61dd14f6fe1b79541ffeb40b5b19a6a0602aa24ea66",
+  "scope": "Shared conversation list and detail authorization with a real split SQLite fixture, selected metadata and scoped Issue linkage, and existing project-sharing regression."
+}

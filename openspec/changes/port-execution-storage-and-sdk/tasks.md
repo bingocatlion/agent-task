@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 候选 `5ff5022a` 的共享 LOOP 会话专项 4 项通过。双 SQLite 核对会话打开、历史列表、需求筛选和详情的所选库权限；需求迁出后隐藏原关联，运行项目变化后拒绝会话读取。平台原有成员权限和只读视图回归通过。 [共享会话回执](mantis-shared-conversations-51885902589-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51885902589/job/160415894894)
   - 候选 `af8c981c` 的代理执行工作区、Runner 接力、终端会话与 Bash 补全均用真实容器复验，共 6 项通过，无跳过，夹具已清理。累计专项去重覆盖增量增至 318 条，其中此专项新增 24 条未变更源文件语句。Platform 将在同提交重新测量该专项。 [Docker 回执](mantis-docker-workspace-51883497213-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51883497213)
   - `1e783151` 的 Platform 整仓覆盖率为 83.5618%（137,241 / 164,239），距离既定 84.8% 门禁仍差 2,034 条。该结果只对应这一提交。 [整仓覆盖回执](mantis-platform-go-coverage-51879091760-receipt.json) [门禁作业](https://github.com/bingocatlion/agent-task/actions/runs/51879091760/job/160404735860)
   - 新 MySQL 门禁首次运行时发现通知领单用例使用共享夹具的全局队列，返回两次领取。候选 `1cea9fbe` 的隔离复验通过原 35 项，通知先核对队列无其他待领取条目，再按原通知 ID 验证只领取一次。夹具已清理。 [隔离复验回执](mantis-mysql-global-queue-51883763846-receipt.json) [隔离复验 CI](https://github.com/bingocatlion/agent-task/actions/runs/51883763846) [首轮门禁](https://github.com/bingocatlion/agent-task/actions/runs/51882971781/job/160406446352)
@@ -47,6 +48,7 @@
 ## 4. MongoDB and ScyllaDB
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
+  - 候选 `5ff5022a` 用真实 MongoDB 副本集及同提交 Execution、Runner、Hub 复验进程分离、两种嵌套 LOOP、自动队列接力和对等工作区恢复。6 项测试事件全部通过，确认原生进程覆盖，测试和清理均退出 0。三机认证 TLS 的 RF3 容量验收继续开放。 [MongoDB 原生回执](mantis-mongodb-native-recovery-51885902589-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51885902589/job/160415895208)
   - 候选 `b7ae1072` 的真实 Execution、Runner、Hub 与 MongoDB 副本集通过四组原生恢复用例，含 API 与 Worker 分离、自动队列接力、自动与固定 Runner 的嵌套 LOOP，以及经对等 API 恢复原工作区。六项测试事件均通过，确认采集了原生进程覆盖，夹具清理无错误。该专项新增 19 条去重覆盖语句，已接入 Platform。 [原生恢复回执](mantis-mongodb-native-recovery-51874902155-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51874902155)
   - 候选 `8960c3af` 在 MongoDB 8.0.32 副本集夹具上通过六项需求派发恢复用例，无跳过。验证原 Runner 掉线后可重放原回执、被撤权的会话无法读取原回执、需求迁移后原项目历史不外露，以及回切导入的预约缺失或不一致时拒绝发布。两库本轮专项合计较整仓基线新增 25 条互不重复的已覆盖语句，整仓验收仍需新一次完整汇总。 [MongoDB 回执](mantis-mongodb-issue-dispatch-recovery-51872034644-receipt.json) [覆盖增量](mantis-dispatch-recovery-coverage-increment.json)
   - 候选 `1a31c5b5` 的认证 MongoDB HTTP 分片通过。两个 API 使用独立数据库连接并发处理同一到期任务，只提交一条定时 Run。只读成员能查询原任务和 Run，跨项目读取和过期编辑被拒绝，离线 Runner 对下一项留存失败回执。`fixed_project_schedule.go` 在该分片执行 68/101 条 Go 语句，夹具退出与清理均成功。 [真库回执](https://github.com/bingocatlion/agent-task/actions/runs/51858148972)

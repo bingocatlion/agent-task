@@ -1,0 +1,30 @@
+{
+  "status": "five-browser-cases-passed-one-failed",
+  "run": 51903304896,
+  "job": 160471581135,
+  "artifact_id": 17895087559,
+  "artifact_sha256": "7cf10b08855448d107801369e733f0cb60143988d69f39a08cea0ee6288b9b20",
+  "source_commit": "f177f81ffcbf9bd9886eef256c03fe7665b0ef87",
+  "fixture_exit": 1,
+  "cleanup_exit": 0,
+  "native_processes": {
+    "builds_with_counters": 2,
+    "counter_files": 43
+  },
+  "test_results": {
+    "TestMongoExecutionBinaryAuditsThenRunsHubApproval": "pass",
+    "TestMongoExecutionBinaryBrowserRejectsAndReworks": "pass",
+    "TestMongoExecutionBinaryBrowserDispatchesIssue": "pass",
+    "TestMongoExecutionBinaryWorkerReconcilesHistoricalIssueTask": "pass",
+    "TestMongoExecutionBinaryBrowserClosesAndReopensIssue": "pass",
+    "TestMongoExecutionBinaryBrowserDeletesSettledIssue": "fail"
+  },
+  "failure_locations": {
+    "TestMongoExecutionBinaryBrowserDeletesSettledIssue": [
+      "mongodb_execution_issue_deletion_binary_test.go:29"
+    ]
+  },
+  "diagnostic_run": 51905118250,
+  "coverage_admitted": false,
+  "scope": "The digest-verified artifact records the failing test entry and successful cleanup, but omits the failing subprocess detail. The next run emits allowlisted fixture and browser stages."
+}

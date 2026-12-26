@@ -7,6 +7,8 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 候选 7ca2b6ba 的引擎专项通过五项竞态回归。双 SQLite 目录核对同 ID 角色、直接规则和全局规则，进化账本保存实际选定目录的正文摘要并排除其他项目规则。原有回放和灰度行为均通过。 [引擎专项](https://github.com/bingocatlion/agent-task/actions/runs/51904867474/job/160476533917) [回执](mantis-evolution-asset-pin-capture-51904867474-receipt.json)
+  - e77c1555 的读取回归通过选定库独有运行、主库同 ID 记录、项目查看者和个人工作区检查。原夹具未证明历史运行的授权投影发生了变化，相关断言失败。36914afc 先核对选定库的原 Run 确实改变了作用域，再验证接口拒绝响应，专项正在复验。 [读取专项复验](https://github.com/bingocatlion/agent-task/actions/runs/51905467628/job/160478428719)
   - 候选 e77c1555 将运行资产版本接口的 Run 存在性和授权接到选定执行库。进化账本继续提供首次执行冻结的版本。已提交双 SQLite 回归，核对选定库独有运行、主库影子记录、成员与个人工作区、历史关联移动及账本读取失败。专项 CI 待完成。 [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51904155875/job/160474288540)
   - 执行引擎验收通过五项 MR 门禁检查。最新推送可继续，旧提交三次后停止，托管平台不可用时在原 Run 暂停，人工批准保留原尝试。使用真实 Engine、SQLite 与本地 Git，托管查询由测试控制。相对 554ec628 专项新增 16 条覆盖语句，与 MongoDB 网页和 ScyllaDB 工作区去重后共新增 65 条。集成候选 f177f81f 已提交 Platform CI，仍待同提交正式汇总。 [MR 门禁 CI](https://github.com/bingocatlion/agent-task/actions/runs/51902705129/job/160469644844) [MR 回执](mantis-engine-mr-gate-51902705129-receipt.json) [同提交 Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/51903304896)
   - 集成候选 `554ec628` 有 93 项 Platform 作业通过，包括同提交的三库仓储 30 项、PostgreSQL Runner 15 项和 MongoDB Engine 8 项。整仓覆盖率为 83.7166%（137,559 / 164,315），较 `57b75892` 净增 190 条，距 84.8% 仍差 1,781 条。官方去重压缩明细已逐文件复核，门禁未通过。 [整仓回执](mantis-platform-go-coverage-51896549351-receipt.json) [同提交专项回执](mantis-aggregate-verified-inputs-51896549351-receipt.json)
@@ -55,6 +57,7 @@
 ## 4. MongoDB and ScyllaDB
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
+  - f177f81f 的同提交 MongoDB 网页验收五项通过，删除已结算需求失败。两个原生程序留下 43 份计数，MongoDB 夹具已清理。回执只定位到测试入口，这轮覆盖不可纳入整仓。已启动带脱敏阶段标记的复验。 [失败作业](https://github.com/bingocatlion/agent-task/actions/runs/51903304896/job/160471581135) [失败回执](mantis-mongodb-native-browser-51903304896-failure-receipt.json) [诊断复验](https://github.com/bingocatlion/agent-task/actions/runs/51905118250/job/160477327687)
   - 补装 Linux 原生沙箱后，MongoDB 8.0.32 副本集的 8 项 Engine 复验均通过。工作区接力核对原文件、旧 Worker 代次拦截和后继 Worker 的检查点租约；夹具已清理。相对 `57b75892` 整仓基线新增 131 条语句，四批专项去重后合计新增 175 条。已将 Engine、关系库仓储及 PostgreSQL Runner 产物接入同提交汇总，最终整仓门禁与物理 RF3 仍待验收。 [Engine 复验回执](mantis-mongodb-engine-51895452316-receipt.json) [复验 CI](https://github.com/bingocatlion/agent-task/actions/runs/51895452316)
   - 打包后的 Chrome 专项通过六项同提交用例，验证审批回写、原 Run 驳回返工、需求派发、历史任务对账、关闭重开和结算后删除。独立核对了 Execution 和 Runner 的 43 份进程计数及夹具清理。相对基线增量为 39 条，其中 29 条与前四批不重叠，五批合计新增 204 条。该专项仍需接入下一版同提交整仓汇总。 [浏览器验收回执](mantis-mongodb-native-browser-51895863928-receipt.json) [真实浏览器专项](https://github.com/bingocatlion/agent-task/actions/runs/51895863928)
   - MongoDB Engine 单成员副本集专项首轮 7/8 项通过，包含原 Run 在 Worker 释放租约后的审批、固定执行、准入 FIFO 和选定存储。工作区接力在绑定 Linux 原生沙箱时失败，夹具正常清理。复验已补装 Bubblewrap，并增加脱敏的沙箱绑定与租约诊断。该轮仍需验证工作区接力及覆盖率。 [首轮回执](mantis-mongodb-engine-51894368263-initial-receipt.json) [复验 CI](https://github.com/bingocatlion/agent-task/actions/runs/51895452316)

@@ -1,0 +1,56 @@
+name: Mantis installed CLI coverage QA
+on:
+  push:
+    branches: [codex/mantis-native-cli-coverage-a03853b8-qa]
+permissions:
+  contents: read
+jobs:
+  native-cli:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CANDIDATE: a03853b8c39bf6605008c982bce53ff904f184b3
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Prepare the native local fixture sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install pinned CLIs for local protocol acceptance
+        run: npm install --global @openai/codex@0.162.1 @anthropic-ai/claude-code@2.1.300
+      - name: Measure real CLI credentials, MCP, stream parsing and native-tool restrictions
+        env:
+          AGENTFLOW_TEST_NATIVE_PROVIDERS: '1'
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          go test -p=2 ./internal/httpapi ./internal/runtime -count=1 -json -covermode=set \
+            -coverpkg=agentflow/internal/... -coverprofile="$RUNNER_TEMP/go-native-cli.cover" \
+            -run '^(TestAssistantNativeProviderGateway|TestNativeProviderCustomGateway|TestFeatureModelsWithoutCodeBuddy)$' \
+            > "$RUNNER_TEMP/go-native-cli.jsonl"
+          python3 -B scripts/verify-native-cli-coverage.py "$RUNNER_TEMP/go-native-cli.cover" \
+            "$RUNNER_TEMP/go-native-cli-proof.json" --source "$CANDIDATE" --events "$RUNNER_TEMP/go-native-cli.jsonl"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-native-cli-coverage
+          path: |
+            ${{ runner.temp }}/go-native-cli.cover
+            ${{ runner.temp }}/go-native-cli-proof.json
+          if-no-files-found: warn

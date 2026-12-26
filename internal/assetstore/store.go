@@ -179,6 +179,7 @@ type Store interface {
 	UpdateSkillSource(previous domain.SkillDefinition, next domain.SkillSource, files []FileInput) error
 	DeleteSkill(id string) error
 	SkillFileContent(id, path string) ([]byte, bool)
+	SkillFileContents(id string) map[string][]byte
 	PutSkillFiles(id string, files []FileInput) error
 	DeleteSkillFile(id, path string) error
 }

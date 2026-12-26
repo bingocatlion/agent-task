@@ -155,7 +155,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		return
 	}
 	if req.ProjectID != "" {
-		if _, ok := h.repo.Project(req.ProjectID); !ok {
+		if _, ok := h.executionProject(req.ProjectID); !ok {
 			c.JSON(404, gin.H{"error": "项目不存在"})
 			return
 		}
@@ -374,8 +374,8 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		for _, message := range req.Messages {
 			for _, ref := range message.References {
 				if ref.Type == "agent" {
-					if role, ok := h.repo.Agent(ref.ID); ok {
-						for _, id := range role.MCPServers {
+					if i := slices.IndexFunc(req.roles, func(role roleSubagent) bool { return role.Role.ID == ref.ID }); i >= 0 {
+						for _, id := range req.roles[i].Role.MCPServers {
 							sess.SelectedMCPIDs[id] = true
 						}
 					}
@@ -2119,7 +2119,7 @@ func (h *assistantHandlers) assistantHTTPMCPs(projectID string, userID int64) []
 	if h == nil || h.repo == nil {
 		return nil
 	}
-	servers := assistantOutboundMCPServers(h.repo.MCPServers(), projectID, userID)
+	servers := assistantOutboundMCPServers(h.executionAssetCatalog().MCPServers(), projectID, userID)
 	httpServers := make([]domain.MCPServerDefinition, 0, len(servers))
 	for _, item := range servers {
 		transport := strings.ToLower(strings.TrimSpace(item.Transport))

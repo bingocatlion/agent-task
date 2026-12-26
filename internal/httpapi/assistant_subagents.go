@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"agentflow/internal/assetstore"
 	"agentflow/internal/domain"
 	"agentflow/internal/runtime"
 )
@@ -210,18 +211,33 @@ func (h *assistantHandlers) writeConversationAssets(root string, req assistantRe
 		}
 	}
 	project := strings.TrimSpace(req.ProjectID)
-	load := func(skill domain.SkillDefinition) {
+	catalog := h.executionAssetCatalog()
+	load := func(skill domain.SkillDefinition) error {
+		if seen[skill.ID] {
+			return nil
+		}
 		var contents map[string][]byte
 		if len(skill.FileRefs) > 0 {
-			contents = h.repo.SkillFileContents(skill.ID)
+			if snapshots, ok := catalog.(assetstore.RuntimeSnapshotFiles); ok {
+				var err error
+				contents, err = snapshots.SkillFileContentsForSnapshot(skill)
+				if err != nil {
+					return fmt.Errorf("read conversation skill %s: %w", skill.ID, err)
+				}
+			} else {
+				contents = catalog.SkillFileContents(skill.ID)
+			}
 		}
 		add(skill, contents)
+		return nil
 	}
 	var shared []domain.SkillDefinition
-	for _, skill := range h.repo.Skills() {
+	for _, skill := range catalog.Skills() {
 		switch {
 		case project != "" && skill.ProjectID == project:
-			load(skill)
+			if err := load(skill); err != nil {
+				return err
+			}
 		case skill.Shared:
 			shared = append(shared, skill)
 		}
@@ -232,7 +248,9 @@ func (h *assistantHandlers) writeConversationAssets(root string, req assistantRe
 		}
 	}
 	for _, skill := range req.skills {
-		load(skill)
+		if err := load(skill); err != nil {
+			return err
+		}
 	}
 	// A shared skill nobody bound or mentioned gets only its SKILL.md: its
 	// other files would be copied into every conversation on the platform
@@ -243,7 +261,13 @@ func (h *assistantHandlers) writeConversationAssets(root string, req assistantRe
 			continue
 		}
 		var contents map[string][]byte
-		if data, ok := h.repo.SkillFileContent(skill.ID, "SKILL.md"); ok {
+		read := func() ([]byte, bool) {
+			if snapshots, ok := catalog.(assetstore.SkillFileSnapshots); ok {
+				return snapshots.SkillFileContentForSnapshot(skill, "SKILL.md")
+			}
+			return catalog.SkillFileContent(skill.ID, "SKILL.md")
+		}
+		if data, ok := read(); ok {
 			contents = map[string][]byte{"SKILL.md": data}
 		}
 		skill.Files = nil

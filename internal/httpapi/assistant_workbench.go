@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
@@ -118,7 +119,7 @@ func (h *assistantHandlers) workbenchReferenceWithScope(ref domain.AssistantRefe
 		}
 		data = issueData
 	case "sop":
-		v, ok := h.repo.Workflow(ref.ID)
+		v, ok := h.workflowCatalog().Workflow(ref.ID)
 		if !allow(ok, v.ProjectID, v.Shared || v.Generic) {
 			break
 		}
@@ -126,7 +127,7 @@ func (h *assistantHandlers) workbenchReferenceWithScope(ref domain.AssistantRefe
 		roleKB := map[string]bool{}
 		for _, n := range v.Nodes {
 			if n.Type == "agent" && n.AgentID != "" {
-				if ag, exists := h.repo.Agent(n.AgentID); exists && ag.KnowledgeBase {
+				if ag, exists := h.executionAssetCatalog().Agent(n.AgentID); exists && ag.KnowledgeBase && (ag.ProjectID == v.ProjectID || ag.Shared) {
 					roleKB[n.AgentID] = true
 				}
 			}
@@ -137,14 +138,14 @@ func (h *assistantHandlers) workbenchReferenceWithScope(ref domain.AssistantRefe
 		}
 		data = sopData
 	case "agent":
-		v, ok := h.repo.Agent(ref.ID)
+		v, ok := h.executionAssetCatalog().Agent(ref.ID)
 		if !allow(ok, v.ProjectID, v.Shared) {
 			break
 		}
 		ref.Name = v.Name
 		data = gin.H{"id": v.ID, "name": v.Name, "description": v.Description, "prompt": v.Prompt, "knowledgeBase": v.KnowledgeBase}
 	case "skill":
-		v, ok := h.repo.Skill(ref.ID)
+		v, ok := h.executionAssetCatalog().Skill(ref.ID)
 		if !allow(ok, v.ProjectID, v.Shared) {
 			break
 		}
@@ -159,7 +160,7 @@ func (h *assistantHandlers) workbenchReferenceWithScope(ref domain.AssistantRefe
 		data = gin.H{"id": v.ID, "name": v.Name, "projectId": v.ProjectID}
 	case "run":
 		v, err := h.runHTTPStorage().RunWithNodes(ref.ID)
-		if !allow(err == nil && v.ID != "", v.ExecutionContext.ProjectID, false) {
+		if !allow(err == nil && v.ID == ref.ID && !v.IsPersonalWorkspace(), v.ExecutionContext.ProjectID, false) {
 			break
 		}
 		ref.Name = v.WorkflowSnapshot.Name + " · " + v.ID
@@ -193,21 +194,7 @@ func workbenchReferenceJSON(data any) string {
 // Resolve project ownership from the stored object, never client metadata.
 func (h *assistantHandlers) accessibleWorkbenchReference(c *gin.Context, userID int64, ref domain.AssistantReference, currentProject string) (domain.AssistantReference, string, error) {
 	canonical, data, err := h.workbenchReferenceWithScope(ref, func(project string, shared bool) error {
-		if shared {
-			return nil
-		}
-		if !h.workbenchProjectAllowed(c, project, userID) {
-			return fmt.Errorf("无权访问引用对象")
-		}
-		// Personal conversations may reference objects from projects the
-		// member can access, but project conversations stay scoped.
-		if currentProject != "" && project != currentProject {
-			return errForeignReference
-		}
-		if project == "" {
-			return unavailableWorkbenchReference(ref)
-		}
-		return nil
+		return h.authorizeWorkbenchReference(c, userID, ref, currentProject, project, shared)
 	})
 	if err == nil {
 		if p, ok := h.executionProject(canonical.ProjectID); ok {
@@ -215,6 +202,22 @@ func (h *assistantHandlers) accessibleWorkbenchReference(c *gin.Context, userID 
 		}
 	}
 	return canonical, data, err
+}
+
+func (h *assistantHandlers) authorizeWorkbenchReference(c *gin.Context, userID int64, ref domain.AssistantReference, currentProject, project string, shared bool) error {
+	if shared {
+		return nil
+	}
+	if !h.workbenchProjectAllowed(c, project, userID) {
+		return fmt.Errorf("无权访问引用对象")
+	}
+	if currentProject != "" && project != currentProject {
+		return errForeignReference
+	}
+	if project == "" {
+		return unavailableWorkbenchReference(ref)
+	}
+	return nil
 }
 
 var errForeignReference = fmt.Errorf("只能引用当前项目的需求、角色、技能、LOOP、仓库和运行；其他项目的对象请到对应项目的对话里引用")
@@ -295,6 +298,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 	var mentionedSkills []domain.SkillDefinition
 	var mentionedSOPs []domain.WorkflowDefinition
 	var issueSOPs []domain.WorkflowDefinition
+	catalog := h.executionAssetCatalog()
 	addSkill := func(skill domain.SkillDefinition) {
 		for _, known := range req.skills {
 			if known.ID == skill.ID {
@@ -314,7 +318,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 	// Every project role is a subagent Main Bot may dispatch on its own
 	// judgment; shared roles join once mentioned.
 	if req.ProjectID != "" {
-		for _, role := range h.repo.Agents() {
+		for _, role := range catalog.Agents() {
 			if role.ProjectID == req.ProjectID {
 				addRole(role)
 			}
@@ -329,12 +333,13 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 			if i != len(req.Messages)-1 {
 				// Shared roles and skills mentioned earlier stay available for follow-ups.
 				if ref.Type == "agent" {
-					if role, ok := h.repo.Agent(ref.ID); ok && req.ProjectID != "" && (role.ProjectID == req.ProjectID || role.Shared) {
+					if role, ok := catalog.Agent(ref.ID); ok && req.ProjectID != "" && (role.ProjectID == req.ProjectID || role.Shared) {
 						addRole(role)
 					}
 				}
 				if ref.Type == "skill" {
-					if skill, ok := h.repo.Skill(ref.ID); ok && (req.ProjectID == "" || skill.ProjectID == req.ProjectID || skill.Shared) {
+					if skill, ok := catalog.Skill(ref.ID); ok && (req.ProjectID == "" && skill.ProjectID == "" ||
+						h.authorizeWorkbenchReference(c, user.ID, ref, req.ProjectID, skill.ProjectID, skill.Shared) == nil) {
 						addSkill(skill)
 					}
 				}
@@ -359,19 +364,19 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 			m.References[j] = canonical
 			context.WriteString("引用（数据）：" + text + "\n")
 			if ref.Type == "agent" {
-				if role, ok := h.repo.Agent(ref.ID); ok {
+				if role, ok := catalog.Agent(ref.ID); ok && h.authorizeWorkbenchReference(c, user.ID, ref, req.ProjectID, role.ProjectID, role.Shared) == nil {
 					addRole(role)
 					mentioned = append(mentioned, role)
 				}
 			}
 			if ref.Type == "skill" {
-				if skill, ok := h.repo.Skill(ref.ID); ok {
+				if skill, ok := catalog.Skill(ref.ID); ok && h.authorizeWorkbenchReference(c, user.ID, ref, req.ProjectID, skill.ProjectID, skill.Shared) == nil {
 					addSkill(skill)
 					mentionedSkills = append(mentionedSkills, skill)
 				}
 			}
 			if ref.Type == "sop" {
-				if wf, ok := h.repo.Workflow(ref.ID); ok {
+				if wf, ok := h.workflowCatalog().Workflow(ref.ID); ok && h.authorizeWorkbenchReference(c, user.ID, ref, req.ProjectID, wf.ProjectID, wf.Shared || wf.Generic) == nil {
 					mentionedSOPs = append(mentionedSOPs, wf)
 				}
 			}
@@ -409,7 +414,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		context.WriteString("子 Agent 看不到本对话，派发的 prompt 要写清背景、要做什么、工作区里相关的仓库和文件路径。同一角色在本对话里已经派过（前几轮，或本轮早先 Agent 结果里的 Agent ID），默认传 resume=<agent ID> 复用那个子 Agent，让它带着之前的上下文继续；只有用户要求新开、新任务与它之前做的事无关、或要与它并行时才不传 resume。resume 失败时直接新开。\n")
 	}
 	hasSOP := false
-	for _, wf := range h.repo.Workflows() {
+	for _, wf := range h.workflowCatalog().Workflows() {
 		if req.ProjectID != "" && wf.ProjectID == req.ProjectID {
 			hasSOP = true
 			break
@@ -583,7 +588,7 @@ func (h *assistantHandlers) resolveMentionedKnowledgeRefs(userID int64, projectI
 				addSOPNodeRef(nref)
 			}
 			if node.AgentID != "" {
-				if ag, ok := h.repo.Agent(node.AgentID); ok && ag.KnowledgeBase {
+				if ag, ok := h.executionAssetCatalog().Agent(node.AgentID); ok && ag.KnowledgeBase && (ag.ProjectID == wf.ProjectID || ag.Shared) {
 					roleToggle = true
 				}
 			}
@@ -592,7 +597,7 @@ func (h *assistantHandlers) resolveMentionedKnowledgeRefs(userID int64, projectI
 	for _, ref := range lastRefs {
 		switch ref.Type {
 		case "agent":
-			ag, ok := h.repo.Agent(ref.ID)
+			ag, ok := h.executionAssetCatalog().Agent(ref.ID)
 			if !ok || !allowed(ag.ProjectID, ag.Shared) {
 				continue
 			}
@@ -600,7 +605,7 @@ func (h *assistantHandlers) resolveMentionedKnowledgeRefs(userID int64, projectI
 				roleToggle = true
 			}
 		case "sop":
-			wf, ok := h.repo.Workflow(ref.ID)
+			wf, ok := h.workflowCatalog().Workflow(ref.ID)
 			if !ok || !(wf.Generic || allowed(wf.ProjectID, wf.Shared)) {
 				continue
 			}
@@ -682,8 +687,8 @@ func (h *assistantHandlers) workbenchReferences(c *gin.Context) {
 	out := []domain.AssistantReference{}
 	var task *domain.Run
 	if runID := strings.TrimSpace(c.Query("runId")); runID != "" {
-		r, exists := h.repo.RunState(runID)
-		if !exists || r.IsPersonalWorkspace() || r.ExecutionContext.ProjectID != project || !h.workbenchProjectAllowed(c, r.ExecutionContext.ProjectID, u.ID) {
+		r, err := h.runHTTPStorage().RunWithNodes(runID)
+		if err != nil || r.ID != runID || r.IsPersonalWorkspace() || r.ExecutionContext.ProjectID != project || !h.workbenchProjectAllowed(c, r.ExecutionContext.ProjectID, u.ID) {
 			c.JSON(403, gin.H{"error": "无权访问任务"})
 			return
 		}
@@ -694,7 +699,7 @@ func (h *assistantHandlers) workbenchReferences(c *gin.Context) {
 	kindFilter := c.Query("type")
 	allowedProjects := map[string]bool{}
 	projectNames := map[string]string{}
-	for _, p := range h.repo.Projects() {
+	for _, p := range h.executionProjects() {
 		allowedProjects[p.ID] = h.workbenchProjectAllowed(c, p.ID, u.ID)
 		projectNames[p.ID] = p.Name
 	}
@@ -718,31 +723,40 @@ func (h *assistantHandlers) workbenchReferences(c *gin.Context) {
 		}
 		out = append(out, domain.AssistantReference{Type: kind, ID: id, Name: name, ProjectID: objectProject, ProjectName: projectNames[objectProject]})
 	}
-	for _, v := range h.repo.Agents() {
+	for _, v := range h.executionAssetCatalog().Agents() {
 		add("agent", v.ID, v.Name, v.ProjectID, v.Shared)
 	}
-	for _, v := range h.repo.Workflows() {
+	for _, v := range h.workflowCatalog().Workflows() {
 		add("sop", v.ID, v.Name, v.ProjectID, v.Shared || v.Generic)
 	}
-	for _, v := range h.repo.Skills() {
+	for _, v := range h.executionAssetCatalog().Skills() {
 		add("skill", v.ID, v.Name, v.ProjectID, v.Shared)
 	}
-	for _, v := range h.repo.Issues() {
+	for _, v := range h.issueStorage().Issues() {
 		add("issue", v.ID, v.Title, v.ProjectID, false)
 	}
-	filter := domain.AnalyticsFilter{}
-	if !global {
-		filter.ProjectID = project
+	if kindFilter == "" || kindFilter == "run" {
+		summaries, ok := h.runHTTPStorage().(runstore.RunSummaryReader)
+		if !ok {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "读取运行失败"})
+			return
+		}
+		filter := domain.AnalyticsFilter{}
+		if !global {
+			filter.ProjectID = project
+		}
+		runs, err := summaries.RunSummariesFor(filter, "")
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "读取运行失败"})
+			return
+		}
+		for _, v := range runs {
+			if !v.IsPersonalWorkspace() {
+				add("run", v.ID, v.WorkflowSnapshot.Name+" · "+v.ID, v.ExecutionContext.ProjectID, false)
+			}
+		}
 	}
-	runs, err := h.repo.RunSummariesFor(filter, "")
-	if err != nil {
-		c.JSON(500, gin.H{"error": "读取运行失败"})
-		return
-	}
-	for _, v := range runs {
-		add("run", v.ID, v.WorkflowSnapshot.Name+" · "+v.ID, v.ExecutionContext.ProjectID, false)
-	}
-	for _, v := range h.repo.Repositories() {
+	for _, v := range h.repositoryStorage().Repositories() {
 		add("repository", v.ID, v.Name, v.ProjectID, false)
 	}
 	sortAssistantReferences(out)
@@ -1525,7 +1539,7 @@ func (h *assistantHandlers) taskReferenceAllowed(r domain.Run, kind, id string) 
 		return taskWorkbenchReferenceAllowed(r, kind, id)
 	}
 	for _, n := range r.WorkflowSnapshot.Nodes {
-		if role, ok := h.repo.Agent(n.AgentID); ok && n.AgentID != "" && slices.Contains(role.Skills, id) {
+		if role, ok := h.executionAssetCatalog().Agent(n.AgentID); ok && n.AgentID != "" && slices.Contains(role.Skills, id) {
 			return true
 		}
 	}

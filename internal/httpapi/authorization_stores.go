@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"agentflow/internal/assetstore"
 	"agentflow/internal/domain"
 	"agentflow/internal/issuestore"
 	"agentflow/internal/projectcredentialstore"
@@ -11,6 +12,13 @@ import (
 	"agentflow/internal/runstore"
 	"agentflow/internal/workflowstore"
 )
+
+func (d deps) executionAssetCatalog() assetstore.Store {
+	if d.assetCatalog != nil {
+		return d.assetCatalog
+	}
+	return d.repo.CatalogRepo
+}
 
 func (d deps) workflowCatalog() workflowstore.Reader {
 	if d.workflowReader != nil {
@@ -64,6 +72,13 @@ func (d deps) executionProject(id string) (domain.Project, bool) {
 		return d.projectSettings.Project(id)
 	}
 	return d.repo.Project(id)
+}
+
+func (d deps) executionProjects() []domain.Project {
+	if d.projectSettings != nil {
+		return d.projectSettings.Projects()
+	}
+	return d.repo.Projects()
 }
 
 func (d deps) repositoryStorage() repositorystore.Reader {

@@ -62,6 +62,7 @@ type deps struct {
 	projectAccess      projectstore.AuthorizationReader
 	projectSettings    interface {
 		Project(string) (domain.Project, bool)
+		Projects() []domain.Project
 	}
 	repositoryStore repositorystore.Reader
 	credentialStore projectcredentialstore.Store

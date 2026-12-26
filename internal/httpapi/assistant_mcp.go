@@ -398,7 +398,7 @@ func (h *assistantHandlers) lookupAssistantMCP(projectID string, userID int64, r
 	if ref == "" {
 		return domain.MCPServerDefinition{}, false
 	}
-	for _, item := range assistantOutboundMCPServers(h.repo.MCPServers(), projectID, userID) {
+	for _, item := range assistantOutboundMCPServers(h.executionAssetCatalog().MCPServers(), projectID, userID) {
 		if item.ID == ref || strings.EqualFold(item.Name, ref) || strings.EqualFold(item.MarketID, ref) {
 			return item, true
 		}

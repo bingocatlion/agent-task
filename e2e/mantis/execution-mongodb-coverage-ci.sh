@@ -5,12 +5,12 @@ set -euo pipefail
 umask 077
 
 if [[ $# != 2 ]]; then
-  printf 'usage: %s evidence-directory runstore-0|runstore-1|runstore-2|fixed-dispatch|child-authority|http\n' "$0" >&2
+  printf 'usage: %s evidence-directory runstore-0|runstore-1|runstore-2|fixed-dispatch|issue-dispatch-recovery|child-authority|http\n' "$0" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
-  runstore-[0-2]|fixed-dispatch) suite=runstore ;;
+  runstore-[0-2]|fixed-dispatch|issue-dispatch-recovery) suite=runstore ;;
   child-authority) suite=child-authority ;;
   http) suite=http ;;
   *) printf 'Unknown MongoDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
@@ -192,12 +192,21 @@ if shard == "fixed-dispatch":
         "TestMongoFixedDispatchBatchReservationPrecedence",
         "TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge",
     })
-    if missing := set(selected) - eligible:
-        sys.exit("MongoDB runstore inventory misses fixed dispatch tests: " + ", ".join(sorted(missing)))
+elif shard == "issue-dispatch-recovery":
+    selected = sorted({
+        "TestMongoIssueDispatchAtomicallyReplaysOriginalTaskAndRun",
+        "TestMongoIssueDispatchFencesTitleAuthorityAndRollsBackReceiptFailure",
+        "TestMongoIssueDispatchTakeoverRechecksCurrentActorAndProject",
+        "TestMongoIssueDispatchReplayRequiresExactRunCommand",
+        "TestMongoImportedIssueDispatchReusesRetiredPrimaryTask",
+        "TestMongoImportedIssueDispatchRequiresOriginalReservationProof",
+    })
 else:
     offset = int(shard[-1])
     # Distribute the larger payload tests across fresh database processes first.
     selected = sorted([anchors[offset], *sorted(eligible - set(anchors))[offset::len(anchors)]])
+if missing := set(selected) - eligible:
+    sys.exit("MongoDB runstore inventory misses selected tests: " + ", ".join(sorted(missing)))
 plan.write_text(json.dumps({
     "shard": shard, "package": package,
     "eligible_tests": sorted(eligible), "selected_tests": selected,
@@ -398,6 +407,11 @@ required = {
     "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry",
     "TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge",
     "TestMongoIssueDispatchAtomicallyReplaysOriginalTaskAndRun",
+    "TestMongoIssueDispatchFencesTitleAuthorityAndRollsBackReceiptFailure",
+    "TestMongoIssueDispatchTakeoverRechecksCurrentActorAndProject",
+    "TestMongoIssueDispatchReplayRequiresExactRunCommand",
+    "TestMongoImportedIssueDispatchReusesRetiredPrimaryTask",
+    "TestMongoImportedIssueDispatchRequiresOriginalReservationProof",
     "TestMongoProjectScheduleClaimsReplaysAndKeepsScope",
     "TestMongoWorkspaceCheckpointHandoffStreamAndRestore",
     "TestMongoAssets64MiBSkillPackage",

@@ -110,6 +110,74 @@ func TestMongoImportedIssueDispatchReusesRetiredPrimaryTask(t *testing.T) {
 	}
 }
 
+func TestMongoImportedIssueDispatchRequiresOriginalReservationProof(t *testing.T) {
+	f, issues, api, intent := newMongoIssueDispatchFixture(t)
+	peer := openFixedAdmissionTestStore(t, f.runs.db, FixedTargetSettings{})
+	historical, attempt := insertImportedIssueTaskFixture(t, f, issues, intent, "released")
+	issue, digest := issueDispatchSourceFixture(t, f.ctx, issues, intent)
+	command := IssueDispatchCommand{DispatchIntent: intent, SourceDigest: digest}
+	draft := issueDispatchRunFixture(issue, intent, "original-reservation-proof")
+	attempts := f.runs.db.Collection(issueDispatchAttempts)
+	key := idFilter(attempt.ID)
+	tasks := f.runs.db.Collection(issueDispatchTasks)
+	originalTask := rawIssueDispatchFixture(t, f.ctx, tasks, historical.ID)
+	assertNoPublication := func(t *testing.T) {
+		t.Helper()
+		if got, err := peer.CreateIssueDispatchedRun(f.ctx, command, draft); !errors.Is(err, runstore.ErrRunDispatchConflict) || got.Run.ID != "" {
+			t.Fatalf("imported Task was reused without its original reservation: %+v %v", got, err)
+		}
+		requireCount(t, f.ctx, f.runs.db.Collection(issueDispatchReceipts), bson.D{}, 0)
+		requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), bson.D{}, 0)
+		if current, found := issues.Issue(issue.ID); !found || current.LatestTaskID != "" ||
+			len(current.Operations) != len(issue.Operations) || !bytes.Equal(originalTask, rawIssueDispatchFixture(t, f.ctx, tasks, historical.ID)) {
+			t.Fatalf("rejected takeover modified the original Issue or recorded Task: %+v", current)
+		}
+	}
+	t.Run("wrong_scope", func(t *testing.T) {
+		wrongScope := attempt
+		wrongScope.ProjectID = "unrelated-historical-project"
+		if _, err := attempts.ReplaceOne(f.ctx, key, wrongScope); err != nil {
+			t.Fatal(err)
+		}
+		assertNoPublication(t)
+	})
+	t.Run("wrong_reservation", func(t *testing.T) {
+		wrongReservation := attempt
+		var reservation domain.Task
+		if err := json.Unmarshal(attempt.Reservation, &reservation); err != nil {
+			t.Fatal(err)
+		}
+		reservation.CreatedAt = reservation.CreatedAt.Add(time.Second)
+		payload, err := json.Marshal(reservation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wrongReservation.Reservation = payload
+		if _, err := attempts.ReplaceOne(f.ctx, key, wrongReservation); err != nil {
+			t.Fatal(err)
+		}
+		assertNoPublication(t)
+	})
+	t.Run("missing_attempt", func(t *testing.T) {
+		if _, err := attempts.DeleteOne(f.ctx, key); err != nil {
+			t.Fatal(err)
+		}
+		assertNoPublication(t)
+	})
+	if _, err := attempts.InsertOne(f.ctx, attempt); err != nil {
+		t.Fatal(err)
+	}
+	result, err := peer.CreateIssueDispatchedRun(f.ctx, command, draft)
+	if err != nil || !result.Created || result.Task.ID != historical.ID || result.Task.DispatchGeneration != historical.DispatchGeneration+1 {
+		t.Fatalf("reinstated proof did not restore takeover of the original Task: %+v %v", result, err)
+	}
+	if !bytes.Equal(originalTask, rawIssueDispatchFixture(t, f.ctx, tasks, historical.ID)) {
+		t.Fatal("native takeover replaced the imported Task evidence")
+	}
+	requireCount(t, f.ctx, f.runs.db.Collection(issueDispatchReceipts), bson.D{}, 1)
+	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), bson.D{}, 1)
+}
+
 func TestMongoImportedFailedIssueDispatchConsumesWorkflowWithoutKeyedReceipt(t *testing.T) {
 	f, issues, api, intent := newMongoIssueDispatchFixture(t)
 	historical, _ := insertImportedIssueTaskFixture(t, f, issues, intent, "failed")

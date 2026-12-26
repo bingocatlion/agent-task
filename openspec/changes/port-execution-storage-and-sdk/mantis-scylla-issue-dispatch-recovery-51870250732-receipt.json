@@ -1,0 +1,26 @@
+{
+  "status": "passed",
+  "source_commit": "fd119d60fb17f17d24ebc875751dfd986342a180",
+  "run": 51870250732,
+  "job": 160365473605,
+  "artifact": {
+    "id": 17881621930,
+    "size_in_bytes": 762166,
+    "digest": "sha256:7b02e7d71da9afa8c8f43b15842cac19a20b4c6ee08a8464a2c5c822a27a8372"
+  },
+  "verified_tests": [
+    "TestScyllaExecutionIssueDispatchRecoversOriginalPublication",
+    "TestScyllaExecutionIssueDispatchRecoveryFencesExpiredHeadAcrossPages",
+    "TestScyllaExecutionIssueDispatchRecoveryPreservesFreshStage",
+    "TestScyllaExecutionIssueDispatchRevocationClearsOwnPendingClaim"
+  ],
+  "passed": 4,
+  "skipped": 0,
+  "cleanup_exit": 0,
+  "focused_profile": {
+    "source": "internal/runstore/scylladb/issue_dispatch_recovery.go",
+    "statements": 105,
+    "covered_statements": 73
+  },
+  "scope": "Single-node ScyllaDB with isolated real database, two store instances, and exact source. Physical RF3 and aggregate coverage are separate gates."
+}

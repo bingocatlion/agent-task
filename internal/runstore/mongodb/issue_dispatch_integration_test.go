@@ -8,8 +8,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
 	"agentflow/internal/runstore"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -103,6 +105,129 @@ func TestMongoIssueDispatchAtomicallyReplaysOriginalTaskAndRun(t *testing.T) {
 		}
 	}
 	requireCount(t, f.ctx, f.runs.db.Collection(issueDispatchReceipts), bson.D{}, 2)
+}
+
+func TestMongoIssueDispatchTakeoverRechecksCurrentActorAndProject(t *testing.T) {
+	f, issues, api, intent := newMongoIssueDispatchFixture(t)
+	peer := openFixedAdmissionTestStore(t, f.runs.db, FixedTargetSettings{})
+	issue, digest := issueDispatchSourceFixture(t, f.ctx, issues, intent)
+	command := IssueDispatchCommand{DispatchIntent: intent, SourceDigest: digest}
+	draft := issueDispatchRunFixture(issue, intent, "interrupted-issue-dispatch")
+	original, err := api.CreateIssueDispatchedRun(f.ctx, command, draft)
+	if err != nil || !original.Created {
+		t.Fatalf("publish original dispatch: %+v %v", original, err)
+	}
+	if err := f.runners.MarkRunnerOffline(draft.ExecutionContext.ExecutionRunnerID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if runner, found := f.runners.Runner(draft.ExecutionContext.ExecutionRunnerID); !found || runner.Status != domain.RunnerStatusOffline {
+		t.Fatalf("fixture did not disconnect the original Runner: found=%t state=%q", found, runner.Status)
+	}
+	replays := []struct {
+		name string
+		call func(IssueDispatchIntent) (IssueDispatchResult, error)
+	}{
+		{"lookup", func(intent IssueDispatchIntent) (IssueDispatchResult, error) {
+			return peer.LookupIssueDispatch(f.ctx, intent)
+		}},
+		{"retry", func(intent IssueDispatchIntent) (IssueDispatchResult, error) {
+			return peer.CreateIssueDispatchedRun(f.ctx, IssueDispatchCommand{DispatchIntent: intent}, domain.Run{})
+		}},
+	}
+	f.projectRole(t, intent.ProjectID, intent.ActorID, domain.ProjectRoleViewer)
+	for _, replay := range replays {
+		if result, err := replay.call(intent); !errors.Is(err, runstore.ErrRunDispatchForbidden) || result.Run.ID != "" || result.Task.ID != "" {
+			t.Fatalf("%s exposed the original receipt after the actor lost write access: %+v %v", replay.name, result, err)
+		}
+	}
+	f.projectRole(t, intent.ProjectID, intent.ActorID, domain.ProjectRoleMember)
+	other := intent
+	other.ActorID = issue.AssigneeUserID
+	for _, replay := range replays {
+		if result, err := replay.call(other); !errors.Is(err, runstore.ErrRunDispatchConflict) || result.Run.ID != "" {
+			t.Fatalf("%s accepted a different authorized actor for the original dispatch: %+v %v", replay.name, result, err)
+		}
+		result, err := replay.call(intent)
+		if err != nil || result.Created || result.Run.ID != original.Run.ID || result.Task.ID != original.Task.ID ||
+			result.Run.ExecutionContext.ExecutionRunnerID != draft.ExecutionContext.ExecutionRunnerID {
+			t.Fatalf("%s did not recover the same dispatch after a Runner disconnect: %+v %v", replay.name, result, err)
+		}
+	}
+
+	const destination = "issue-dispatch-moved-project"
+	f.project(t, destination, issue.AssigneeUserID, domain.ProjectMember{UserID: intent.ActorID, Role: domain.ProjectRoleMember})
+	if _, err := issues.PatchIssue(issue.ID, func(current *domain.Issue) error {
+		current.ProjectID = destination
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, replay := range replays {
+		if result, err := replay.call(intent); !errors.Is(err, issuestore.ErrIssueScopeChanged) || result.Run.ID != "" {
+			t.Fatalf("%s exposed the source-project receipt after moving the Issue: %+v %v", replay.name, result, err)
+		}
+	}
+	if history, err := peer.IssueDispatchRuns(f.ctx, intent.IssueID, destination); err != nil || len(history) != 0 {
+		t.Fatalf("new project received Run history frozen in the previous project: %+v %v", history, err)
+	}
+	requireCount(t, f.ctx, f.runs.db.Collection(issueDispatchReceipts), bson.D{}, 1)
+	requireCount(t, f.ctx, f.runs.db.Collection(dispatchCommands), bson.D{}, 1)
+	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), bson.D{}, 1)
+}
+
+func TestMongoIssueDispatchReplayRequiresExactRunCommand(t *testing.T) {
+	f, issues, api, intent := newMongoIssueDispatchFixture(t)
+	peer := openFixedAdmissionTestStore(t, f.runs.db, FixedTargetSettings{})
+	issue, digest := issueDispatchSourceFixture(t, f.ctx, issues, intent)
+	command := IssueDispatchCommand{DispatchIntent: intent, SourceDigest: digest}
+	original, err := api.CreateIssueDispatchedRun(f.ctx, command, issueDispatchRunFixture(issue, intent, "original-run-command"))
+	if err != nil || !original.Created {
+		t.Fatalf("publish original dispatch: %+v %v", original, err)
+	}
+	commands := f.runs.db.Collection(dispatchCommands)
+	key := idFilter(dispatchID{ProjectID: intent.ProjectID, Key: intent.RunDispatchKey()})
+	var stored dispatchCommand
+	if err := commands.FindOne(f.ctx, key).Decode(&stored); err != nil {
+		t.Fatal(err)
+	}
+	for _, mismatch := range []struct {
+		name   string
+		mutate func(dispatchCommand) dispatchCommand
+	}{
+		{"different_run", func(value dispatchCommand) dispatchCommand {
+			value.RunID = "unrelated-run-command"
+			return value
+		}},
+		{"different_fingerprint", func(value dispatchCommand) dispatchCommand {
+			value.Fingerprint = digestBytes([]byte("unrelated intent"))
+			return value
+		}},
+	} {
+		t.Run(mismatch.name, func(t *testing.T) {
+			if _, err := commands.ReplaceOne(f.ctx, key, mismatch.mutate(stored)); err != nil {
+				t.Fatal(err)
+			}
+			result, err := peer.LookupIssueDispatch(f.ctx, intent)
+			if err == nil || result.Run.ID != "" || result.Task.ID != "" {
+				t.Fatalf("mismatched command was acknowledged: %+v %v", result, err)
+			}
+		})
+	}
+	if _, err := commands.DeleteOne(f.ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := peer.CreateIssueDispatchedRun(f.ctx, command, issueDispatchRunFixture(issue, intent, "retry-cannot-replace-original")); err == nil || result.Run.ID != "" {
+		t.Fatalf("missing command allowed replay to mint a replacement Run: %+v %v", result, err)
+	}
+	if _, err := commands.InsertOne(f.ctx, stored); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := peer.LookupIssueDispatch(f.ctx, intent)
+	if err != nil || recovered.Created || recovered.Run.ID != original.Run.ID || recovered.Task.ID != original.Task.ID {
+		t.Fatalf("restoring the original command did not recover its exact receipt: %+v %v", recovered, err)
+	}
+	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), bson.D{}, 1)
+	requireCount(t, f.ctx, f.runs.db.Collection(issueDispatchReceipts), bson.D{}, 1)
 }
 
 func TestMongoIssueDispatchFencesTitleAuthorityAndRollsBackReceiptFailure(t *testing.T) {

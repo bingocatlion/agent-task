@@ -52,6 +52,8 @@
 ## 4. MongoDB and ScyllaDB
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
+  - 补装 Linux 原生沙箱后，MongoDB 8.0.32 副本集的 8 项 Engine 复验均通过。工作区接力核对原文件、旧 Worker 代次拦截和后继 Worker 的检查点租约；夹具已清理。相对 `57b75892` 整仓基线新增 131 条语句，四批专项去重后合计新增 175 条。已将 Engine、关系库仓储及 PostgreSQL Runner 产物接入同提交汇总，最终整仓门禁与物理 RF3 仍待验收。 [Engine 复验回执](mantis-mongodb-engine-51895452316-receipt.json) [复验 CI](https://github.com/bingocatlion/agent-task/actions/runs/51895452316)
+  - 打包后的 Chrome 专项已启动，用同提交的 Execution、Runner 和 Hub 验证审批回写、驳回返工、需求派发、历史任务对账、关闭重开和结算后删除。六项均需检查原 Run 或 Issue 记录和进程覆盖，结果待核对。 [真实浏览器专项](https://github.com/bingocatlion/agent-task/actions/runs/51895863928)
   - MongoDB Engine 单成员副本集专项首轮 7/8 项通过，包含原 Run 在 Worker 释放租约后的审批、固定执行、准入 FIFO 和选定存储。工作区接力在绑定 Linux 原生沙箱时失败，夹具正常清理。复验已补装 Bubblewrap，并增加脱敏的沙箱绑定与租约诊断。该轮仍需验证工作区接力及覆盖率。 [首轮回执](mantis-mongodb-engine-51894368263-initial-receipt.json) [复验 CI](https://github.com/bingocatlion/agent-task/actions/runs/51895452316)
   - 候选 `5ff5022a` 用真实 MongoDB 副本集及同提交 Execution、Runner、Hub 复验进程分离、两种嵌套 LOOP、自动队列接力和对等工作区恢复。6 项测试事件全部通过，确认原生进程覆盖，测试和清理均退出 0。三机认证 TLS 的 RF3 容量验收继续开放。 [MongoDB 原生回执](mantis-mongodb-native-recovery-51885902589-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51885902589/job/160415895208)
   - 候选 `b7ae1072` 的真实 Execution、Runner、Hub 与 MongoDB 副本集通过四组原生恢复用例，含 API 与 Worker 分离、自动队列接力、自动与固定 Runner 的嵌套 LOOP，以及经对等 API 恢复原工作区。六项测试事件均通过，确认采集了原生进程覆盖，夹具清理无错误。该专项新增 19 条去重覆盖语句，已接入 Platform。 [原生恢复回执](mantis-mongodb-native-recovery-51874902155-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51874902155)

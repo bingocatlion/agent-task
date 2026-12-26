@@ -2,7 +2,7 @@ name: platform
 on:
   pull_request:
   push:
-    branches: [main, master, codex/mantis-platform-native-return-gate, codex/mantis-platform-recovery-coverage-gate]
+    branches: [main, master, codex/mantis-platform-native-return-gate, codex/mantis-platform-recovery-coverage-gate, codex/mantis-platform-acceptance-aggregate]
 permissions:
   contents: read
 jobs:
@@ -615,9 +615,18 @@ jobs:
   execution-docker-workspace-coverage:
     uses: ./.github/workflows/mantis-docker-workspace-coverage.yml
 
+  execution-relational-repository-coverage:
+    uses: ./.github/workflows/mantis-relational-repository-coverage-qa.yml
+
+  execution-postgres-runner-coverage:
+    uses: ./.github/workflows/mantis-postgres-runner-coverage-qa.yml
+
+  execution-mongodb-engine-coverage:
+    uses: ./.github/workflows/mantis-mongodb-engine-recovery-qa.yml
+
   go-coverage-required:
     name: Go statement coverage
-    needs: [core, browser, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage, execution-scylla-recovery-coverage, execution-mysql-adapter-coverage, execution-docker-workspace-coverage]
+    needs: [core, browser, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage, execution-scylla-recovery-coverage, execution-mysql-adapter-coverage, execution-docker-workspace-coverage, execution-relational-repository-coverage, execution-postgres-runner-coverage, execution-mongodb-engine-coverage]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -670,6 +679,16 @@ jobs:
         run: |
           echo 'Required Docker workspace and terminal coverage is incomplete.' >&2
           exit 1
+      - name: Require relational repository, PostgreSQL Runner and MongoDB Engine coverage
+        if: needs.execution-relational-repository-coverage.result != 'success' || needs.execution-postgres-runner-coverage.result != 'success' || needs.execution-mongodb-engine-coverage.result != 'success'
+        env:
+          RELATIONAL_RESULT: ${{ needs.execution-relational-repository-coverage.result }}
+          POSTGRES_RUNNER_RESULT: ${{ needs.execution-postgres-runner-coverage.result }}
+          MONGODB_ENGINE_RESULT: ${{ needs.execution-mongodb-engine-coverage.result }}
+        run: |
+          printf 'Required contracts incomplete: relational=%s postgres-runner=%s mongodb-engine=%s\n' \
+            "$RELATIONAL_RESULT" "$POSTGRES_RUNNER_RESULT" "$MONGODB_ENGINE_RESULT" >&2
+          exit 1
       - name: Require the browser acceptance and route gate
         if: needs.browser.result != 'success'
         run: |
@@ -720,6 +739,21 @@ jobs:
         with:
           name: mantis-docker-workspace-coverage
           path: ${{ runner.temp }}/docker-workspace-coverage
+      - name: Download this run's relational repository profile
+        uses: actions/download-artifact@v8
+        with:
+          name: mantis-relational-repository-coverage
+          path: ${{ runner.temp }}/relational-repository-coverage
+      - name: Download this run's PostgreSQL Runner profile
+        uses: actions/download-artifact@v8
+        with:
+          name: mantis-postgres-runner-coverage
+          path: ${{ runner.temp }}/postgres-runner-coverage
+      - name: Download this run's MongoDB Engine profile
+        uses: actions/download-artifact@v8
+        with:
+          name: mantis-mongodb-engine-recovery-coverage
+          path: ${{ runner.temp }}/mongodb-engine-coverage
       - name: Go statement coverage gate
         run: |
           min=$(tr -d '[:space:]' < scripts/coverage-go.min)
@@ -762,6 +796,41 @@ jobs:
             profiles+=(--profile "$evidence/coverage.out")
           done
           go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+          relational="$RUNNER_TEMP/relational-repository-coverage"
+          grep -Fxq "commit=$GITHUB_SHA" "$relational/provenance.txt"
+          grep -Fxq 'mode=execution-repository-contracts' "$relational/provenance.txt"
+          cmp -s "$relational/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          grep -Fxq 'postgres_verify_full_roles=5' "$relational/bootstrap.txt"
+          grep -Fxq 'postgres_cleartext_and_bad_password_denied=1' "$relational/bootstrap.txt"
+          jq -e '.verified and (.passed | length == 30 and (unique | length == 30)) and .failed == [] and .skipped == []' \
+            "$relational/test-summary.json" >/dev/null
+
+          postgres_runner="$RUNNER_TEMP/postgres-runner-coverage"
+          cmp -s "$postgres_runner/fixtures-before.txt" "$postgres_runner/fixtures-after.txt"
+          cmp -s "$postgres_runner/exit-status.tsv" <(printf 'notification\t0\ncontrol\t0\nrecovery\t0\n')
+          pg_runner_sha=$(sha256sum "$postgres_runner/coverage.out" | cut -d' ' -f1)
+          jq -e --arg source "$GITHUB_SHA" --arg profile "$pg_runner_sha" '
+            .source_commit == $source and .coverage_sha256 == $profile and
+            (.suites.notification.cases | length == 2) and
+            (.suites.control.cases | length == 4) and
+            (.suites.recovery.cases | length == 9) and
+            ([.suites[].cases[]] | unique | length == 15)' "$postgres_runner/receipt.json" >/dev/null
+
+          mongodb_engine="$RUNNER_TEMP/mongodb-engine-coverage"
+          grep -Fxq "$GITHUB_SHA" "$mongodb_engine/provenance.txt"
+          grep -Fxq 'suite=engine-recovery' "$mongodb_engine/provenance.txt"
+          cmp -s "$mongodb_engine/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          grep -Fxq 'mongod_wait_exit=0' "$mongodb_engine/fixture-resources.txt"
+          jq -e '.passed and (.packages["agentflow/internal/engine"] |
+            .expected_test_count == 8 and .passed_test_count == 8 and
+            .skipped_test_count == 0 and .unexpected_test_count == 0)' "$mongodb_engine/test-summary.json" >/dev/null
+          for evidence in "$relational" "$postgres_runner" "$mongodb_engine"; do
+            grep -Fxq "go version go$go_version linux/amd64" "$evidence/provenance.txt"
+            profiles+=(--profile "$evidence/coverage.out")
+          done
+          for evidence in "$relational" "$mongodb_engine"; do
+            sha256sum "$evidence/coverage.out" | cut -d' ' -f1 | cmp -s "$evidence/coverage.sha256" -
+          done
           for shard in runstore-{0..2} http; do
             evidence="$mongo/execution-storage-go-coverage-mongodb-$shard"
             grep -Fxq "$GITHUB_SHA" "$evidence/provenance.txt"

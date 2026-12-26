@@ -1,5 +1,6 @@
 name: Mantis PostgreSQL Runner coverage QA
 on:
+  workflow_call:
   push:
     branches: [codex/mantis-postgres-runner-coverage]
 
@@ -96,6 +97,7 @@ jobs:
               ),
           }
           reports = {}
+          covered_blocks = {}
           for suite, cases in suites.items():
               logs = (root / f"{suite}.jsonl").read_text().splitlines()
               if not any(re.fullmatch(r"16\.[0-9]+(?: [^|]+)?\|TLSv1\.[23]", line) for line in logs):
@@ -114,14 +116,33 @@ jobs:
               profile = (root / f"{suite}.cover").read_bytes()
               if not profile.startswith(b"mode: atomic\n") or not re.search(rb"^agentflow/internal/runner/[^\n]+ [1-9][0-9]*$", profile, re.M):
                   raise SystemExit(f"{suite}: missing Runner statement counters")
+              for entry in profile.splitlines()[1:]:
+                  position, statements, hits = entry.split()
+                  size = int(statements)
+                  previous_size, previous_hit = covered_blocks.get(position, (size, False))
+                  if size != previous_size:
+                      raise SystemExit(f"{suite}: incompatible coverage blocks at {position!r}")
+                  covered_blocks[position] = size, previous_hit or int(hits) > 0
               reports[suite] = {"cases": sorted(passed), "coverage_sha256": sha256(profile).hexdigest()}
           source = (root / "provenance.txt").read_text().splitlines()[0]
-          (root / "receipt.json").write_text(json.dumps({"source_commit": source, "suites": reports}, indent=2) + "\n")
+          merged = root / "coverage.out"
+          with merged.open("wb") as stream:
+              stream.write(b"mode: set\n")
+              for key, (size, hit) in sorted(covered_blocks.items()):
+                  stream.write(key + f" {size} {int(hit)}\n".encode())
+          proof = {"source_commit": source, "suites": reports, "coverage_sha256": sha256(merged.read_bytes()).hexdigest()}
+          (root / "receipt.json").write_text(json.dumps(proof, indent=2) + "\n")
           PY
       - name: Preserve PostgreSQL Runner coverage and verification evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: mantis-postgres-runner-coverage
-          path: ${{ runner.temp }}/postgres-runner-evidence/
+          path: |
+            ${{ runner.temp }}/postgres-runner-evidence/coverage.out
+            ${{ runner.temp }}/postgres-runner-evidence/receipt.json
+            ${{ runner.temp }}/postgres-runner-evidence/provenance.txt
+            ${{ runner.temp }}/postgres-runner-evidence/exit-status.tsv
+            ${{ runner.temp }}/postgres-runner-evidence/fixtures-before.txt
+            ${{ runner.temp }}/postgres-runner-evidence/fixtures-after.txt
           if-no-files-found: error

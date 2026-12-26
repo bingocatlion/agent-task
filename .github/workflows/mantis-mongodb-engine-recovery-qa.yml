@@ -1,6 +1,7 @@
 name: Mantis MongoDB execution engine recovery QA
 
 on:
+  workflow_call:
   push:
     branches: [codex/mantis-mongodb-engine-recovery-coverage]
 

@@ -8,7 +8,11 @@ from pathlib import Path
 import sys
 
 
-MONGO_TESTS = {
+MONGO_GIT_TESTS = {
+    "TestMongoExecutionBinaryChecksOutPrivateGitThenApprovesHub",
+    "TestMongoExecutionBinarySeparateWorkerChecksOutPrivateGit",
+}
+MONGO_TESTS = MONGO_GIT_TESTS | {
     "TestMongoExecutionBinaryAuditsThenRunsHubApproval",
     "TestMongoExecutionBinaryBrowserRejectsAndReworks",
     "TestMongoExecutionBinaryBrowserDispatchesIssue",
@@ -17,11 +21,14 @@ MONGO_TESTS = {
     "TestMongoExecutionBinaryBrowserDeletesSettledIssue",
 }
 MONGO_FILES = {
+    "agentflow/internal/engine/fixed_git_checkout.go",
     "agentflow/internal/httpapi/fixed_execution_server.go",
     "agentflow/internal/httpapi/issue_fixed_dispatch.go",
     "agentflow/internal/httpapi/run_gate_rejection.go",
+    "agentflow/internal/httpapi/runner_git_checkout.go",
     "agentflow/internal/runstore/mongodb/issue_dispatch.go",
     "agentflow/internal/runstore/mongodb/gate_rejection.go",
+    "agentflow/internal/runstore/mongodb/git_https_hosts.go",
     "agentflow/internal/runner/daemon.go",
 }
 SCYLLA_CASES = {
@@ -80,6 +87,7 @@ def verify_mongo(root, source, version):
             and tests["test_results"] == dict.fromkeys(MONGO_TESTS, "pass")
             and tests["test_runs"] == dict.fromkeys(MONGO_TESTS, 1)
             and tests["unexpected_tests"] == [] and tests["files_without_hits"] == []
+            and all("authenticated_git_pack" in tests["fixture_diagnostics"].get(name, []) for name in MONGO_GIT_TESTS)
             and native["builds_with_counters"] >= 2 and native["counter_files"] >= 4,
             "MongoDB browser cases, cleanup or process counters are incomplete")
 

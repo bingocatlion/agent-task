@@ -84,6 +84,8 @@ elif [[ $suite == http-native-browser ]]; then
   fi
   http_tests=(
     TestMongoExecutionBinaryAuditsThenRunsHubApproval
+    TestMongoExecutionBinaryChecksOutPrivateGitThenApprovesHub
+    TestMongoExecutionBinarySeparateWorkerChecksOutPrivateGit
     TestMongoExecutionBinaryBrowserRejectsAndReworks
     TestMongoExecutionBinaryBrowserDispatchesIssue
     TestMongoExecutionBinaryWorkerReconcilesHistoricalIssueTask
@@ -482,6 +484,10 @@ suite, package, http_package = sys.argv[4:7]
 test_status = int(sys.argv[7])
 shard = sys.argv[8]
 http_required = set(sys.argv[9:])
+git_checkout_tests = {
+    "TestMongoExecutionBinaryChecksOutPrivateGitThenApprovesHub",
+    "TestMongoExecutionBinarySeparateWorkerChecksOutPrivateGit",
+}
 if suite == "http":
     http_required.update({
         "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing/issue_calendar",
@@ -529,11 +535,14 @@ elif suite == "http-native-recovery":
     )
 elif suite == "http-native-browser":
     http_files = (
+        "agentflow/internal/engine/fixed_git_checkout.go",
         http_package + "/fixed_execution_server.go",
         http_package + "/issue_fixed_dispatch.go",
         http_package + "/run_gate_rejection.go",
+        http_package + "/runner_git_checkout.go",
         package + "/issue_dispatch.go",
         package + "/gate_rejection.go",
+        package + "/git_https_hosts.go",
         "agentflow/internal/runner/daemon.go",
     )
 elif suite == "http-runner-daemon":
@@ -620,6 +629,11 @@ def read_events(path, target_package):
                     package_timeout = True
                 if not name:
                     continue
+                if name in git_checkout_tests and re.search(
+                    r"(?m)^\s*\w+_test\.go:\d+: verified private HTTPS checkout commit=[0-9a-f]{40} "
+                    r"branch=feature/mantis-[a-z0-9-]+ authorized_uploads=[1-9]\d*\s*$", output
+                ):
+                    diagnostics[name].add("authenticated_git_pack")
                 if name == "TestMongoExecutionBinaryBrowserDeletesSettledIssue":
                     for checkpoint in re.findall(r"(?m)^\s*(?:\w+_test\.go:\d+:\s*)?issue_deletion_checkpoint=(fixture-started|invoke-browser|verify-browser-receipt|confirmation-busy-observed|verify-deletion-ledger|verify-original-dispatch|verify-runner-cleanup)\s*$", output):
                         diagnostics[name].add(f"issue_deletion_checkpoint:{checkpoint}")
@@ -715,7 +729,9 @@ def http_summary(results, locations, runs, package_result, diagnostics, blocks):
         statements, covered = coverage_counts(blocks, source + ":")
         files[source] = {"statements": statements, "covered": covered}
     uncovered = sorted(source for source, counts in files.items() if not counts["covered"])
-    verdict = not (test_status or package_result != "pass" or missing or unexpected or uncovered)
+    missing_checkouts = sorted(name for name in http_required & git_checkout_tests
+                               if "authenticated_git_pack" not in diagnostics.get(name, ()))
+    verdict = not (test_status or package_result != "pass" or missing or unexpected or uncovered or missing_checkouts)
     print(f"{http_package}: {len(http_required) - len(missing)}/{len(http_required)} "
           "required fixed HTTP tests and subtests passed exactly once")
     if missing:
@@ -724,6 +740,8 @@ def http_summary(results, locations, runs, package_result, diagnostics, blocks):
         print("Unexpected fixed HTTP tests: " + ", ".join(unexpected), file=sys.stderr)
     if uncovered:
         print("Required fixed HTTP files without hits: " + ", ".join(uncovered), file=sys.stderr)
+    if missing_checkouts:
+        print("Private Git tests without an authenticated pack receipt: " + ", ".join(missing_checkouts), file=sys.stderr)
     return {"suite": suite, "fixed_http": {
         "package": http_package,
         "go_test_exit": test_status,

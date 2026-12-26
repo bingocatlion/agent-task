@@ -3,7 +3,7 @@ name: Mantis MongoDB native browser workflow QA
 on:
   workflow_call:
   push:
-    branches: [codex/mantis-mongodb-native-browser-coverage]
+    branches: [codex/mantis-mongodb-native-browser-coverage, codex/mantis-mongodb-git-https-qa]
 
 permissions:
   contents: read
@@ -44,7 +44,7 @@ jobs:
           go build -mod=readonly -trimpath -p=2 -cover -covermode=set \
             -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
           go -C mantis build -mod=readonly -trimpath -p=2 -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
-      - name: Verify approval, rework and Issue lifecycle through Chrome and a real Runner
+      - name: Verify approval, rework, Issue lifecycle and Git HTTPS through Chrome and a real Runner
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           evidence="$RUNNER_TEMP/mongodb-native-browser"
@@ -53,12 +53,9 @@ jobs:
             MANTIS_HUB_BIN="$RUNNER_TEMP/mantis-hub" \
             MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" \
             bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" http-native-browser
-          grep -Fxq "$GITHUB_SHA" "$evidence/provenance.txt"
-          grep -Fxq 'suite=http-native-browser' "$evidence/provenance.txt"
-          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
-          jq -e '.fixed_http.passed and (.fixed_http.test_results | length == 6 and all(. == "pass")) and
-            .native_processes.builds_with_counters >= 2' "$evidence/test-summary.json" >/dev/null
           sha256sum "$evidence/coverage.out" | cut -d' ' -f1 > "$evidence/coverage.sha256"
+          go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+          python3 -B scripts/verify-native-workflow-coverage.py mongodb "$evidence" "$GITHUB_SHA" "$go_version"
       - name: Publish validated counters and sanitized fixture evidence
         uses: actions/upload-artifact@v7
         with:

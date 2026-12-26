@@ -1,0 +1,49 @@
+name: Mantis evolution asset pin authority QA
+
+on:
+  push:
+    branches: [codex/mantis-evolution-asset-pin-authority]
+
+permissions:
+  contents: read
+
+jobs:
+  selected-run-asset-pins:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded execution frontend assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Verify run pin reads against two isolated SQLite stores
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          report="$RUNNER_TEMP/evolution-asset-pin-authority"
+          mkdir "$report"
+          git rev-parse HEAD > "$report/source-commit.txt"
+          go test -mod=readonly -race -p=2 -count=1 -timeout=4m -json ./internal/httpapi \
+            -run '^TestEvolutionAssetPinsUseSelectedRunAuthorization$' \
+            -coverpkg=agentflow/internal/httpapi -coverprofile="$report/coverage.out" > "$report/events.jsonl"
+          jq -es '([.[] | select(.Action == "pass") | (.Test // .Package)] | sort) ==
+            ["TestEvolutionAssetPinsUseSelectedRunAuthorization", "agentflow/internal/httpapi"]' "$report/events.jsonl"
+          sha256sum "$report/coverage.out" | cut -d' ' -f1 > "$report/coverage.sha256"
+      - name: Preserve the verification events
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-evolution-asset-pin-authority
+          path: ${{ runner.temp }}/evolution-asset-pin-authority/
+          if-no-files-found: warn

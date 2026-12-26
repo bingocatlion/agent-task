@@ -275,8 +275,8 @@ if [[ "$mode" == --quorum-recovery ]]; then
   quorum_pid=$!
 
   wait_for_contract_phase() {
-    local marker=$1 attempt
-    for ((attempt = 0; attempt < 45; attempt++)); do
+    local marker=$1 wait_seconds=${2:-45} attempt
+    for ((attempt = 0; attempt < wait_seconds; attempt++)); do
       if [[ -f "$work/quorum/$marker" ]]; then return; fi
       if ! kill -0 "$quorum_pid" 2>/dev/null; then break; fi
       sleep 1
@@ -308,7 +308,8 @@ if [[ "$mode" == --quorum-recovery ]]; then
     return 1
   }
 
-  wait_for_contract_phase baseline-committed
+  # The first phase includes fresh catalog migration, both Hub startups and contract checks.
+  wait_for_contract_phase baseline-committed 150
   docker stop --timeout 3 "${containers[2]}" >/dev/null
   test "$(docker inspect -f '{{.State.Running}}' "${containers[2]}")" = false
   publish_member_count two-members 2

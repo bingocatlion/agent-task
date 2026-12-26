@@ -30,6 +30,7 @@ let writerTakeover;
 let scyllaQuorum;
 let startScyllaTenantPeers;
 const processes = [];
+const hubStartup = [];
 const execute = promisify(execFile);
 
 function request(url, path, token, body, method) {
@@ -103,19 +104,41 @@ async function newProject(name) {
   return { project, a, b, reader, batch, task };
 }
 
-async function startHub(binary, storageArgs, env) {
+async function startHub(binary, storageArgs, env, timeoutMs = 15_000) {
+  const started = performance.now();
+  const hubIndex = processes.length + 1;
   const child = spawn(binary, ['serve', ...storageArgs, '-listen', '127.0.0.1:0',
-    '-print-address', '-parent-stdin'], { env, stdio: ['pipe', 'pipe', 'ignore'] });
+    '-print-address', '-parent-stdin'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   child.stdin.on('error', () => {});
   const exit = new Promise(resolve => {
-    child.once('error', () => resolve({ code: -1 }));
-    child.once('exit', (code, signal) => resolve({ code, signal }));
+    child.once('error', () => resolve({ code: -1, spawnError: true }));
+    child.once('close', (code, signal) => resolve({ code, signal }));
   });
   const lines = createInterface({ input: child.stdout });
+  const stderr = createInterface({ input: child.stderr });
+  let migrationStage = 'unreported';
+  stderr.on('line', line => {
+    if (line.includes('Hub ScyllaDB catalog audit passed')) migrationStage = 'audit-passed';
+    else if (line.includes('Hub ScyllaDB migration audit failed')) migrationStage = 'audit-failed';
+  });
   processes.push({ child, exit, lines });
-  const address = await Promise.race([lines[Symbol.asyncIterator]().next(), exit, delay(15_000, false, { ref: false })]);
-  assert.ok(address?.value && /^127\.0\.0\.1:\d+$/.test(address.value), 'Hub did not announce a listener');
-  return 'http://' + address.value;
+  const address = lines[Symbol.asyncIterator]().next().then(({ value }) =>
+    value === undefined ? exit : { value });
+  const outcome = await Promise.race([address, exit, delay(timeoutMs, null, { ref: false })]);
+  const listening = /^127\.0\.0\.1:\d+$/.test(outcome?.value ?? '');
+  let status = 'ready';
+  if (outcome === null) status = 'listener-timeout';
+  else if (outcome.spawnError) status = 'spawn-failed';
+  else if (outcome.value === undefined) status = 'exited-before-listener';
+  else if (!listening) status = 'invalid-listener';
+  const startup = {
+    hub: hubIndex, schema_mode: env.MANTIS_SCYLLADB_SCHEMA_MODE ?? 'auto',
+    status, elapsed_ms: Math.round(performance.now() - started), timeout_ms: timeoutMs,
+    migration_stage: migrationStage, exit_code: outcome?.code, exit_signal: outcome?.signal,
+  };
+  hubStartup.push(startup);
+  assert.ok(listening, `Hub ${startup.hub} start ${status} after ${startup.elapsed_ms} ms (${migrationStage})`);
+  return 'http://' + outcome.value;
 }
 
 async function readiness() {
@@ -561,7 +584,9 @@ try {
       }), { mode: 0o600, flag: 'wx' });
       if (scyllaThreeHosts || (scyllaTeam && process.env.MANTIS_SCYLLADB_HTTP_HOTSPOT === '1')) env.MANTIS_HUB_TASK_CREATE_AUTH_TIMING = '1';
       const storageArgs = ['-driver', 'scylladb'];
-      const first = await startHub(binary, storageArgs, env);
+      // Only the first managed RF3 Hub builds the CQL catalog on a fresh ring.
+      const bootstrapTimeout = scyllaTeam && !scyllaThreeHosts ? 60_000 : 15_000;
+      const first = await startHub(binary, storageArgs, env, bootstrapTimeout);
       const second = await startHub(binary, storageArgs, { ...env, MANTIS_SCYLLADB_SCHEMA_MODE: 'audit' });
       endpoints = [first, second];
       if (scyllaTeam && !scyllaThreeHosts) {
@@ -1066,6 +1091,7 @@ try {
   const report = JSON.stringify({
     schema: 1, fixture, topology, storage: storageIdentity, storage_topology: storageTopology,
     binary_sha256: binarySHA256, ci: ciIdentity, passed, failed, skipped: 0, cases: results,
+    hub_startup: hubStartup,
     write_capacity: writeCapacity, writer_takeover: writerTakeover, scylladb_placement: scyllaPlacement, scylladb_quorum: scyllaQuorum,
   }, null, 2);
   console.log(report);

@@ -1,0 +1,33 @@
+{
+  "status": "passed-authenticated-historical-forward-staging",
+  "source_commit": "3ff377f7c509ffc2ff88a32787eef9b90590997f",
+  "run": 51929288674,
+  "job": 160554385053,
+  "artifact_id": 17904879936,
+  "artifact_sha256": "04745f33cf91d5425a17269056f49723d92da0a7fa9b27415d6f3087951b7e7b",
+  "coverage_profile_sha256": "6b52cac6bb657c9fc67189e786a4b1fc4dca8beb45746e53f0bf5fa7d2c093d3",
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "go_version": "go version go1.26.12 linux/amd64",
+  "database_images": {
+    "mysql_image": "mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5",
+    "postgres_image": "postgres:16.15-bookworm@sha256:5983db9a9c6ad225a48a46cfe2e03e6680b1826662befd0465eb05b34cb1c64e"
+  },
+  "postgres_authentication": "SCRAM with verify-full TLS",
+  "test_cases_passed": [
+    "TestMySQLMigrationSourceEvidence",
+    "TestMySQLMigrationSourceEvidence/settled_root",
+    "TestMySQLMigrationSourceEvidence/settled_root/postgres_stage",
+    "TestMySQLMigrationSourceEvidence/settled_root/postgres_stage/frozen_project",
+    "TestMySQLMigrationSourceEvidence/settled_root/postgres_stage/nested_run_families",
+    "TestMySQLMigrationSourceEvidence/settled_root/postgres_stage/nested_run_families/migration_plan"
+  ],
+  "skipped": [],
+  "diagnostic_coverage": {
+    "baseline_commit": "247838bf",
+    "matched_additional_statements": 281,
+    "also_confirmed_by_platform_mysql_shard": 50,
+    "additional_beyond_both": 231
+  },
+  "scope": "MySQL historical evidence, PostgreSQL historical staging, transactional rollback and normal readback, and read-only migration planning."
+}

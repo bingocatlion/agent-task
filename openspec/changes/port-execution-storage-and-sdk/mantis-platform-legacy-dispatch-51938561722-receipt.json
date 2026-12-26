@@ -1,0 +1,25 @@
+{
+  "status": "official-legacy-dispatch-coverage-artifact-verified",
+  "source_commit": "50eda55607af075f884d84021b235ecc268a6549",
+  "run": 51938561722,
+  "job": 160583625222,
+  "artifact_id": 17908637902,
+  "artifact_sha256": "47f39a40a6b0e75d029d0465e885f72a2c573970728ba10ac3162271af4a799a",
+  "profiles_sha256": {
+    "coverage.out": "b42750d08dcf1c3a4279c58eda2d1dd98283db7a05705748a77852651d6c176f",
+    "mysql-coverage.out": "feebc60bf606a504c31f3da08c0ea57c956103c2722578edf5e04c2562a8d6b8"
+  },
+  "database_versions": {
+    "mysql": "8.4.13",
+    "postgresql": "16.15"
+  },
+  "postgres_tls": "verify-full",
+  "tests_passed": [
+    "TestMySQLDispatchMigrationAudit",
+    "TestMySQLMantisDispatchMigrationPreservesExistingRun",
+    "TestMySQLPostgresMigrationBatchRecovery"
+  ],
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "aggregate_coverage_status": "pending"
+}

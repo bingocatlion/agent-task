@@ -1,0 +1,60 @@
+{
+  "source_commit": "911fe9aab94b5b855b9167cdf6fe846ffa445e59",
+  "baseline_platform_run": {
+    "head_sha": "51228b38148be77fba0209b6ee4630f6a0256418",
+    "run_id": 51987961191,
+    "mysql_job": {
+      "job_id": 160739325648,
+      "failure": "The MySQL profile added HTTP tests without building the embedded Native Chat directory."
+    },
+    "relational_continuity_job": {
+      "job_id": 160739325565,
+      "failure": "The requirement-history test populated projects in the PostgreSQL database expected to be empty by the continuity test.",
+      "local_reproduction_sha256": "befc7943913550e2289da57b98b17a6284ceb014cd10214bc97117178abe58f7"
+    }
+  },
+  "verified_scope": [
+    "Ordinary HTTP catalog and standalone MCP configuration write to the selected execution asset store.",
+    "Approval preflight and workflow mutations agree about selected roles and workflow usage.",
+    "Workflow deletion checks selected active runs and all open issue LOOP bindings. SQL deletes compare the authorized workflow revision and scope under the workflow row lock.",
+    "Default project MCP seeding and template adoption use the selected project, workflow and asset stores."
+  ],
+  "local_regression": {
+    "results_by_package": {
+      "agentflow/internal/repo": {
+        "pass": 750,
+        "skip": 132,
+        "fail": 0
+      },
+      "agentflow/internal/httpapi": {
+        "pass": 2338,
+        "skip": 122,
+        "fail": 0
+      }
+    },
+    "test_log_sha256": "67f9232c25cbbc034351702047e9d9096284d5bc31e944d92b5bd74bd616b94d",
+    "sqlite_final_sha256": "332c0b7efbd1a71a6e72529c6b044aea5a5e80b590d0dba29c698274129910ea"
+  },
+  "local_mysql": {
+    "version": "8.4.13",
+    "test": "TestCatalogApprovalUsesSelectedMySQL",
+    "test_log_sha256": "361d071a4a60ebaabc0fdcfd1ab7328a7d89d650c019d5be146e486cbb9b7948",
+    "owned_containers_remaining": 0
+  },
+  "local_postgres": {
+    "version": "16.15",
+    "transport": "Loopback TLS verify-full with a separate runtime role",
+    "tests_passed": [
+      "TestCatalogApprovalUsesSelectedPostgres",
+      "TestIssueHistoryUsesSelectedPostgres",
+      "TestRelationalExecutionContinuity/Postgres/SelectedReplay"
+    ],
+    "fixture_layout": "One cluster with a separate migrated database for each test family",
+    "test_log_sha256": "51abb387f755f700d2c1de7f44fb97132b90d61aa4c98e207ed516ebabf77d4d",
+    "fixture_running_after_cleanup": 0
+  },
+  "pending": [
+    "Same-commit Platform aggregation",
+    "Final physical RF3 release evidence"
+  ]
+}

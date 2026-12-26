@@ -1,0 +1,24 @@
+{
+  "status": "threshold-failed-compact-report-verified",
+  "source_commit": "dc90d2ec093081a73a7b577d345de204d9c5e803",
+  "run": 51974882381,
+  "coverage_job": 160711501257,
+  "required_job": 160712890561,
+  "artifact_id": 17924855213,
+  "artifact_sha256": "3ce9408f75d3880fb94aa193ba5aee025242a48c46821cd8aa4a493351091df1",
+  "merged_profile_sha256": "4d3987f7a51f65dffb94a2cf396c1d374ecc50bb110f47fef52890bf22349d66",
+  "per_file_report_sha256": "cb3b28959a96a244c80f13986472ac6df9af7a4243dd1993c7c1d48bc09597ae",
+  "upstream_successes": 99,
+  "statement_threshold_percent": 84.8,
+  "statement_percent": 84.2515,
+  "statements_covered": 138517,
+  "statements_total": 164409,
+  "statements_to_threshold": 902,
+  "comparison": {
+    "previous_run": 51944772791,
+    "previous_commit": "7d0ea11964396fe3cfd5f078c855bd0eee08916b",
+    "net_covered_statements": 234,
+    "net_total_statements": 51,
+    "threshold_gap_reduced_by": 191
+  }
+}

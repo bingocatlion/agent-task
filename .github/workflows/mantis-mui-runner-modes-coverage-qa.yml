@@ -1,0 +1,106 @@
+name: Mantis MUI Runner mode coverage QA
+
+on:
+  push:
+    branches: [codex/mantis-mui-runner-modes-coverage]
+
+permissions:
+  contents: read
+
+jobs:
+  browser-runner-modes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Prepare the native sandbox and embedded browser build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          google-chrome --version
+          npm --prefix e2e ci --no-audit --no-fund
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Measure real Runner settings, workbench and rollout coverage in fresh fixtures
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          root="$RUNNER_TEMP/mui-runner-modes"
+          mkdir "$root"
+          printf 'commit=%s\nrun_id=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > "$root/provenance.txt"
+          go version >> "$root/provenance.txt"
+          google-chrome --version >> "$root/provenance.txt"
+          export MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs"
+          result=0
+          for mode in administration workbench rollout; do
+            unset MANTIS_TEST_ADMIN_UI MANTIS_TEST_WORKBENCH MANTIS_TEST_EXECUTION_CUTOVER
+            case "$mode" in
+              administration) export MANTIS_TEST_ADMIN_UI=1 ;;
+              workbench) export MANTIS_TEST_WORKBENCH=1 ;;
+              rollout) export MANTIS_TEST_EXECUTION_CUTOVER=1 ;;
+            esac
+            mkdir "$root/$mode"
+            log="$RUNNER_TEMP/mui-$mode-events.jsonl"
+            status=0
+            go test -mod=readonly -p=2 -count=1 -timeout=160s -json ./internal/runner \
+              -run '^TestMantisExecutionUIWithRunner$' -covermode=set -coverpkg=agentflow/internal/... \
+              -coverprofile="$root/$mode/coverage.out" > "$log" || status=$?
+            python3 - "$root/$mode" "$log" "$status" <<'PY' || result=1
+          from collections import Counter
+          from hashlib import sha256
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          root, log = map(Path, sys.argv[1:3])
+          status = int(sys.argv[3])
+          test = "TestMantisExecutionUIWithRunner"
+          events = []
+          for line in log.read_text().splitlines():
+              if line.startswith("{"):
+                  events.append(json.loads(line))
+          lifecycle = Counter((e.get("Test"), e["Action"]) for e in events
+                              if e.get("Package") == "agentflow/internal/runner"
+                              and e["Action"] in {"run", "pass", "fail", "skip"})
+          profile = root / "coverage.out"
+          counters = profile.read_bytes() if profile.is_file() else b""
+          measured_run_api = any(
+              location.startswith(b"agentflow/internal/httpapi/runs.go:") and int(n) > 0 and int(hit) > 0
+              for location, n, hit in (line.split() for line in counters.splitlines()[1:])
+          )
+          passed = (status == 0 and lifecycle == Counter({(test, "run"): 1, (test, "pass"): 1, (None, "pass"): 1})
+                    and counters.startswith(b"mode: set\n") and measured_run_api)
+          assertion_sources = sorted({
+              location for e in events if e.get("Test") == test
+              for location in re.findall(r"\b(?:execution-ui|admin-ui|workbench-ui|execution-cutover)\.mjs:\d+(?::\d+)?",
+                                         e.get("Output", ""))
+          })
+          summary = {"mode": root.name, "test": test, "go_test_exit": status,
+                     "passed": passed, "fixture_failure_locations": assertion_sources,
+                     "coverage_sha256": sha256(counters).hexdigest() if counters else None}
+          (root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+          if not passed:
+              sys.exit(f"{root.name}: browser runner acceptance did not pass: {assertion_sources}")
+          PY
+            rm -f "$log"
+          done
+          exit "$result"
+      - name: Keep coverage profiles and sanitized outcome receipts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-mui-runner-mode-coverage
+          path: ${{ runner.temp }}/mui-runner-modes/
+          if-no-files-found: warn

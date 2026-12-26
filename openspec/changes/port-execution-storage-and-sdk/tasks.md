@@ -7,6 +7,8 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 7d0ea119 的正式 Go 语句覆盖率为 84.1352%（138,283 / 164,358）。99 项上游作业通过，覆盖率和最终放行检查仍失败。与 50eda556 的逐语句明细对齐后，新命中 87 条、少命中 31 条，净增 56 条，距 84.8% 还差 1,093 条。 [整仓回执](mantis-platform-go-coverage-51944772791-receipt.json) [正式汇总](https://github.com/bingocatlion/agent-task/actions/runs/51944772791/job/160616887790)
+  - becf6a22 的澄清 SSE 回归以确定的顺序验证订阅后作业完成、取消和权限撤销，原有 3 项断开与重连用例也通过。新增用例连跑 10 次。澄清与 ScyllaDB 历史派发专项相对 7d0ea119 的正式明细分别新增 11 和 12 条本地命中。正式结果由后续同提交 CI 汇总。
   - 50eda556 的正式 Go 语句覆盖率为 84.1012%（138,227 / 164,358）。99 项上游作业通过，较 e1890f17 新增 265 条，距 84.8% 还差 1,149 条。 [整仓回执](mantis-platform-go-coverage-51938561722-receipt.json)
   - 508d4190 的本地 ScyllaDB Skill 并发替换和 MongoDB 需求关闭审计专项共通过 7 项，两项新增用例各额外连跑 3 次。按语句位置和语句数核对，较 50eda556 的正式明细新增 40 条命中。正式整仓覆盖率待 CI 汇总。 [本地双库回执](mantis-local-storage-regressions-508d4190-receipt.json)
   - 38802329 的 Linux 关系库专项通过 6 项用例和 8 项子用例，涵盖 API 重开、旧租约拒写、SQL 启动审计、历史产物、日志分页和检查点。夹具已清理。相对 50eda556 官方覆盖率记录，独立核对到 20 条新增语句命中，下一候选仍须按同一提交汇总。 [专项回执](mantis-relational-continuity-51941642703-receipt.json) [真库作业](https://github.com/bingocatlion/agent-task/actions/runs/51941642703/job/160593316598)

@@ -8,6 +8,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/issuestore"
+	"agentflow/internal/repo"
 	"agentflow/internal/runstore"
 
 	"github.com/gin-gonic/gin"
@@ -19,6 +20,23 @@ type tasksHandlers struct {
 	*deps
 	syncTasksMu stdsync.Mutex
 	syncTasksAt time.Time
+}
+
+func (d *deps) selectedSQLTaskStores() (*repo.TasksRepo, *repo.RunsRepo) {
+	issues, _ := d.issueStorage().(*repo.IssuesRepo)
+	if issues == nil {
+		return nil, nil
+	}
+	runs, _ := d.runHTTPStorage().(*repo.RunsRepo)
+	records := issues.TaskRecords()
+	if records == nil || runs == nil || issues.DB != records.DB || issues.DB != runs.DB {
+		return nil, nil
+	}
+	return records, runs
+}
+
+func taskRecordsUnavailable(c *gin.Context) {
+	c.JSON(http.StatusServiceUnavailable, gin.H{"error": "需求任务仓储暂不可用"})
 }
 
 func (h *tasksHandlers) tasks(c *gin.Context) {
@@ -38,8 +56,13 @@ func (h *tasksHandlers) tasks(c *gin.Context) {
 		c.JSON(http.StatusOK, visible)
 		return
 	}
+	records, _ := h.selectedSQLTaskStores()
+	if records == nil {
+		taskRecordsUnavailable(c)
+		return
+	}
 	h.syncTasks()
-	tasks := h.repo.Tasks()
+	tasks := records.Tasks()
 	if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
 		user, authenticated := h.requestUser(c.Request, true)
 		var issueIDs, runIDs []string
@@ -105,8 +128,13 @@ func (h *tasksHandlers) task(c *gin.Context) {
 		}
 		return
 	}
+	records, _ := h.selectedSQLTaskStores()
+	if records == nil {
+		taskRecordsUnavailable(c)
+		return
+	}
 	h.syncTasks()
-	task, ok := h.repo.Task(c.Param("id"))
+	task, ok := records.Task(c.Param("id"))
 	if !ok {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "task not found"})
 		return
@@ -158,11 +186,15 @@ func publicTask(task domain.Task) domain.Task {
 // The periodic sync is throttled, so a close right after a run settles would
 // otherwise still read the Task as running. Issue status is left to syncTasks.
 func (h *tasksHandlers) settleIssueTasks(issueID string) {
-	for _, task := range h.repo.Tasks() {
+	records, runs := h.selectedSQLTaskStores()
+	if records == nil {
+		return
+	}
+	for _, task := range records.Tasks() {
 		if task.IssueID != issueID || strings.TrimSpace(task.RunID) == "" {
 			continue
 		}
-		run, ok := h.repo.RunView(task.RunID)
+		run, ok := runs.RunView(task.RunID)
 		if !ok || run.HasActiveNode() {
 			continue
 		}
@@ -170,13 +202,14 @@ func (h *tasksHandlers) settleIssueTasks(issueID string) {
 		if (status != "completed" && status != "failed" && status != "cancelled") || status == task.Status {
 			continue
 		}
-		_ = h.repo.UpdateTaskStatus(task, status)
+		_ = records.UpdateTaskStatus(task, status)
 	}
 }
 
 // syncTasks 由 issues/tasks 两个领域共同触发，2 秒内只跑一轮。
 func (h *tasksHandlers) syncTasks() {
-	if _, supported := h.issueLifecycleStorage(); !supported {
+	records, runs := h.selectedSQLTaskStores()
+	if records == nil {
 		return
 	}
 	h.syncTasksMu.Lock()
@@ -186,11 +219,13 @@ func (h *tasksHandlers) syncTasks() {
 	}
 	h.syncTasksAt = time.Now()
 
-	statuses := h.repo.RunStatuses()
-	activeRuns := h.repo.RunsWithActiveNodes()
-	tasks := h.repo.Tasks()
+	states, err := runs.TaskRunStates()
+	if err != nil {
+		return
+	}
+	tasks := records.Tasks()
 	for i, task := range tasks {
-		runStatus, ok := statuses[task.RunID]
+		run, ok := states[task.RunID]
 		if !ok {
 			// A settled run may be deleted after cancellation while its task is
 			// still marked running.  Leaving that dangling relation untouched
@@ -198,20 +233,22 @@ func (h *tasksHandlers) syncTasks() {
 			// run that can never appear.  A non-empty missing RunID is terminal;
 			// converge active task states so the issue can be dispatched again.
 			if strings.TrimSpace(task.RunID) != "" && (task.Status == "queued" || task.Status == "dispatched" || task.Status == "running") {
-				_ = h.repo.UpdateTaskStatus(task, "cancelled")
-				tasks[i].Status = "cancelled"
+				if err := records.UpdateTaskStatus(task, "cancelled"); err == nil {
+					tasks[i].Status = "cancelled"
+				}
 			}
 			continue
 		}
-		status := taskStatusFromRun(runStatus)
-		if activeRuns[task.RunID] && (status == "failed" || status == "cancelled") {
+		status := taskStatusFromRun(run.Status)
+		if run.HasActiveNodes && (status == "failed" || status == "cancelled") {
 			status = "running"
 		}
 		if status == "" || status == task.Status {
 			continue
 		}
-		_ = h.repo.UpdateTaskStatus(task, status)
-		tasks[i].Status = status
+		if err := records.UpdateTaskStatus(task, status); err == nil {
+			tasks[i].Status = status
+		}
 	}
 	h.syncIssuesToLatestTask(latestTaskByIssue(tasks))
 }

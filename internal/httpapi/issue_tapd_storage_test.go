@@ -26,36 +26,46 @@ func TestTAPDUsesSelectedExecutionStores(t *testing.T) {
 }
 
 func TestTAPDUsesSelectedMySQL(t *testing.T) {
+	testTAPDSelectedStore(t, openSelectedMySQLFixture(t))
+}
+
+func openSelectedMySQLFixture(t *testing.T) *repo.Store {
+	t.Helper()
 	dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
 	if dsn == "" {
 		t.Skip("isolated loopback MySQL fixture required")
 	}
 	if !loopbackMySQLDSN(dsn) {
-		t.Fatal("TAPD acceptance requires a loopback MySQL fixture")
+		t.Fatal("selected execution storage acceptance requires a loopback MySQL fixture")
 	}
 	selected, err := repo.Open(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(selected.Close)
-	testTAPDSelectedStore(t, selected)
+	return selected
 }
 
 func TestTAPDUsesSelectedPostgres(t *testing.T) {
+	testTAPDSelectedStore(t, openSelectedPostgresFixture(t))
+}
+
+func openSelectedPostgresFixture(t *testing.T) *repo.Store {
+	t.Helper()
 	dsn := os.Getenv("MANTIS_EXECUTION_TEST_POSTGRES_CATALOG_DSN")
 	if dsn == "" {
 		t.Skip("isolated loopback PostgreSQL fixture required")
 	}
 	target, err := url.Parse(dsn)
 	if err != nil || target.Hostname() != "127.0.0.1" || !strings.HasPrefix(target.Path, "/mantis_test_") || target.Query().Get("sslmode") != "verify-full" {
-		t.Fatal("TAPD acceptance requires a loopback PostgreSQL fixture with verified TLS")
+		t.Fatal("selected execution storage acceptance requires a loopback PostgreSQL fixture with verified TLS")
 	}
 	selected, err := repo.OpenPostgresExecution(t.Context(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(selected.Close)
-	testTAPDSelectedStore(t, selected)
+	return selected
 }
 
 func testTAPDSelectedStore(t *testing.T, selected *repo.Store) {

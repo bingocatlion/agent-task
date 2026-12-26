@@ -21,6 +21,11 @@ import (
 
 var _ issuestore.Store = (*IssuesRepo)(nil)
 
+// TaskRecords shares the task rows owned by issue lifecycle operations.
+func (r *IssuesRepo) TaskRecords() *TasksRepo {
+	return r.tasks
+}
+
 // IssueAnalyticsViews loads the columns analytics needs without hydrating the
 // full issue payload (clarification, comments, and delivery lock blobs).
 func (r *IssuesRepo) IssueAnalyticsViews() []domain.Issue {

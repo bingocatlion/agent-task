@@ -424,7 +424,7 @@ if [[ -n $relational_contract ]]; then
     tests=(TestRelationalExecutionContinuity TestMySQLRunnerRejectsExpiredAndPriorLeaseWrites TestMySQLExecutionReleaseLifecycle)
     tests+=(TestPostgresArtifactBlobInterruptedUpload TestPostgresExecutionRunPages TestPostgresWorkspaceCheckpointChunks)
     tests+=(TestIssueHistoryUsesSelectedPostgres TestCatalogApprovalUsesSelectedPostgres
-      TestSOPSelectionUsesSelectedPostgres TestTAPDUsesSelectedPostgres)
+      TestSOPSelectionUsesSelectedPostgres TestTAPDUsesSelectedPostgres TestTaskViewsUseSelectedPostgres)
     lease_db=mantis_test_mysql_continuity_lease
     audit_db=mantis_test_mysql_continuity_audit
     mysql_root_query "$(<"$scratch/source.cid")" >"$scratch/continuity-databases.log" 2>&1 <<SQL

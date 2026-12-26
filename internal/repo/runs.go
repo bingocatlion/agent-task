@@ -428,6 +428,31 @@ func (r *RunsRepo) RunsWithActiveNodes() map[string]bool {
 	return out
 }
 
+type TaskRunState struct {
+	Status         string
+	HasActiveNodes bool
+}
+
+// TaskRunStates reads the run and node status from one statement snapshot.
+// A failed read must not be treated as evidence that the runs were deleted.
+func (r *RunsRepo) TaskRunStates() (map[string]TaskRunState, error) {
+	var rows []struct {
+		ID string
+		TaskRunState
+	}
+	err := r.DB.Table("runs").Select(`runs.id, runs.status, EXISTS (
+		SELECT 1 FROM run_nodes WHERE run_nodes.run_id = runs.id AND run_nodes.status IN ?
+	) AS has_active_nodes`, []string{"running", "pending_input"}).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	states := make(map[string]TaskRunState, len(rows))
+	for _, row := range rows {
+		states[row.ID] = row.TaskRunState
+	}
+	return states, nil
+}
+
 func (r *RunsRepo) Run(id string) (domain.Run, bool) {
 	run, err := r.ReadEvaluationRun(id)
 	if err != nil {

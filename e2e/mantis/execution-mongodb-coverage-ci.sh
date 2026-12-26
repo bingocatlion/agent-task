@@ -5,12 +5,12 @@ set -euo pipefail
 umask 077
 
 if [[ $# != 2 ]]; then
-  printf 'usage: %s evidence-directory runstore-0|runstore-1|runstore-2|fixed-dispatch|issue-dispatch-recovery|child-authority|engine-recovery|http|http-notifications|http-native-recovery|http-native-browser|http-runner-daemon\n' "$0" >&2
+  printf 'usage: %s evidence-directory runstore-0|runstore-1|runstore-2|fixed-dispatch|issue-dispatch-recovery|workspace-editors|child-authority|engine-recovery|http|http-notifications|http-native-recovery|http-native-browser|http-runner-daemon\n' "$0" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
-  runstore-[0-2]|fixed-dispatch|issue-dispatch-recovery) suite=runstore ;;
+  runstore-[0-2]|fixed-dispatch|issue-dispatch-recovery|workspace-editors) suite=runstore ;;
   child-authority|engine-recovery|http|http-notifications|http-native-recovery|http-native-browser|http-runner-daemon) suite=$shard ;;
   *) printf 'Unknown MongoDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
 esac
@@ -270,6 +270,11 @@ elif shard == "issue-dispatch-recovery":
         "TestMongoIssueDispatchReplayRequiresExactRunCommand",
         "TestMongoImportedIssueDispatchReusesRetiredPrimaryTask",
         "TestMongoImportedIssueDispatchRequiresOriginalReservationProof",
+    })
+elif shard == "workspace-editors":
+    selected = sorted({
+        "TestMongoWorkspaceEditorChecksTheCurrentRun",
+        "TestMongoWorkspaceEditorDoesNotRepeatCallbacksAfterAnAbort",
     })
 else:
     offset = int(shard[-1])

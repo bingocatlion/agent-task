@@ -1,0 +1,47 @@
+name: Mantis MongoDB workspace editor QA
+on:
+  push:
+    branches: [codex/mantis-mongodb-workspace-editors-qa]
+permissions:
+  contents: read
+jobs:
+  workspace-editor-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify editing state and transaction retry against the pinned replica set
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code 7083e8b15e5d7a6c0f0161b37405b59542d448a3 HEAD -- '*.go'
+          evidence="$RUNNER_TEMP/mantis-mongodb-workspace-editors"
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" workspace-editors
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.passed and .shard=="workspace-editors" and .unexpected_skips==[] and
+            ([.passed_tests[]|select(contains("/")|not)]|sort) ==
+            ["TestMongoWorkspaceEditorChecksTheCurrentRun",
+             "TestMongoWorkspaceEditorDoesNotRepeatCallbacksAfterAnAbort"]' \
+            "$evidence/test-summary.json" >/dev/null
+          awk '$1 ~ /^agentflow\/internal\/runstore\/mongodb\/workspace_editors.go:/ && $3 > 0 {n += $2}
+            END {print n+0; exit !n}' "$evidence/coverage.out" > "$evidence/workspace-editor-statements.txt"
+          sha256sum "$evidence/coverage.out" | cut -d ' ' -f 1 > "$evidence/coverage.sha256"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongodb-workspace-editor-contract
+          path: |
+            ${{ runner.temp }}/mantis-mongodb-workspace-editors/provenance.txt
+            ${{ runner.temp }}/mantis-mongodb-workspace-editors/test-plan.json
+            ${{ runner.temp }}/mantis-mongodb-workspace-editors/test-summary.json
+            ${{ runner.temp }}/mantis-mongodb-workspace-editors/status.txt
+            ${{ runner.temp }}/mantis-mongodb-workspace-editors/workspace-editor-statements.txt
+            ${{ runner.temp }}/mantis-mongodb-workspace-editors/coverage.out
+            ${{ runner.temp }}/mantis-mongodb-workspace-editors/coverage.sha256
+          if-no-files-found: warn

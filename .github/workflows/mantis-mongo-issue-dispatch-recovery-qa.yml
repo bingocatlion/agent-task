@@ -1,0 +1,40 @@
+name: MongoDB Issue dispatch recovery QA
+on:
+  push:
+    branches: [codex/mantis-mongo-issue-dispatch-recovery-1fef837e-qa]
+permissions:
+  contents: read
+jobs:
+  issue-dispatch-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CANDIDATE: 1fef837e9a249362d9527bad7a236da83417274f
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify MongoDB Issue dispatch replay through a real replica set
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          evidence="$RUNNER_TEMP/mongo-issue-dispatch-recovery"
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" issue-dispatch-recovery
+          grep -Fx "$CANDIDATE" "$evidence/provenance.txt"
+          grep -Fx 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
+          jq -e '.passed and .failed_tests == [] and .unexpected_skips == [] and .declared_topology_skips == [] and .required_tests_not_passed == [] and (.passed_tests | map(select(contains("/") | not)) | length == 6)' "$evidence/test-summary.json"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mongodb-issue-dispatch-recovery-verdict
+          path: |
+            ${{ runner.temp }}/mongo-issue-dispatch-recovery/provenance.txt
+            ${{ runner.temp }}/mongo-issue-dispatch-recovery/test-plan.json
+            ${{ runner.temp }}/mongo-issue-dispatch-recovery/test-summary.json
+            ${{ runner.temp }}/mongo-issue-dispatch-recovery/status.txt
+            ${{ runner.temp }}/mongo-issue-dispatch-recovery/coverage.out
+          if-no-files-found: error

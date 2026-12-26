@@ -1,0 +1,124 @@
+{
+  "status": "passed-scylladb-optional-catalog-order",
+  "source_commit": "968ae482cc0d7713d5d7d03361e5807258f6aa27",
+  "workflow_commit": "27cc9d772469cd4ff6306c31229fde8b106542a8",
+  "run": 51927655695,
+  "job": 160549249340,
+  "artifact_id": 17904771109,
+  "artifact_sha256": "ef23ecd683b5c40e0a2d56b9c1bbf0e6af769571e3eddc7baa483b6f165fd30f",
+  "coverage_sha256": "05f3e48ee7c9fed9a3b96287de8a7ad2b3df814ab22311f0462e7f27bee0e67b",
+  "fixture_cleanup_verified": true,
+  "out_of_order_cases": [
+    [
+      "empty-keyspace"
+    ],
+    [
+      "empty-keyspace",
+      "business-domains"
+    ],
+    [
+      "empty-keyspace",
+      "domain-assignments"
+    ],
+    [
+      "empty-keyspace",
+      "insight-execution-write"
+    ],
+    [
+      "empty-keyspace",
+      "insight-management"
+    ],
+    [
+      "empty-keyspace",
+      "insight-project-history"
+    ],
+    [
+      "empty-keyspace",
+      "insight-source-history"
+    ],
+    [
+      "empty-keyspace",
+      "insight-sources"
+    ],
+    [
+      "empty-keyspace",
+      "native-mr-discovery"
+    ],
+    [
+      "empty-keyspace",
+      "native-mr-observations"
+    ],
+    [
+      "empty-keyspace",
+      "native-mr-tracker"
+    ],
+    [
+      "empty-keyspace",
+      "report-issues"
+    ],
+    [
+      "empty-keyspace",
+      "report-projects"
+    ],
+    [
+      "empty-keyspace",
+      "report-runs"
+    ],
+    [
+      "initialized-base"
+    ],
+    [
+      "initialized-base",
+      "domain-assignments"
+    ],
+    [
+      "initialized-base",
+      "insight-execution-write"
+    ],
+    [
+      "initialized-base",
+      "insight-management"
+    ],
+    [
+      "initialized-base",
+      "insight-project-history"
+    ],
+    [
+      "initialized-base",
+      "insight-source-history"
+    ],
+    [
+      "initialized-base",
+      "insight-sources"
+    ],
+    [
+      "initialized-base",
+      "native-mr-discovery"
+    ],
+    [
+      "initialized-base",
+      "native-mr-observations"
+    ],
+    [
+      "initialized-base",
+      "native-mr-tracker"
+    ],
+    [
+      "initialized-base",
+      "report-issues"
+    ],
+    [
+      "initialized-base",
+      "report-projects"
+    ],
+    [
+      "initialized-base",
+      "report-runs"
+    ]
+  ],
+  "out_of_order_request_count": 25,
+  "valid_next_step_applied_and_preserved_history": true,
+  "diagnostic_baseline": "247838bf354d727dbf0c4d9d9bc0c1747b98bdf1",
+  "additional_catalog_order_statement_hits": 23,
+  "additional_hits_deduplicated_with_historical_and_mysql_retained_run": 111
+}

@@ -1,0 +1,41 @@
+{
+  "workflow_commit": "2082c939064dfb5c60cd4beeaf93bbe247d7ca4e",
+  "local_binary_source_commit": "b1ffbf5bdcb4b51f13da7c49ac5a92de605e782f",
+  "local_fixture_checkout": "e50d98b0",
+  "local_build_toolchain": "go version go1.26.12 darwin/arm64",
+  "execution_binary_sha256": "099a4120df66d60ab62c8e64bd93e4d3737019fce30a735b6e770cca54c6d555",
+  "test_binary_sha256": "683b26e2f8177ae005b10deb9d422468bdb0740c4a599a160cc0ac0ab4bdf298",
+  "environment": "Local MySQL 8.4.13 and hostname-verified TLS ScyllaDB 2026.2.12 containers with distinct native writer, reader and worker identities",
+  "verification": {
+    "fixture": "run-scylladb-v27-restore-fixture.sh --cancelled-unclaimed",
+    "test": "TestMySQLScyllaProjectReverseCancelledUnclaimed",
+    "elapsed_seconds": 26.10,
+    "passed_subtests": ["mysql_return_worker_process", "mysql_return_repository"],
+    "required_markers": [
+      "REVERSE_CANCELLED_UNCLAIMED verified original cancellation and source-free MySQL candidate",
+      "REVERSE_CANCELLED_UNCLAIMED verified SQL 055 history and guarded 056 Worker readback"
+    ],
+    "transaction_checks": [
+      "Final source fence failure left no partial rows",
+      "Rejected journal insert left no partial rows",
+      "Replay and independent readback reproduced the exact stage receipt"
+    ],
+    "test_exit": 0,
+    "harness_exit": 0,
+    "cleanup_exit": 0,
+    "remaining_owned_mysql_containers": 0,
+    "remaining_owned_mysql_networks": 0,
+    "scylladb_cleanup_exit": 0,
+    "test_log_sha256": "2c2e04e659d3a35d21105c96db41269dfa841330c47a1a205167ee378280e104",
+    "cleanup_log_sha256": "7ceaaf207536865d213dc80aee21c6bf4e05a52522871ee8c8f41acaeca61c46"
+  },
+  "local_coverage_preflight": {
+    "reference_platform_commit": "7d0ea11964396fe3cfd5f078c855bd0eee08916b",
+    "reference_platform_run": 51944772791,
+    "process_profile_sha256": "748e17b3ff3ee102bab7e6307ed2a958e697ec91e3b4693483e99492754af584",
+    "additional_matched_statements_after_deduplication": 9,
+    "matched_statements_combined_with_report_history_and_abort": 32,
+    "aggregate_evidence_gate_rejected_missing_worker_readback_marker": true
+  },
+  "qualification": "Local process and shape preflight against the earlier Linux aggregate. Final source coverage and physical three-node release acceptance remain open."
+}

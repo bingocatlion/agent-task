@@ -54,7 +54,7 @@ func (h *agentToolGateway) linkConversationRequirement(s *AgentToolSession, run 
 	}
 	var conv domain.AssistantSession
 	if s.ChatSessionID != "" {
-		conv, _ = h.repo.AssistantSession(s.ChatOwnerID, s.ChatSessionID)
+		conv, _ = h.historyStorage().AssistantSession(s.ChatOwnerID, s.ChatSessionID)
 	}
 	if req.Title == "" || preferSession {
 		if issue, ok := h.openConversationIssue(s.ProjectID, conv.IssueID); ok {
@@ -77,7 +77,7 @@ func (h *agentToolGateway) linkConversationRequirement(s *AgentToolSession, run 
 	if s.ChatSessionID != "" && s.ChatOwnerID != 0 {
 		// A new conversation is saved only when its first turn ends;
 		// attributeConversationUsage links it then.
-		_, _ = h.repo.LinkAssistantSessionIssue(s.ChatOwnerID, s.ChatSessionID, issue.ID)
+		_, _ = h.historyStorage().LinkAssistantSessionIssue(s.ChatOwnerID, s.ChatSessionID, s.ProjectID, issue.ID)
 	}
 	stored, ok := h.repo.Issue(issue.ID)
 	if !ok {
@@ -188,14 +188,15 @@ func attributeConversationUsage(d *deps, s *AgentToolSession, model string, usag
 	if s.ChatSessionID == "" || s.ChatOwnerID == 0 {
 		return
 	}
-	run, ok := d.repo.RunState(runID)
+	run, ok := d.executionRunState(runID)
 	if !ok || !run.IsWorkspace() || run.ExecutionContext.ProjectID != s.ProjectID || strings.TrimSpace(run.ExecutionContext.IssueID) == "" {
 		return
 	}
-	if conv, ok := d.repo.AssistantSession(s.ChatOwnerID, s.ChatSessionID); !ok || conv.IssueID != "" {
+	history := d.historyStorage()
+	if conv, ok := history.AssistantSession(s.ChatOwnerID, s.ChatSessionID); !ok || conv.IssueID != "" {
 		return
 	}
-	if _, err := d.repo.LinkAssistantSessionIssue(s.ChatOwnerID, s.ChatSessionID, run.ExecutionContext.IssueID); err != nil {
+	if _, err := history.LinkAssistantSessionIssue(s.ChatOwnerID, s.ChatSessionID, s.ProjectID, run.ExecutionContext.IssueID); err != nil {
 		log.Printf("link conversation %s to its requirement %s: %v", s.ChatSessionID, run.ExecutionContext.IssueID, err)
 	}
 }

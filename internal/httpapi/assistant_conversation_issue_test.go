@@ -151,7 +151,7 @@ func TestConversationRequirementPrefersSessionIssue(t *testing.T) {
 	if err := st.PutIssue(domain.Issue{ID: "iss-open", ProjectID: "p", Title: "已有需求", Status: "todo"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.LinkAssistantSessionIssue(s.UserID, "chat-1", "iss-open"); err != nil {
+	if _, err := st.LinkAssistantSessionIssue(s.UserID, "chat-1", s.ProjectID, "iss-open"); err != nil {
 		t.Fatal(err)
 	}
 	run, _ := st.RunState("ws-1")
@@ -168,7 +168,7 @@ func TestConversationRequirementPrefersSessionIssue(t *testing.T) {
 	if err := st.PutIssue(domain.Issue{ID: "iss-done", ProjectID: "p", Title: "旧需求", Status: "done"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.LinkAssistantSessionIssue(s.UserID, "chat-1", "iss-done"); err != nil {
+	if _, err := st.LinkAssistantSessionIssue(s.UserID, "chat-1", s.ProjectID, "iss-done"); err != nil {
 		t.Fatal(err)
 	}
 	run, _ = st.RunState("ws-1")

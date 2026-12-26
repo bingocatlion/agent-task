@@ -120,10 +120,9 @@ func (r *AssistantRepo) SetAssistantSessionIssue(userID int64, id, issueID strin
 }
 
 // LinkAssistantSessionIssue links an ordinary conversation without a linked
-// issue to issueID. It leaves updated_at alone so a
-// generation still writing the session does not conflict, and reports whether
-// it linked.
-func (r *AssistantRepo) LinkAssistantSessionIssue(userID int64, id, issueID string) (bool, error) {
+// issue to issueID while it still belongs to projectID. It leaves updated_at
+// alone so a generation still writing the session does not conflict.
+func (r *AssistantRepo) LinkAssistantSessionIssue(userID int64, id, projectID, issueID string) (bool, error) {
 	linked := false
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		var row assistantSessionRow
@@ -131,6 +130,9 @@ func (r *AssistantRepo) LinkAssistantSessionIssue(userID int64, id, issueID stri
 			return fmt.Errorf("会话不存在")
 		}
 		s := decodeAssistantSession(row)
+		if s.ProjectID != projectID {
+			return ErrAssistantSessionProjectChanged
+		}
 		if s.Shared || s.RunID != "" || s.IssueID != "" {
 			return nil
 		}
@@ -138,5 +140,5 @@ func (r *AssistantRepo) LinkAssistantSessionIssue(userID int64, id, issueID stri
 		linked = true
 		return tx.Model(&assistantSessionRow{}).Where("id = ? AND user_id = ?", row.ID, userID).Update("payload", encodeAssistantSession(s)).Error
 	})
-	return linked, err
+	return linked && err == nil, err
 }

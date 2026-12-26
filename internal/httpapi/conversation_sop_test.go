@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/notification"
 	"agentflow/internal/repo"
 	"agentflow/internal/tracker"
 )
@@ -17,13 +18,18 @@ func TestConversationSOPDispatchUsesBoundWorkspace(t *testing.T) {
 		name, path, body string
 		native, share    bool
 		revokeGrant      bool
+		selectedStores   bool
 	}{
-		{"confirmed issue dispatch", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"issues_dispatch","arguments":{"path":{"id":"handoff-issue"}}}}`, false, true, false},
-		{"automatic issue dispatch", "/api/issues/handoff-issue/dispatch", `{}`, true, true, false},
-		{"direct LOOP start", "/api/runs", `{"projectId":"workbench","workflowId":"handoff-sop"}`, false, true, false},
-		{"ordinary issue dispatch", "/api/issues/handoff-issue/dispatch", `{}`, false, false, false},
-		{"revoked LOOP start", "/api/runs", `{"projectId":"workbench","workflowId":"handoff-sop"}`, false, true, true},
-		{"revoked issue dispatch", "/api/issues/handoff-issue/dispatch", `{}`, false, true, true},
+		{"confirmed issue dispatch", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"issues_dispatch","arguments":{"path":{"id":"handoff-issue"}}}}`, false, true, false, false},
+		{"automatic issue dispatch", "/api/issues/handoff-issue/dispatch", `{}`, true, true, false, false},
+		{"direct LOOP start", "/api/runs", `{"projectId":"workbench","workflowId":"handoff-sop"}`, false, true, false, false},
+		{"ordinary issue dispatch", "/api/issues/handoff-issue/dispatch", `{}`, false, false, false, false},
+		{"revoked LOOP start", "/api/runs", `{"projectId":"workbench","workflowId":"handoff-sop"}`, false, true, true, false},
+		{"revoked issue dispatch", "/api/issues/handoff-issue/dispatch", `{}`, false, true, true, false},
+		{"selected stores issue dispatch", "/api/issues/handoff-issue/dispatch", `{}`, false, true, false, true},
+		{"selected stores direct LOOP start", "/api/runs", `{"projectId":"workbench","workflowId":"handoff-sop"}`, false, true, false, true},
+		{"selected stores automatic issue dispatch", "/api/issues/handoff-issue/dispatch", `{}`, true, true, false, true},
+		{"selected stores confirmed issue dispatch", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"issues_dispatch","arguments":{"path":{"id":"handoff-issue"}}}}`, false, true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, user, _ := chatSandboxFixture(t)
@@ -63,7 +69,31 @@ func TestConversationSOPDispatchUsesBoundWorkspace(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			api := New(h.repo, h.engine, tracker.NewService(), "", "")
+			var legacy *repo.Store
+			var apiDeps *deps
+			application := h.repo
+			var background *Background
+			if tc.selectedStores {
+				legacy, err = repo.OpenTest()
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(legacy.Close)
+				if err := legacy.PutAssistantSession(user.ID, domain.AssistantSession{ID: sessionID, ProjectID: wf.ProjectID, WorkspaceRunID: "obsolete-workspace"}); err != nil {
+					t.Fatal(err)
+				}
+				combined := *h.repo
+				combined.AssistantRepo, combined.RunsRepo = legacy.AssistantRepo, legacy.RunsRepo
+				application = &combined
+				background = &Background{executionStorage: ExecutionHTTPStorage{Runs: h.repo.RunsRepo}}
+			}
+			api := newWithNotifications(application, h.engine, tracker.NewService(), "", "", notification.New(application), background,
+				func(assistant *assistantHandlers, _ *runsHandlers) {
+					apiDeps = assistant.deps
+					if tc.selectedStores {
+						assistant.historyStore = h.repo.AssistantRepo
+					}
+				})
 			c, rec := workbenchContext(user, http.MethodPost, tc.path, bytes.NewBufferString(tc.body))
 			if tc.native {
 				ctx := withConversationSession(context.Background(), sessionID)
@@ -112,6 +142,20 @@ func TestConversationSOPDispatchUsesBoundWorkspace(t *testing.T) {
 			}
 			if sop.WorkflowSnapshot.SandboxProfileID != wf.SandboxProfileID {
 				t.Fatalf("LOOP sandbox was replaced by %s", sop.WorkflowSnapshot.SandboxProfileID)
+			}
+			if legacy != nil && legacy.RunExists(sop.ID) {
+				t.Fatal("dispatch persisted a Run in legacy storage")
+			}
+			if tc.selectedStores && tc.path != "/api/runs" {
+				selected, _ := h.repo.AssistantSession(user.ID, sessionID)
+				shadow, _ := legacy.AssistantSession(user.ID, sessionID)
+				if selected.IssueID != issue.ID || shadow.IssueID != "" {
+					t.Fatalf("issue link used the wrong history: selected=%q legacy=%q", selected.IssueID, shadow.IssueID)
+				}
+				latest, ok := issueSOPRun(c.Request.Context(), apiDeps, wf.ProjectID, issue.ID)
+				if !ok || latest.ID != sop.ID {
+					t.Fatalf("next conversation turn cannot find the dispatched Run: %q, %t", latest.ID, ok)
+				}
 			}
 			if err := h.deleteConversation(user.ID, sessionID); err != nil {
 				t.Fatal(err)

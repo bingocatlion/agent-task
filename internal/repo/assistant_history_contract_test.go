@@ -74,6 +74,18 @@ func testAssistantHistoryStore(t *testing.T, open func() (*Store, error)) {
 	if !found || meta.UserID != owner || meta.ProjectID != projectID || len(meta.Messages) != 0 {
 		t.Fatalf("cross-user ownership metadata was wrong: %+v", meta)
 	}
+	if linked, err := alternate.LinkAssistantSessionIssue(owner, projectChatID, "former-project", "stale-issue"); linked || !errors.Is(err, assistantstore.ErrSessionProjectChanged) {
+		t.Fatalf("link accepted the previous project: %t, %v", linked, err)
+	}
+	if linked, err := primary.LinkAssistantSessionIssue(owner, projectChatID, projectID, "original-issue"); err != nil || !linked {
+		t.Fatalf("issue link was not stored: %t, %v", linked, err)
+	}
+	if linked, err := alternate.LinkAssistantSessionIssue(owner, projectChatID, projectID, "later-issue"); err != nil || linked {
+		t.Fatalf("another dispatch replaced the original link: %t, %v", linked, err)
+	}
+	if got, ok := alternate.AssistantSession(owner, projectChatID); !ok || got.IssueID != "original-issue" || !got.UpdatedAt.Equal(meta.UpdatedAt) {
+		t.Fatalf("issue linking changed the transcript version or lost the original issue: %+v", got)
+	}
 	if _, found := alternate.ProjectAssistantSession(privateID); found {
 		t.Fatal("private history returned project-sharing metadata")
 	}

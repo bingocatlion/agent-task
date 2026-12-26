@@ -47,6 +47,7 @@ type History interface {
 	SetAssistantSessionTitle(ownerID int64, id, projectID, title string) error
 	SetAssistantSessionGeneratedTitle(ownerID int64, id, title string) error
 	SetAssistantSessionArchived(ownerID int64, id string, archived bool) error
+	LinkAssistantSessionIssue(ownerID int64, id, projectID, issueID string) (bool, error)
 	SetAssistantSessionKnowledge(ownerID int64, id string, refs []domain.KnowledgeRef) error
 	SetAssistantSessionMedia(ownerID int64, id string, expected time.Time, messages []domain.AssistantMessage) (bool, error)
 	SetAssistantSessionWorkspaceRun(ownerID int64, id, projectID, runID string, own bool) error

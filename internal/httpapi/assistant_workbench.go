@@ -3,6 +3,7 @@ package httpapi
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -470,10 +471,10 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		}
 	}
 	if req.RunID == "" {
-		if note := h.linkMentionedIssue(req, user); note != "" {
+		if note := h.linkMentionedIssue(c.Request.Context(), req, user); note != "" {
 			context.WriteString(note + "\n")
 		}
-		if note := h.workspaceTurnContext(req, user); note != "" {
+		if note := h.workspaceTurnContext(c.Request.Context(), req, user); note != "" {
 			context.WriteString(note + "\n")
 		}
 	}
@@ -1620,7 +1621,7 @@ func (h *assistantHandlers) issueBoundSOPLabels(issue domain.Issue) []string {
 // bound to, which environments it used before, and what the requirements in
 // play already delivered, so it resumes the right work instead of following @
 // mentions mechanically.
-func (h *assistantHandlers) workspaceTurnContext(req *assistantRequest, user domain.User) string {
+func (h *assistantHandlers) workspaceTurnContext(ctx context.Context, req *assistantRequest, user domain.User) string {
 	history := h.historyStorage()
 	session, ok := history.AssistantSession(assistantStorageOwner(history, req.SessionID, user.ID), req.SessionID)
 	if ok && (session.Shared || session.RunID != "") {
@@ -1652,7 +1653,7 @@ func (h *assistantHandlers) workspaceTurnContext(req *assistantRequest, user dom
 	issues := []string{}
 	for _, issue := range turnIssues(h.deps, req.ProjectID, session.IssueID, lastMessageReferences(req.Messages)) {
 		line := fmt.Sprintf("- 需求 %s「%s」", issue.ID, truncateRunes(issue.Title, 60))
-		if run, ok := issueSOPRun(h.deps, req.ProjectID, issue.ID); ok {
+		if run, ok := issueSOPRun(ctx, h.deps, req.ProjectID, issue.ID); ok {
 			line += fmt.Sprintf("：跑过 LOOP，最近一次运行 %s（%s）", run.ID, run.Status)
 			if branches := sopWorkBranches(run); branches != "" {
 				line += "，工作分支 " + branches
@@ -1712,7 +1713,7 @@ func describeConversationWorkspace(run domain.Run) string {
 // linked issue to an issue the current message mentions, preferring the one
 // with the newest LOOP run, so later turns that mention no issue still offer it.
 // It returns the note for Main Bot, or "" when nothing changed.
-func (h *assistantHandlers) linkMentionedIssue(req *assistantRequest, user domain.User) string {
+func (h *assistantHandlers) linkMentionedIssue(ctx context.Context, req *assistantRequest, user domain.User) string {
 	if len(req.Messages) == 0 {
 		return ""
 	}
@@ -1721,7 +1722,7 @@ func (h *assistantHandlers) linkMentionedIssue(req *assistantRequest, user domai
 	session, ok := history.AssistantSession(ownerID, req.SessionID)
 	// Scheduled references belong to each execution and must not become a
 	// persistent issue binding when a fixed session is reused.
-	if !ok || session.Shared || session.Source == domain.AssistantSourceScheduled || session.RunID != "" || session.IssueID != "" {
+	if !ok || session.ProjectID != req.ProjectID || session.Shared || session.Source == domain.AssistantSourceScheduled || session.RunID != "" || session.IssueID != "" {
 		return ""
 	}
 	issueID := ""
@@ -1730,14 +1731,14 @@ func (h *assistantHandlers) linkMentionedIssue(req *assistantRequest, user domai
 		if issueID == "" {
 			issueID = issue.ID
 		}
-		if run, ok := issueSOPRun(h.deps, req.ProjectID, issue.ID); ok && (newest.ID == "" || run.CreatedAt.After(newest.CreatedAt)) {
+		if run, ok := issueSOPRun(ctx, h.deps, req.ProjectID, issue.ID); ok && (newest.ID == "" || run.CreatedAt.After(newest.CreatedAt)) {
 			newest, issueID = run, issue.ID
 		}
 	}
 	if issueID == "" {
 		return ""
 	}
-	linked, err := h.repo.LinkAssistantSessionIssue(ownerID, req.SessionID, issueID)
+	linked, err := history.LinkAssistantSessionIssue(ownerID, req.SessionID, req.ProjectID, issueID)
 	if err != nil {
 		log.Printf("link conversation %s to issue %s: %v", req.SessionID, issueID, err)
 	}

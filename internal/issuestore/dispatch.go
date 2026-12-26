@@ -30,6 +30,7 @@ type DispatchSource interface {
 type Dispatches interface {
 	LookupIssueDispatch(context.Context, DispatchIntent) (DispatchResult, error)
 	CreateIssueDispatchedRun(context.Context, DispatchCommand, domain.Run) (DispatchResult, error)
+	// IssueDispatchRuns returns the current issue's visible runs newest first.
 	IssueDispatchRuns(ctx context.Context, issueID, projectID string) ([]domain.Run, error)
 }
 

@@ -417,17 +417,17 @@ func TestTurnContextOffersWorkspacesAndLinksIssue(t *testing.T) {
 		return out
 	}
 	req := &assistantRequest{ProjectID: "workbench", SessionID: "sandbox-chat", Messages: []assistantMessage{{Role: "user", References: refs("idle-issue", "old-running", "new-done")}}}
-	if note := h.linkMentionedIssue(req, user); !strings.Contains(note, "new-done") {
+	if note := h.linkMentionedIssue(context.Background(), req, user); !strings.Contains(note, "new-done") {
 		t.Fatalf("link note = %q", note)
 	}
 	if stored, _ := h.repo.AssistantSession(user.ID, "sandbox-chat"); stored.IssueID != "new-done" {
 		t.Fatalf("linked issue = %q", stored.IssueID)
 	}
-	if note := h.linkMentionedIssue(req, user); note != "" {
+	if note := h.linkMentionedIssue(context.Background(), req, user); note != "" {
 		t.Fatalf("a linked conversation was linked again: %q", note)
 	}
 
-	note := h.workspaceTurnContext(req, user)
+	note := h.workspaceTurnContext(context.Background(), req, user)
 	for _, want := range []string{"idle-issue「idle-issue」：没跑过 LOOP", "old-running-sop（running）", "new-done-sop（succeeded）", "sandboxProfileId", "git clone"} {
 		if !strings.Contains(note, want) {
 			t.Fatalf("turn context lacks %q: %s", want, note)
@@ -444,7 +444,7 @@ func TestTurnContextOffersWorkspacesAndLinksIssue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	note = h.workspaceTurnContext(&assistantRequest{ProjectID: "workbench", SessionID: "sandbox-chat", Messages: []assistantMessage{{Role: "user"}}}, user)
+	note = h.workspaceTurnContext(context.Background(), &assistantRequest{ProjectID: "workbench", SessionID: "sandbox-chat", Messages: []assistantMessage{{Role: "user"}}}, user)
 	for _, want := range []string{"当前绑定的工作区：对话工作区 " + second.Run.ID + "（运行环境 shared", own.Run.ID + "（运行环境 business", "new-done-sop"} {
 		if !strings.Contains(note, want) {
 			t.Fatalf("turn context lacks %q: %s", want, note)

@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 会话派发、MCP 确认和直接启动 LOOP 复用选定存储中的原工作区和 Runner。需求关联只写入选定会话库，项目归属核对与关联写入共用一个事务。下一轮按当前执行存储查找需求的最新 LOOP。双 SQLite HTTP 夹具覆盖四项所选库派发入口，含历史兼容共十项通过。会话存储契约分别在 SQLite、MySQL 8.4.13 和 PostgreSQL 16.15（TLS `verify-full`，独立运行账号）通过，核对项目变化时拒绝关联、保留首次关联、对话时间戳不变和对端连接读回。两套真库夹具均已清理。macOS HTTP 整包含子用例 2,331 项通过、117 项跳过、零失败。
   - 助手打开和恢复工作区、绑定失败后的回滚、切换模式及启动原生会话，统一按选定的 Run 与会话存储执行。双 SQLite 回归核对了正常交接、准备失败恢复原绑定、下一轮恢复、模式持久化，以及项目变化后拒绝进入原工作区。macOS HTTP 整包 2,327 项通过、117 项跳过（含子用例）。关系数据库会话合同本轮已跑 SQLite，MySQL 与 PostgreSQL 继续由正式真库作业核验。
   - f7090e57 让助手的工作区目录和浏览器工具通过选定执行存储读取 Run。两个独立 SQLite 仓储的回归核对选定库独有的 Run、同 ID 的项目归属变化和仅存于旧库的 Run。Main Bot、助手平台和执行存储定向回归共 21 项通过。稀疏工作树补齐 `skills` 和 `cmd/agentflow-gate-mcp` 后，原先失败的两项技能回归及五组进化回放全部通过。使用候选源码构建的 macOS arm64 Gate MCP 辅助程序重跑 `internal/httpapi`，含子用例共 2,326 项通过，117 项跳过，零失败。
   - b57592de 将真实 Docker Runner 的资源约束纳入同提交 Platform 验收。本地 cgroup v2 连跑三次均通过，读回 250 毫核、64 MiB 和 32 个进程上限。相同配置重用容器，调整配置后重建容器并保留工作区。当前 Docker 驱动拒绝磁盘配额配置，回归验证工作区仍可写。夹具已清理，较整仓基线新增 6 条本地语句命中。 [Runner 沙箱回执](mantis-docker-runner-limits-b57592de-receipt.json)

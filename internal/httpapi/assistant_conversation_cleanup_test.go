@@ -70,7 +70,7 @@ func TestDeletingConversationSettlesItsRequirements(t *testing.T) {
 	workspace("ws-plain", "")
 	// Created by the conversation, whose workspace is already gone.
 	issue("issue-linked", nil)
-	if _, err := h.repo.LinkAssistantSessionIssue(owner.ID, chat, "issue-linked"); err != nil {
+	if _, err := h.repo.LinkAssistantSessionIssue(owner.ID, chat, "workbench", "issue-linked"); err != nil {
 		t.Fatal(err)
 	}
 

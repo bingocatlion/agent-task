@@ -150,7 +150,7 @@ func TestProjectParticipantOpensAndSwitchesSharedWorkspace(t *testing.T) {
 		t.Fatalf("shared workspace binding was not saved to original conversation: %+v", stored)
 	}
 	request := &assistantRequest{SessionID: stored.ID, ProjectID: stored.ProjectID}
-	if note := h.workspaceTurnContext(request, peer); !strings.Contains(note, first.Run.ID) || !strings.Contains(note, second.Run.ID) {
+	if note := h.workspaceTurnContext(context.Background(), request, peer); !strings.Contains(note, first.Run.ID) || !strings.Contains(note, second.Run.ID) {
 		t.Fatalf("participant cannot see current and previous workspaces: %s", note)
 	}
 
@@ -159,7 +159,7 @@ func TestProjectParticipantOpensAndSwitchesSharedWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	request.Messages = []assistantMessage{{Role: "user", Content: "use this issue", References: []domain.AssistantReference{{Type: "issue", ID: issue.ID}}}}
-	if note := h.linkMentionedIssue(request, peer); note == "" {
+	if note := h.linkMentionedIssue(context.Background(), request, peer); note == "" {
 		t.Fatal("participant cannot link an issue to the shared conversation")
 	}
 	stored, _ = h.repo.AssistantSession(owner.ID, stored.ID)

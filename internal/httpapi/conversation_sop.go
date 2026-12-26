@@ -36,7 +36,8 @@ func requestConversation(d *deps, r *http.Request, userID int64, projectID strin
 	if id == "" || userID == 0 {
 		return domain.AssistantSession{}, false
 	}
-	session, ok := d.repo.AssistantSession(assistantStorageOwner(d.repo, id, userID), id)
+	history := d.historyStorage()
+	session, ok := history.AssistantSession(assistantStorageOwner(history, id, userID), id)
 	if !ok || session.Shared || session.RunID != "" || session.ProjectID != projectID {
 		return domain.AssistantSession{}, false
 	}
@@ -51,7 +52,7 @@ func dispatchConversationWorkspace(d *deps, r *http.Request, userID int64, proje
 	if !ok || session.WorkspaceRunID == "" || session.Archived {
 		return ""
 	}
-	run, ok := d.repo.RunState(session.WorkspaceRunID)
+	run, ok := d.executionRunState(session.WorkspaceRunID)
 	if !ok || !run.IsWorkspace() || !conversationMayBind(session, run, projectID) {
 		return ""
 	}
@@ -65,7 +66,7 @@ func linkDispatchingConversation(d *deps, r *http.Request, userID int64, issue d
 	if !ok || session.IssueID != "" {
 		return
 	}
-	if _, err := d.repo.LinkAssistantSessionIssue(session.UserID, session.ID, issue.ID); err != nil {
+	if _, err := d.historyStorage().LinkAssistantSessionIssue(session.UserID, session.ID, issue.ProjectID, issue.ID); err != nil {
 		log.Printf("link conversation %s to dispatched issue %s: %v", session.ID, issue.ID, err)
 	}
 }
@@ -149,7 +150,24 @@ func turnIssues(d *deps, projectID, linkedIssueID string, refs []domain.Assistan
 
 // issueSOPRun returns the newest LOOP run of an issue that can lend its
 // workspace to a conversation of projectID.
-func issueSOPRun(d *deps, projectID, issueID string) (domain.Run, bool) {
-	run, ok := d.repo.LatestIssueSOPRun(issueID)
-	return run, ok && borrowableSOPRun(run, projectID)
+func issueSOPRun(ctx context.Context, d *deps, projectID, issueID string) (domain.Run, bool) {
+	if d.issueDispatch != nil {
+		runs, err := d.issueDispatch.IssueDispatchRuns(ctx, issueID, projectID)
+		if err != nil {
+			return domain.Run{}, false
+		}
+		for _, run := range runs {
+			if run.ExecutionContext.IssueID == issueID && borrowableSOPRun(run, projectID) {
+				return run, true
+			}
+		}
+		return domain.Run{}, false
+	}
+	reader, ok := d.runHTTPStorage().(interface {
+		LatestIssueSOPRun(issueID, projectID string) (domain.Run, bool)
+	})
+	if !ok {
+		return domain.Run{}, false
+	}
+	return reader.LatestIssueSOPRun(issueID, projectID)
 }

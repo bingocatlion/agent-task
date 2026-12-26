@@ -613,6 +613,9 @@ jobs:
   execution-mysql-adapter-coverage:
     uses: ./.github/workflows/mantis-mysql-adapter-coverage.yml
 
+  execution-mysql-artifact-contract:
+    uses: ./.github/workflows/mantis-mysql-artifact-contract.yml
+
   execution-docker-workspace-coverage:
     uses: ./.github/workflows/mantis-docker-workspace-coverage.yml
 
@@ -642,7 +645,7 @@ jobs:
 
   go-coverage-required:
     name: Go statement coverage
-    needs: [core, browser, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage, execution-scylla-recovery-coverage, execution-mysql-adapter-coverage, execution-docker-workspace-coverage, execution-relational-repository-coverage, execution-postgres-runner-coverage, execution-mongodb-engine-coverage, execution-mongodb-native-browser-coverage, execution-scylla-workspace-continuity-coverage, execution-postgres-http-contract, execution-mongodb-runner-contract, execution-mui-runner-modes]
+    needs: [core, browser, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage, execution-scylla-recovery-coverage, execution-mysql-adapter-coverage, execution-mysql-artifact-contract, execution-docker-workspace-coverage, execution-relational-repository-coverage, execution-postgres-runner-coverage, execution-mongodb-engine-coverage, execution-mongodb-native-browser-coverage, execution-scylla-workspace-continuity-coverage, execution-postgres-http-contract, execution-mongodb-runner-contract, execution-mui-runner-modes]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -689,6 +692,11 @@ jobs:
         if: needs.execution-mysql-adapter-coverage.result != 'success'
         run: |
           echo 'Required live MySQL execution adapter coverage is incomplete.' >&2
+          exit 1
+      - name: Require live MySQL artifact migration and upload replay
+        if: needs.execution-mysql-artifact-contract.result != 'success'
+        run: |
+          echo 'Required MySQL artifact migration or upload replay did not pass.' >&2
           exit 1
       - name: Require real Docker workspace coverage
         if: needs.execution-docker-workspace-coverage.result != 'success'
@@ -800,6 +808,11 @@ jobs:
         with:
           name: mantis-postgres-execution-run-contract
           path: ${{ runner.temp }}/postgres-http-contract
+      - name: Download this run's MySQL artifact coverage
+        uses: actions/download-artifact@v8
+        with:
+          name: mantis-mysql-artifact-contract
+          path: ${{ runner.temp }}/mysql-artifact-contract
       - name: Download the mongodb-runner-contract coverage evidence
         uses: actions/download-artifact@v8
         with:
@@ -852,6 +865,16 @@ jobs:
             profiles+=(--profile "$evidence/coverage.out")
           done
           go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+          mysql_artifacts="$RUNNER_TEMP/mysql-artifact-contract"
+          cmp -s "$mysql_artifacts/provenance.txt" <(printf '%s\ngo version go%s linux/amd64\nrun_id=%s\n' \
+            "$GITHUB_SHA" "$go_version" "$GITHUB_RUN_ID")
+          cmp -s "$mysql_artifacts/status.txt" <(printf 'fixture_removed=true\ntest_exit=0\n')
+          grep -Fxq '8.4.13' "$mysql_artifacts/mysql-version.txt"
+          jq -e '. == true' "$mysql_artifacts/test-pass.json" >/dev/null
+          sha256sum migrations/042_run_artifacts_content_mediumtext.sql | cut -d ' ' -f 1 | cmp -s "$mysql_artifacts/migration.sha256" -
+          sha256sum "$mysql_artifacts/coverage.out" | cut -d ' ' -f 1 | cmp -s "$mysql_artifacts/coverage.sha256" -
+          awk '$1 ~ /^agentflow\/internal\/repo\/run_artifact_blobs[.]go:/ && $2 > 0 && $3 > 0 {hit=1} END {exit !hit}' "$mysql_artifacts/coverage.out"
+          profiles+=(--profile "$mysql_artifacts/coverage.out")
           mongo_browser="$RUNNER_TEMP/mongodb-native-browser-coverage"
           scylla_continuity="$RUNNER_TEMP/scylla-workspace-continuity-coverage"
           python3 -B scripts/verify-native-workflow-coverage.py mongodb "$mongo_browser" "$GITHUB_SHA" "$go_version"

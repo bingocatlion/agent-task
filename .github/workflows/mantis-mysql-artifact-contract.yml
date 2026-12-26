@@ -1,8 +1,6 @@
 name: Mantis MySQL run artifact contract
 on:
   workflow_call:
-  push:
-    branches: [codex/mantis-next-verified-regressions]
 
 permissions:
   contents: read
@@ -72,7 +70,8 @@ jobs:
           port=$(docker port "$fixture" 3306/tcp | cut -d: -f2)
           export AGENTFLOW_RUN_ARTIFACT_TEST_DSN="root:$MYSQL_ROOT_PASSWORD@tcp(127.0.0.1:$port)/?parseTime=true"
           export MANTIS_EXECUTION_TEST_MYSQL_ARTIFACT_DSN="root:$MYSQL_ROOT_PASSWORD@tcp(127.0.0.1:$port)/mantis_test_artifact_blobs?parseTime=true"
-          { git rev-parse HEAD; go version; } > "$evidence/provenance.txt"
+          { git rev-parse HEAD; go version; printf 'run_id=%s\n' "$GITHUB_RUN_ID"; } > "$evidence/provenance.txt"
+          sha256sum migrations/042_run_artifacts_content_mediumtext.sql | cut -d ' ' -f 1 > "$evidence/migration.sha256"
           go test -mod=readonly -p=2 -count=1 -timeout=5m -json -covermode=set \
             -coverpkg=agentflow/internal/... -coverprofile="$evidence/coverage.out" \
             ./internal/engine ./internal/repo \

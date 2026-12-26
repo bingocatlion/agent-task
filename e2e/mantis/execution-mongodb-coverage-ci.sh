@@ -560,6 +560,8 @@ required = {
     "TestMongoImportedIssueDispatchRequiresOriginalReservationProof",
     "TestMongoProjectScheduleClaimsReplaysAndKeepsScope",
     "TestMongoWorkspaceCheckpointHandoffStreamAndRestore",
+    "TestMongoWorkspaceEditorChecksTheCurrentRun",
+    "TestMongoWorkspaceEditorDoesNotRepeatCallbacksAfterAnAbort",
     "TestMongoAssets64MiBSkillPackage",
     "TestMongoRunnerTaskFullSkillBudget",
     "TestMySQLMongoIssueDispatchStageReplicaSet",

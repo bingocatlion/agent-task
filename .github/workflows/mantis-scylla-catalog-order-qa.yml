@@ -1,0 +1,48 @@
+name: Mantis ScyllaDB catalog order QA
+on:
+  push:
+    branches: [codex/mantis-scylla-catalog-order-qa]
+permissions:
+  contents: read
+jobs:
+  catalog-order:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify refused upgrades preserve the schema and migration ledger
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code 968ae482cc0d7713d5d7d03361e5807258f6aa27 HEAD -- '*.go'
+          evidence="$RUNNER_TEMP/mantis-scylla-catalog-order"
+          bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" catalog-order
+          grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
+          jq -e '.shard == "catalog-order" and .required_test_passed and .passed == 1 and
+            .failed_tests == [] and .missing_results == [] and .optional_skip_events == 0' \
+            "$evidence/test-summary.json" >/dev/null
+          jq -es '[.[] | select(.Package=="agentflow/internal/runstore/scylladb" and
+            .Action=="pass" and (.Test // "" | startswith("TestScyllaExecutionOptionalCatalogRejectsOutOfOrderUpgrades/"))) |
+            .Test | split("/")[1:]] | sort | if length == 27 then . else error("missing upgrade-order subtests") end' \
+            "$evidence/tests.jsonl" > "$evidence/catalog-order-cases.json"
+          sha256sum "$evidence/coverage.out" | cut -d ' ' -f 1 > "$evidence/coverage.sha256"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-scylla-catalog-order
+          path: |
+            ${{ runner.temp }}/mantis-scylla-catalog-order/provenance.txt
+            ${{ runner.temp }}/mantis-scylla-catalog-order/test-plan.json
+            ${{ runner.temp }}/mantis-scylla-catalog-order/test-summary.json
+            ${{ runner.temp }}/mantis-scylla-catalog-order/status.txt
+            ${{ runner.temp }}/mantis-scylla-catalog-order/catalog-order-cases.json
+            ${{ runner.temp }}/mantis-scylla-catalog-order/coverage.out
+            ${{ runner.temp }}/mantis-scylla-catalog-order/coverage.sha256
+          if-no-files-found: warn

@@ -1,0 +1,55 @@
+{
+  "candidate_commit": "5ac3646bb3ddb2647ee38ff83395a7cd6a15957c",
+  "local_toolchain": "go version go1.26.12 darwin/arm64",
+  "local_execution_binary_sha256": "1a4f127f2a326dfceea6df4674fe0b3ef0e58faa398d06ba777f3a1d76b8ed50",
+  "local_test_binary_sha256": "fa3642a09dab3dd95ae348b9448b1765b405e0b5f21dd12e64d349ed7dc9dc0a",
+  "local_topology": "Two isolated MySQL 8.4.13 instances and one hostname-verified TLS ScyllaDB 2026.2.12 node",
+  "local_runner_fixture": "The separate Worker process dispatched tasks. The test fixture acted as the Runner through the ScyllaDB repository lease, start, event, output and completion methods.",
+  "test": "TestMySQLScyllaProjectReverseRows",
+  "verified_local_cases": {
+    "shell-chain": {
+      "assertion": "Read back the original Run, two Shell task IDs, two original approvers, sparse task and Run cursors, workspace identity, and exact binary outputs from isolated MySQL. Replays and source-free reconciliation verification match. Faults during stage and reconciliation leave no partial rows.",
+      "elapsed_seconds": 26.25,
+      "test_log_sha256": "08ac55cbf6b90f97bc0b3f129adfce4c99e41b7c39ae9b7c0b6c45acc70d27e4",
+      "cleanup_log_sha256": "f5b2c742a6d7993c11025cdb96b259c15acdeed34b6f00e32b1eb09f7fb0cd2d",
+      "cleanup_verified": true
+    },
+    "settled": {
+      "assertion": "Preserve an ordinary settled Run and the source nanoseconds evidence.",
+      "elapsed_seconds": 25.79,
+      "test_log_sha256": "8daae4ac9643eadf5a4f4072cbae69a65b0e6b8152095b1fb12f433acea4b59c",
+      "cleanup_log_sha256": "5fc3cb176f21677c7f04c84b10c0bfc4cb171c750b90b28fbfb1a46c06f1a647",
+      "cleanup_verified": true
+    },
+    "unsettled": {
+      "assertion": "Refuse reverse export for an unsettled native Run.",
+      "elapsed_seconds": 5.89,
+      "test_log_sha256": "7103383bdeb22d7c25e9affcb77be2079de8221a818f1bbe4fd2c8a8f5749b3b",
+      "cleanup_log_sha256": "e6d7bf86997144c0f34e88912a2fabe1f0be25235c804f084293f5ddbdc19587",
+      "cleanup_verified": true
+    },
+    "wrong-index": {
+      "assertion": "Refuse reverse export on a detached recovery index.",
+      "elapsed_seconds": 7.22,
+      "test_log_sha256": "b9063b359d8c0ff3e1f8bfbb815e7775482a089aa78ac3c198eb586b55f3ff11",
+      "cleanup_log_sha256": "c09acb0d2001639b23cbbb535d77b942373ec233e0607607c45365ff9648b08d",
+      "cleanup_verified": true
+    },
+    "changed-prior-task": {
+      "assertion": "Refuse reverse export when a prior Runner receipt version has changed.",
+      "elapsed_seconds": 8.11,
+      "test_log_sha256": "7747ac46a12ef8cf693a973eb27032516eee54b8737eabe7d1ac88369b206580",
+      "cleanup_log_sha256": "c5f3c8937965d1e94567e718f7a7ab1ae719341b7f5a790052eba5b0262d5800",
+      "cleanup_verified": true
+    },
+    "checkpoint-rework": {
+      "assertion": "Retain original rework attempts and SQL 060 archive chunks, and restore the approved checkpoint in an isolated workspace.",
+      "elapsed_seconds": 33.63,
+      "test_log_sha256": "ebedc1b0018b7f91b5ca850a00cf32005bfd9555c8daea5b12c939d2d6d627a6",
+      "cleanup_log_sha256": "dd086cf198626aa757864d806ec8ab74872b4f87822193aea5882b44bd851ab6",
+      "cleanup_verified": true
+    }
+  },
+  "hosted_arm64_workflow": "https://github.com/bingocatlion/agent-task/actions/runs/51977648274",
+  "release_gate_scope": "Offline MySQL staging, readback and reconciliation of settled Shell chains. Full Platform Go coverage, physical RF3 capacity and the final integrated cutover are separate gates."
+}

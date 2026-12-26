@@ -43,7 +43,13 @@ func testScyllaCatalogWithReplication(t *testing.T, replication int) (context.Co
 		t.Fatal("could not connect to the local ScyllaDB execution fixture")
 	}
 	t.Cleanup(session.Close)
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	setupTimeout := 45 * time.Second
+	if replication > 1 {
+		// The bootstrap applies many catalog statements and waits for schema
+		// agreement across the fixture ring after each change.
+		setupTimeout = 3 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), setupTimeout)
 	t.Cleanup(cancel)
 	ddl := fmt.Sprintf(`CREATE KEYSPACE "%s" WITH replication = {'class':'NetworkTopologyStrategy','%s':%d}
 		AND durable_writes = true AND tablets = {'enabled':false}`, keyspace, cfg.DataCenter, replication)

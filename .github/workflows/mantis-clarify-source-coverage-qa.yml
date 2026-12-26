@@ -1,0 +1,89 @@
+name: Mantis clarification source coverage QA
+on:
+  push:
+    branches: [codex/mantis-clarify-source-coverage-qa]
+permissions:
+  contents: read
+jobs:
+  clarification-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      CANDIDATE: cb2a83e429ea62aeca94fa86d8e399c90918a17a
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Verify selected storage and project-scoped writes
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          go test -p=2 ./internal/httpapi -count=1 -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$RUNNER_TEMP/clarification-source.cover" \
+            -run '^(TestClarificationSourceGatewayPagesOnlyAttachedCheckouts)$' \
+            > "$RUNNER_TEMP/clarification-source.jsonl" 2> "$RUNNER_TEMP/assistant-build-stderr.txt" || test_status=$?
+          python3 -B - "$RUNNER_TEMP" "$CANDIDATE" "${test_status:-0}" <<'PYTHON'
+          from collections import Counter
+          from hashlib import sha256
+          import json
+          from pathlib import Path
+          import sys
+
+          root, tests_exit = Path(sys.argv[1]), int(sys.argv[3])
+          selected = {
+              "TestClarificationSourceGatewayPagesOnlyAttachedCheckouts",
+          }
+          counts = {name: Counter() for name in selected}
+          package = Counter()
+          with (root / "clarification-source.jsonl").open() as events:
+              for line in events:
+                  event = json.loads(line)
+                  action = event.get("Action")
+                  name = event.get("Test")
+                  if event.get("Package") == "agentflow/internal/httpapi":
+                      if name in counts and action in ("run","pass","fail","skip"):
+                          counts[name][action] += 1
+                      if name is None and action in ("pass","fail","skip"):
+                          package[action] += 1
+          print(json.dumps(counts, sort_keys=True))
+          if tests_exit != 0:
+              print(f"go test exit={tests_exit}")
+              for line in (root / "assistant-build-stderr.txt").read_text().splitlines():
+                  if ".go:" in line or "error" in line.lower():
+                      print(line[:500])
+              for line in (root / "clarification-source.jsonl").read_text().splitlines():
+                  event = json.loads(line)
+                  name = event.get("Test")
+                  value = event.get("Output", "")
+                  if name and name.split("/")[0] in selected and (".go:" in value or "--- FAIL" in value):
+                      print(value.rstrip()[:480])
+                  elif event.get("Action") in ("build-output", "build-fail") and ".go:" in value:
+                      print(value.rstrip()[:480])
+          assert tests_exit == 0 and package == {"pass": 1}
+          assert all(c == {"run": 1, "pass": 1} for c in counts.values())
+          profile = root / "clarification-source.cover"
+          summary = {"source_commit": sys.argv[2], "cases": sorted(selected),
+                     "coverage_sha256": sha256(profile.read_bytes()).hexdigest(), "status": "passed"}
+          (root / "clarification-source-proof.json").write_text(json.dumps(summary, indent=2)+"\n")
+          PYTHON
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-clarify-source-coverage
+          path: |
+            ${{ runner.temp }}/clarification-source.cover
+            ${{ runner.temp }}/clarification-source-proof.json
+          if-no-files-found: warn

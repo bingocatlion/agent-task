@@ -161,7 +161,7 @@ PY
 }
 
 storage_pkg=agentflow/internal/executionstorage
-storage_anchors=(TestMySQLReverseManifestRowsLive TestMySQLReverseCandidateJournalLive)
+storage_anchors=(TestMySQLReverseManifestRowsLive TestMySQLReverseCandidateJournalLive TestMySQLRetainedRunEvidenceLive)
 MANTIS_EXECUTION_TEST_REVERSE_MYSQL_CODEC_DSN="root:$codec_password@tcp(127.0.0.1:$codec_port)/$codec_db?parseTime=true" \
 MANTIS_EXECUTION_TEST_REVERSE_MYSQL_CANDIDATE_DSN="root:$candidate_password@tcp(127.0.0.1:$candidate_port)/$candidate_db?parseTime=true" \
   run_covered_tests tests "$storage_pkg" go-stderr.log

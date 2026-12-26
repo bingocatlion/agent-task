@@ -75,6 +75,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
 ## 4. MongoDB and ScyllaDB
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
+  - 247838bf 的 MongoDB 三个 Runstore 分片通过，同提交复核确认 207 项测试的分片清单完整。工作区编辑与事务中止两项回归及其子用例合计 11 项通过，命中工作区编辑文件的 38 条语句。三个测试夹具均已清理。 [同提交回执](mantis-mongodb-runstore-workspace-51924055600-receipt.json) [分片 1](https://github.com/bingocatlion/agent-task/actions/runs/51924055600/job/160537857682) [分片 2](https://github.com/bingocatlion/agent-task/actions/runs/51924055600/job/160537857936)
   - MongoDB 8.0.32 副本集上的 Runner 专项通过终端与产物、执行台派发与审批，以及 Hub 原任务和 tasks.md 回写。使用进程内的实际 Go Runner 与同提交 Hub，三项均通过，夹具已清理。另已核对 f184a1cb 同提交的六项 Chrome 与独立 Runner 进程验收和 43 份覆盖计数。 [Runner 回执](mantis-mongodb-runner-daemon-contract-51909341322-receipt.json) [同提交 Chrome 回执](mantis-mongodb-native-browser-51907785093-receipt.json)
   - MongoDB 的六项 Chrome 和真实 Runner 验收通过。删除用例在原 Run 成功后观察到预期的短暂繁忙，随后取得强制删除确认，核对了原派发回执和 Runner 清理证据。43 份原生进程计数和夹具清理均通过，较 554ec628 新增 27 条可匹配覆盖语句。 [网页与 Runner 回执](mantis-mongodb-native-browser-51906147276-receipt.json)
   - MongoDB 删除回归已定位到浏览器的非强制删除确认断言，发生在真正提交删除前。复验改为核对原 Run 成功和原任务标识，仅在 API 明确返回执行繁忙时短暂重查，仍要求服务端返回强制删除确认。第二次复验已启动。 [定位回执](mantis-mongodb-browser-deletion-51905118250-diagnostic-receipt.json) [专项复验](https://github.com/bingocatlion/agent-task/actions/runs/51906147276)

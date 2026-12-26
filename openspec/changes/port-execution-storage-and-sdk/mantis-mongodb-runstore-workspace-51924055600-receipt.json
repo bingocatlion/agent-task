@@ -1,0 +1,48 @@
+{
+  "status": "passed-same-commit-mongodb-runstore-workspace-editors",
+  "source_commit": "247838bf354d727dbf0c4d9d9bc0c1747b98bdf1",
+  "run": 51924055600,
+  "runstore_inventory_tests": 207,
+  "fixture_cleanup_verified": true,
+  "workspace_editor_statements": 41,
+  "workspace_editor_covered_statements": 38,
+  "shards": [
+    {
+      "shard": "runstore-0",
+      "job": 160537857702,
+      "artifact_id": 17903432189,
+      "artifact_sha256": "7c71c672b8d7765de6f81c2f801d3832415a2997bdfd5b529e727a46efb874b6",
+      "coverage_profile_sha256": "f362d44cbd3493ff181ece75ef15ae21b5d7df7582d0bd00eb53b7d31820e9f9",
+      "passed_workspace_cases": []
+    },
+    {
+      "shard": "runstore-1",
+      "job": 160537857682,
+      "artifact_id": 17903426413,
+      "artifact_sha256": "df3714459eae4a0ab76ddb39c25743f098c83a9652d1731b61fc1328bfd555da",
+      "coverage_profile_sha256": "03345953a24ee55ec15392fce5e656c978b253dc1f6177a74f5da1885e1347c2",
+      "passed_workspace_cases": [
+        "TestMongoWorkspaceEditorChecksTheCurrentRun",
+        "TestMongoWorkspaceEditorChecksTheCurrentRun/active-conversation",
+        "TestMongoWorkspaceEditorChecksTheCurrentRun/awaiting-approval",
+        "TestMongoWorkspaceEditorChecksTheCurrentRun/cancel-requested",
+        "TestMongoWorkspaceEditorChecksTheCurrentRun/cleaned-conversation",
+        "TestMongoWorkspaceEditorChecksTheCurrentRun/completed-loop",
+        "TestMongoWorkspaceEditorChecksTheCurrentRun/paused-loop",
+        "TestMongoWorkspaceEditorChecksTheCurrentRun/running-loop"
+      ]
+    },
+    {
+      "shard": "runstore-2",
+      "job": 160537857936,
+      "artifact_id": 17903872404,
+      "artifact_sha256": "f683977dc236b3a8f9d9cfe61838c2fe9372aa455a12d850f8bf37690149d127",
+      "coverage_profile_sha256": "685dab88cb611d8db0e336d6a2c6b8d853cb42a02e473e30a400f03314472b9d",
+      "passed_workspace_cases": [
+        "TestMongoWorkspaceEditorDoesNotRepeatCallbacksAfterAnAbort",
+        "TestMongoWorkspaceEditorDoesNotRepeatCallbacksAfterAnAbort/release",
+        "TestMongoWorkspaceEditorDoesNotRepeatCallbacksAfterAnAbort/write"
+      ]
+    }
+  ]
+}

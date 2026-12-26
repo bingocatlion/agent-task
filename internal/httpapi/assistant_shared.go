@@ -28,7 +28,7 @@ func assistantStorageOwner(st assistantstore.HistoryReader, id string, fallback 
 // shared with that project's members; only unbound conversations are private.
 func (h *assistantHandlers) conversationScope(c *gin.Context, id, runID, projectID string, userID int64) (int64, bool, error) {
 	if s, ok := h.historyStorage().SharedAssistantSession(id); ok {
-		r, exists := h.repo.RunState(s.RunID)
+		r, exists := h.executionRunState(s.RunID)
 		if s.ProjectID == "" || !exists || r.ExecutionContext.ProjectID != s.ProjectID || !h.workbenchProjectAllowed(c, s.ProjectID, userID) {
 			return 0, false, fmt.Errorf("无权访问共享 LOOP 会话")
 		}
@@ -70,7 +70,7 @@ func (h *assistantHandlers) runConversation(c *gin.Context) {
 		c.JSON(401, gin.H{"error": "请先登录"})
 		return
 	}
-	r, ok := h.repo.RunState(c.Param("id"))
+	r, ok := h.executionRunState(c.Param("id"))
 	if !ok {
 		c.JSON(404, gin.H{"error": "运行不存在"})
 		return
@@ -98,7 +98,11 @@ func (h *assistantHandlers) runConversation(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	session.IssueID = r.ExecutionContext.IssueID
+	if issueID := r.ExecutionContext.IssueID; issueID != "" {
+		if issue, found := h.issueStorage().Issue(issueID); found && issue.ProjectID == project {
+			session.IssueID = issueID
+		}
+	}
 	c.JSON(200, sanitizeAssistantSessionForViewer(session, user.ID))
 }
 func sharedTranscriptPrefix(old []assistantMessage, next []assistantMessage) bool {

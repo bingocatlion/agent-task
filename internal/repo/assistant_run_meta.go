@@ -15,6 +15,7 @@ import (
 // RunState lookups once made long histories slow and transferred node graphs
 // the sidebar never shows.
 type SidebarRunMeta struct {
+	ProjectID         string
 	Status            string
 	WorkflowID        string
 	Kind              string
@@ -68,6 +69,7 @@ func (r *RunsRepo) SidebarRunMetas(ids []string) map[string]SidebarRunMeta {
 			}
 			meta.IssueID = ctx.IssueID
 			meta.IssueNumber = ctx.IssueNumber
+			meta.ProjectID = ctx.ProjectID
 			meta.ResponsibleUserID = ctx.ResponsibleUserID
 			if row.WorkflowID != nil {
 				meta.WorkflowID = *row.WorkflowID
@@ -89,11 +91,12 @@ func (r *RunsRepo) SidebarRunMetas(ids []string) map[string]SidebarRunMeta {
 
 // SidebarIssue is the requirement identity shown next to a LOOP run.
 type SidebarIssue struct {
-	Number int
-	Title  string
+	ProjectID string
+	Number    int
+	Title     string
 }
 
-// IssueSidebarIdentities loads only the requirement number and title, never
+// IssueSidebarIdentities loads only the requirement scope, number and title, never
 // the description or the comments.
 func (r *IssuesRepo) IssueSidebarIdentities(ids []string) map[string]SidebarIssue {
 	out := make(map[string]SidebarIssue, len(ids))
@@ -102,18 +105,19 @@ func (r *IssuesRepo) IssueSidebarIdentities(ids []string) map[string]SidebarIssu
 	}
 	for start := 0; start < len(ids); start += 500 {
 		var rows []struct {
-			ID     string
-			Number int
-			Title  string
+			ID        string
+			ProjectID string
+			Number    int
+			Title     string
 		}
-		err := r.DB.Table("issues").Select("id, number, title").
+		err := r.DB.Table("issues").Select("id, project_id, number, title").
 			Where("id IN ?", ids[start:min(start+500, len(ids))]).Scan(&rows).Error
 		if err != nil {
 			log.Printf("sidebar issue identity read failed: %v", err)
 			return out
 		}
 		for _, row := range rows {
-			out[row.ID] = SidebarIssue{Number: row.Number, Title: row.Title}
+			out[row.ID] = SidebarIssue{ProjectID: row.ProjectID, Number: row.Number, Title: row.Title}
 		}
 	}
 	return out

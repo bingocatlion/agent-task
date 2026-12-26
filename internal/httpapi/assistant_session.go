@@ -120,26 +120,11 @@ func (h *assistantHandlers) listSessions(c *gin.Context) {
 				assistantSessionIncludesUser(out[i], current.ID)
 		}
 	}
-	if issueID := c.GetString("assistantIssueID"); issueID != "" {
-		filtered := make([]assistantConversation, 0)
-		for _, item := range out {
-			linked := item.IssueID == issueID
-			if item.Shared && item.RunID != "" {
-				if run, ok := h.repo.RunState(item.RunID); ok {
-					linked = run.ExecutionContext.IssueID == issueID
-				}
-			}
-			if linked {
-				filtered = append(filtered, item)
-			}
-		}
-		out = filtered
-	}
 	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
 	for i := range out {
 		out[i] = sanitizeAssistantSessionForViewer(out[i], current.ID)
 	}
-	c.JSON(200, h.decorateRunSessions(out))
+	c.JSON(200, h.decorateRunSessions(out, c.GetString("assistantIssueID")))
 }
 
 // visibleAssistantConversations deduplicates candidates by ID (keeping the
@@ -398,14 +383,9 @@ func (h *assistantHandlers) session(c *gin.Context) {
 		item.Executor = h.forkExecutor(c, item, current.ID)
 		item = sanitizeAssistantSessionForViewer(item, current.ID)
 		if readOnly {
-			project, _ := h.repo.Project(item.ProjectID)
+			project, _ := h.executionProject(item.ProjectID)
 			c.JSON(200, readOnlyConversation{AssistantSession: item, ReadOnly: true, ProjectName: project.Name, MessagesPartial: partial, MessagesOffset: offset})
 			return
-		}
-		if shared {
-			if run, ok := h.repo.RunState(item.RunID); ok {
-				item.IssueID = run.ExecutionContext.IssueID
-			}
 		}
 		view := h.decorateRunSessionView(item)
 		view.MessagesPartial = partial

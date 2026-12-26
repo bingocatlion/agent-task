@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
+	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
+
+	"github.com/gin-gonic/gin"
+)
+
+type assistantHeaderOnlyStore struct {
+	runstore.HTTPStore
+}
+
+func (s assistantHeaderOnlyStore) RunHeader(id string) (domain.Run, error) {
+	return s.HTTPStore.RunWithNodes(id)
+}
+
+type assistantIssueOnlyStore struct {
+	issuestore.ContentStore
+}
+
+func TestSharedConversationUsesSelectedExecutionStorage(t *testing.T) {
+	for _, useProjection := range []bool{true, false} {
+		name := "selected header readers"
+		if useProjection {
+			name = "selected relational projection"
+		}
+		t.Run(name, func(t *testing.T) {
+			h, owner := workbenchFixture(t)
+			selected, err := repo.OpenTest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(selected.Close)
+			const project, foreign = "workbench", "other-project"
+			const runID, issueID = "assistant-review-run", "assistant-review-issue"
+			for _, store := range []*repo.Store{h.repo, selected} {
+				for _, id := range []string{project, foreign} {
+					if store == h.repo && id == project {
+						continue
+					}
+					if err := store.PutProject(domain.Project{ID: id, Name: id, OwnerID: owner.ID}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			for _, seed := range []struct {
+				store                  *repo.Store
+				project, label, status string
+			}{
+				{h.repo, foreign, "Legacy", "failed"},
+				{selected, project, "Selected", "waiting"},
+			} {
+				if err := seed.store.PutIssue(domain.Issue{
+					ID: issueID, ProjectID: seed.project, Title: seed.label + " issue", Status: "todo",
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if err := seed.store.PutRun(domain.Run{
+					ID: runID, WorkflowID: "review", Status: seed.status, Input: seed.label + " input",
+					ExecutionContext: domain.TelemetryContext{ProjectID: seed.project, IssueID: issueID},
+					WorkflowSnapshot: domain.WorkflowDefinition{ID: "review", Name: seed.label + " workflow"},
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := h.repo.PutRun(domain.Run{ID: "legacy-only", WorkflowID: "review", Status: "waiting",
+				ExecutionContext: domain.TelemetryContext{ProjectID: project}}); err != nil {
+				t.Fatal(err)
+			}
+
+			h.runHTTP, h.runAccess = selected.RunsRepo, selected.RunsRepo
+			h.issueStore, h.projectAccess = selected.IssuesRepo, selected.ProjectsRepo
+			if !useProjection {
+				h.runHTTP = assistantHeaderOnlyStore{selected.RunsRepo}
+				h.issueStore = assistantIssueOnlyStore{selected.IssuesRepo}
+			}
+			open := func(id string, status int) domain.AssistantSession {
+				t.Helper()
+				c, w := workbenchContext(owner, "GET", "/api/runs/"+id+"/conversation", bytes.NewBuffer(nil))
+				c.Params = gin.Params{{Key: "id", Value: id}}
+				h.runConversation(c)
+				if w.Code != status {
+					t.Fatalf("open %s returned %d, want %d: %s", id, w.Code, status, w.Body)
+				}
+				var session domain.AssistantSession
+				if status == http.StatusOK && json.Unmarshal(w.Body.Bytes(), &session) != nil {
+					t.Fatalf("invalid shared session: %s", w.Body)
+				}
+				return session
+			}
+			session := open(runID, http.StatusOK)
+			if session.ID == "" || session.Title != "Selected workflow" || session.IssueID != issueID {
+				t.Fatalf("unexpected shared session %+v", session)
+			}
+			open("legacy-only", http.StatusNotFound)
+
+			view := func(status int) struct {
+				IssueID, DisplayTitle, RunStatus string
+			} {
+				t.Helper()
+				c, w := workbenchContext(owner, "GET", "/api/assistant/sessions/"+session.ID, bytes.NewBuffer(nil))
+				c.Params = gin.Params{{Key: "id", Value: session.ID}}
+				h.session(c)
+				if w.Code != status {
+					t.Fatalf("view returned %d, want %d: %s", w.Code, status, w.Body)
+				}
+				var data struct {
+					IssueID, DisplayTitle, RunStatus string
+				}
+				if status == http.StatusOK && json.Unmarshal(w.Body.Bytes(), &data) != nil {
+					t.Fatalf("invalid shared session view: %s", w.Body)
+				}
+				return data
+			}
+			list := func() []domain.AssistantSession {
+				t.Helper()
+				c, w := workbenchContext(owner, "GET", "/api/assistant/sessions", bytes.NewBuffer(nil))
+				c.Set("assistantIssueID", issueID)
+				h.listSessions(c)
+				var items []domain.AssistantSession
+				if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &items) != nil {
+					t.Fatalf("invalid session list %d: %s", w.Code, w.Body)
+				}
+				return items
+			}
+			got := view(http.StatusOK)
+			if got.IssueID != issueID || !strings.Contains(got.DisplayTitle, "Selected issue") || got.RunStatus != "waiting" {
+				t.Fatalf("view did not use the selected run and issue: %+v", got)
+			}
+			if items := list(); len(items) != 1 || items[0].ID != session.ID || items[0].IssueID != issueID {
+				t.Fatalf("selected issue filter did not return its shared session: %+v", items)
+			}
+			if _, err := selected.PatchIssue(issueID, func(issue *domain.Issue) error {
+				issue.ProjectID = foreign
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			got = view(http.StatusOK)
+			if got.IssueID != "" || got.DisplayTitle != "Selected input" {
+				t.Fatalf("moved issue leaked into the session: %+v", got)
+			}
+			if items := list(); len(items) != 0 {
+				t.Fatalf("moved issue still exposed the former session: %+v", items)
+			}
+			if err := selected.PutRun(domain.Run{
+				ID: runID, WorkflowID: "review", Status: "waiting",
+				ExecutionContext: domain.TelemetryContext{ProjectID: foreign, IssueID: issueID},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			view(http.StatusForbidden)
+		})
+	}
+}

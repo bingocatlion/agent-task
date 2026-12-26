@@ -3,6 +3,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,6 +15,9 @@ import (
 	"testing"
 
 	"agentflow/internal/executionstorage"
+	"agentflow/internal/repo"
+	"agentflow/migrations"
+
 	"github.com/go-sql-driver/mysql"
 )
 
@@ -62,9 +67,7 @@ func TestMySQLDispatchMigrationAudit(t *testing.T) {
 		t.Fatalf("MySQL dispatch audit fixture must be empty, found %d tables (%v)", tables, err)
 	}
 	db := executionDatabase{driver: "mysql", mysql: dsn}
-	if err := db.administer(ctx, "init", io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	verifyMySQLStartupAfterInterruptedMigration(t, db, conn)
 	db.migrationProject = "project-a"
 	exec := func(statement string, args ...any) {
 		t.Helper()
@@ -167,6 +170,119 @@ func TestMySQLDispatchMigrationAudit(t *testing.T) {
 	exec(`ALTER TABLE runner_tasks RENAME TO runner_tasks_missing`)
 	read("project-a", "read MySQL dispatch audit associations")
 	exec(`ALTER TABLE runner_tasks_missing RENAME TO runner_tasks`)
+}
+
+func verifyMySQLStartupAfterInterruptedMigration(t *testing.T, db executionDatabase, reader *sql.DB) {
+	t.Helper()
+	ctx := t.Context()
+	if err := db.administer(ctx, "upgrade", io.Discard); err == nil || !strings.Contains(err.Error(), "requires an existing execution catalog") {
+		t.Fatalf("upgrade accepted an empty catalog: %v", err)
+	}
+	installer, err := executionstorage.ConnectMySQL(ctx, db.mysql, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer installer.Close()
+	ddl, err := migrations.ExecutionMySQL.ReadFile("001_run_obs_generated_columns.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstPhase, _, found := strings.Cut(string(ddl), "ALTER TABLE run_logs")
+	if !found {
+		t.Fatal("the release migration is missing its second DDL phase")
+	}
+	const rawReason = "sensitive fixture diagnostic"
+	rejectStartup := func(want string) {
+		t.Helper()
+		if service, err := repo.OpenMySQLExecution(ctx, db.mysql); err == nil {
+			service.Close()
+			t.Fatalf("startup accepted a catalog with %s", want)
+		} else if !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), rawReason) {
+			t.Fatalf("startup did not report %q safely: %v", want, err)
+		}
+	}
+	failed, err := executionstorage.ApplyMySQL(ctx, installer, true, func(ctx context.Context, conn *sql.Conn) error {
+		if err := repo.PrepareMySQLExecution(ctx, conn); err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(ctx, firstPhase); err != nil {
+			return err
+		}
+		_, err := conn.ExecContext(ctx, `SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '`+rawReason+`'`)
+		return err
+	})
+	var signal *mysql.MySQLError
+	if !errors.As(err, &signal) || signal.Number != 1644 || failed.Version != 0 || len(failed.Attempts) != 1 ||
+		failed.Attempts[0].State != "failed" || failed.Attempts[0].Failure != "MySQL error 1644" {
+		t.Fatalf("partial MySQL DDL failure was not audited categorically: %+v %v", failed.Attempts, err)
+	}
+	var firstApplied, secondApplied bool
+	if err := reader.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='run_telemetry' AND column_name='adapter'),
+		EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='run_logs' AND column_name='level')`).
+		Scan(&firstApplied, &secondApplied); err != nil || !firstApplied || secondApplied {
+		t.Fatalf("expected precisely one committed DDL phase: first=%t second=%t err=%v", firstApplied, secondApplied, err)
+	}
+	if _, err := reader.ExecContext(ctx, `INSERT INTO run_logs (run_id, seq, payload)
+		VALUES ('retained-before-schema-upgrade', 1, JSON_OBJECT('level','warning','message','retained legacy log'))`); err != nil {
+		t.Fatal(err)
+	}
+
+	interrupted, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if _, err := executionstorage.ApplyMySQL(interrupted, installer, false, func(ctx context.Context, _ *sql.Conn) error {
+		cancel()
+		return ctx.Err()
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled installer did not return its cancellation: %v", err)
+	}
+	pending, err := executionstorage.AuditMySQL(ctx, reader)
+	if err != nil || pending.Version != 0 || len(pending.Attempts) != 2 || pending.Attempts[1].State != "running" ||
+		pending.Attempts[0] != failed.Attempts[0] {
+		t.Fatalf("independent read lost a failed or interrupted attempt: %+v %v", pending.Attempts, err)
+	}
+	rejectStartup(pending.Attempts[1].BatchID + " running")
+	if err := db.administer(ctx, "upgrade", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := executionstorage.AuditMySQL(ctx, reader)
+	if err != nil || applied.Version != applied.TargetVersion || len(applied.Pending) != 0 || len(applied.Attempts) != len(applied.History)+2 ||
+		applied.Attempts[0] != failed.Attempts[0] || applied.Attempts[1].BatchID != pending.Attempts[1].BatchID ||
+		applied.Attempts[1].State != "interrupted" || applied.Attempts[1].Failure != "installer session ended" {
+		t.Fatalf("upgrade did not preserve and resolve the original audit attempts: %+v %v", applied.Attempts, err)
+	}
+	var message, level string
+	if err := reader.QueryRowContext(ctx, `SELECT JSON_UNQUOTE(JSON_EXTRACT(payload,'$.message')), level FROM run_logs
+		WHERE run_id='retained-before-schema-upgrade' AND seq=1`).Scan(&message, &level); err != nil || message != "retained legacy log" || level != "warning" {
+		t.Fatalf("upgrade changed the original log or omitted its generated level: message=%q level=%q err=%v", message, level, err)
+	}
+	last := applied.History[len(applied.History)-1]
+	replaceHash := func(hash string) {
+		t.Helper()
+		if _, err := reader.ExecContext(ctx, `UPDATE mantis_execution_schema_history SET sha256 = ?
+			WHERE version = ? AND batch_id = ?`, hash, last.Version, last.BatchID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replaceHash(strings.Repeat("0", 64))
+	rejectStartup("schema audit mismatch")
+	replaceHash(last.SHA256)
+	if _, err := reader.ExecContext(ctx, `ALTER TABLE run_logs DROP KEY idx_run_logs_run_level`); err != nil {
+		t.Fatal(err)
+	}
+	rejectStartup("idx_run_logs_run_level is missing")
+	if _, err := reader.ExecContext(ctx, `ALTER TABLE run_logs ADD KEY idx_run_logs_run_level (run_id, level)`); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := executionstorage.AuditMySQL(ctx, reader)
+	if err != nil || !reflect.DeepEqual(restored, applied) {
+		t.Fatalf("startup audit modified the original migration ledger: %v", err)
+	}
+	svc, err := repo.OpenMySQLExecution(ctx, db.mysql)
+	if err != nil {
+		t.Fatalf("startup could not open the repaired catalog: %v", err)
+	}
+	svc.Close()
 }
 
 type auditShortWriter struct{}

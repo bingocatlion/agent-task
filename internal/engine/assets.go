@@ -123,9 +123,7 @@ func (e *Engine) RoleAssets(agent domain.AgentDefinition, projectID string, user
 	return e.resolveAssets(agent, projectID, "", userID)
 }
 
-func (e *Engine) resolveAssets(agent domain.AgentDefinition, projectID, workflowID string, userID int64) domain.AgentAssetBundle {
-	bundle := domain.AgentAssetBundle{}
-	assets := e.runtimeAssetReader()
+func (e *Engine) runtimeAssetTemplates(workflowID string) ([]workflowstore.GenericTemplate, func() []workflowstore.GenericTemplate) {
 	var templates []workflowstore.GenericTemplate
 	var loaded bool
 	catalog := e.workflowBundles()
@@ -142,17 +140,28 @@ func (e *Engine) resolveAssets(agent domain.AgentDefinition, projectID, workflow
 			preferred = []workflowstore.GenericTemplate{template}
 		}
 	}
+	return preferred, allTemplates
+}
+
+func scopedRuntimeRule(assets assetstore.RuntimeReader, preferred []workflowstore.GenericTemplate,
+	allTemplates func() []workflowstore.GenericTemplate, projectID, id string,
+) (domain.RuleDefinition, bool) {
+	if rule, ok := templateRule(preferred, id); ok {
+		return rule, true
+	}
+	if rule, ok := assets.Rule(id); ok && (rule.ProjectID == projectID || rule.Shared) {
+		return rule, true
+	}
+	return templateRule(allTemplates(), id)
+}
+
+func (e *Engine) resolveAssets(agent domain.AgentDefinition, projectID, workflowID string, userID int64) domain.AgentAssetBundle {
+	bundle := domain.AgentAssetBundle{}
+	assets := e.runtimeAssetReader()
+	preferred, allTemplates := e.runtimeAssetTemplates(workflowID)
 	for _, id := range agent.Rules {
-		if rule, ok := templateRule(preferred, id); ok {
+		if rule, ok := scopedRuntimeRule(assets, preferred, allTemplates, projectID, id); ok {
 			bundle.Rules = append(bundle.Rules, rule)
-			continue
-		}
-		if v, ok := assets.Rule(id); ok && (v.ProjectID == projectID || v.Shared) {
-			bundle.Rules = append(bundle.Rules, v)
-			continue
-		}
-		if v, ok := templateRule(allTemplates(), id); ok {
-			bundle.Rules = append(bundle.Rules, v)
 		}
 	}
 	for _, id := range agent.Skills {

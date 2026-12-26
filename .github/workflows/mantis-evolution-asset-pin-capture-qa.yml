@@ -1,0 +1,48 @@
+name: Mantis evolution asset pin capture QA
+
+on:
+  push:
+    branches: [codex/mantis-evolution-asset-pin-capture]
+
+permissions:
+  contents: read
+
+jobs:
+  selected-run-asset-pin-capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Enable the native sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Verify selected role and rule pin capture and existing evolution behavior
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          report="$RUNNER_TEMP/evolution-asset-pin-capture"
+          mkdir "$report"
+          git rev-parse HEAD > "$report/source-commit.txt"
+          tests='TestStartEvolutionReplayUsesSelectedWorkflowAndAssets|TestStartEvolutionReplayReusesUpstreamNodes|TestEvolutionCanarySplitsNewRuns|TestGenericCatalogAssetsIgnoreStoredCrossProjectCollisions|TestGlobalRuleInjectsIntoEveryNodeOfBoundWorkflow'
+          go test -mod=readonly -race -p=2 -count=1 -timeout=5m -json ./internal/engine \
+            -run "^($tests)$" -coverpkg=agentflow/internal/engine \
+            -coverprofile="$report/coverage.out" > "$report/events.jsonl"
+          jq -es --arg names "$tests" '
+            ([.[] | select(.Test != null and .Action == "pass") | .Test] | sort) ==
+            ($names | split("|") | sort) and
+            [.[] | select(.Test == null and .Action == "pass") | .Package] == ["agentflow/internal/engine"]
+          ' "$report/events.jsonl"
+          sha256sum "$report/coverage.out" | cut -d' ' -f1 > "$report/coverage.sha256"
+      - name: Preserve the coverage and test receipt
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-evolution-asset-pin-capture
+          path: ${{ runner.temp }}/evolution-asset-pin-capture/
+          if-no-files-found: warn

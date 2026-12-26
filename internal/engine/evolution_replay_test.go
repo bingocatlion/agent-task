@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,7 +30,8 @@ func TestStartEvolutionReplayUsesSelectedWorkflowAndAssets(t *testing.T) {
 		}
 	}
 	const projectID = "welcome"
-	role := domain.AgentDefinition{ID: "selected-replay-role", Name: "Selected role", ProjectID: projectID, ExecutorID: "mock"}
+	role := domain.AgentDefinition{ID: "selected-replay-role", Name: "Selected role", ProjectID: projectID, ExecutorID: "mock",
+		Prompt: "Selected replay prompt", Rules: []string{"selected-replay-rule", "foreign-replay-rule"}}
 	wf := domain.WorkflowDefinition{ID: "selected-replay", Name: "Selected workflow", ProjectID: projectID, SandboxProfileID: repo.TestNativeSandboxID,
 		Nodes: []domain.WorkflowNode{{ID: "work", Type: "agent", AgentID: role.ID, ExecutorID: "mock"}},
 	}
@@ -38,6 +40,22 @@ func TestStartEvolutionReplayUsesSelectedWorkflowAndAssets(t *testing.T) {
 	primaryWorkflow.Nodes = []domain.WorkflowNode{{ID: "script", Type: "script", Script: "exit 0"}}
 	must(primary.PutWorkflow(primaryWorkflow))
 	must(selected.PutWorkflow(wf))
+	shadowRole := role
+	shadowRole.Prompt = "Primary shadow prompt"
+	must(primary.PutAgent(shadowRole))
+	directRule := domain.RuleDefinition{ID: "selected-replay-rule", ProjectID: projectID, Name: "Role rule", Content: "Selected role rule"}
+	globalRule := domain.RuleDefinition{ID: "selected-replay-global", ProjectID: projectID, Name: "Global rule",
+		Content: "Selected global rule", Global: true, WorkflowIDs: []string{wf.ID}}
+	for _, rule := range []domain.RuleDefinition{directRule, globalRule} {
+		must(selected.PutRule(rule))
+		shadow := rule
+		shadow.Content = "Primary shadow rule"
+		must(primary.PutRule(shadow))
+	}
+	must(selected.PutRule(domain.RuleDefinition{ID: "foreign-replay-rule", ProjectID: "other-project",
+		Name: "Foreign rule", Content: "The selected project cannot read this rule"}))
+	must(primary.PutRule(domain.RuleDefinition{ID: "primary-only-replay-global", ProjectID: projectID,
+		Name: "Primary-only global", Content: "The selected catalog has no such rule", Global: true, WorkflowIDs: []string{wf.ID}}))
 	must(selected.PutAgent(role))
 	e := NewWithExecutionRuntime(primary, runtime.NewManager(t.TempDir()), selected.CatalogRepo, selected.CatalogRepo,
 		ExecutionConfiguration{Projects: selected.ProjectsRepo},
@@ -53,6 +71,20 @@ func TestStartEvolutionReplayUsesSelectedWorkflowAndAssets(t *testing.T) {
 	}
 	if _, ok := primary.RunState(started.ID); ok {
 		t.Fatal("replay was written to the primary store")
+	}
+	pins, err := primary.ReadRunAssetPins(started.ID)
+	must(err)
+	got := make(map[string]string, len(pins))
+	for _, pin := range pins {
+		got[pin.AssetKind+":"+pin.AssetID] = pin.Hash
+	}
+	want := map[string]string{
+		domain.EvoAssetAgent + ":" + role.ID:      domain.ContentHash(role.Prompt),
+		domain.EvoAssetRule + ":" + directRule.ID: domain.ContentHash(directRule.Content),
+		domain.EvoAssetRule + ":" + globalRule.ID: domain.ContentHash(globalRule.Content),
+	}
+	if len(pins) != len(want) || !maps.Equal(got, want) {
+		t.Fatalf("recorded role and rule bodies from the wrong catalog: got %v, want %v", got, want)
 	}
 	if _, _, err := e.StartEvolutionReplay(source, nil, domain.TelemetryContext{ProjectID: "another-project"}, nil); err == nil || !strings.Contains(err.Error(), "不属于当前项目") {
 		t.Fatalf("private workflow replay in another project: %v", err)

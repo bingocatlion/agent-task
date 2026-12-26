@@ -302,6 +302,9 @@ func (e *Engine) recordRunAssetPins(run domain.Run) {
 		pins = append(pins, pin)
 	}
 	wf := run.WorkflowSnapshot
+	projectID := run.ExecutionContext.ProjectID
+	assets := e.runtimeAssetReader()
+	preferred, allTemplates := e.runtimeAssetTemplates(wf.ID)
 	ov, _ := runAssetOverrides(e.repo, run)
 	ruleContent := func(rule domain.RuleDefinition) string {
 		if candidate, overridden := ov.RuleContents[rule.ID]; overridden {
@@ -316,22 +319,28 @@ func (e *Engine) recordRunAssetPins(run domain.Run) {
 		if nr := run.Nodes[node.ID]; run.ExecutionContext.IsEvolutionReplay() && nr != nil && nr.Status == "succeeded" {
 			continue
 		}
-		agent, ok := workflowAgent(e.repo, wf, node.AgentID)
+		agent, ok := e.runtimeWorkflowAgent(wf, node.AgentID, projectID)
 		if !ok || domain.IsPreviewBuildAgent(agent.ID) {
 			continue
 		}
-		agent = applyReplayAgent(e.repo, agent, run)
-		add(domain.EvoAssetAgent, agent.ID, agent.Prompt)
+		prompt := agent.Prompt
+		if candidate, overridden := ov.AgentPrompts[agent.ID]; overridden {
+			prompt = candidate
+		}
+		add(domain.EvoAssetAgent, agent.ID, prompt)
 		for _, ruleID := range agent.Rules {
-			if rule, found := e.repo.Rule(ruleID); found {
+			if rule, found := scopedRuntimeRule(assets, preferred, allTemplates, projectID, ruleID); found {
 				add(domain.EvoAssetRule, rule.ID, ruleContent(rule))
 			}
 		}
 	}
-	for _, rule := range e.repo.Rules() {
-		if rule.Global && ruleTargetsWorkflow(rule, run.WorkflowID) && (rule.ProjectID == run.ExecutionContext.ProjectID || rule.Shared) {
-			add(domain.EvoAssetRule, rule.ID, ruleContent(rule))
-		}
+	if len(pins) == 0 {
+		return
+	}
+	var global domain.AgentAssetBundle
+	e.appendWorkflowGlobalRules(&global, projectID, wf.ID)
+	for _, rule := range global.Rules {
+		add(domain.EvoAssetRule, rule.ID, ruleContent(rule))
 	}
 	if err := e.repo.PutRunAssetPins(pins); err != nil {
 		log.Printf("run asset pins %s: %v", run.ID, err)

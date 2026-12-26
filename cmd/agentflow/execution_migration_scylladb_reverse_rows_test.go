@@ -57,8 +57,18 @@ func TestMySQLScyllaProjectReverseRows(t *testing.T) {
 	}
 	auth := scyllaReverseReceiptDigest(authorization)
 	password := f.provisionWorker(t)
+	settledEventTime := time.Now().UTC().Truncate(time.Microsecond).Add(time.Nanosecond)
 	seed := func(t *testing.T, stores scyllaRunStores) domain.Run {
-		return f.seedNativeHandoffWorkflow(t, stores, workflow)
+		proposed := f.prepareNativeHandoffRun(t, stores, workflow)
+		if mode == "settled" {
+			proposed.Events = []domain.RunEvent{{ID: "native-settled-queued", Type: "run.queued", Timestamp: settledEventTime}}
+		}
+		seeded, created, err := stores.admission.Submit(t.Context(), proposed, runstore.Dispatch{ProjectID: f.intent.Stage.ProjectID,
+			DispatchKey: "new-native-after-handoff", Fingerprint: strings.Repeat("e", 64)})
+		if err != nil || !created {
+			t.Fatalf("could not submit the native Run for the %s scenario: %v", mode, err)
+		}
+		return seeded
 	}
 	var settle func(context.Context, scyllaRunStores, domain.Run)
 	if mode != "unsettled" {
@@ -135,6 +145,9 @@ func TestMySQLScyllaProjectReverseRows(t *testing.T) {
 	}
 	if _, replay, err := f.reverseRowsPlan(t.Context(), auth, fence); err != nil || !bytes.Equal(raw, replay) {
 		t.Fatalf("independent ScyllaDB reverse planning did not reproduce the evidence: %v", err)
+	}
+	if plan.ProjectedDateTimeCells["run_events.ts"] == 0 {
+		t.Fatal("the ordinary settled Run did not exercise sub-microsecond SQL projection")
 	}
 	input, err := scylladb.ReadScyllaMySQLReverseRows(t.Context(), f.candidate, f.cli.config["VERIFY_PASSWORD"], f.sourceReader, f.intent,
 		auth, fence, plan.SourceSHA256)
@@ -214,7 +227,7 @@ func TestMySQLScyllaProjectReverseRows(t *testing.T) {
 		!bytes.Equal(newBinary, reverseRowsArtifact()) || !scriptArtifact || !approvalArtifact {
 		t.Fatal("sparse cursor coordinates or binary content did not survive typed reverse export")
 	}
-	seenExactTime := false
+	seenExactTime, seenExactEvent := false, false
 	for _, row := range input.RequiredNative {
 		if row.Table != "mantis_execution_run_commands" {
 			continue
@@ -223,9 +236,12 @@ func TestMySQLScyllaProjectReverseRows(t *testing.T) {
 		var native domain.Run
 		if json.Unmarshal(payload, &native) == nil && native.ID == run.ID {
 			seenExactTime = native.CreatedAt.Equal(run.CreatedAt)
+			seenExactEvent = slices.ContainsFunc(native.Events, func(event domain.RunEvent) bool {
+				return event.ID == "native-settled-queued" && event.Timestamp.Equal(settledEventTime)
+			})
 		}
 	}
-	if !seenExactTime {
+	if !seenExactTime || !seenExactEvent {
 		t.Fatal("exact original native nanoseconds were lost from the required evidence")
 	}
 	if result, err := scylladb.ReadScyllaMySQLReverseRows(t.Context(), f.candidate, f.cli.config["VERIFY_PASSWORD"], f.sourceReader, f.intent,

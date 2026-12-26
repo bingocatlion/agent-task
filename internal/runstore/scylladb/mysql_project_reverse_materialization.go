@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/repo"
 )
@@ -48,7 +49,8 @@ func projectScyllaMySQLRunnerHistory(plan ScyllaMySQLReconciliationPlan, archive
 	// The verified stage binds both the exact Run archive and its SQL projection.
 	if len(plan.RunTimePrecisionGaps) != 0 && plan.Source.Format != executionstorage.ScyllaMySQLReverseNativeIssueFormat &&
 		!executionstorage.IsScyllaMySQLReverseReportFormat(plan.Source.Format) &&
-		!archive.exactCancellationProjection(plan) && !archive.exactCheckpointProjection(plan) {
+		!archive.exactCancellationProjection(plan) && !archive.exactCheckpointProjection(plan) &&
+		!archive.exactSettledProjection(plan) {
 		return result, errors.New("ScyllaDB reconciliation cannot represent the authoritative Run timestamps exactly in MySQL")
 	}
 	if len(plan.NarrowTargetColumns) != 0 || plan.RunnerEventDataOverflow != 0 {
@@ -121,6 +123,41 @@ func (e scyllaReconciliationEvidence) exactCancellationProjection(plan ScyllaMyS
 	return maps.Equal(codec.projection, plan.RunTimePrecisionGaps)
 }
 
+// The format-one stage already binds the full SQL snapshot and raw native
+// evidence. Accept DATETIME(6) projections for approved, cleaned-up Runs
+// with a single execution attempt when all differences match that archive.
+func (e scyllaReconciliationEvidence) exactSettledProjection(plan ScyllaMySQLReconciliationPlan) bool {
+	if plan.Source.Format != 0 || len(e.runs) == 0 || plan.RejectedCheckpoints+plan.CurrentCheckpoints != 0 ||
+		plan.NeverLeasedCancellations != 0 || plan.NativeCleanupReceipts != len(e.runs) || plan.NodeApprovals != len(e.runs) {
+		return false
+	}
+	codec := scyllaReverseCodec{projection: make(map[string]int)}
+	for _, item := range e.runs {
+		if item.issue != nil || item.run.Status != "succeeded" || item.run.WorkspaceCleanedAt.IsZero() ||
+			item.cleanup.Receipt == nil || item.approval == nil || item.approval.Decision == nil ||
+			item.script.Result == nil || item.script.Result.RunnerAttempt < 1 ||
+			len(item.script.Reworks) != 0 || len(item.spans) != 1 {
+			return false
+		}
+		codec.recordReconciliationRunTimes(item.run)
+	}
+	return maps.Equal(codec.projection, plan.RunTimePrecisionGaps)
+}
+
+func (codec *scyllaReverseCodec) recordReconciliationRunTimes(run domain.Run) {
+	codec.date("runs.created_at", run.CreatedAt)
+	codec.date("runs.updated_at", run.UpdatedAt)
+	codec.date("runs.queue_entered_at", run.QueueEnteredAt)
+	codec.date("runs.workspace_cleaned_at", run.WorkspaceCleanedAt)
+	codec.date("run_dispatch_keys.created_at", run.CreatedAt)
+	for _, event := range run.Events {
+		codec.date("run_events.ts", event.Timestamp)
+	}
+	for _, artifact := range run.Artifacts {
+		codec.date("run_artifacts.created_at", artifact.CreatedAt)
+	}
+}
+
 // exactCheckpointProjection admits only differences reconstructed from the
 // authenticated terminal Runs with reconciled SQL 060 archives. The original
 // nanoseconds remain in the native archive, and SQL readback has already
@@ -137,19 +174,8 @@ func (e scyllaReconciliationEvidence) exactCheckpointProjection(plan ScyllaMySQL
 	}
 	projected := make(map[string]int)
 	for id, item := range e.runs {
-		run := item.run
 		codec := scyllaReverseCodec{projection: make(map[string]int)}
-		codec.date("runs.created_at", run.CreatedAt)
-		codec.date("runs.updated_at", run.UpdatedAt)
-		codec.date("runs.queue_entered_at", run.QueueEnteredAt)
-		codec.date("runs.workspace_cleaned_at", run.WorkspaceCleanedAt)
-		codec.date("run_dispatch_keys.created_at", run.CreatedAt)
-		for _, event := range run.Events {
-			codec.date("run_events.ts", event.Timestamp)
-		}
-		for _, artifact := range run.Artifacts {
-			codec.date("run_artifacts.created_at", artifact.CreatedAt)
-		}
+		codec.recordReconciliationRunTimes(item.run)
 		if len(codec.projection) != 0 && (!e.checkpoints.runs[id] || !current[id] || item.approval == nil || item.cleanup.Receipt == nil) {
 			return false
 		}

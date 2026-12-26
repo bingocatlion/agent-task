@@ -25,6 +25,45 @@ func TestScyllaRunnerHistoryMaterializationRefusesUnrepresentableRunTime(t *test
 	}
 }
 
+func TestScyllaRunnerHistorySettledProjectionBindsExactNativeTimes(t *testing.T) {
+	created := time.Unix(1700000000, 123456789).UTC()
+	item := scyllaReconciliationRun{
+		run: domain.Run{ID: "settled-run", Status: "succeeded", CreatedAt: created, UpdatedAt: created.Add(time.Second),
+			QueueEnteredAt: created, WorkspaceCleanedAt: created.Truncate(time.Microsecond).Add(time.Second),
+			Events: []domain.RunEvent{{Timestamp: created}}, Artifacts: []domain.Artifact{{CreatedAt: created}},
+		},
+		script:   fixedNativeScriptEvidence{Result: &fixedNativeScriptResult{RunnerAttempt: 1}},
+		approval: &fixedNativeApprovalEvidence{Decision: &fixedNativeApprovalDecision{}},
+		cleanup:  fixedNativeCleanupEvidence{Receipt: &fixedNativeCleanupReceipt{}},
+		spans:    []scyllaReverseScriptSpan{{}},
+	}
+	gaps := map[string]int{"runs.created_at": 1, "runs.updated_at": 1, "runs.queue_entered_at": 1,
+		"run_dispatch_keys.created_at": 1, "run_events.ts": 1, "run_artifacts.created_at": 1}
+	plan := ScyllaMySQLReconciliationPlan{RunTimePrecisionGaps: gaps, NativeCleanupReceipts: 1, NodeApprovals: 1}
+	evidence := scyllaReconciliationEvidence{runs: map[string]scyllaReconciliationRun{item.run.ID: item}}
+	if !evidence.exactSettledProjection(plan) {
+		t.Fatal("refused the exact SQL projection of a settled native Run")
+	}
+	delete(plan.RunTimePrecisionGaps, "run_artifacts.created_at")
+	if evidence.exactSettledProjection(plan) {
+		t.Fatal("accepted an incomplete timestamp projection")
+	}
+	plan.RunTimePrecisionGaps["run_artifacts.created_at"] = 1
+	changed := item
+	changed.cleanup.Receipt = nil
+	evidence.runs[item.run.ID] = changed
+	if evidence.exactSettledProjection(plan) {
+		t.Fatal("accepted a settled Run without its archived cleanup result")
+	}
+	changed = item
+	changed.spans = append([]scyllaReverseScriptSpan{}, item.spans...)
+	changed.spans = append(changed.spans, scyllaReverseScriptSpan{})
+	evidence.runs[item.run.ID] = changed
+	if evidence.exactSettledProjection(plan) {
+		t.Fatal("accepted a multi-attempt Run through the single-attempt proof")
+	}
+}
+
 func TestScyllaRunnerHistoryCheckpointProjectionBindsExactNativeTimes(t *testing.T) {
 	created := time.Unix(1700000000, 123456789).UTC()
 	exact := created.Truncate(time.Microsecond)

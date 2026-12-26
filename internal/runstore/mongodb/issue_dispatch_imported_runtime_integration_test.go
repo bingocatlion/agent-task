@@ -111,7 +111,7 @@ func TestMongoImportedIssueDispatchReusesRetiredPrimaryTask(t *testing.T) {
 }
 
 func TestMongoImportedIssueDispatchRequiresOriginalReservationProof(t *testing.T) {
-	f, issues, api, intent := newMongoIssueDispatchFixture(t)
+	f, issues, _, intent := newMongoIssueDispatchFixture(t)
 	peer := openFixedAdmissionTestStore(t, f.runs.db, FixedTargetSettings{})
 	historical, attempt := insertImportedIssueTaskFixture(t, f, issues, intent, "released")
 	issue, digest := issueDispatchSourceFixture(t, f.ctx, issues, intent)

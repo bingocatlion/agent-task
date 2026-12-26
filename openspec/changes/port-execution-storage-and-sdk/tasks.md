@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 关系库专项通过 30 项顶层用例，对 SQLite、MySQL 8.4.13 和认证 TLS PostgreSQL 16.15 逐库核对账号、权限、资产、项目、工作流、准入、运行、需求、预览及评测。每个真库合同使用独立数据库，已确认 TLS 角色、错误密码及明文拒绝，夹具已清理。相对 `57b75892` 的精确整仓基线增加 22 条覆盖语句，其中 14 条来自测试数据库初始化。与 Runner 和澄清 MCP 两个专项去重后合计增加 44 条，最终版本仍需同提交汇总。 [三库仓储回执](mantis-relational-repository-coverage-51893102232-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51893102232)
   - PostgreSQL 16.16 与 TLS 1.3 的 Runner 专项通过 15 项顶层用例与 6 项子用例。核对审核通知、取消、撤销、掉线恢复与任务回写，三个夹具均已清理。相对 `57b75892` 的整仓原始覆盖率逐位置去重，本专项增加 3 条覆盖语句，澄清 MCP 增加 19 条，两者合计增加 22 条。仍需在最终候选运行完整 Platform。 [Runner 验收回执](mantis-postgres-runner-coverage-51892067270-receipt.json) [精确覆盖索引](mantis-platform-exact-coverage-index-51893213380-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51892067270)
   - 候选 `57b75892` 的 Platform 整仓 Go 语句覆盖率为 83.6010%（137,369 / 164,315），仍差 1,971 条达到 84.8% 门禁。整仓已纳入 MySQL、真实 Docker 和 MongoDB 原生恢复的同提交覆盖率。门禁及依赖门禁的 `platform-required` 作业失败。双库三机物理复验继续开放。 [整仓覆盖回执](mantis-platform-go-coverage-51887351191-receipt.json) [门禁作业](https://github.com/bingocatlion/agent-task/actions/runs/51887351191/job/160431993291)
   - 候选 `5ff5022a` 的共享 LOOP 会话专项 4 项通过。双 SQLite 核对会话打开、历史列表、需求筛选和详情的所选库权限；需求迁出后隐藏原关联，运行项目变化后拒绝会话读取。平台原有成员权限和只读视图回归通过。 [共享会话回执](mantis-shared-conversations-51885902589-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51885902589/job/160415894894)

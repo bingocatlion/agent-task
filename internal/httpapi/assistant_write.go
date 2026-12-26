@@ -3,13 +3,16 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
 )
 
 type assistantExecModeKey struct{}
+type assistantIssueWriteProjectKey struct{}
 
 // assistantExecMode changes how platform write tools behave.
 // Chat confirm mode leaves AutoWrite false (writes are blocked and the model
@@ -73,19 +76,19 @@ func assistantDeferredSOPTool(name string) bool {
 	}
 }
 
-func (h *assistantHandlers) mergeIssueSaveBody(body any, path map[string]string) any {
-	if h == nil || h.repo == nil {
-		return body
-	}
+func (h *assistantHandlers) mergeIssueSaveBody(ctx context.Context, projectID string, body any, path map[string]string) (any, error) {
 	patch := map[string]any{}
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return body
+			return body, nil
 		}
-		if json.Unmarshal(raw, &patch) != nil {
-			return body
+		if json.Unmarshal(raw, &patch) != nil || patch == nil {
+			return body, nil
 		}
+	}
+	if target, _ := patch["projectId"].(string); projectID != "" && strings.TrimSpace(target) != "" && target != projectID {
+		return nil, issuestore.ErrIssueEditForbidden
 	}
 	id := strings.TrimSpace(fmt.Sprint(patch["id"]))
 	if id == "" || id == "<nil>" {
@@ -95,19 +98,34 @@ func (h *assistantHandlers) mergeIssueSaveBody(body any, path map[string]string)
 		}
 	}
 	if id == "" || id == "<nil>" {
-		return body
+		return body, nil
 	}
-	existing, ok := h.repo.Issue(id)
+	storage := h.issueStorage()
+	var existing domain.Issue
+	var ok bool
+	if editor, versioned := storage.(issuestore.VersionedEditor); versioned {
+		var err error
+		existing, _, err = editor.IssueForEdit(ctx, id)
+		if err != nil && !errors.Is(err, issuestore.ErrIssueNotFound) {
+			return nil, err
+		}
+		ok = err == nil
+	} else {
+		existing, ok = storage.Issue(id)
+	}
 	if !ok {
-		return body
+		return body, nil
+	}
+	if projectID != "" && existing.ProjectID != projectID {
+		return nil, issuestore.ErrIssueEditForbidden
 	}
 	baseRaw, err := json.Marshal(existing)
 	if err != nil {
-		return body
+		return body, nil
 	}
 	var base map[string]any
 	if json.Unmarshal(baseRaw, &base) != nil {
-		return body
+		return body, nil
 	}
 	for key, value := range patch {
 		if value == nil {
@@ -118,7 +136,7 @@ func (h *assistantHandlers) mergeIssueSaveBody(body any, path map[string]string)
 		}
 		base[key] = value
 	}
-	return base
+	return base, nil
 }
 
 func (h *assistantHandlers) applyAssistantDrafts(ctx context.Context, user domain.User, projectID string, drafts []assistantDraft) []assistantDraft {

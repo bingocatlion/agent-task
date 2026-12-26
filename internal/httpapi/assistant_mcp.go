@@ -154,7 +154,7 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 		}
 	}
 	if op.Name == "runs_control_get" {
-		run, ok := h.repo.RunState(input.Path["id"])
+		run, ok := h.executionRunState(input.Path["id"])
 		if !ok || run.ExecutionContext.ProjectID != projectID {
 			return "", fmt.Errorf("只能操作当前项目的任务")
 		}
@@ -168,7 +168,13 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 		}
 	}
 	if mode.AutoWrite && op.Name == "issues_save" {
-		input.Body = h.mergeIssueSaveBody(input.Body, input.Path)
+		projectID = strings.TrimSpace(projectID)
+		merged, err := h.mergeIssueSaveBody(ctx, projectID, input.Body, input.Path)
+		if err != nil {
+			return "", err
+		}
+		input.Body = merged
+		ctx = context.WithValue(ctx, assistantIssueWriteProjectKey{}, projectID)
 	}
 	// fields=a,b selects result fields for read tools, and ids=a,b keeps only
 	// those items of a list; handlers never see either.

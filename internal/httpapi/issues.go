@@ -272,6 +272,11 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		} else {
 			existing, found = storage.Issue(v.ID)
 		}
+		if projectID, _ := r.Context().Value(assistantIssueWriteProjectKey{}).(string); projectID != "" &&
+			(v.ProjectID != projectID || found && existing.ProjectID != projectID) {
+			respondIssueContent(c, issuestore.ErrIssueEditForbidden)
+			return
+		}
 		// Only a conversation workspace records which conversation created a
 		// requirement, and deleting that conversation may delete the
 		// requirement with it, so a client cannot set or move it.

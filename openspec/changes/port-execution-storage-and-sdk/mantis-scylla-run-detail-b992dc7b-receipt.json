@@ -42,10 +42,47 @@
   },
   "same_commit_linux_issue_dispatch": {
     "run_id": 51996799952,
-    "state_at_recording": "queued"
+    "state_at_recording": "success",
+    "job_id": 160767436788,
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "test_summary_sha256": "0c8f4da6c9ce34cbb826c287e8363142083d2f183f58252be63c7d6dde6bd075",
+    "coverage_sha256": "7a90643fc3aa0cc779257c3ad3a55ec3062d86a10fbdea675375be0888a11662"
   },
   "pending": [
     "Same-commit Platform coverage aggregation",
     "Final physical RF3 and release gates"
-  ]
+  ],
+  "mongo_native_browser": {
+    "source_commit": "8e80d534b8e6f7602077a719a7a52ed8bf05baf6",
+    "run_id": 51994608214,
+    "job_id": 160760453170,
+    "tests_passed": 8,
+    "mongo_version": "8.0.32",
+    "test_summary_sha256": "da33f2a7526297c3533cd79674fa6b572d8dba6ee369b78b8b86d037e5168211"
+  },
+  "followup": {
+    "source_commit": "a01b9e3c5dcee040495ea810466a04b905494c3c",
+    "vet": "pass",
+    "sql_run_detail": "All SQL detail subqueries receive the request-bound connection without copying a repository lock.",
+    "http_and_repo_regression_before_fixture_wiring": {
+      "httpapi_passed": 2340,
+      "repo_passed": 750,
+      "failed": 0,
+      "events_sha256": "75cd4c09fdb7cb8de16122be7f4228438fa3ace2fcbb357160c1175c37ed28d2"
+    },
+    "scylla_issue_move": {
+      "baseline_job_id": 160760452475,
+      "baseline_panic_reproduction_sha256": "b4cd2e9a70e09386446306d99d18d71e40a0e6d0f786452b7d14c2c5cf36b028",
+      "verified": "The fixed fixture uses the selected workflow catalog. With the port absent the API returns 503. With it restored the authorized move preserves the original issue and attachments.",
+      "test_log_sha256": "9860a36072269d180e6b58411a9439679bbec799869e2190a8c0ae2624020296"
+    },
+    "local_mongo_http_smoke": {
+      "version": "7.0.34",
+      "test": "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview",
+      "test_log_sha256": "d4e03b317460c03e86735cc2bd33ce85101243d7a3bd0d726301bd698120991e",
+      "fixture_exit": 0,
+      "cleanup_exit": 0
+    }
+  }
 }

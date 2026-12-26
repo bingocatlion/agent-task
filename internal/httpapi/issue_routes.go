@@ -1,14 +1,17 @@
 package httpapi
 
 import (
-	"agentflow/internal/domain"
-	"agentflow/internal/issuestore"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
+	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -74,19 +77,38 @@ func respondIssueContent(c *gin.Context, err error) {
 }
 
 func (h issuesHandlers) issueRuns(c *gin.Context, issue domain.Issue) {
-	// 返回该 issue 的所有历史 runs（按时间倒序）
-	allRuns, err := h.repo.RunSummariesFor(domain.AnalyticsFilter{}, issue.ID)
+	runs, err := h.issueHistoryRuns(c, issue, false)
+	if err == nil {
+		err = h.checkIssueHistoryScope(issue)
+	}
 	if err != nil {
-		respond(c, err)
+		respondIssueContent(c, err)
 		return
 	}
-	var issueRuns []domain.Run
-	for _, r := range allRuns {
-		if r.ExecutionContext.IssueID == issue.ID {
-			issueRuns = append(issueRuns, r)
-		}
+	c.JSON(http.StatusOK, runSummaries(runs))
+}
+
+func (h issuesHandlers) issueHistoryRuns(c *gin.Context, issue domain.Issue, includeWorkflowGraphs bool) ([]domain.Run, error) {
+	reader, ok := h.runHTTPStorage().(runstore.IssueHistoryReader)
+	if !ok {
+		return nil, HTTPError{Status: http.StatusServiceUnavailable, Message: "需求运行记录无法读取"}
 	}
-	c.JSON(200, runSummaries(issueRuns))
+	return reader.IssueHistoryRuns(c.Request.Context(), issue.ID, issue.ProjectID, includeWorkflowGraphs)
+}
+
+func (h issuesHandlers) checkIssueHistoryScope(issue domain.Issue) error {
+	projects, err := h.issueStorage().IssueProjectIDs([]string{issue.ID})
+	if err != nil {
+		return err
+	}
+	project, found := projects[issue.ID]
+	if !found {
+		return issuestore.ErrIssueNotFound
+	}
+	if project != issue.ProjectID {
+		return issuestore.ErrIssueScopeChanged
+	}
+	return nil
 }
 
 // clarificationSubmission is the clarify panel's save payload: a draft
@@ -278,23 +300,56 @@ func (h issuesHandlers) resyncTAPDIssue(c *gin.Context, issue domain.Issue) {
 }
 
 func (h issuesHandlers) issueRequirement(c *gin.Context, issue domain.Issue) {
-	snap, ok := h.repo.RequirementSnapshot(issue.ID)
-	if !ok {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "issue not found"})
+	runs, err := h.issueHistoryRuns(c, issue, true)
+	if err != nil {
+		respondIssueContent(c, err)
 		return
 	}
+	reader, ok := h.issueStorage().(issuestore.RequirementTaskReader)
+	if !ok {
+		respond(c, HTTPError{Status: http.StatusServiceUnavailable, Message: "需求任务记录无法读取"})
+		return
+	}
+	tasks, err := reader.RequirementTasks(c.Request.Context(), issue.ID, issue.ProjectID)
+	if err != nil {
+		respondIssueContent(c, err)
+		return
+	}
+	workflowByRun := make(map[string]string, len(runs))
+	for _, run := range runs {
+		workflowByRun[run.ID] = run.WorkflowID
+	}
+	visibleTasks := make([]domain.Task, 0, len(tasks))
+	for _, task := range tasks {
+		workflow, found := workflowByRun[task.RunID]
+		if task.RunID == "" || found && workflow == task.WorkflowID {
+			visibleTasks = append(visibleTasks, task)
+		}
+	}
+	workflows := map[string]domain.WorkflowDefinition{}
+	for _, workflow := range h.workflowCatalog().Workflows() {
+		if workflow.Generic || workflow.Shared || workflow.ProjectID == issue.ProjectID {
+			workflows[workflow.ID] = workflow
+		}
+	}
+	project, _ := h.executionProject(issue.ProjectID)
+	snap := repo.BuildRequirementSnapshot(issue, project, runs, visibleTasks, workflows, time.Now().UTC())
 	if conv := snap.Conversation; conv != nil && conv.SessionID != "" {
 		// Project members may open the conversation read-only, so this only
 		// tells whether it still exists.
-		session, ok := h.repo.ProjectAssistantSession(conv.SessionID)
+		session, ok := h.historyStorage().ProjectAssistantSession(conv.SessionID)
 		conv.Available = ok && session.ProjectID == issue.ProjectID
+	}
+	if err := h.checkIssueHistoryScope(issue); err != nil {
+		respondIssueContent(c, err)
+		return
 	}
 	c.JSON(http.StatusOK, snap)
 }
 
 func (h issuesHandlers) issueSOPs(c *gin.Context, issue domain.Issue) {
 	if c.Request.Method == http.MethodGet {
-		project, _ := h.repo.Project(issue.ProjectID)
+		project, _ := h.executionProject(issue.ProjectID)
 		c.JSON(http.StatusOK, map[string]any{
 			"playbookId": issue.PlaybookID,
 			"playbooks":  project.Playbooks(),
@@ -309,7 +364,7 @@ func (h issuesHandlers) issueSOPs(c *gin.Context, issue domain.Issue) {
 	if !decode(c, &request) {
 		return
 	}
-	project, _ := h.repo.Project(issue.ProjectID)
+	project, _ := h.executionProject(issue.ProjectID)
 	if id := strings.TrimSpace(request.PlaybookID); id != "" {
 		if _, ok := project.Playbook(id); !ok {
 			c.JSON(http.StatusBadRequest, map[string]string{"error": "未知的需求套餐"})

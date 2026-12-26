@@ -196,7 +196,7 @@ func (r *RunsRepo) runProjectCandidates(q *gorm.DB, projectIDs []string) *gorm.D
 // RunSummariesFor filters headers before loading child rows. Project fallback
 // uses the same Go normalization as legacy runs, without hydrating issue payloads.
 func (r *RunsRepo) RunSummariesFor(filter domain.AnalyticsFilter, issueID string) ([]domain.Run, error) {
-	runs, _, err := r.runSummariesFor(filter, issueID)
+	runs, _, err := r.runSummariesFor(r.DB, filter, issueID, issueRunSummaryScope{})
 	return runs, err
 }
 
@@ -205,14 +205,40 @@ func (r *RunsRepo) RunSummariesFor(filter domain.AnalyticsFilter, issueID string
 // business-domain report) can therefore scan runs, run_nodes and run_events once
 // instead of twice; the rows and projections are identical to RunSummariesFor.
 func (r *RunsRepo) RunSummariesWithEventsFor(filter domain.AnalyticsFilter, issueID string) ([]domain.Run, map[string][]domain.RunEvent, error) {
-	return r.runSummariesFor(filter, issueID)
+	return r.runSummariesFor(r.DB, filter, issueID, issueRunSummaryScope{})
 }
 
-func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string) ([]domain.Run, map[string][]domain.RunEvent, error) {
+type issueRunSummaryScope struct {
+	projectID             *string
+	includeWorkflowGraphs bool
+}
+
+func (r *RunsRepo) IssueHistoryRuns(ctx context.Context, issueID, projectID string, includeWorkflowGraphs bool) ([]domain.Run, error) {
+	if issueID == "" {
+		return nil, nil
+	}
+	scope := issueRunSummaryScope{projectID: &projectID, includeWorkflowGraphs: includeWorkflowGraphs}
+	options := &sql.TxOptions{ReadOnly: true}
+	if r.isMySQL() || r.isPostgres() {
+		options.Isolation = sql.LevelRepeatableRead
+	}
+	var runs []domain.Run
+	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		runs, _, err = r.runSummariesFor(tx, domain.AnalyticsFilter{}, issueID, scope)
+		return err
+	}, options)
+	if err != nil {
+		return nil, err
+	}
+	return runs, nil
+}
+
+func (r *RunsRepo) runSummariesFor(db *gorm.DB, filter domain.AnalyticsFilter, issueID string, scope issueRunSummaryScope) ([]domain.Run, map[string][]domain.RunEvent, error) {
 	if filter.ProjectIDs != nil && len(filter.ProjectIDs) == 0 {
 		return []domain.Run{}, nil, nil
 	}
-	q := r.DB
+	q := db
 	if filter.ProjectIDs != nil {
 		q = r.runProjectCandidates(q, filter.ProjectIDs)
 	}
@@ -252,6 +278,9 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 	if r.isPostgres() {
 		snapshotExpr = r.postgresJSONProjection("snapshot", "id", "name", "collaborationMode", "status", "version", "publishedRevision") + " AS snapshot"
 	}
+	if scope.includeWorkflowGraphs {
+		snapshotExpr = "snapshot"
+	}
 	if err := q.Select("id", "kind", "workflow_id", "status", "admission_state", "queue_entered_at", "quota_exempt", "cancel_requested", "pause_requested", "human_context", "revision", "SUBSTR(input, 1, 500) AS input", "repository", "repositories", snapshotExpr, "execution_context", "usage_json", "tool_calls", "telemetry_sequence", "log_sequence", "owner_instance_id", "lease_until", "execution_generation", "workspace_host", "workspace_root", "workspace_cleaned_at", "created_at", "updated_at").
 		Order("created_at DESC, id DESC").
 		Find(&rows).Error; err != nil {
@@ -264,6 +293,9 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 			continue
 		}
 		if issueID != "" && run.ExecutionContext.IssueID != issueID {
+			continue
+		}
+		if scope.projectID != nil && (run.IsPersonalWorkspace() || domain.RunProjectID(run, *scope.projectID) != *scope.projectID) {
 			continue
 		}
 		if filter.WorkflowID != "" && run.WorkflowID != filter.WorkflowID {
@@ -291,15 +323,15 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 		}
 		return nil, nil, nil
 	}
-	nodes, err := r.runNodeSummaries(ids)
+	nodes, err := r.runNodeSummaries(db, ids)
 	if err != nil {
 		return nil, nil, err
 	}
-	artifactCounts, err := r.artifactCounts(ids)
+	artifactCounts, err := artifactCounts(db, ids)
 	if err != nil {
 		return nil, nil, err
 	}
-	timingEvents, err := r.runTimingEvents(ids)
+	timingEvents, err := runTimingEvents(db, ids)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -486,7 +518,7 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 	if err := r.loadArtifactMeta(&run); err != nil {
 		return domain.Run{}, false
 	}
-	events, err := r.runTimingEvents([]string{run.ID})
+	events, err := runTimingEvents(r.DB, []string{run.ID})
 	if err != nil {
 		return domain.Run{}, false
 	}
@@ -786,7 +818,7 @@ func (r *RunsRepo) loadRunNodesFrom(q *gorm.DB, run *domain.Run) error {
 
 // runNodeSummaries projects a whitelist in SQL: worker output, feedback and
 // session state never cross the database connection on a summary path.
-func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain.NodeRun, error) {
+func (r *RunsRepo) runNodeSummaries(db *gorm.DB, ids []string) (map[string]map[string]*domain.NodeRun, error) {
 	byRun := map[string]map[string]*domain.NodeRun{}
 	projection := `JSON_OBJECT(
 		'reworkCount', JSON_EXTRACT(payload, '$.reworkCount'),
@@ -807,7 +839,7 @@ func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain
 	for start := 0; start < len(ids); start += 500 {
 		batch := ids[start:min(start+500, len(ids))]
 		var rows []runNodeRow
-		if err := r.DB.Select("run_id, node_id, status, attempt, "+projection+" AS payload").Where("run_id IN ?", batch).Find(&rows).Error; err != nil {
+		if err := db.Select("run_id, node_id, status, attempt, "+projection+" AS payload").Where("run_id IN ?", batch).Find(&rows).Error; err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
@@ -913,7 +945,7 @@ func (r *RunsRepo) loadArtifactContents(run *domain.Run) error {
 	return nil
 }
 
-func (r *RunsRepo) artifactCounts(ids []string) (map[string]int, error) {
+func artifactCounts(db *gorm.DB, ids []string) (map[string]int, error) {
 	type countRow struct {
 		RunID string
 		Count int
@@ -921,7 +953,7 @@ func (r *RunsRepo) artifactCounts(ids []string) (map[string]int, error) {
 	counts := make(map[string]int)
 	for start := 0; start < len(ids); start += 500 {
 		var rows []countRow
-		if err := r.DB.Table("run_artifacts").Select("run_id, COUNT(*) AS count").Where("run_id IN ?", ids[start:min(start+500, len(ids))]).Group("run_id").Scan(&rows).Error; err != nil {
+		if err := db.Table("run_artifacts").Select("run_id, COUNT(*) AS count").Where("run_id IN ?", ids[start:min(start+500, len(ids))]).Group("run_id").Scan(&rows).Error; err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
@@ -933,11 +965,11 @@ func (r *RunsRepo) artifactCounts(ids []string) (map[string]int, error) {
 
 // runTimingEvents reads only the columns ComputeRunTiming needs. The payload
 // column is skipped; run.resumed heartbeats are excluded by the type filter.
-func (r *RunsRepo) runTimingEvents(ids []string) (map[string][]domain.RunEvent, error) {
+func runTimingEvents(db *gorm.DB, ids []string) (map[string][]domain.RunEvent, error) {
 	out := make(map[string][]domain.RunEvent)
 	for start := 0; start < len(ids); start += 500 {
 		var rows []runEventRow
-		if err := r.DB.Select("run_id", "seq", "node_id", "type", "ts").
+		if err := db.Select("run_id", "seq", "node_id", "type", "ts").
 			Where("run_id IN ? AND type IN ?", ids[start:min(start+500, len(ids))], domain.RunTimingEventTypes).
 			Order("run_id, seq").Find(&rows).Error; err != nil {
 			return nil, err

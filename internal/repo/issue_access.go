@@ -2,12 +2,17 @@
 package repo
 
 import (
+	"context"
+	"fmt"
+
+	"agentflow/internal/domain"
 	"agentflow/internal/issuestore"
 
 	"gorm.io/gorm"
 )
 
 var _ issuestore.ProjectReader = (*IssuesRepo)(nil)
+var _ issuestore.RequirementTaskReader = (*IssuesRepo)(nil)
 
 func (r *IssuesRepo) IssueProjectID(id string) (string, error) {
 	projects, err := r.IssueProjectIDs([]string{id})
@@ -39,6 +44,44 @@ func (r *IssuesRepo) issueProjectIDs(db *gorm.DB, ids []string) (map[string]stri
 		}
 	}
 	return projects, nil
+}
+
+func (r *IssuesRepo) RequirementTasks(ctx context.Context, issueID, projectID string) ([]domain.Task, error) {
+	var rows []struct {
+		ID, IssueID, RunID, OwnerIssueID, OwnerProjectID string
+		Payload                                          []byte
+	}
+	legacyProject := r.sqlColumnJSONText("i.payload", "projectId")
+	join := "JOIN issues AS i ON t.issue_id = i.id"
+	if r.isMySQL() {
+		join = "JOIN issues AS i ON CAST(t.issue_id AS BINARY) = CAST(i.id AS BINARY)"
+	}
+	err := r.DB.WithContext(ctx).Table("tasks AS t").Joins(join).
+		Select("t.id, t.issue_id, COALESCE(t.run_id, '') AS run_id, t.payload, i.id AS owner_issue_id, COALESCE(NULLIF(i.project_id, ''), NULLIF("+legacyProject+", 'null'), '') AS owner_project_id").
+		Where("t.issue_id = ?", issueID).Order("t.created_at DESC, t.id DESC").Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	var tasks []domain.Task
+	for _, row := range rows {
+		if row.IssueID != issueID || row.OwnerIssueID != issueID {
+			continue
+		}
+		if row.OwnerProjectID != projectID {
+			return nil, issuestore.ErrIssueScopeChanged
+		}
+		var task domain.Task
+		if err := jsonUnmarshal(row.Payload, &task); err != nil {
+			return nil, err
+		}
+		if task.ID != row.ID || task.IssueID != issueID || task.RunID != row.RunID {
+			return nil, fmt.Errorf("requirement task %s does not match its stored linkage", row.ID)
+		}
+		if !issuestore.IsAbandonedDispatch(task) {
+			tasks = append(tasks, task)
+		}
+	}
+	return tasks, nil
 }
 
 // projectIssueDispatchReservations counts queued Tasks whose Issue owns the

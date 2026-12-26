@@ -423,6 +423,7 @@ if [[ -n $relational_contract ]]; then
     packages=(./internal/httpapi ./cmd/agentflow ./internal/repo)
     tests=(TestRelationalExecutionContinuity TestMySQLRunnerRejectsExpiredAndPriorLeaseWrites TestMySQLExecutionReleaseLifecycle)
     tests+=(TestPostgresArtifactBlobInterruptedUpload TestPostgresExecutionRunPages TestPostgresWorkspaceCheckpointChunks)
+    tests+=(TestIssueHistoryUsesSelectedPostgres)
     lease_db=mantis_test_mysql_continuity_lease
     audit_db=mantis_test_mysql_continuity_audit
     mysql_root_query "$(<"$scratch/source.cid")" >"$scratch/continuity-databases.log" 2>&1 <<SQL
@@ -433,6 +434,7 @@ GRANT ALL ON $audit_db.* TO 'fixture'@'%';
 SQL
     export MANTIS_EXECUTION_TEST_MYSQL_CONTINUITY_DSN="$contract_mysql_dsn"
     export MANTIS_EXECUTION_TEST_POSTGRES_CONTINUITY_DSN="$contract_postgres_dsn"
+    export MANTIS_EXECUTION_TEST_POSTGRES_ISSUE_HISTORY_DSN="$contract_postgres_dsn"
     export MANTIS_EXECUTION_TEST_MYSQL_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$lease_db?parseTime=true"
     export MANTIS_EXECUTION_TEST_MYSQL_AUDIT_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$audit_db?parseTime=true"
     for kind in ARTIFACT PAGES WORKSPACE; do

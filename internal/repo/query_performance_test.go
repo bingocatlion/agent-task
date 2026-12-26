@@ -235,7 +235,7 @@ func BenchmarkNodeSummaryProjection(b *testing.B) {
 	b.Run("sql_projection_after", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
-			if _, err := s.runNodeSummaries([]string{id}); err != nil {
+			if _, err := s.runNodeSummaries(s.DB, []string{id}); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -271,11 +271,11 @@ func TestRunViewLimitsLargeTextBeforeTransfer(t *testing.T) {
 		ids[i] = fmt.Sprintf("missing-%d", i)
 	}
 	ids = append(ids, id)
-	nodes, err := s.runNodeSummaries(ids)
+	nodes, err := s.runNodeSummaries(s.DB, ids)
 	if err != nil || nodes[id]["n"] == nil {
 		t.Fatalf("summary batch boundary: %v", err)
 	}
-	counts, err := s.artifactCounts(ids)
+	counts, err := artifactCounts(s.DB, ids)
 	if err != nil || counts[id] != 0 {
 		t.Fatalf("artifact batch boundary: %v", err)
 	}

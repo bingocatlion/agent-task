@@ -72,7 +72,7 @@ func (r *AnalyticsRepo) businessDeliveryEvidence(filter domain.AnalyticsFilter, 
 		for _, run := range runs {
 			runIDs = append(runIDs, run.ID)
 		}
-		timingEvents, err = r.runs.runTimingEvents(runIDs)
+		timingEvents, err = runTimingEvents(r.runs.DB, runIDs)
 		if err != nil {
 			return analyticsreport.DeliveryEvidence{}, err
 		}

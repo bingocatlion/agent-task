@@ -308,6 +308,7 @@ func TestIssuesMoreRepositoryWorkflowHelpers(t *testing.T) {
 	}
 	missingRec := httptest.NewRecorder()
 	missingCtx, _ := gin.CreateTestContext(missingRec)
+	missingCtx.Request = httptest.NewRequest(http.MethodGet, "/api/issues/missing/requirement", nil)
 	h.issueRequirement(missingCtx, domain.Issue{ID: "missing"})
 	if missingRec.Code != http.StatusNotFound {
 		t.Fatalf("missing requirement = %d", missingRec.Code)

@@ -3,7 +3,11 @@
 // Package issuestore defines persistence contracts for execution requirements.
 package issuestore
 
-import "agentflow/internal/domain"
+import (
+	"context"
+
+	"agentflow/internal/domain"
+)
 
 // Reader returns one Issue from the selected execution catalog.
 type Reader interface {
@@ -21,4 +25,9 @@ type ProjectReader interface {
 	// Missing requirements are absent. These reads expose only project IDs.
 	IssueProjectID(id string) (string, error)
 	IssueProjectIDs(ids []string) (map[string]string, error)
+}
+
+// RequirementTaskReader returns progress tasks owned by the authorized issue.
+type RequirementTaskReader interface {
+	RequirementTasks(ctx context.Context, issueID, projectID string) ([]domain.Task, error)
 }

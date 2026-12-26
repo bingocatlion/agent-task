@@ -39,6 +39,13 @@ type RunSummaryReader interface {
 	RunSummariesFor(filter domain.AnalyticsFilter, issueID string) ([]domain.Run, error)
 }
 
+// IssueHistoryReader reads the runs for an already-authorized issue scope.
+// The supplied project is the fallback only for legacy runs without a project
+// stamp. Progress views can request the frozen workflow graphs.
+type IssueHistoryReader interface {
+	IssueHistoryRuns(ctx context.Context, issueID, projectID string, includeWorkflowGraphs bool) ([]domain.Run, error)
+}
+
 // WorkflowMetricsReader scopes run samples before computing totals and recent
 // runs. A nil ProjectIDs permits all projects, an empty slice permits none.
 type WorkflowMetricsReader interface {

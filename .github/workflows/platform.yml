@@ -1577,12 +1577,24 @@ jobs:
             .skipped == 0 and .failed == 0 and .cleaned_up and .passed and
             .checks == {"historical_insight":true,"same_runner":true,"ordinary_runtime":true,"report_directory":true,"report_scope":true,"insight":true,"native_report":true,"scoped_run_census":true,"original_runs":true,"mixed_insight":true,"business_report":true}' \
             "$native_return/evidence/report-verdict.json"
+          grep -Fq 'SCYLLA_REPORT_HISTORY verified original Issue, MR repository anchor and Insight rows through source-free CLI and Make replay' \
+            "$native_return/evidence/report-history-test.log"
+          grep -Fq 'SCYLLA_REPORT_HISTORY_ABORT verified terminal offline abort, original writer resumption and candidate writer refusal' \
+            "$native_return/evidence/report-history-v2-test.log"
+          for mode in report-history report-history-v2; do
+            for witness in 'test_exit=0 harness_exit=0 cleanup_exit=0' scylla_cleanup=0 \
+              owned_mysql_containers_remaining=0 owned_mysql_networks_remaining=0; do
+              grep -Fxq "$witness" "$native_return/evidence/$mode-cleanup.log"
+            done
+          done
           awk '/^agentflow\/internal\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$native_return/test.cover"
           awk '/^agentflow\/internal\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$native_return/report-test.cover"
           awk '/^agentflow\/cmd\/agentflow-runner\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$native_return/process.cover"
           native_return_required=()
           for source in \
             internal/executionstorage/mysql_migration_scylla_return_post_write.go \
+            internal/runstore/scylladb/mysql_project_stage.go \
+            internal/runstore/scylladb/mysql_project_handoff.go \
             internal/runstore/scylladb/mysql_project_restore.go \
             internal/runstore/scylladb/mysql_project_cutover_runtime.go \
             internal/runstore/scylladb/catalog_cutover_business_domains.go \

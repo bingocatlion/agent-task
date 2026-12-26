@@ -63,6 +63,47 @@ func runnerAccount(t *testing.T, store *RunnersRepo, login string) int64 {
 	return user.ID
 }
 
+func TestScyllaExecutionRunnerInventoryVerifiesPublishedSessions(t *testing.T) {
+	ctx, _, _, first, peer := testExecutionRunners(t)
+	owner := runnerAccount(t, first, "inventory-runner-owner")
+	otherOwner := runnerAccount(t, peer, "inventory-other-owner")
+	now := time.Now().UTC()
+	until := now.Add(time.Hour)
+	original := domain.Runner{ID: "inventory-a", Name: "Original", OwnerUserID: owner,
+		SessionTokenHash: strings.Repeat("a", 64), SessionExpiresAt: &until}
+	other := domain.Runner{ID: "inventory-b", Name: "Other owner", OwnerUserID: otherOwner,
+		SessionTokenHash: strings.Repeat("b", 64), SessionExpiresAt: &until}
+	if err := first.RegisterRunner(original, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.RegisterRunner(other, false); err != nil {
+		t.Fatal(err)
+	}
+	// Registration writes a candidate before committing its authoritative row.
+	if err := first.stageRunnerInventory(ctx, runnerRow{id: "inventory-unpublished", ownerID: owner}); err != nil {
+		t.Fatal(err)
+	}
+	items := peer.Runners()
+	if len(items) != 2 || items[0].ID != original.ID || items[1].ID != other.ID {
+		t.Fatalf("operator inventory lost a Runner or included an unpublished registration: got %d items", len(items))
+	}
+	for i, expected := range []domain.Runner{original, other} {
+		if item := items[i]; item.OwnerUserID != expected.OwnerUserID || item.Name != expected.Name ||
+			item.SessionTokenHash != "" || item.SessionExpiresAt != nil {
+			t.Fatalf("operator inventory changed identity or exposed session material for %q", expected.ID)
+		}
+	}
+	if err := first.DeregisterRunnerForSession(original.ID, original.SessionTokenHash, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if items := peer.Runners(); len(items) != 1 || items[0].ID != other.ID || items[0].OwnerUserID != otherOwner {
+		t.Fatalf("revocation exposed a retired Runner or hid another owner's machine: got %d items", len(items))
+	}
+	if _, found := peer.RunnerSessionByHash(original.SessionTokenHash); found {
+		t.Fatal("revoked Runner still authenticated from its stale candidate")
+	}
+}
+
 func TestScyllaExecutionRunnerLoginModelCatalogOwnerAndSession(t *testing.T) {
 	ctx, _, _, first, second := testExecutionRunners(t)
 	owner := runnerAccount(t, first, "model-catalog-owner")

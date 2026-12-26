@@ -1,0 +1,74 @@
+{
+  "status": "local-sqlite-and-postgres-execution-continuity-passed",
+  "source_commit": "4745c6f0d9e45ff6d5c668ed3c0b771f6842d62c",
+  "go_version": "1.26.12",
+  "platform": "darwin/arm64",
+  "tests_passed": [
+    "TestRelationalExecutionContinuity",
+    "TestRelationalExecutionContinuity/SQLite",
+    "TestRelationalExecutionContinuity/SQLite/SelectedReplay",
+    "TestRelationalExecutionContinuity/Postgres",
+    "TestRelationalExecutionContinuity/Postgres/SelectedReplay"
+  ],
+  "postgres": {
+    "version": "16.15",
+    "client_ssl_mode": "verify-full",
+    "tls": "TLSv1.3",
+    "runtime_role": "fixture_runtime",
+    "schema_audit": {
+      "service": "execution",
+      "driver": "postgres",
+      "version": 6,
+      "target_version": 6,
+      "history": [
+        {
+          "version": 1,
+          "filename": "001_execution_core.sql",
+          "sha256": "4f0682f7151bf74e31805e9db7aa46faafb77e4e8bb122102d9b0c682d6c4462",
+          "batch_id": "3M54YTGODQZK2MJQPKFEPBT5LT",
+          "applied_at": "2026-12-26T11:09:53.359019Z"
+        },
+        {
+          "version": 2,
+          "filename": "002_execution_workbench.sql",
+          "sha256": "fe22f8389cb1d22d02843da9fd18b2e35ea40260126d287fb8da17380ce187cf",
+          "batch_id": "3M54YTGODQZK2MJQPKFEPBT5LT",
+          "applied_at": "2026-12-26T11:09:53.389229Z"
+        },
+        {
+          "version": 3,
+          "filename": "003_execution_notifications.sql",
+          "sha256": "b80b7c7029549b8ac0317bcbeae6a04959923a2538811d29884b29fd602a4ed5",
+          "batch_id": "3M54YTGODQZK2MJQPKFEPBT5LT",
+          "applied_at": "2026-12-26T11:09:53.404044Z"
+        },
+        {
+          "version": 4,
+          "filename": "004_execution_migration_batches.sql",
+          "sha256": "f2829d60405d7348646cb1f4e26612adcd80f5e40abb8d974436b15458682d88",
+          "batch_id": "3M54YTGODQZK2MJQPKFEPBT5LT",
+          "applied_at": "2026-12-26T11:09:53.405161Z"
+        },
+        {
+          "version": 5,
+          "filename": "005_execution_migration_cutover.sql",
+          "sha256": "f1ae212a27948f7f573cb3ed3982528c2ac00899012645a1234414b4345264dd",
+          "batch_id": "3M54YTGODQZK2MJQPKFEPBT5LT",
+          "applied_at": "2026-12-26T11:09:53.406802Z"
+        },
+        {
+          "version": 6,
+          "filename": "006_issue_dispatch_attempts.sql",
+          "sha256": "44d6a77b868ea3af4e4019f550dcbe8761ddc2f3b52b800fba4a6a8c1e6d5031",
+          "batch_id": "3M54YTGODQZK2MJQPKFEPBT5LT",
+          "applied_at": "2026-12-26T11:09:53.407924Z"
+        }
+      ],
+      "pending": []
+    }
+  },
+  "mysql_scope": "covered by separate Linux fixture CI",
+  "ci_run": 51939064693,
+  "fixture_stopped": true,
+  "test_log_sha256": "6dc005faf49de6735c5d86ea0aa2510340a1735fdc6822c69ff7a07fec9e519a"
+}

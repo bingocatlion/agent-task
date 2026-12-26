@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 运行资产版本读取在双 SQLite 正常认证路由通过。核对选定库独有运行、主库同 ID 记录、个人工作区、旧版未写入项目的运行在需求迁移后被拒，以及进化账本不可读时返回 503。已与验证通过的写入修复集成到 f184a1cb。 [读取回执](mantis-evolution-asset-pin-authority-51906723812-receipt.json) [集成 Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/51907785093)
   - 候选 7ca2b6ba 的引擎专项通过五项竞态回归。双 SQLite 目录核对同 ID 角色、直接规则和全局规则，进化账本保存实际选定目录的正文摘要并排除其他项目规则。原有回放和灰度行为均通过。 [引擎专项](https://github.com/bingocatlion/agent-task/actions/runs/51904867474/job/160476533917) [回执](mantis-evolution-asset-pin-capture-51904867474-receipt.json)
   - e77c1555 的读取回归通过选定库独有运行、主库同 ID 记录、项目查看者和个人工作区检查。原夹具未证明历史运行的授权投影发生了变化，相关断言失败。36914afc 先核对选定库的原 Run 确实改变了作用域，再验证接口拒绝响应，专项正在复验。 [读取专项复验](https://github.com/bingocatlion/agent-task/actions/runs/51905467628/job/160478428719)
   - 候选 e77c1555 将运行资产版本接口的 Run 存在性和授权接到选定执行库。进化账本继续提供首次执行冻结的版本。已提交双 SQLite 回归，核对选定库独有运行、主库影子记录、成员与个人工作区、历史关联移动及账本读取失败。专项 CI 待完成。 [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51904155875/job/160474288540)
@@ -45,6 +46,8 @@
 
 ## 3. Shared Rust clients
 
+MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理页和工作台分别定位到 Skills 上传按钮文案与空输入时的排队按钮。回归已更新为点击实际上传按钮并验证下载字节，以及先输入消息再核对排队操作，复验进行中。 [首轮 MUI 回执](mantis-mui-runner-modes-51907078980-receipt.json) [MUI 复验](https://github.com/bingocatlion/agent-task/actions/runs/51908235822)
+
 - [x] 3.1 Generate typed Rust operations and expand the current PlatformClient.
 - [x] 3.2 Implement native and WASM session, event, cancellation and binary transport contracts.
 - [x] 3.3 Move workbench project, workflow, run, approval and administration calls onto generated bindings.
@@ -57,6 +60,7 @@
 ## 4. MongoDB and ScyllaDB
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
+  - MongoDB 的六项 Chrome 和真实 Runner 验收通过。删除用例在原 Run 成功后观察到预期的短暂繁忙，随后取得强制删除确认，核对了原派发回执和 Runner 清理证据。43 份原生进程计数和夹具清理均通过，较 554ec628 新增 27 条可匹配覆盖语句。 [网页与 Runner 回执](mantis-mongodb-native-browser-51906147276-receipt.json)
   - MongoDB 删除回归已定位到浏览器的非强制删除确认断言，发生在真正提交删除前。复验改为核对原 Run 成功和原任务标识，仅在 API 明确返回执行繁忙时短暂重查，仍要求服务端返回强制删除确认。第二次复验已启动。 [定位回执](mantis-mongodb-browser-deletion-51905118250-diagnostic-receipt.json) [专项复验](https://github.com/bingocatlion/agent-task/actions/runs/51906147276)
   - f177f81f 的同提交 MongoDB 网页验收五项通过，删除已结算需求失败。两个原生程序留下 43 份计数，MongoDB 夹具已清理。回执只定位到测试入口，这轮覆盖不可纳入整仓。已启动带脱敏阶段标记的复验。 [失败作业](https://github.com/bingocatlion/agent-task/actions/runs/51903304896/job/160471581135) [失败回执](mantis-mongodb-native-browser-51903304896-failure-receipt.json) [诊断复验](https://github.com/bingocatlion/agent-task/actions/runs/51905118250/job/160477327687)
   - 补装 Linux 原生沙箱后，MongoDB 8.0.32 副本集的 8 项 Engine 复验均通过。工作区接力核对原文件、旧 Worker 代次拦截和后继 Worker 的检查点租约；夹具已清理。相对 `57b75892` 整仓基线新增 131 条语句，四批专项去重后合计新增 175 条。已将 Engine、关系库仓储及 PostgreSQL Runner 产物接入同提交汇总，最终整仓门禁与物理 RF3 仍待验收。 [Engine 复验回执](mantis-mongodb-engine-51895452316-receipt.json) [复验 CI](https://github.com/bingocatlion/agent-task/actions/runs/51895452316)
@@ -175,6 +179,7 @@
   - 容量脚本 7ea1d8e7 为新建和重放写入记录服务端 p95、p99 对应的实际请求和阶段耗时。客户端往返单列。达到门槛的样本单独计数，证据不足沿用原判定。容量与多数派恢复脚本的 21 项本地合约测试通过。 [诊断提交](https://github.com/bingocatlion/agent-task/commit/7ea1d8e7594d0f08d0d127952f65e30d008a901e)
   - 进化策略的 2 项托管回归均通过。成员降权后系统保留失败回放并停止继续修正。平台管理员无法强制发布正在执行的灰度。 [灰度回归](https://github.com/bingocatlion/agent-task/actions/runs/51208459257) [降权回归](https://github.com/bingocatlion/agent-task/actions/runs/51211587029)
 - [ ] 4.4 Validate export, import, audit and rollback with real MySQL source data.
+  - f177f81f 的空仓库锚点迁移作业在 MySQL 初始化阶段失败，迁移测试未执行。复验为固定镜像拉取、容器启动、环回端口和就绪检查保留脱敏状态，只对识别出的临时传输失败限次重试。 [初始化失败回执](mantis-migration-mysql-bootstrap-51903304896-failure-receipt.json) [迁移专项复验](https://github.com/bingocatlion/agent-task/actions/runs/51907671856/job/160485442833)
   - 候选 `4861a319` 通过冻结 MySQL 来源的 ScyllaDB v42 回切复验。第二个 API 在返回库保留额外读连接时退出，既有 API 与 Worker 实例保留。排空后重启正常，真实 Runner 结算、联合报表和三段夹具清理通过。 [真库回切复验](https://github.com/bingocatlion/agent-task/actions/runs/51863568335/job/160343914817) [回执](scylladb-v42-report-restart-51863568335-receipt.json)
   - 候选 `d4efe855` 的 PostgreSQL 回迁授权复验在导出计划的排空检查阶段被拒绝。夹具在关闭连接后改用独立维护库观察目标库的后台会话，待服务端完成排空后再启动下一步。保留第二个读会话触发拒绝的断言，以及既有的授权、取消和持久化校验。 [首轮失败](https://github.com/bingocatlion/agent-task/actions/runs/51860992172/job/160335731020)
   - 候选 `e45ea9f4` 的 PostgreSQL 回迁授权和取消均通过 MySQL 8.4.13 与 PostgreSQL 16.15 `verify-full` TLS 真库复验。两组各保留一个真实 CLI 裁决见证，夹具正常清理。演练核对额外读连接导致拒绝，以及数据库完成排空后能继续回迁。 [授权](https://github.com/bingocatlion/agent-task/actions/runs/51862323589/job/160339941151) [取消](https://github.com/bingocatlion/agent-task/actions/runs/51862323589/job/160339940824)

@@ -1,0 +1,198 @@
+{
+  "scope": "native macOS local SQLite acceptance",
+  "source_commit": "4745c6f0d9e45ff6d5c668ed3c0b771f6842d62c",
+  "go_version": "1.26.12",
+  "local_wasm_rust_version": "1.97.1",
+  "wasm_bindgen_version": "0.2.130",
+  "hub_url": "http://127.0.0.1:7420/",
+  "execution_url": "http://127.0.0.1:18080/",
+  "hub_storage": {
+    "schema": 1,
+    "fixture": "69c6070f2576",
+    "topology": "sqlite-two-process-one-host",
+    "storage": {
+      "engine": "sqlite",
+      "engine_version": "3.51.2",
+      "schema_version": 62,
+      "target_version": 62
+    },
+    "binary_sha256": "112c0032245333a319e004142cbd1bdffa31e479dc6fc029b5a3ee9c1c81cb40",
+    "passed": 7,
+    "failed": 0,
+    "skipped": 0,
+    "cases": [
+      {
+        "name": "same-task contention and lease-generation fencing",
+        "status": "passed"
+      },
+      {
+        "name": "authoritative dependency and stable queue order",
+        "status": "passed"
+      },
+      {
+        "name": "commit survives response disconnect, stable key rejects different input",
+        "status": "passed"
+      },
+      {
+        "name": "read-only and cross-project authorization",
+        "status": "passed"
+      },
+      {
+        "name": "versioned document receipt survives peers and fences stale leases",
+        "status": "passed"
+      },
+      {
+        "name": "memory receipt recovers the original version and respects deletion",
+        "status": "passed"
+      },
+      {
+        "name": "project-scoped cursor and rejected mutations publish no partial effects",
+        "status": "passed"
+      }
+    ],
+    "hub_startup": [
+      {
+        "hub": 2,
+        "schema_mode": "auto",
+        "status": "ready",
+        "elapsed_ms": 136,
+        "timeout_ms": 15000,
+        "migration_stage": "unreported"
+      },
+      {
+        "hub": 1,
+        "schema_mode": "auto",
+        "status": "ready",
+        "elapsed_ms": 203,
+        "timeout_ms": 15000,
+        "migration_stage": "unreported"
+      }
+    ]
+  },
+  "execution_schema": {
+    "version": 2,
+    "target_version": 2,
+    "pending": []
+  },
+  "sqlite_cutover": "passed",
+  "chrome_portal": {
+    "mount": "/team/mantis/",
+    "login": "cookie",
+    "logout": "cleared",
+    "oauthReturn": "run-1798281612761887181566146467602",
+    "routeAudit": {
+      "requests": 86,
+      "operations": [
+        "approveRunNode",
+        "finishTeamPortalSignIn",
+        "getExecutionSession",
+        "getRun",
+        "getTeamPortalConfig",
+        "getTeamPortalSession",
+        "invokeTeamExecutionMcp",
+        "listProjects",
+        "listRunLogs",
+        "listRunTelemetry",
+        "listRuns",
+        "signInExecutionWithPassword",
+        "signOutExecution",
+        "startTeamPortalSignIn",
+        "streamRun",
+        "streamRunBrowser"
+      ]
+    },
+    "portalBootstrap": {
+      "path": "/team/mantis/api/mantis-portal",
+      "session": "/team/mantis/api/mantis-portal/session",
+      "noStore": true,
+      "wasm": true
+    },
+    "portalChat": {
+      "mcp": "/team/mantis/execution/mcp",
+      "mcpStatus": 200,
+      "rpcId": 22,
+      "toolError": false,
+      "stream": "/team/mantis/api/runs/run-1798281612761887181566146467602/browser/stream",
+      "browserState": true
+    },
+    "protocolPreflight": {
+      "supported": 1,
+      "rejected": [
+        "missing",
+        2
+      ],
+      "businessRequestsWhileBlocked": 0,
+      "retry": "signed-in"
+    },
+    "rejectedCallbackReplay": true,
+    "viewerWrite": 403,
+    "crossProjectWrite": 403,
+    "revokedProject": 403,
+    "revokedHubCredential": 403,
+    "rustWasmAssets": [
+      "/team/mantis/assets/mantis_execution_bg-C-_iRyqt.wasm"
+    ],
+    "dispatchLinks": {
+      "task": "t_c200a625012f948a882fc80ad6c477651bab18408f13fa2711b5d7ee9a5236ad",
+      "runner": "runner-DYLHipK5rR2PP9FA",
+      "original": "portal-receipt-original",
+      "originalRun": "run-1798281613698163471741447927889",
+      "latest": "portal-receipt-replacement",
+      "latestRun": "run-1798281614594667914182147506360",
+      "webTask": "t_eef9247d8650cae354dcae346ece8f3e30266904560773527933980c09ec9ed3"
+    },
+    "browserDispatch": {
+      "task": "t_eef9247d8650cae354dcae346ece8f3e30266904560773527933980c09ec9ed3",
+      "run": "run-1798281618753023691788213745446",
+      "request": "runner-dispatch-7661e63c3ec7a1e282680099df0aca9b",
+      "originalAttempt": 1,
+      "taskStatus": "review",
+      "artifactSHA256": "9dfaf6495f4a60fb8adc3e6b9c07269ab4fd493ad7dddceaa913061343561bc5"
+    }
+  },
+  "platform_gate": {
+    "run": 51932551289,
+    "mongodb_browser_job": 160564644152,
+    "observed_failure": "MongoDB fixture database Drop context deadline after the rejection/rework scenario"
+  },
+  "local_chrome_pages": [
+    {
+      "name": "Hub",
+      "status": 200,
+      "title": "Mantis · 任务中心",
+      "page_errors": 0
+    },
+    {
+      "name": "Execution",
+      "status": 200,
+      "title": "项目 · Mantis",
+      "page_errors": 0
+    }
+  ],
+  "mongodb_local_rework": {
+    "database_version": "7.0.34",
+    "topology": "single-member replica set on isolated macOS Docker loopback",
+    "result": "passed",
+    "gates": [
+      "original Run ID",
+      "attempt 1 to 2",
+      "approval",
+      "Hub writeback",
+      "tasks.md writeback"
+    ]
+  },
+  "mongodb_local_browser_suite": {
+    "database_version": "7.0.34",
+    "passed": [
+      "TestMongoExecutionBinaryAuditsThenRunsHubApproval",
+      "TestMongoExecutionBinaryBrowserRejectsAndReworks",
+      "TestMongoExecutionBinaryBrowserDispatchesIssue",
+      "TestMongoExecutionBinaryWorkerReconcilesHistoricalIssueTask",
+      "TestMongoExecutionBinaryBrowserClosesAndReopensIssue",
+      "TestMongoExecutionBinaryBrowserDeletesSettledIssue"
+    ],
+    "failed": 0,
+    "skipped": 0,
+    "fixture_removed": true
+  }
+}

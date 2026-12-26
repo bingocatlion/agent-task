@@ -1,0 +1,37 @@
+{
+  "status": "coverage-below-threshold",
+  "run": 51896549351,
+  "source_commit": "554ec62845f40848d6f0943128b9a0e9557edf39",
+  "coverage_job": 160461304873,
+  "run_conclusion": "failure",
+  "passed_jobs": 93,
+  "failed_jobs": [
+    {
+      "id": 160461304873,
+      "name": "Go statement coverage"
+    },
+    {
+      "id": 160462307770,
+      "name": "platform-required"
+    }
+  ],
+  "artifact_id": 17892932596,
+  "artifact_sha256": "a9b01303b6219dc2f2043908f3542c6902ea63819b15583e17ff47738e22bd53",
+  "compact_profile_sha256": "613a32c4749ca12740c469453d115bda18c7ba85df97ec3d95f8402f27427fdc",
+  "minimum_percentage": "84.8",
+  "exact_percentage": "83.7166",
+  "statement_coverage": {
+    "total": 164315,
+    "covered": 137559,
+    "missed": 26756
+  },
+  "required_covered_statements": 139340,
+  "additional_statements_needed": 1781,
+  "prior_source_commit": "57b758926321285ff5721343fa2a6be7394f4a57",
+  "prior_run": 51887351191,
+  "net_additional_statements": 190,
+  "newly_hit_statements": 202,
+  "previous_hits_not_observed": 12,
+  "verified_scoped_cases_on_candidate": 53,
+  "compact_profile_files": 1332
+}

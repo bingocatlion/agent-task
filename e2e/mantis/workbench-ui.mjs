@@ -140,10 +140,11 @@ export async function verifyWorkbench({ owner, reader, base, project, env, go, w
   const preview = nodePanel.getByRole("button", { name: "预览 " + (artifact.path || artifact.name), exact: true });
   await preview.click();
   await wait(nodePanel.getByText(/mui-designer-evidence/));
-  const downloadLink = nodePanel.locator('a[download]').first();
-  const download = owner.waitForEvent("download");
-  await downloadLink.click();
-  assert.match(await readFile(await (await download).path(), "utf8"), /mui-designer-evidence/);
+  const [download] = await Promise.all([
+    owner.waitForEvent("download"),
+    click(nodePanel.getByRole("group", { name: "产物操作", exact: true }), "下载文件"),
+  ]);
+  assert.match(await readFile(await download.path(), "utf8"), /mui-designer-evidence/);
   await owner.setViewportSize({ width: 390, height: 844 });
   await owner.locator(".artifact-panel[data-compact]").waitFor({ state: "visible" });
   await capture(owner, "07-mui-chat-mobile");

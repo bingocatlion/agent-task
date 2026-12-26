@@ -1,0 +1,88 @@
+name: Mantis exact Platform coverage index
+
+on:
+  push:
+    branches: [codex/mantis-exact-platform-coverage-index]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  rebuild-coverage-index:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Fetch the two original Platform archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/coverage-index"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17889647599/zip" > "$RUNNER_TEMP/profile.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17889733118/zip" > "$RUNNER_TEMP/summary.zip"
+          cd "$RUNNER_TEMP"
+          sha256sum --check <<'HASHES'
+          e512a09a06f5d1671de143bd49c4946ad03371ab7f4e915aa3ffe34342dd884c  profile.zip
+          624ed68dcaa8ed9b3027d85b01343f5f53aa075ef52a6e47abeb66e1f08fc9f5  summary.zip
+          HASHES
+      - name: Deduplicate profile blocks and verify all per-file statement counts
+        working-directory: ${{ runner.temp }}
+        run: |
+          python3 - <<'PY'
+          from collections import defaultdict
+          import csv
+          import gzip
+          from hashlib import sha256
+          import json
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          blocks = {}
+          covered = set()
+          with ZipFile('profile.zip') as archive, archive.open('go.cover.filtered.out') as profile:
+              if profile.readline() != b'mode: set\n':
+                  raise SystemExit('Unexpected coverage profile mode')
+              for row in profile:
+                  key, size, hit = row.split()
+                  size = int(size)
+                  if blocks.setdefault(key, size) != size:
+                      raise SystemExit(f'Disagreeing statement counts: {key!r}')
+                  if int(hit) > 0:
+                      covered.add(key)
+          results = defaultdict(lambda: [0, 0])
+          for key, size in blocks.items():
+              counts = results[key.rsplit(b':', 1)[0].decode()]
+              counts[0] += size
+              if key in covered:
+                  counts[1] += size
+          with ZipFile('summary.zip') as archive:
+              report = csv.DictReader(archive.read('go-file-coverage.tsv').decode().splitlines(), delimiter='\t')
+              expected = {row['file']: [int(row['total']), int(row['covered'])] for row in report}
+          total = sum(row[0] for row in results.values())
+          hits = sum(row[1] for row in results.values())
+          if results != expected or (total, hits) != (164315, 137369):
+              raise SystemExit('Deduplicated profile differs from the official Platform summary')
+          path = Path('coverage-index/platform-official-union-set.cover.gz')
+          with path.open('wb') as raw, gzip.GzipFile(filename='', fileobj=raw, mode='wb', mtime=0) as index:
+              index.write(b'mode: set\n')
+              for key, size in sorted(blocks.items()):
+                  index.write(key + f' {size} {int(key in covered)}\n'.encode())
+          evidence = {
+              'source_commit': '57b758926321285ff5721343fa2a6be7394f4a57',
+              'platform_run': 51887351191,
+              'profile_artifact_id': 17889647599,
+              'summary_artifact_id': 17889733118,
+              'statements': total,
+              'covered_statements': hits,
+              'files': len(results),
+              'blocks': len(blocks),
+              'index_sha256': sha256(path.read_bytes()).hexdigest(),
+          }
+          Path('coverage-index/provenance.json').write_text(json.dumps(evidence, indent=2) + '\n')
+          PY
+      - name: Publish the verified coverage index
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-platform-51887351191-coverage-index
+          path: ${{ runner.temp }}/coverage-index/
+          if-no-files-found: error

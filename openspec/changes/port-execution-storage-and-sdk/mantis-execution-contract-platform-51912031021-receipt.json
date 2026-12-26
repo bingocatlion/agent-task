@@ -1,0 +1,30 @@
+{
+  "status": "integrated-ci-started",
+  "source_commit": "7a88cfe6d32f6acf0268cccf94fb5129235d4eac",
+  "base_candidate": "f184a1cbbeb82fa766ffe73ef75990416eea3369",
+  "platform_run": 51912031021,
+  "baseline_run": 51896549351,
+  "physical_preflight_candidate": "f184a1cbbeb82fa766ffe73ef75990416eea3369",
+  "reusable_contracts": {
+    "postgres_execution_http": {
+      "prior_scoped_run": 51909122077,
+      "matched_new_statements": 12
+    },
+    "mongodb_runner_daemon": {
+      "prior_scoped_run": 51909341322,
+      "matched_new_statements": 12
+    },
+    "mui_runner_modes": {
+      "prior_scoped_run": 51909712320,
+      "matched_new_statements": 26
+    }
+  },
+  "supplemental_exact_matching_statements_with_native_browser_and_workspace": 100,
+  "local_admission_verification": [
+    "verified each historical artifact against the matching source",
+    "rejected each stale source",
+    "rejected each modified coverage file",
+    "preserved all PostgreSQL boolean coverage hits when converting atomic counters"
+  ],
+  "scope": "The 100 matched statements are a supplemental comparison with the verified 554ec628 baseline. The official result requires the complete same-commit Platform run. Both physical RF3 acceptance and man/main integration remain open."
+}

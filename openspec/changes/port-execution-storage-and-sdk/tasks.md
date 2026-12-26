@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 集成候选 7a88cfe6 已将 PostgreSQL TLS 执行接口、MongoDB Runner 回写及 MUI 三模式接入同提交整仓门禁。本机用原专项制品核对三条证据链，旧提交及改动的覆盖文件均被拒绝。五份专项证据与 554ec628 的整仓基线按语句位置和数量核对，去重后新增 100 条。正式覆盖率由新 Platform CI 汇总，f184a1cb 仍为已冻结的三机预验候选。 [集成回执](mantis-execution-contract-platform-51912031021-receipt.json) [Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/51912031021)
   - PostgreSQL 16.16 的认证 TLS 专项通过并发派发、过期与旧租约拒绝、旧代次审批拒绝。三项执行 HTTP 用例均启用 Go 竞态检测，临时库已清理。专项的 12 条匹配覆盖语句单独登记。 [PostgreSQL 回执](mantis-postgres-execution-run-contract-51909122077-receipt.json) [CI](https://github.com/bingocatlion/agent-task/actions/runs/51909122077/job/160490061688)
   - 运行资产版本读取在双 SQLite 正常认证路由通过。核对选定库独有运行、主库同 ID 记录、个人工作区、旧版未写入项目的运行在需求迁移后被拒，以及进化账本不可读时返回 503。已与验证通过的写入修复集成到 f184a1cb。 [读取回执](mantis-evolution-asset-pin-authority-51906723812-receipt.json) [集成 Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/51907785093)
   - 候选 7ca2b6ba 的引擎专项通过五项竞态回归。双 SQLite 目录核对同 ID 角色、直接规则和全局规则，进化账本保存实际选定目录的正文摘要并排除其他项目规则。原有回放和灰度行为均通过。 [引擎专项](https://github.com/bingocatlion/agent-task/actions/runs/51904867474/job/160476533917) [回执](mantis-evolution-asset-pin-capture-51904867474-receipt.json)

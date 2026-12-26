@@ -41,7 +41,7 @@ jobs:
           grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
           grep -Fxq 'mode=execution-continuity' "$evidence/provenance.txt"
           cmp -s "$evidence/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
-          jq -e '.verified and (.passed | length == 3) and (.subtests | length >= 6) and .missing_subtests == []' +            "$evidence/test-summary.json" >/dev/null
+          jq -e '.verified and (.passed | length == 6) and (.subtests | length >= 8) and .missing_subtests == []' "$evidence/test-summary.json" >/dev/null
           test -s "$evidence/coverage.out"
       - name: Preserve authenticated coverage and fixture verdicts
         if: ${{ !cancelled() }}

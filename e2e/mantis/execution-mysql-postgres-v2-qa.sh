@@ -420,8 +420,9 @@ if [[ -n $relational_contract ]]; then
     export MANTIS_EXECUTION_TEST_INSIGHT_REPLAY_POSTGRES_DSN="$contract_postgres_dsn"
   elif [[ $mode == execution-continuity ]]; then
     phase=continuity-schemas
-    packages=(./internal/httpapi ./cmd/agentflow)
+    packages=(./internal/httpapi ./cmd/agentflow ./internal/repo)
     tests=(TestRelationalExecutionContinuity TestMySQLRunnerRejectsExpiredAndPriorLeaseWrites TestMySQLExecutionReleaseLifecycle)
+    tests+=(TestPostgresArtifactBlobInterruptedUpload TestPostgresExecutionRunPages TestPostgresWorkspaceCheckpointChunks)
     lease_db=mantis_test_mysql_continuity_lease
     audit_db=mantis_test_mysql_continuity_audit
     mysql_root_query "$(<"$scratch/source.cid")" >"$scratch/continuity-databases.log" 2>&1 <<SQL
@@ -434,6 +435,12 @@ SQL
     export MANTIS_EXECUTION_TEST_POSTGRES_CONTINUITY_DSN="$contract_postgres_dsn"
     export MANTIS_EXECUTION_TEST_MYSQL_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$lease_db?parseTime=true"
     export MANTIS_EXECUTION_TEST_MYSQL_AUDIT_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$audit_db?parseTime=true"
+    for kind in ARTIFACT PAGES WORKSPACE; do
+      database="mantis_test_retained_${kind,,}"
+      docker_local 20s exec "$postgres" createdb -h "$postgres_home/socket" -p "$pg_port" \
+        -U fixture_admin "$database" >>"$scratch/continuity-postgres-databases.log" 2>&1
+      export "MANTIS_EXECUTION_TEST_POSTGRES_${kind}_DSN=$(pg_db="$database" postgres_url fixture_admin "$pg_admin")"
+    done
     phase=contract-tests
   else
     packages=(./internal/repo)
@@ -519,7 +526,7 @@ packages = {"agentflow/internal/repo"}
 if mode not in {"repository-contracts", "repository-transactions"}:
     packages.add("agentflow/internal/httpapi")
 if mode == "execution-continuity":
-    packages = {"agentflow/internal/httpapi", "agentflow/cmd/agentflow"}
+    packages.add("agentflow/cmd/agentflow")
 package_pass = Counter()
 test_pass = Counter()
 subtests = Counter()
@@ -567,6 +574,7 @@ elif mode == "execution-continuity":
     for backend in ("SQLite", "Postgres", "MySQL"):
         continuity = f"TestRelationalExecutionContinuity/{backend}"
         required_subtests.update((continuity, continuity + "/SelectedReplay"))
+    required_subtests.update(("TestPostgresExecutionRunPages/logs", "TestPostgresExecutionRunPages/telemetry"))
 missing_subtests = sorted(test for test in required_subtests if subtests[test] != 1)
 passed = (status == "0" and package_pass == Counter(packages) and test_pass == Counter(expected)
           and not failed and not skipped and not missing_subtests)

@@ -18,6 +18,8 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - name: Compile the measured MongoDB tests with source diagnostics
+        run: go test -mod=readonly -p=2 -count=1 -covermode=set -coverpkg=agentflow/internal/... -run '^$' ./internal/runstore/mongodb
       - name: Verify MongoDB Issue dispatch replay through a real replica set
         run: |
           test "$(git rev-parse HEAD)" = "$CANDIDATE"

@@ -1,0 +1,35 @@
+{
+  "source_commit": "f430a5d814ade535e9c5d02a990e774d8a84d101",
+  "host_go_version": "go version go1.26.12 darwin/arm64",
+  "database_version": "2025.1.17-0.20261111.ba0acfcb6d74",
+  "fixture": "one local container and independent store sessions",
+  "historical_top_level_test_passes": {
+    "TestScyllaImportedIssueDispatchContinuesOriginalTask": 5.83,
+    "TestScyllaImportedFailedTaskConsumesOnlyItsWorkflow": 5.82,
+    "TestScyllaCutoverCatalogReadback": 6.66,
+    "TestScyllaIssueDispatchImportCatalogPreservesV25AndResumesPreparedRelease": 4.66,
+    "TestScyllaIssueDispatchImportCatalogRejectsLegacyRestoreReceipt": 4.37,
+    "TestScyllaNativeIssueProjectRestoreCatalogPreservesSealedSnapshot": 6.46,
+    "TestScyllaProjectRecommissionCatalogResume": 5.86,
+    "TestScyllaProjectRestoreV26CASPersistsOneVersionAndOldFence": 5.12,
+    "TestMySQLScyllaRuntimeRestoreConditionalWireInsert": 5.58
+  },
+  "skips": 0,
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "test_keyspaces_remaining": 0,
+  "storage_selection_sizes": [
+    65,
+    64,
+    64
+  ],
+  "eligible_storage_cases": 193,
+  "test_events_sha256": "c17907b9bc4485f80532b6fc071b2d167d73ab319b8fe63dcc0c8e5f2aeb9d48",
+  "coverage_sha256": "078da4e8d8c3c5043fa74ace51eaef0587b99ccdf436b9e2f754eb1104d585d4",
+  "local_coverage_comparison": {
+    "official_baseline_commit": "50eda55607af075f884d84021b235ecc268a6549",
+    "official_baseline_run_id": 51938561722,
+    "additional_statements_after_deduplicating_prior_local_evidence": 12
+  },
+  "qualification": "Local genuine ScyllaDB report and inventory check. The full Linux Platform run must admit the new inventory and its coverage for the release commit."
+}

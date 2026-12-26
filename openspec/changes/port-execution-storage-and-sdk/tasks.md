@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 1da0b247 将任务列表、详情、结算和需求最新任务投影接到同一所选关系库。双 SQLite、MySQL 8.4.13、PostgreSQL 16.15 TLS 验证了同 ID 旧库隔离、活跃节点保留、任务结算和混用数据库时返回 503。SQLite 另验证运行目录不可读时不会误取消任务。aa67c51a 的 PostgreSQL CI 已通过新增 TAPD 用例及其他九项，发布步骤因固定测试数量失败，现改为校验实际通过集合与验收计划一致。
   - 7b01341c 将手动 TAPD 导入和重新同步接到所选的项目、账号、MCP 和需求仓储，由一次事务保存外部内容与本地绑定或审计。双 SQLite、MySQL 8.4.13、PostgreSQL 16.15 TLS 专项通过。用环回 MCP 验证了同 ID 的旧库隔离、项目迁出时的 409、旧版未绑定需求接入，以及仓库绑定失败时无部分写入。MySQL 和 PostgreSQL 专项已接入 Platform 的同提交覆盖率验收。
   - 6a04f053 将项目套餐和需求的 LOOP 配置接到选定的工作流与账号仓储。拒绝只存在于旧库的引用及已迁出项目的私有 LOOP。所选目录不可读时返回 503。需求套餐更新保留校验期间修改的标题，需求已迁出时返回 409。SQLite、MySQL 8.4.13、PostgreSQL 16.15 TLS 复验通过。HTTP 整包 2,339 项、仓储整包 750 项通过。 [验收回执](mantis-sop-selection-and-native-fixtures-6a04f053-receipt.json)
   - 911fe9aa 统一助手审批预检、资产配置和 LOOP 写入所使用的执行仓储。删除前检查选定库的运行和需求绑定，包含次级 LOOP 引用。SQL 删除在工作流行锁内核对已授权版本。SQLite、MySQL 8.4.13 和使用独立运行角色及 TLS 校验的 PostgreSQL 16.15 均通过。HTTP 整包 2,338 项、仓储整包 750 项通过，零失败。修复 Platform 的 MySQL 内嵌前端资源缺失，以及 PostgreSQL 需求历史和接力用例共用数据库的问题。本机复现了共库失败，独立数据库复验通过。同提交整仓结果待 CI。 [验收回执](mantis-selected-catalog-approval-911fe9aa-receipt.json)

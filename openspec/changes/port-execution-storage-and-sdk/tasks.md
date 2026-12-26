@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - f184a1cb 整仓 CI 的 95 项作业通过。已逐文件核对官方语句明细，覆盖率为 83.7531%（137,649 / 164,351），距 84.8% 还差 1,721 条。新接入的三组已通过专项按相同位置去重后，对本次基线另有 51 条增量。正式覆盖率仍以新候选同提交汇总为准。 [整仓回执](mantis-platform-go-coverage-51907785093-receipt.json) [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/51907785093/job/160499691580)
   - 集成候选 7a88cfe6 已将 PostgreSQL TLS 执行接口、MongoDB Runner 回写及 MUI 三模式接入同提交整仓门禁。本机用原专项制品核对三条证据链，旧提交及改动的覆盖文件均被拒绝。五份专项证据与 554ec628 的整仓基线按语句位置和数量核对，去重后新增 100 条。正式覆盖率由新 Platform CI 汇总，f184a1cb 仍为已冻结的三机预验候选。 [集成回执](mantis-execution-contract-platform-51912031021-receipt.json) [Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/51912031021)
   - PostgreSQL 16.16 的认证 TLS 专项通过并发派发、过期与旧租约拒绝、旧代次审批拒绝。三项执行 HTTP 用例均启用 Go 竞态检测，临时库已清理。专项的 12 条匹配覆盖语句单独登记。 [PostgreSQL 回执](mantis-postgres-execution-run-contract-51909122077-receipt.json) [CI](https://github.com/bingocatlion/agent-task/actions/runs/51909122077/job/160490061688)
   - 运行资产版本读取在双 SQLite 正常认证路由通过。核对选定库独有运行、主库同 ID 记录、个人工作区、旧版未写入项目的运行在需求迁移后被拒，以及进化账本不可读时返回 503。已与验证通过的写入修复集成到 f184a1cb。 [读取回执](mantis-evolution-asset-pin-authority-51906723812-receipt.json) [集成 Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/51907785093)
@@ -120,6 +121,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - 7a88cfe6 的 ScyllaDB 三容器认证 TLS 夹具在 Hub 宣布监听前失败，尚未开始基准写入与故障验证。上一轮回执未区分启动超时和进程退出。专项 c79b2dbd 记录首个 Hub 初始化与第二个 Hub 审计的独立启动耗时，给冷库建表留出时间，并继续执行原多数派和故障恢复断言。 [失败回执](mantis-scylla-team-startup-51912031021-receipt.json) [专项复验](https://github.com/bingocatlion/agent-task/actions/runs/51913180908)
   - 已冻结集成候选 f184a1cb 的 Linux amd64 Execution 与 Runner，核对提交、源码树、两份二进制及归档的 SHA-256。沿用已验收的 aacca503 作为对照，双库 TLS 夹具已重新签发。三机物理复验可提前执行，当前待本机管理员完成 WireGuard 握手预检。正式发布仍需核对最终提交和发布制品，发生变化时复验。 [制品回执](mantis-integrated-rf3-build-51908879025-receipt.json) [构建 CI](https://github.com/bingocatlion/agent-task/actions/runs/51908879025)
   - 已核验 `554ec628` 的 Linux amd64 发布制品及 `aacca503` 对照。两套归档和程序 SHA-256 均已记录。新测试证书与三机脚本已在本机准备并验证，三机实测仍待 WireGuard 握手预检。 [发布制品回执](mantis-integrated-rf3-build-51896928630-receipt.json) [发布制品构建](https://github.com/bingocatlion/agent-task/actions/runs/51896928630)
   - [ ] 提前完成集成发布候选的三节点物理复验。冻结待发布提交和 Linux amd64 的 Execution、Runner 制品，记录提交及制品摘要。在三台物理节点分别验证 MongoDB 和 ScyllaDB 的 RF3 容量与故障恢复。保持认证 TLS 和多数派写入，沿用每轮 100 项、并发 20 的 A/B/B/A，分开记录服务端新建、同键重放及客户端往返。MongoDB 采用原专项 p95 < 100 ms 门槛。ScyllaDB 采用 p95 < 150 ms、p99 < 200 ms。核对真实 Runner 按原 Run ID 结算、停一节点与失去多数派后的行为、恢复读回和清理回执。

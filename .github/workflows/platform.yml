@@ -612,9 +612,12 @@ jobs:
   execution-mysql-adapter-coverage:
     uses: ./.github/workflows/mantis-mysql-adapter-coverage.yml
 
+  execution-docker-workspace-coverage:
+    uses: ./.github/workflows/mantis-docker-workspace-coverage.yml
+
   go-coverage-required:
     name: Go statement coverage
-    needs: [core, browser, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage, execution-scylla-recovery-coverage, execution-mysql-adapter-coverage]
+    needs: [core, browser, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage, execution-scylla-recovery-coverage, execution-mysql-adapter-coverage, execution-docker-workspace-coverage]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -662,6 +665,11 @@ jobs:
         run: |
           echo 'Required live MySQL execution adapter coverage is incomplete.' >&2
           exit 1
+      - name: Require real Docker workspace coverage
+        if: needs.execution-docker-workspace-coverage.result != 'success'
+        run: |
+          echo 'Required Docker workspace and terminal coverage is incomplete.' >&2
+          exit 1
       - name: Require the browser acceptance and route gate
         if: needs.browser.result != 'success'
         run: |
@@ -707,6 +715,11 @@ jobs:
         with:
           name: mantis-mysql-execution-adapter-coverage
           path: ${{ runner.temp }}/mysql-adapter-coverage
+      - name: Download this run's Docker workspace profile
+        uses: actions/download-artifact@v8
+        with:
+          name: mantis-docker-workspace-coverage
+          path: ${{ runner.temp }}/docker-workspace-coverage
       - name: Go statement coverage gate
         run: |
           min=$(tr -d '[:space:]' < scripts/coverage-go.min)
@@ -726,9 +739,20 @@ jobs:
             .independent_admission_schemas == 5 and .isolated_notification_claim_schema and
             (.cases | length == 35 and (unique | length == 35))
           ' "$mysql_adapter/mysql-adapter-proof.json"
+          docker_workspace="$RUNNER_TEMP/docker-workspace-coverage"
+          docker_workspace_sha=$(sha256sum "$docker_workspace/docker-workspace.cover" | cut -d ' ' -f 1)
+          grep -Fxq 'workspace fixture containers removed' "$docker_workspace/cleanup.txt"
+          cmp -s "$docker_workspace/containers-before.txt" "$docker_workspace/containers-clean.txt"
+          jq -e --arg source "$GITHUB_SHA" --arg profile "$docker_workspace_sha" '
+            .status == "passed" and .source_commit == $source and .coverage_sha256 == $profile and
+            .cases == ["TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount",
+              "TestSOPReusesConversationCheckoutInDocker", "TestSOPReusesRunnerConversationCheckoutInDocker",
+              "TestWorkspacePreparationRefreshesIdleLegacyDocker",
+              "TestWorkspaceTerminalDockerBashPromptAndTabCompletion", "TestWorkspaceTerminalDockerRealPTY"]
+          ' "$docker_workspace/docker-workspace-proof.json"
           profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover"
             --profile "$RUNNER_TEMP/go-binary.cover" --profile "$RUNNER_TEMP/go-native-cli.cover"
-            --profile "$mysql_adapter/mysql-adapter.cover")
+            --profile "$mysql_adapter/mysql-adapter.cover" --profile "$docker_workspace/docker-workspace.cover")
           for profile in mongodb-runstore-{0..2} mongodb-http mongodb-http-notifications mongodb-http-native-recovery mongodb-runner-election mongodb-child-authority scylladb-store-{0..2} scylladb-http scylladb-workspace scylladb-insight-boundary scylladb-native-mr-{discovery,report,tracker} scylladb-business-{run-catalog,report-evidence}; do
             evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
             if [[ ! -s "$evidence/candidate-sha.txt" || "$(<"$evidence/candidate-sha.txt")" != "$GITHUB_SHA" ]]; then

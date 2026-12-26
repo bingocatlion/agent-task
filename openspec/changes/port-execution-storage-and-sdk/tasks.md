@@ -7,8 +7,9 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 候选 `af8c981c` 的代理执行工作区、Runner 接力、终端会话与 Bash 补全均用真实容器复验，共 6 项通过，无跳过，夹具已清理。累计专项去重覆盖增量增至 318 条，其中此专项新增 24 条未变更源文件语句。Platform 将在同提交重新测量该专项。 [Docker 回执](mantis-docker-workspace-51883497213-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51883497213)
   - `1e783151` 的 Platform 整仓覆盖率为 83.5618%（137,241 / 164,239），距离既定 84.8% 门禁仍差 2,034 条。该结果只对应这一提交。 [整仓覆盖回执](mantis-platform-go-coverage-51879091760-receipt.json) [门禁作业](https://github.com/bingocatlion/agent-task/actions/runs/51879091760/job/160404735860)
-  - 新 MySQL 门禁首次运行时发现通知领单用例使用共享夹具的全局队列，返回两次领取。该用例现已独立建库，先核对无其他待领取条目，并验证领取的始终是原通知。35 项的独立复验继续。 [首轮门禁](https://github.com/bingocatlion/agent-task/actions/runs/51882971781/job/160406446352)
+  - 新 MySQL 门禁首次运行时发现通知领单用例使用共享夹具的全局队列，返回两次领取。候选 `1cea9fbe` 的隔离复验通过原 35 项，通知先核对队列无其他待领取条目，再按原通知 ID 验证只领取一次。夹具已清理。 [隔离复验回执](mantis-mysql-global-queue-51883763846-receipt.json) [隔离复验 CI](https://github.com/bingocatlion/agent-task/actions/runs/51883763846) [首轮门禁](https://github.com/bingocatlion/agent-task/actions/runs/51882971781/job/160406446352)
   - 候选 `8d3f2f66` 通过经认证的 MySQL 8.4.13 存储专项，共 35 项，无跳过。应用观测迁移并为五项全局准入用例使用独立库，核对跨实例准入、审批代次、检查点、凭证和通知，夹具已清理。未变更源文件新增 17 条去重覆盖语句。Platform 将在同次运行中重新验证并汇总该覆盖率。 [MySQL 回执](mantis-mysql-adapter-51882052981-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51882052981)
   - 候选 `1e783151` 通过四项知识库定向回归。签名运行代次、角色及用量归属都读取所选执行库，旧代次与移出项目的需求处理符合预期。与六份已核对专项去重后，未变更源文件再新增 8 条覆盖语句。整仓门禁仍待完整汇总。 [知识库回执](mantis-knowledge-authority-51877677197-receipt.json) [覆盖增量](mantis-knowledge-compatible-coverage-increment.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51877677197)
   - 候选 `0fbcfef3` 通过四项助手存储 HTTP 回归。两套独立 SQLite 检查原 Run 的状态和会话绑定，需求局部编辑保留所选库原文。仅旧库可见的记录、跨项目写入、请求中途迁出的需求均被拦截。既有需求读取与定时更新回归通过。 [助手验收回执](mantis-assistant-mcp-storage-51881259359-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51881259359)

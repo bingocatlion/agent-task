@@ -1,0 +1,71 @@
+{
+  "status": "passed",
+  "source_commit": "b7ae1072046e24e3de5845a42a191eceb3cb6603",
+  "run": 51874902155,
+  "job": 160380464285,
+  "artifact": {
+    "id": 17883781936,
+    "size_in_bytes": 893322,
+    "digest": "sha256:28616b7ac7b7734e84c76e4f2a48a7bfdae520175d88128266ebd4b015a9964c"
+  },
+  "verified_test_roots": [
+    "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt",
+    "TestMongoExecutionBinaryProjectAutoAssignsAndRecoversQueue",
+    "TestMongoExecutionBinaryRestoresRunnerCheckpointThroughPeerAPI",
+    "TestMongoExecutionBinarySeparateAPIAndWorker"
+  ],
+  "verified_cases": [
+    "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt",
+    "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt/automatic",
+    "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt/fixed",
+    "TestMongoExecutionBinaryProjectAutoAssignsAndRecoversQueue",
+    "TestMongoExecutionBinaryRestoresRunnerCheckpointThroughPeerAPI",
+    "TestMongoExecutionBinarySeparateAPIAndWorker"
+  ],
+  "skipped": 0,
+  "cleanup_exit": 0,
+  "native_processes": {
+    "builds_with_counters": 2,
+    "counter_files": 28
+  },
+  "proof_files": {
+    "agentflow/internal/httpapi/fixed_execution_server.go": {
+      "statements": 357,
+      "covered": 270
+    },
+    "agentflow/internal/runstore/mongodb/run_children.go": {
+      "statements": 305,
+      "covered": 213
+    },
+    "agentflow/internal/runstore/mongodb/project_auto_queue.go": {
+      "statements": 240,
+      "covered": 188
+    },
+    "agentflow/internal/runstore/mongodb/run_workspaces.go": {
+      "statements": 140,
+      "covered": 68
+    },
+    "agentflow/internal/runner/workspace.go": {
+      "statements": 617,
+      "covered": 133
+    }
+  },
+  "new_statements_after_deduplication_against_prior_focused_work": 19,
+  "compatible_focused_delta_total": 170,
+  "new_coverage_by_file": {
+    "agentflow/internal/engine/run_ops.go": 5,
+    "agentflow/internal/httpapi/run_workspace.go": 3,
+    "agentflow/internal/runner/workspace.go": 2,
+    "agentflow/internal/runstore/mongodb/workspace_leases.go": 1,
+    "agentflow/internal/runstore/mongodb/runner_preferences.go": 1,
+    "agentflow/internal/engine/run_control.go": 1,
+    "agentflow/internal/httpapi/runs.go": 1,
+    "agentflow/internal/httpapi/fixed_execution_server.go": 1,
+    "agentflow/internal/runstore/mongodb/execution_stores.go": 1,
+    "agentflow/internal/engine/sop_node.go": 1,
+    "agentflow/internal/runstore/mongodb/run_transitions.go": 1,
+    "agentflow/internal/runstore/mongodb/run_children.go": 1,
+    "agentflow/internal/httpapi/fixed_project_schedule.go": 0
+  },
+  "scope": "Actual Execution, Runner and Hub with MongoDB replica-set fixture. Coverage is deduplicated against the official baseline; full Platform and physical RF3 remain separate."
+}

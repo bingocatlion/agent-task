@@ -35,6 +35,10 @@ jobs:
             shard: http-notifications
             runner: ubuntu-24.04
           - backend: mongodb
+            profile: mongodb-http-native-recovery
+            shard: http-native-recovery
+            runner: ubuntu-24.04
+          - backend: mongodb
             profile: mongodb-child-authority
             shard: child-authority
             runner: ubuntu-24.04
@@ -128,16 +132,25 @@ jobs:
           cargo install wasm-bindgen-cli --version 0.2.130 --locked
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
-          if [[ "$EXECUTION_BACKEND" == scylladb || "$EXECUTION_BACKEND" == relational-workbench || "$EXECUTION_PROFILE" == mongodb-child-authority || "$EXECUTION_PROFILE" == mongodb-http-notifications ]]; then
+          if [[ "$EXECUTION_BACKEND" == scylladb || "$EXECUTION_BACKEND" == relational-workbench || "$EXECUTION_PROFILE" == mongodb-child-authority || "$EXECUTION_PROFILE" == mongodb-http-* ]]; then
             make mantis-execution-web
           fi
-      - name: Build the Runner and Hub for the MongoDB notification chain
-        if: matrix.profile == 'mongodb-http-notifications'
+      - name: Build native binaries for MongoDB HTTP acceptance
+        if: matrix.profile == 'mongodb-http-notifications' || matrix.profile == 'mongodb-http-native-recovery'
+        env:
+          EXECUTION_PROFILE: ${{ matrix.profile }}
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          go build -mod=readonly -trimpath -p=2 -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+          runner_coverage=()
+          if [[ "$EXECUTION_PROFILE" == mongodb-http-native-recovery ]]; then
+            runner_coverage=(-cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner)
+            go build -mod=readonly -trimpath -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \
+              -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+            printf 'MANTIS_EXECUTION_BIN=%s/mantis-execution\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          fi
+          go build -mod=readonly -trimpath -p=2 "${runner_coverage[@]}" -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
           go -C mantis build -mod=readonly -trimpath -p=2 -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
           {
             printf 'MANTIS_RUNNER_BIN=%s/mantis-runner\n' "$RUNNER_TEMP"
@@ -546,6 +559,19 @@ jobs:
         run: python3 -B scripts/test-mantis-rf3-release.py -v
       - name: Convert coverage from real Execution and Runner processes
         run: go tool covdata textfmt -i="$RUNNER_TEMP/go-binary-coverage" -o="$RUNNER_TEMP/go-binary.cover"
+      - name: Install pinned CLIs for local protocol acceptance
+        run: npm install --global @openai/codex@0.162.1 @anthropic-ai/claude-code@2.1.300
+      - name: Measure real CLI credentials, MCP, stream parsing and native-tool restrictions
+        env:
+          AGENTFLOW_TEST_NATIVE_PROVIDERS: '1'
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          go test -p=2 ./internal/httpapi ./internal/runtime -count=1 -json -covermode=set \
+            -coverpkg=agentflow/internal/... -coverprofile="$RUNNER_TEMP/go-native-cli.cover" \
+            -run '^(TestAssistantNativeProviderGateway|TestNativeProviderCustomGateway|TestFeatureModelsWithoutCodeBuddy)$' \
+            > "$RUNNER_TEMP/go-native-cli.jsonl"
+          python3 -B scripts/verify-native-cli-coverage.py "$RUNNER_TEMP/go-native-cli.cover" \
+            "$RUNNER_TEMP/go-native-cli-proof.json" --source "$GITHUB_SHA" --events "$RUNNER_TEMP/go-native-cli.jsonl"
       - name: Publish core Go coverage inputs
         uses: actions/upload-artifact@v7
         with:
@@ -554,14 +580,10 @@ jobs:
             ${{ runner.temp }}/go.cover
             ${{ runner.temp }}/go-browser.cover
             ${{ runner.temp }}/go-binary.cover
+            ${{ runner.temp }}/go-native-cli.cover
+            ${{ runner.temp }}/go-native-cli-proof.json
           if-no-files-found: error
           overwrite: true
-      - name: Install pinned CLIs for local protocol acceptance
-        run: npm install --global @openai/codex@0.162.1 @anthropic-ai/claude-code@2.1.300
-      - name: Check real CLI credentials, MCP, stream parsing and native-tool restrictions
-        env:
-          AGENTFLOW_TEST_NATIVE_PROVIDERS: '1'
-        run: go test -p=2 ./internal/httpapi ./internal/runtime -run 'TestAssistantNativeProviderGateway|TestNativeProviderCustomGateway|TestFeatureModelsWithoutCodeBuddy' -count=1 -v
       - run: go vet ./...
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
       - run: python3 scripts/test-collect-go-notices.py -v
@@ -679,8 +701,11 @@ jobs:
           python3 -B scripts/check-scylladb-coverage-plans.py "$RUNNER_TEMP/execution-storage-coverage"
           mongo="$RUNNER_TEMP/execution-storage-coverage"
           python3 -B scripts/check-mongodb-coverage-plans.py "$mongo"
-          profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover" --profile "$RUNNER_TEMP/go-binary.cover")
-          for profile in mongodb-runstore-{0..2} mongodb-http mongodb-http-notifications mongodb-runner-election mongodb-child-authority scylladb-store-{0..2} scylladb-http scylladb-workspace scylladb-insight-boundary scylladb-native-mr-{discovery,report,tracker} scylladb-business-{run-catalog,report-evidence}; do
+          python3 -B scripts/verify-native-cli-coverage.py "$RUNNER_TEMP/go-native-cli.cover" \
+            "$RUNNER_TEMP/go-native-cli-proof.json" --source "$GITHUB_SHA"
+          profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover"
+            --profile "$RUNNER_TEMP/go-binary.cover" --profile "$RUNNER_TEMP/go-native-cli.cover")
+          for profile in mongodb-runstore-{0..2} mongodb-http mongodb-http-notifications mongodb-http-native-recovery mongodb-runner-election mongodb-child-authority scylladb-store-{0..2} scylladb-http scylladb-workspace scylladb-insight-boundary scylladb-native-mr-{discovery,report,tracker} scylladb-business-{run-catalog,report-evidence}; do
             evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
             if [[ ! -s "$evidence/candidate-sha.txt" || "$(<"$evidence/candidate-sha.txt")" != "$GITHUB_SHA" ]]; then
               echo "Required coverage is missing matching candidate provenance for $profile." >&2
@@ -700,16 +725,30 @@ jobs:
           done
           jq -e '.suite == "http" and .fixed_http.passed == true' \
             "$mongo/execution-storage-go-coverage-mongodb-http/test-summary.json"
-          notifications="$mongo/execution-storage-go-coverage-mongodb-http-notifications"
-          grep -Fxq "$GITHUB_SHA" "$notifications/provenance.txt"
-          grep -Fxq "candidate_build=runner go$go_version $GITHUB_SHA" "$notifications/provenance.txt"
-          grep -Fxq "candidate_build=hub go$go_version $GITHUB_SHA" "$notifications/provenance.txt"
-          grep -Fxq 'shard=http-notifications' "$notifications/provenance.txt"
-          grep -Fxq 'fixture_exit=0' "$notifications/status.txt"
-          grep -Fxq 'cleanup_exit=0' "$notifications/status.txt"
+          for suite in http-notifications http-native-recovery; do
+            evidence="$mongo/execution-storage-go-coverage-mongodb-$suite"
+            grep -Fxq "$GITHUB_SHA" "$evidence/provenance.txt"
+            grep -Fxq "candidate_build=runner go$go_version $GITHUB_SHA" "$evidence/provenance.txt"
+            grep -Fxq "candidate_build=hub go$go_version $GITHUB_SHA" "$evidence/provenance.txt"
+            grep -Fxq "shard=$suite" "$evidence/provenance.txt"
+            grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
+            grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
+          done
           jq -e '.suite == "http-notifications" and .fixed_http.passed and
             .fixed_http.test_results == {"TestMongoFixedExecutionBindsDingTalkAndDeliversWorkflow":"pass"} and
-            .fixed_http.files_without_hits == []' "$notifications/test-summary.json"
+            .fixed_http.files_without_hits == []' "$mongo/execution-storage-go-coverage-mongodb-http-notifications/test-summary.json"
+          recovery="$mongo/execution-storage-go-coverage-mongodb-http-native-recovery"
+          grep -Fxq "candidate_build=execution go$go_version $GITHUB_SHA" "$recovery/provenance.txt"
+          jq -e '.suite == "http-native-recovery" and .fixed_http.passed and
+            .native_processes.builds_with_counters >= 2 and .native_processes.counter_files >= 4 and
+            .fixed_http.test_results == {
+              "TestMongoExecutionBinarySeparateAPIAndWorker":"pass",
+              "TestMongoExecutionBinaryProjectAutoAssignsAndRecoversQueue":"pass",
+              "TestMongoExecutionBinaryRestoresRunnerCheckpointThroughPeerAPI":"pass",
+              "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt":"pass",
+              "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt/automatic":"pass",
+              "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt/fixed":"pass"
+            } and .fixed_http.files_without_hits == []' "$recovery/test-summary.json"
           child="$mongo/execution-storage-go-coverage-mongodb-child-authority"
           grep -Fxq "$GITHUB_SHA" "$child/provenance.txt"
           grep -Fxq 'suite=child-authority' "$child/provenance.txt"

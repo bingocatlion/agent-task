@@ -1,0 +1,31 @@
+{
+  "status": "linux-relational-continuity-and-retained-storage-passed",
+  "source_commit": "38802329ead8f01c765c2d3946fb26838d364758",
+  "run": 51941642703,
+  "job": 160593316598,
+  "artifact_id": 17909104842,
+  "artifact_sha256": "b97226cf54f4d875b3a2d0e926f9a0aac23e4643f69712033e0222551e1accc5",
+  "coverage_sha256": "bad800f606ff65b7d58aac247fe94f0b6b0d733a6b4c396a40bd5812d52fdfb3",
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "tests_passed": [
+    "TestMySQLExecutionReleaseLifecycle",
+    "TestMySQLRunnerRejectsExpiredAndPriorLeaseWrites",
+    "TestPostgresArtifactBlobInterruptedUpload",
+    "TestPostgresExecutionRunPages",
+    "TestPostgresWorkspaceCheckpointChunks",
+    "TestRelationalExecutionContinuity"
+  ],
+  "subtests_passed": [
+    "TestPostgresExecutionRunPages/logs",
+    "TestPostgresExecutionRunPages/telemetry",
+    "TestRelationalExecutionContinuity/MySQL",
+    "TestRelationalExecutionContinuity/MySQL/SelectedReplay",
+    "TestRelationalExecutionContinuity/Postgres",
+    "TestRelationalExecutionContinuity/Postgres/SelectedReplay",
+    "TestRelationalExecutionContinuity/SQLite",
+    "TestRelationalExecutionContinuity/SQLite/SelectedReplay"
+  ],
+  "matched_new_statements_over_50eda556": 20,
+  "coverage_status": "diagnostic comparison; same-commit Platform run still required"
+}

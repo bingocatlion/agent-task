@@ -84,14 +84,28 @@ func (h *assistantHandlers) keepInterruptedReply(g domain.AssistantGeneration) {
 // interrupted after one slow heartbeat, and the next message then failed
 // immediately because the CLI and workspace lease were still held.
 func (d *deps) readGeneration(ownerID int64, sessionID string) (domain.AssistantGeneration, bool) {
-	return readAssistantGeneration(d.generationStorage(), d.workspaceStorage().ReleaseAbandonedWorkspaceUse, ownerID, sessionID)
+	store := d.generationStorage()
+	if store == nil {
+		return domain.AssistantGeneration{}, false
+	}
+	var releaseWorkspace func(string, string, time.Time) (bool, error)
+	if d.workspaceStore != nil || d.repo != nil {
+		releaseWorkspace = d.workspaceStorage().ReleaseAbandonedWorkspaceUse
+	}
+	return readAssistantGeneration(store, releaseWorkspace, ownerID, sessionID)
 }
 
 func (d *deps) generationStorage() assistantstore.Generations {
+	if d == nil {
+		return nil
+	}
 	if d.generationStore != nil {
 		return d.generationStore
 	}
-	return d.repo.AssistantRepo
+	if d.repo != nil {
+		return d.repo.AssistantRepo
+	}
+	return nil
 }
 
 // assistantDirectGenerations holds the synchronous shared turns this process
@@ -127,7 +141,7 @@ func readAssistantGeneration(store assistantstore.GenerationReader, releaseWorks
 		return peek, true
 	}
 	g, lease, ok := store.ReapAssistantGeneration(ownerID, sessionID)
-	if lease.Token != "" {
+	if lease.Token != "" && releaseWorkspace != nil {
 		released, err := releaseWorkspace(lease.RunID, lease.Token, time.Now().UTC())
 		switch {
 		case err != nil:

@@ -115,8 +115,9 @@ export async function verifyWorkbench({ owner, reader, base, project, env, go, w
     } else await route.continue();
   });
   await click(owner, "发送消息");
-  await wait(owner.getByRole("button", { name: "排队发送", exact: true }));
+  await wait(owner.getByRole("button", { name: "停止生成", exact: true }));
   await composer.fill("A queued browser message.");
+  await wait(owner.getByRole("button", { name: "排队发送", exact: true }));
   await click(owner, "排队发送");
   const queue = owner.getByRole("region", { name: "排队中的消息" });
   await wait(queue.getByText("A queued browser message.", { exact: true }));

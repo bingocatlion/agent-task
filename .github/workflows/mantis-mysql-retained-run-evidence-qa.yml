@@ -1,0 +1,49 @@
+name: Mantis MySQL retained run evidence QA
+on:
+  push:
+    branches: [codex/mantis-mysql-retained-run-evidence-qa]
+permissions:
+  contents: read
+jobs:
+  retained-run-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ac9da520a81ec89ce88923c48c7ea698646f5ba7
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify the original events, approvals and artifacts on pinned MySQL
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = ac9da520a81ec89ce88923c48c7ea698646f5ba7
+          evidence="$RUNNER_TEMP/mysql-retained-run-evidence"
+          bash e2e/mantis/execution-mysql-coverage-ci.sh "$evidence"
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.required_tests_passed | index("TestMySQLRetainedRunEvidenceLive") != null' \
+            "$evidence/test-summary.json" >/dev/null
+          jq -es '[.[] | select(.Package=="agentflow/internal/executionstorage" and
+            .Action=="pass" and (.Test // "" | startswith("TestMySQLRetainedRunEvidenceLive/"))) |
+            .Test | split("/")[1]] | sort | if length == 12 then . else error("missing retained evidence subtests") end' \
+            "$evidence/tests.jsonl" > "$evidence/retained-run-cases.json"
+          { git rev-parse HEAD; go version; } > "$evidence/provenance.txt"
+          sha256sum "$evidence/coverage.out" | cut -d ' ' -f 1 > "$evidence/coverage.sha256"
+          awk '$1 ~ /^agentflow\/internal\/executionstorage\/mysql_migration_run_evidence.go:/ && $3 > 0 {n += $2}
+            END {print n+0; exit !n}' "$evidence/coverage.out" > "$evidence/run-evidence-statements.txt"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mysql-retained-run-evidence
+          path: |
+            ${{ runner.temp }}/mysql-retained-run-evidence/coverage.out
+            ${{ runner.temp }}/mysql-retained-run-evidence/coverage.sha256
+            ${{ runner.temp }}/mysql-retained-run-evidence/provenance.txt
+            ${{ runner.temp }}/mysql-retained-run-evidence/status.txt
+            ${{ runner.temp }}/mysql-retained-run-evidence/test-summary.json
+            ${{ runner.temp }}/mysql-retained-run-evidence/retained-run-cases.json
+            ${{ runner.temp }}/mysql-retained-run-evidence/run-evidence-statements.txt
+            ${{ runner.temp }}/mysql-retained-run-evidence/image.txt
+          if-no-files-found: warn

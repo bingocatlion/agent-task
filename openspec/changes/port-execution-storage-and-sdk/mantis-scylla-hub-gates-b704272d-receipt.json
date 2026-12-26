@@ -37,5 +37,22 @@
   "test_summary_sha256": "5bdf61be90b64de0a4088694930de7229cb641bc62651d02287bd19dde15a9cc",
   "deduplicated_matching_local_statements_against_formal_and_latest_mongodb_and_git_chain_profiles": 27,
   "linux_amd64_qa_run": 51965152176,
-  "qualification": "Local service and persistence verification. Exact Linux artifacts, final source coverage and physical RF3 acceptance remain separate."
+  "linux_amd64_verified": {
+    "job": 160667085294,
+    "artifact": 17919586155,
+    "artifact_sha256": "dc1ae45612442f75177f5403382fd1d7d2bdf6b8ac0ef2c2b957edb1a3df9465",
+    "go_version": "1.26.12",
+    "passing_scenarios": ["script-chain", "git-checkout-chain", "gate-rework", "cleanup-recovery", "hub-approval"],
+    "hub_case_count_including_subtests": 15,
+    "original_hub_approval_writebacks": 4,
+    "active_cancellation_receipts": 1,
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "native_coverage_builds": 2,
+    "native_counter_files": 59,
+    "hub_coverage_profile_sha256": "65bfb08eedb48cb4c1d0eb778577b6473e23163e4c727e154fc2179f535874f1",
+    "hub_test_summary_sha256": "5bdf61be90b64de0a4088694930de7229cb641bc62651d02287bd19dde15a9cc",
+    "additional_matching_statements_against_platform_run_51944772791": 33
+  },
+  "qualification": "Service and persistence verification on local macOS and hosted Linux amd64. The Linux coverage comparison counts matching source spans and statement counts against the earlier Platform profile. Final same-commit coverage and physical RF3 acceptance remain open."
 }

@@ -306,6 +306,57 @@ func (f scyllaIssueDispatchFixture) verifyIssueRecoveryResult(t *testing.T, comm
 	}
 }
 
+func TestScyllaExecutionIssueDispatchHistoryRequiresMatchingPublication(t *testing.T) {
+	f := testScyllaIssueDispatches(t)
+	const issueID = "issue-dispatch-history-proof"
+	f.seedIssue(t, issueID)
+	command, draft := f.prepareFixtureDispatch(t, issueID, "history-original", "primary", f.actor)
+	first, err := f.left.CreateIssueDispatchedRun(f.ctx, command, draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket := f.ticket(t, first.Run, FixedAdmissionQueued)
+	settleScyllaIssueFixtureRun(t, f.ctx, f.peer.queue, f.peer.runs, ticket)
+	f.reconcileFixtureIssue(t, issueID)
+	command, draft = f.prepareFixtureDispatch(t, issueID, "history-rerun", "rerun", f.actor)
+	second, err := f.right.CreateIssueDispatchedRun(f.ctx, command, draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if history, err := f.right.IssueDispatchRuns(f.ctx, issueID, "different-project"); history != nil || !errors.Is(err, issuestore.ErrIssueScopeChanged) {
+		t.Fatalf("history was disclosed to a stale project scope: %v", err)
+	}
+	verifyHistory := func() {
+		t.Helper()
+		history, err := f.right.IssueDispatchRuns(f.ctx, issueID, f.project.ID)
+		if err != nil || len(history) != 2 || history[0].ID != second.Run.ID || history[1].ID != first.Run.ID ||
+			history[0].ExecutionContext.TaskID != second.Task.ID || history[1].ExecutionContext.TaskID != first.Task.ID {
+			t.Fatalf("expected the original and rerun histories in newest-first order: count=%d err=%v", len(history), err)
+		}
+	}
+	verifyHistory()
+
+	proof, found, err := f.left.issues.readIssueExecutionLink(f.ctx, issueID, issueDispatchPublicationKind, first.Run.ID)
+	if err != nil || !found {
+		t.Fatalf("first publication proof missing: %t %v", found, err)
+	}
+	writeProof := func(link issueExecutionLink) {
+		t.Helper()
+		query := "UPDATE " + f.left.issues.authority + " SET payload=? WHERE issue_id=? AND kind=? AND entry_id=?"
+		if err := f.left.issues.query(f.ctx, query, marshalImportedIssueFixture(t, link), issueID, issueDispatchPublicationKind, first.Run.ID).DefaultTimestamp(false).Exec(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	invalid := proof
+	invalid.TaskID = second.Task.ID
+	writeProof(invalid)
+	if history, err := f.right.IssueDispatchRuns(f.ctx, issueID, f.project.ID); history != nil || !errors.Is(err, errIssueContentInvalid) {
+		t.Fatalf("history returned a partial list with mismatched publication: %v", err)
+	}
+	writeProof(proof)
+	verifyHistory()
+}
+
 func TestScyllaExecutionIssueDispatchRevocationClearsOwnPendingClaim(t *testing.T) {
 	f := testScyllaIssueDispatches(t)
 	const issueID = "issue-dispatch-revoked"

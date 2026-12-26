@@ -1,0 +1,25 @@
+{
+  "status": "authenticated-empty-repository-anchors-passed",
+  "source_commit": "4e28d4f4f8ff6521d7497fdb436ac66276b7dd9c",
+  "run": 51907671856,
+  "job": 160485442833,
+  "artifact_id": 17896214159,
+  "artifact_sha256": "242cfdd1f6748cadf116f11701217453c3cdc2445c9772059d4f1901fe7fd372",
+  "test": "TestMySQLMongoMRRepositoryAnchorsOffline",
+  "test_events": {
+    "run": 1,
+    "pass": 1
+  },
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "mysql_bootstrap": [
+    "mysql_bootstrap_image=ready",
+    "mysql_bootstrap_source_container=started",
+    "mysql_bootstrap_source_readiness=ready"
+  ],
+  "coverage_sha256": {
+    "coverage.out": "ca6f0cf605c7cdf20e07cc05cbdfa1c1230145502c2108805208782eef9f3518",
+    "cli-coverage.out": "fa227fdab6bbdfceadc14751f79cfabf3b06e13e82845b3f47658b34b88ff937"
+  },
+  "scope": "The exact rerun passed the pinned MySQL bootstrap and authenticated MySQL-to-MongoDB empty repository-anchor test. The first failure had insufficient stage evidence to identify its exact Docker cause. Official integrated Platform and RF3 acceptance remain open."
+}

@@ -142,6 +142,38 @@ docker_local() {
     -u DOCKER_CERT_PATH -u DOCKER_API_VERSION docker --host unix:///var/run/docker.sock "$@"
 }
 
+mysql_bootstrap_status() {
+  printf 'mysql_bootstrap_%s=%s\n' "$1" "$2" | tee -a "$evidence/status-mysql-bootstrap.txt" >&2
+}
+
+pull_mysql_image() {
+  local attempt limit status outcome
+  local log="$scratch/mysql-pull.log"
+  local -a limits=(300s 75s 75s)
+  for attempt in "${!limits[@]}"; do
+    limit=${limits[attempt]}
+    if docker_local "$limit" pull --platform linux/amd64 "$mysql_image" >"$log" 2>&1; then
+      mysql_bootstrap_status image ready
+      return 0
+    else
+      status=$?
+    fi
+    outcome=unknown
+    if grep -Eiq 'toomanyrequests|rate limit|429 Too Many Requests' "$log"; then
+      outcome=registry_throttled
+    elif grep -Eiq 'manifest unknown|no matching manifest|denied:|unauthorized:' "$log"; then
+      outcome=image_unavailable
+    elif (( status == 124 )) || grep -Eiq 'TLS handshake timeout|i/o timeout|connection reset by peer|unexpected EOF|context deadline exceeded|50[0234] (Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout)' "$log"; then
+      outcome=temporary_transport_failure
+    fi
+    mysql_bootstrap_status image "$outcome"
+    if [[ $outcome != temporary_transport_failure ]] || (( attempt == ${#limits[@]} - 1 )); then
+      return "$status"
+    fi
+    sleep "$(( (attempt + 1) * 2 ))"
+  done
+}
+
 mongo_running() {
   jobs -pr | grep -Fxq -- "$mongo_pid"
 }
@@ -231,22 +263,34 @@ start_mysql() {
     --cidfile "$scratch/mysql-$kind.cid" --publish 127.0.0.1::3306 --tmpfs /var/lib/mysql:rw,size=512m,mode=1777 \
     --env MYSQL_ROOT_PASSWORD --env "MYSQL_DATABASE=$database" "$@" "$mysql_image" \
     --event-scheduler=OFF --performance-schema=ON --innodb-buffer-pool-size=64M \
-    --innodb-flush-log-at-trx-commit=1 --sync-binlog=1 >"$scratch/mysql-$kind-start.log" 2>&1 || return
+    --innodb-flush-log-at-trx-commit=1 --sync-binlog=1 >"$scratch/mysql-$kind-start.log" 2>&1 || {
+      mysql_bootstrap_status "${kind}_container" launch_failed
+      return 1
+    }
+  mysql_bootstrap_status "${kind}_container" started
   container=$(<"$scratch/mysql-$kind.cid")
-  mapping=$(docker_local 10s port "$container" 3306/tcp) || return
-  [[ $mapping =~ ^127\.0\.0\.1:([0-9]+)$ ]] || return
-  port=${BASH_REMATCH[1]}
+  if mapping=$(docker_local 10s port "$container" 3306/tcp 2>"$scratch/mysql-$kind-port.log") &&
+    [[ $mapping =~ ^127\.0\.0\.1:([0-9]+)$ ]]; then
+    port=${BASH_REMATCH[1]}
+  else
+    mysql_bootstrap_status "${kind}_port" invalid
+    return 1
+  fi
   for ((attempt = 0; attempt < 60; attempt++)); do
     if version=$(mysql_root_query "$container" --execute='SELECT VERSION()' 2>"$scratch/mysql-$kind-readiness.log") && [[ $version == 8.4.13 ]]; then
+      mysql_bootstrap_status "${kind}_readiness" ready
       printf '%s\n' "$port"
       return
     fi
     sleep 2
   done
+  mysql_bootstrap_status "${kind}_readiness" timed_out
   return 1
 }
 
-docker_local 5m pull --platform linux/amd64 "$mysql_image" >"$scratch/mysql-pull.log" 2>&1
+phase=mysql-image-pull
+pull_mysql_image
+phase=mysql-source-start
 mysql_port=$(start_mysql source "$mysql_db" "$mysql_root")
 phase=mysql-grants
 mysql_root_query "$(<"$scratch/mysql-source.cid")" >"$scratch/mysql-grants.log" 2>&1 <<SQL

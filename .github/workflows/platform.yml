@@ -2,7 +2,7 @@ name: platform
 on:
   pull_request:
   push:
-    branches: [main, master, codex/mantis-platform-native-return-gate, codex/mantis-platform-recovery-coverage-gate, codex/mantis-platform-acceptance-aggregate, codex/mantis-native-user-flow-platform]
+    branches: [main, master, codex/mantis-platform-native-return-gate, codex/mantis-platform-recovery-coverage-gate, codex/mantis-platform-acceptance-aggregate, codex/mantis-native-user-flow-platform, codex/mantis-selected-asset-integrated]
 permissions:
   contents: read
 jobs:
@@ -419,6 +419,7 @@ jobs:
             ${{ runner.temp }}/execution-migration-coverage/provenance.txt
             ${{ runner.temp }}/execution-migration-coverage/status.txt
             ${{ runner.temp }}/execution-migration-coverage/status-bootstrap.txt
+            ${{ runner.temp }}/execution-migration-coverage/status-mysql-bootstrap.txt
             ${{ runner.temp }}/execution-migration-coverage/test-summary.json
             ${{ runner.temp }}/execution-migration-coverage/unit-summary.json
           if-no-files-found: ignore

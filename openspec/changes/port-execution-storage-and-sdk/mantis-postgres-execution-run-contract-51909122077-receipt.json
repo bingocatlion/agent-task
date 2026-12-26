@@ -1,0 +1,17 @@
+{
+  "source_commit": "8c964f26cc03b16c5c0a96cb62fbfd65d314f49b",
+  "github_run_id": 51909122077,
+  "github_job_id": 160490061688,
+  "artifact_id": 17896918867,
+  "artifact_sha256": "72f625967caf971de7d63aa6767f02b45e81bcbe4eb440c7b47c9503c02e6272",
+  "coverage_sha256": "4702de96c70cbc80b19dfe881e307c077b6011bfb15ffcfb89b017f49151de0d",
+  "passed_cases": [
+    "TestPostgresConcurrentPlatformDispatch",
+    "TestPostgresRunnerRejectsExpiredAndPriorLeaseWrites",
+    "TestPostgresWorkbenchDecisionRejectsStaleAttempt"
+  ],
+  "fixture_cleaned": true,
+  "matched_new_statements_vs_51896549351": 12,
+  "scope": "Loopback authenticated PostgreSQL 16.16 TLS and actual Execution HTTP on three isolated test databases, with Go race detection and no physical capacity claim.",
+  "coverage_use": "Supplemental result from a separate source commit. Excluded from official same-commit coverage totals."
+}

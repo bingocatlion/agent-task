@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - PostgreSQL 16.16 的认证 TLS 专项通过并发派发、过期与旧租约拒绝、旧代次审批拒绝。三项执行 HTTP 用例均启用 Go 竞态检测，临时库已清理。专项的 12 条匹配覆盖语句单独登记。 [PostgreSQL 回执](mantis-postgres-execution-run-contract-51909122077-receipt.json) [CI](https://github.com/bingocatlion/agent-task/actions/runs/51909122077/job/160490061688)
   - 运行资产版本读取在双 SQLite 正常认证路由通过。核对选定库独有运行、主库同 ID 记录、个人工作区、旧版未写入项目的运行在需求迁移后被拒，以及进化账本不可读时返回 503。已与验证通过的写入修复集成到 f184a1cb。 [读取回执](mantis-evolution-asset-pin-authority-51906723812-receipt.json) [集成 Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/51907785093)
   - 候选 7ca2b6ba 的引擎专项通过五项竞态回归。双 SQLite 目录核对同 ID 角色、直接规则和全局规则，进化账本保存实际选定目录的正文摘要并排除其他项目规则。原有回放和灰度行为均通过。 [引擎专项](https://github.com/bingocatlion/agent-task/actions/runs/51904867474/job/160476533917) [回执](mantis-evolution-asset-pin-capture-51904867474-receipt.json)
   - e77c1555 的读取回归通过选定库独有运行、主库同 ID 记录、项目查看者和个人工作区检查。原夹具未证明历史运行的授权投影发生了变化，相关断言失败。36914afc 先核对选定库的原 Run 确实改变了作用域，再验证接口拒绝响应，专项正在复验。 [读取专项复验](https://github.com/bingocatlion/agent-task/actions/runs/51905467628/job/160478428719)
@@ -46,6 +47,8 @@
 
 ## 3. Shared Rust clients
 
+MUI 管理页、执行工作台、发布切换与回退三种模式均通过真实 Chrome 和 Runner 验收。工作台使用实际下载按钮并核对产物字节。Codex 的协议响应由本地测试夹具控制。专项覆盖独立登记。 [三模式回执](mantis-mui-runner-modes-51909712320-receipt.json) [复验 CI](https://github.com/bingocatlion/agent-task/actions/runs/51909712320/job/160491922334) [上一轮回执](mantis-mui-runner-modes-51908235822-receipt.json)
+
 MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理页和工作台分别定位到 Skills 上传按钮文案与空输入时的排队按钮。回归已更新为点击实际上传按钮并验证下载字节，以及先输入消息再核对排队操作，复验进行中。 [首轮 MUI 回执](mantis-mui-runner-modes-51907078980-receipt.json) [MUI 复验](https://github.com/bingocatlion/agent-task/actions/runs/51908235822)
 
 - [x] 3.1 Generate typed Rust operations and expand the current PlatformClient.
@@ -60,6 +63,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
 ## 4. MongoDB and ScyllaDB
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
+  - MongoDB 8.0.32 副本集上的 Runner 专项通过终端与产物、执行台派发与审批，以及 Hub 原任务和 tasks.md 回写。使用进程内的实际 Go Runner 与同提交 Hub，三项均通过，夹具已清理。另已核对 f184a1cb 同提交的六项 Chrome 与独立 Runner 进程验收和 43 份覆盖计数。 [Runner 回执](mantis-mongodb-runner-daemon-contract-51909341322-receipt.json) [同提交 Chrome 回执](mantis-mongodb-native-browser-51907785093-receipt.json)
   - MongoDB 的六项 Chrome 和真实 Runner 验收通过。删除用例在原 Run 成功后观察到预期的短暂繁忙，随后取得强制删除确认，核对了原派发回执和 Runner 清理证据。43 份原生进程计数和夹具清理均通过，较 554ec628 新增 27 条可匹配覆盖语句。 [网页与 Runner 回执](mantis-mongodb-native-browser-51906147276-receipt.json)
   - MongoDB 删除回归已定位到浏览器的非强制删除确认断言，发生在真正提交删除前。复验改为核对原 Run 成功和原任务标识，仅在 API 明确返回执行繁忙时短暂重查，仍要求服务端返回强制删除确认。第二次复验已启动。 [定位回执](mantis-mongodb-browser-deletion-51905118250-diagnostic-receipt.json) [专项复验](https://github.com/bingocatlion/agent-task/actions/runs/51906147276)
   - f177f81f 的同提交 MongoDB 网页验收五项通过，删除已结算需求失败。两个原生程序留下 43 份计数，MongoDB 夹具已清理。回执只定位到测试入口，这轮覆盖不可纳入整仓。已启动带脱敏阶段标记的复验。 [失败作业](https://github.com/bingocatlion/agent-task/actions/runs/51903304896/job/160471581135) [失败回执](mantis-mongodb-native-browser-51903304896-failure-receipt.json) [诊断复验](https://github.com/bingocatlion/agent-task/actions/runs/51905118250/job/160477327687)
@@ -81,6 +85,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 7c4e3ebf 新增可选的 v2 冻结 Issue 证据，涵盖原项目全部需求，包括没有 Run 和 MR 的历史需求。导出保留原身份、归属、生命周期、完成与澄清事实、操作和可核对 MR 引用。原 v1 回执仍可复验。v2 原生 CLI、冻结源重放及目标只读验证已在候选 83062412 的认证双库通过。完整历史报表继续等待 Insight 去重证明与交付归因。 [认证双库证据](platform-83062412-authenticated-recovery-receipt.json) [Platform 双库复验](https://github.com/bingocatlion/agent-task/actions/runs/51242972723)
   - 已新增可选的冻结 Insight v2 离线导出。它沿用独立批准的冻结归档，校验原范围和两个原始标识，并提供逐条可复算的业务数据摘要。v1 维持原校验。跨来源统计仍需独立的别名授权。有数据的归档在 MySQL 与 MongoDB 双库通过，并核对真实 CLI 执行 v2 导出和摘要生成。空归档也通过同候选双库复验，附带两项参数与审批校验回执。 [空归档复验](https://github.com/bingocatlion/agent-task/actions/runs/51250117133) [专项回执](platform-1196f5ff-domain-and-replay-receipt.json)
 - [ ] 4.2 Implement ScyllaDB conditional writes and partitioned projections.
+  - f184a1cb 同提交 ScyllaDB 的脚本接力、审批驳回返工和清理后释放均在单节点真库通过。三项均核对 Execution 与 Runner 两种进程的计数并清理夹具。三机 RF3 容量与恢复仍待实测。 [同提交回执](mantis-scylladb-workspace-continuity-51907785093-receipt.json) [Platform 专项](https://github.com/bingocatlion/agent-task/actions/runs/51907785093/job/160485812719)
   - f177f81f 同提交 ScyllaDB 的脚本接力、审批驳回返工和清理后释放均通过。三项各有 Execution 和 Runner 正常退出生成的四份计数，夹具已清理。正式索引的覆盖几何核对新增 22 条语句。整仓汇总仍等待 MongoDB 网页门禁。 [同提交专项](https://github.com/bingocatlion/agent-task/actions/runs/51903304896/job/160471581215) [同提交回执](mantis-scylladb-workspace-continuity-51903304896-receipt.json)
   - ScyllaDB 在单节点真库通过连续脚本接力、审批驳回返工和清理后释放执行槽。三项各核对 Execution 与 Runner 的四份进程计数，返工覆盖实际原生拒绝处理器，临时夹具全部清理。相对 554ec628 的整仓基线，ScyllaDB 专项新增 22 条覆盖语句，与 MongoDB 网页专项去重后合计新增 49 条。整仓同提交汇总与物理三节点验收继续开放。 [真库复验](https://github.com/bingocatlion/agent-task/actions/runs/51901074523/job/160464454209) [专项回执](mantis-scylladb-workspace-continuity-51901074523-receipt.json)
   - 第二轮三个业务用例均通过，并从真实 Execution 和 Runner 采集了进程计数。连续脚本接力与清理恢复通过覆盖核验，两项相对最新整仓基线新增 5 条语句。审批返工使用 ScyllaDB 原生拒绝处理器，首轮覆盖核对误指向通用拒绝处理器。已改用实际路由的源码文件并启动复验。 [部分覆盖回执](mantis-scylladb-workspace-continuity-51900070489-receipt.json) [原生路由复验](https://github.com/bingocatlion/agent-task/actions/runs/51901074523)
@@ -114,6 +119,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - 已冻结集成候选 f184a1cb 的 Linux amd64 Execution 与 Runner，核对提交、源码树、两份二进制及归档的 SHA-256。沿用已验收的 aacca503 作为对照，双库 TLS 夹具已重新签发。三机物理复验可提前执行，当前待本机管理员完成 WireGuard 握手预检。正式发布仍需核对最终提交和发布制品，发生变化时复验。 [制品回执](mantis-integrated-rf3-build-51908879025-receipt.json) [构建 CI](https://github.com/bingocatlion/agent-task/actions/runs/51908879025)
   - 已核验 `554ec628` 的 Linux amd64 发布制品及 `aacca503` 对照。两套归档和程序 SHA-256 均已记录。新测试证书与三机脚本已在本机准备并验证，三机实测仍待 WireGuard 握手预检。 [发布制品回执](mantis-integrated-rf3-build-51896928630-receipt.json) [发布制品构建](https://github.com/bingocatlion/agent-task/actions/runs/51896928630)
   - [ ] 提前完成集成发布候选的三节点物理复验。冻结待发布提交和 Linux amd64 的 Execution、Runner 制品，记录提交及制品摘要。在三台物理节点分别验证 MongoDB 和 ScyllaDB 的 RF3 容量与故障恢复。保持认证 TLS 和多数派写入，沿用每轮 100 项、并发 20 的 A/B/B/A，分开记录服务端新建、同键重放及客户端往返。MongoDB 采用原专项 p95 < 100 ms 门槛。ScyllaDB 采用 p95 < 150 ms、p99 < 200 ms。核对真实 Runner 按原 Run ID 结算、停一节点与失去多数派后的行为、恢复读回和清理回执。
   - 用作正式发布证据时核对 `man/main` 的最终提交和实际发布制品与已验收制品一致。候选期间可并行预验。提交或制品变化后复验最终版本。

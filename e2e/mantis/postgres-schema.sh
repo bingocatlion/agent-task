@@ -6,9 +6,9 @@ repository=$(cd "$(dirname "$0")/../.." && pwd)
 postgres_migrations=("$repository"/mantis/hub/storage/postgres/migrations/[0-9][0-9][0-9]_*.sql)
 expected_pg_version=${#postgres_migrations[@]}
 case "$#:${1:-}" in
-  0:|1:--go-only|1:--cli-only|1:--notification-relay|1:--runner-notification|1:--runner-control|1:--runner-recovery|2:--hub-ui|2:--registration-ui|3:--mongodb-stage) ;;
+  0:|1:--go-only|1:--cli-only|1:--notification-relay|1:--runner-notification|1:--runner-control|1:--runner-recovery|1:--execution-run-http|2:--hub-ui|2:--registration-ui|3:--mongodb-stage) ;;
   *)
-    printf 'Usage: %s [--go-only | --cli-only | --notification-relay | --runner-notification | --runner-control | --runner-recovery | --hub-ui <web-dist> | --registration-ui <web-dist> | --mongodb-stage <mongod> <mantis-hub>]\n' "$0" >&2
+    printf 'Usage: %s [--go-only | --cli-only | --notification-relay | --runner-notification | --runner-control | --runner-recovery | --execution-run-http | --hub-ui <web-dist> | --registration-ui <web-dist> | --mongodb-stage <mongod> <mantis-hub>]\n' "$0" >&2
     exit 2
     ;;
 esac
@@ -126,6 +126,30 @@ if [[ -n "$runner_tests" ]]; then
   fi
   GIN_MODE=release MANTIS_HUB_BIN="$work/bin/mantis-hub" MANTIS_POSTGRES_RUNNER_E2E_DSN="$(url "$database")" \
     go -C "$repository" test -p 1 -race -count=1 -timeout "$runner_timeout" "${runner_args[@]}" ./internal/runner -run "$runner_tests"
+  exit
+fi
+if [[ "${1:-}" == --execution-run-http ]]; then
+  for scenario in dispatch approval lease; do
+    database="mantis_test_execution_$scenario"
+    createdb -h "$work/socket" -p "$port" -U mantis_fixture "$database"
+    tls=$(PGSSLMODE=verify-full PGSSLROOTCERT="$work/server.crt" psql -h 127.0.0.1 -p "$port" -U mantis_fixture -d "$database" \
+      -X -Atc "SELECT current_setting('server_version'), version FROM pg_stat_ssl WHERE pid=pg_backend_pid()")
+    printf 'execution_http_tls_%s=%s\n' "$scenario" "$tls"
+  done
+  dispatch_dsn=$(url mantis_test_execution_dispatch)
+  approval_dsn=$(url mantis_test_execution_approval)
+  lease_dsn=$(url mantis_test_execution_lease)
+  execution_args=(-v)
+  if [[ -n "${MANTIS_EXECUTION_HTTP_COVERAGE_PROFILE:-}" ]]; then
+    execution_args=(-json -covermode=atomic -coverpkg=agentflow/internal/... -coverprofile="$MANTIS_EXECUTION_HTTP_COVERAGE_PROFILE")
+  fi
+  # OpenPostgresTest verifies an empty release fixture and accepts exactly the
+  # two TLS query options. These tests do not use the Hub pool configuration.
+  MANTIS_EXECUTION_TEST_POSTGRES_DISPATCH_DSN="${dispatch_dsn%&pool_max_conns=4}" \
+    MANTIS_EXECUTION_TEST_POSTGRES_APPROVAL_DSN="${approval_dsn%&pool_max_conns=4}" \
+    MANTIS_EXECUTION_TEST_POSTGRES_LEASE_DSN="${lease_dsn%&pool_max_conns=4}" \
+    go -C "$repository" test -p 1 -race -count=1 -timeout 4m "${execution_args[@]}" ./internal/httpapi \
+      -run '^(TestPostgresConcurrentPlatformDispatch|TestPostgresWorkbenchDecisionRejectsStaleAttempt|TestPostgresRunnerRejectsExpiredAndPriorLeaseWrites)$'
   exit
 fi
 if [[ "${1:-}" == --hub-ui || "${1:-}" == --registration-ui ]]; then

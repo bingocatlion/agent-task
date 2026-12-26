@@ -11,8 +11,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 2
           persist-credentials: false
+      - name: Verify the exact Go test source
+        shell: bash
+        env:
+          TEST_SOURCE: 968ae482cc0d7713d5d7d03361e5807258f6aa27
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch --no-tags --depth=1 origin "$TEST_SOURCE"
+          git diff --exit-code "$TEST_SOURCE" HEAD -- '*.go'
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -29,8 +36,6 @@ jobs:
       - name: Verify refused upgrades preserve the schema and migration ledger
         shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git diff --exit-code 968ae482cc0d7713d5d7d03361e5807258f6aa27 HEAD -- '*.go'
           evidence="$RUNNER_TEMP/mantis-scylla-catalog-order"
           bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" catalog-order
           grep -Fxq 'fixture_exit=0' "$evidence/status.txt"

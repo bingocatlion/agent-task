@@ -85,6 +85,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
 ## 4. MongoDB and ScyllaDB
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
+  - c66cfbd4 的 MongoDB 8.0.32 Linux 专项通过全部八项，已核验制品摘要、两项私有 Git 的授权 pack 凭据、两份原生构建和 56 份进程计数。相对上次整仓覆盖明细新增 27 条 Linux 匹配语句。 [回执](mantis-storage-checkout-and-settled-precision-5163c8ff-receipt.json) [Linux 专项](https://github.com/bingocatlion/agent-task/actions/runs/51960528886)
   - c66cfbd4 将私有 Git HTTPS 检出纳入原生浏览器覆盖率流程。组合进程经 Chrome 审批，独立 API/Worker 经 HTTP 审批，两项均通过本地 MongoDB 7.0.34 副本集与真实 Runner，核对私有仓库原提交、工作分支、产物及 Hub 原任务回写。两项各取得两次授权 Git pack 请求，新增 30 条匹配的本地语句命中。8.0.32 镜像在本机 Docker 内核启动被拒，发布线 8.0.32 已发起 Linux 复验。 [验收回执](mantis-storage-checkout-and-settled-precision-5163c8ff-receipt.json) [Linux 复验](https://github.com/bingocatlion/agent-task/actions/runs/51960528886)
   - 508d4190 在本地 MongoDB 7.0.34 单成员副本集验证需求手动关闭、重复关闭、跨项目拒绝、写权限撤销与显式重开，原关闭审计和操作者均保留。发布线 MongoDB 8.0.32 和物理容量复验继续开放。 [本地双库回执](mantis-local-storage-regressions-508d4190-receipt.json)
   - 4745c6f0 的 Linux amd64 同提交复跑在 MongoDB 8.0.32 通过全部六项浏览器与真实 Runner 用例，捕获 43 份进程计数，夹具已清理。汇总下载的是首次失败的同名制品，未进入覆盖率计算。已让通过的覆盖计数和失败诊断以不同的制品名发布。 [复跑回执](mantis-mongodb-browser-rerun-51932551289-receipt.json) [复跑作业](https://github.com/bingocatlion/agent-task/actions/runs/51932551289/job/160577931081)
@@ -111,6 +112,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 7c4e3ebf 新增可选的 v2 冻结 Issue 证据，涵盖原项目全部需求，包括没有 Run 和 MR 的历史需求。导出保留原身份、归属、生命周期、完成与澄清事实、操作和可核对 MR 引用。原 v1 回执仍可复验。v2 原生 CLI、冻结源重放及目标只读验证已在候选 83062412 的认证双库通过。完整历史报表继续等待 Insight 去重证明与交付归因。 [认证双库证据](platform-83062412-authenticated-recovery-receipt.json) [Platform 双库复验](https://github.com/bingocatlion/agent-task/actions/runs/51242972723)
   - 已新增可选的冻结 Insight v2 离线导出。它沿用独立批准的冻结归档，校验原范围和两个原始标识，并提供逐条可复算的业务数据摘要。v1 维持原校验。跨来源统计仍需独立的别名授权。有数据的归档在 MySQL 与 MongoDB 双库通过，并核对真实 CLI 执行 v2 导出和摘要生成。空归档也通过同候选双库复验，附带两项参数与审批校验回执。 [空归档复验](https://github.com/bingocatlion/agent-task/actions/runs/51250117133) [专项回执](platform-1196f5ff-domain-and-replay-receipt.json)
 - [ ] 4.2 Implement ScyllaDB conditional writes and partitioned projections.
+  - 1c89c7d2 将私有 Git 工作区按原 Run 继续执行加入 Platform 门禁。本地真库与真实 Runner 验证初次授权检出、源站授权撤销、成员审批、Worker 从第 1 代推进到第 2 代。续跑保留原工作区修改和两份产物，下载次数保持两次，原 Run 结算并清理。较旧整仓与本批 MongoDB Linux 制品去重后新增 13 条本地进程语句。 [真库回执](mantis-scylla-git-chain-1c89c7d2-receipt.json) [Linux 复验](https://github.com/bingocatlion/agent-task/actions/runs/51962470136)
   - dc5ba6b2 的本地 ScyllaDB 真库通过执行机器清册、会话轮换、模型目录三项回归。独立连接读回已发布的 Runner，过滤未发布和已撤销的记录，并确认清册未泄漏会话材料。新用例进入正式存储分片 2，编译后核对 195 项分配无重叠。相对 7d0ea119 去重后另新增 16 条本地命中。 [双库回执](mantis-startup-and-runner-storage-dc5ba6b2-receipt.json)
   - 53e50223 在本地 ScyllaDB 2025.1.17 通过 10 项历史目录专项，无跳过。新增用例从 v9 真实队列升级，确认冲突索引使 v10 停在已准备状态，修复夹具冲突后沿用原审计批次续跑。原四份队列及操作回执、持有顺序与排队头保持一致，Worker 在同一原 Run 上取得首代租约。编译后核对三分片 194 项且无重叠，真库夹具已清理。相对 7d0ea119 的正式明细去重后新增 25 条本地命中。 [Worker 索引迁移回执](mantis-scylla-worker-index-53e50223-receipt.json)
   - f430a5d8 将原 Task 接续和失败尝试的工作流隔离纳入正式 ScyllaDB 存储分片的必跑清单。编译后核对 193 项分片用例，无重叠。9 项历史目录与派发用例在本地真库通过，无跳过。发布前拒绝读取历史任务和新建派发回执。发布后，原失败仅限制对应工作流，其他工作流可正常派发。相对 50eda556 的整仓明细去重后新增 12 条本地命中。Linux 同提交汇总待验证。 [历史派发回执](mantis-scylla-imported-dispatch-f430a5d8-receipt.json)

@@ -47,7 +47,20 @@
     "local_test_log_sha256": "fe4ac1aaf6327188826304fa8b53d5c29fa0a88ced539a742861254ee953ea95",
     "local_cleanup_exit": 0,
     "local_matching_statement_increment_against_51944772791": 30,
-    "linux_amd64_retest": 51960528886
+    "linux_amd64_retest": 51960528886,
+    "linux_amd64_verified_artifact": {
+      "job": 160652515889,
+      "artifact": 17917117090,
+      "artifact_sha256": "a2d4cd02c582cc1689559e5458b6568488090d3ff48ca3c39abf2c5b318e85fb",
+      "coverage_sha256": "411fbfe5201204c25f077873928ec918eb20d78679d2b6e2c6f92ab09e40f74a",
+      "mongodb_version": "8.0.32",
+      "passed_native_cases": 8,
+      "passed_authenticated_git_cases": 2,
+      "builds_with_counters": 2,
+      "native_counter_files": 56,
+      "matching_statement_increment_against_51944772791": 27,
+      "fixture_and_cleanup_checks_passed": true
+    }
   },
-  "qualification": "This receipt records local verification and a diagnosed prior Linux failure. The two fresh Linux runs, final source aggregate and physical RF3 release acceptance are separate gates."
+  "qualification": "The MongoDB Linux artifact and local fixtures are verified. The separate ScyllaDB ARM64 run, final source aggregate and physical RF3 release acceptance remain open."
 }

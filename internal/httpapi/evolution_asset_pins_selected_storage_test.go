@@ -101,8 +101,17 @@ func TestEvolutionAssetPinsUseSelectedRunAuthorization(t *testing.T) {
 	requestJSONAuthed[map[string]string](t, router, viewer, http.MethodGet, path(privateID), nil, http.StatusForbidden)
 
 	runAccess.afterRead = func() {
-		issue.ProjectID = "pin-foreign"
-		must(selected.PutIssue(issue))
+		run, found := selected.RunState(historicalID)
+		if !found {
+			t.Fatal("missing historical run before changing its recorded scope")
+		}
+		run.ExecutionContext.ProjectID = "pin-foreign"
+		must(selected.PutRun(run))
+		scope, found, err := selected.RunAccess(historicalID)
+		must(err)
+		if !found || scope.ProjectID != "pin-foreign" {
+			t.Fatalf("the fixture did not change the selected run scope: %+v", scope)
+		}
 	}
 	requestJSONAuthed[map[string]string](t, router, viewer, http.MethodGet, path(historicalID), nil, http.StatusForbidden)
 	requestJSONAuthed[map[string]string](t, router, outsider, http.MethodGet, path(visibleID), nil, http.StatusForbidden)

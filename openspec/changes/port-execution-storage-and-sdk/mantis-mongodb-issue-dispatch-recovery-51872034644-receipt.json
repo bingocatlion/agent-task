@@ -1,0 +1,23 @@
+{
+  "status": "passed",
+  "source_commit": "8960c3af64804ecb463ee9db2e2baf67f4add58d",
+  "run": 51872034644,
+  "job": 160371287451,
+  "artifact": {
+    "id": 17881024385,
+    "size_in_bytes": 372100,
+    "digest": "sha256:cf592e45bb0bdc6d14836855b15c9fc673fc61dcabd479cfad1d3e2e81c26720"
+  },
+  "verified_tests": [
+    "TestMongoImportedIssueDispatchRequiresOriginalReservationProof",
+    "TestMongoImportedIssueDispatchReusesRetiredPrimaryTask",
+    "TestMongoIssueDispatchAtomicallyReplaysOriginalTaskAndRun",
+    "TestMongoIssueDispatchFencesTitleAuthorityAndRollsBackReceiptFailure",
+    "TestMongoIssueDispatchReplayRequiresExactRunCommand",
+    "TestMongoIssueDispatchTakeoverRechecksCurrentActorAndProject"
+  ],
+  "passed": 6,
+  "skipped": 0,
+  "cleanup_exit": 0,
+  "scope": "Real MongoDB 8.0.32 replica-set fixture. This result does not include physical RF3 and whole-repository coverage."
+}

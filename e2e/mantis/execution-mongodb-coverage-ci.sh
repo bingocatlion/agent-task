@@ -5,14 +5,14 @@ set -euo pipefail
 umask 077
 
 if [[ $# != 2 ]]; then
-  printf 'usage: %s evidence-directory runstore-0|runstore-1|runstore-2|fixed-dispatch|issue-dispatch-recovery|child-authority|http\n' "$0" >&2
+  printf 'usage: %s evidence-directory runstore-0|runstore-1|runstore-2|fixed-dispatch|issue-dispatch-recovery|child-authority|http|http-notifications\n' "$0" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
   runstore-[0-2]|fixed-dispatch|issue-dispatch-recovery) suite=runstore ;;
   child-authority) suite=child-authority ;;
-  http) suite=http ;;
+  http|http-notifications) suite=$shard ;;
   *) printf 'Unknown MongoDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
 esac
 
@@ -43,6 +43,13 @@ http_tests=(
   TestMongoFixedExecutionBusinessReport
   TestMongoFixedExecutionInsights
 )
+if [[ $suite == http-notifications ]]; then
+  if [[ ! -x ${MANTIS_RUNNER_BIN:-} || ! -x ${MANTIS_HUB_BIN:-} ]]; then
+    printf 'Set MANTIS_RUNNER_BIN and MANTIS_HUB_BIN to the candidate binaries.\n' >&2
+    exit 2
+  fi
+  http_tests=(TestMongoFixedExecutionBindsDingTalkAndDeliversWorkflow)
+fi
 if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
   printf 'The pinned MongoDB fixture binary requires Linux x86-64.\n' >&2
   exit 2
@@ -348,7 +355,7 @@ elif [[ $suite == child-authority ]]; then
       > "$log_dir/tests.jsonl" 2> "$log_dir/go-test.stderr.log" || test_status=$?
 else
   http_pattern=$(IFS='|'; printf '^(%s)$' "${http_tests[*]}")
-  # Provider fixtures use loopback only. Browser and process suites run separately.
+  # The provider is isolated on loopback. The notification test uses the supplied native binaries.
   MANTIS_EXECUTION_TEST_MONGODB_URI="$uri" MANTIS_EXECUTION_PLAYWRIGHT='' \
     go test "${go_flags[@]}" -parallel=1 -timeout=7m -coverprofile="$scratch/tests.out" \
       -run "$http_pattern" ./internal/httpapi \
@@ -371,14 +378,16 @@ coverage = Path(sys.argv[3])
 suite, package, http_package = sys.argv[4:7]
 test_status = int(sys.argv[7])
 shard = sys.argv[8]
-http_required = set(sys.argv[9:]) | {
-    "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing/issue_calendar",
-    "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing/project_schedule",
-    "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_defaults",
-    "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_maintenance_route",
-    "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_model_catalog",
-    "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/workflow_metrics",
-}
+http_required = set(sys.argv[9:])
+if suite == "http":
+    http_required.update({
+        "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing/issue_calendar",
+        "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing/project_schedule",
+        "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_defaults",
+        "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_maintenance_route",
+        "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_model_catalog",
+        "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/workflow_metrics",
+    })
 http_files = (
     http_package + "/business_domains.go",
     http_package + "/fixed_execution_bindings.go",
@@ -396,6 +405,14 @@ http_files = (
     package + "/notification_binding_accounts.go",
     package + "/notification_binding_trials.go",
 )
+if suite == "http-notifications":
+    http_files = (
+        http_package + "/fixed_execution_bindings.go",
+        http_package + "/fixed_execution_notifications.go",
+        package + "/notification_actions.go",
+        package + "/notification_binding_accounts.go",
+        package + "/notification_outbox.go",
+    )
 required = {
     "TestDispatchCatalogReplicaSet",
     "TestMongoExecutionDispatch",

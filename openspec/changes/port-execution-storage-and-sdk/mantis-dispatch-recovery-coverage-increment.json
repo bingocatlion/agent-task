@@ -1,0 +1,20 @@
+{
+  "baseline_run": 51865827847,
+  "focused_profiles": {
+    "scylladb": {
+      "new_statements": 16,
+      "files": {
+        "agentflow/internal/runstore/scylladb/issue_dispatch_recovery.go": 16
+      }
+    },
+    "mongodb": {
+      "new_statements": 9,
+      "files": {
+        "agentflow/internal/runstore/mongodb/issue_dispatch.go": 5,
+        "agentflow/internal/runstore/mongodb/issue_dispatch_imported_runtime.go": 4
+      }
+    }
+  },
+  "total_distinct_new_statements": 25,
+  "scope": "Same coverage block coordinates and statement counts against the official baseline. Whole-platform acceptance requires a fresh complete run."
+}

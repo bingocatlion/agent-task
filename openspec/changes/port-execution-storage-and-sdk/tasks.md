@@ -7,6 +7,8 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 50eda556 的正式 Go 语句覆盖率为 84.1012%（138,227 / 164,358）。99 项上游作业通过，较 e1890f17 新增 265 条，距 84.8% 还差 1,149 条。 [整仓回执](mantis-platform-go-coverage-51938561722-receipt.json)
+  - 38802329 的 Linux 关系库专项通过 6 项用例和 8 项子用例，涵盖 API 重开、旧租约拒写、SQL 启动审计、历史产物、日志分页和检查点。夹具已清理。相对 50eda556 官方覆盖率记录，独立核对到 20 条新增语句命中，下一候选仍须按同一提交汇总。 [专项回执](mantis-relational-continuity-51941642703-receipt.json) [真库作业](https://github.com/bingocatlion/agent-task/actions/runs/51941642703/job/160593316598)
   - e1890f17 的正式 Go 语句覆盖率为 83.9399%（137,962 / 164,358）。99 项上游作业通过，覆盖率门禁仍差 1,414 条语句。两个关系库专项与同次统计对齐去重后，样本合计为 84.1006%，距门槛仍差 1,150 条。4745c6f0 已启动同提交整仓汇总。 [覆盖回执](mantis-platform-go-coverage-51928663751-receipt.json) [正式汇总](https://github.com/bingocatlion/agent-task/actions/runs/51928663751/job/160564248684) [新候选 CI](https://github.com/bingocatlion/agent-task/actions/runs/51932551289)
   - 247838bf 的整仓 Go 语句覆盖率为 83.8700%（137,847 / 164,358）。99 项作业通过，覆盖率和最终放行检查未通过。逐文件核对后确认覆盖数增加 49，距 84.8% 门槛还差 1,529 条。 [整仓回执](mantis-platform-go-coverage-51924055600-receipt.json) [正式汇总](https://github.com/bingocatlion/agent-task/actions/runs/51924055600/job/160549108811)
   - de38b498 的关系库专项通过 9 项合同和 42 项子用例，无跳过。验证旧会话与定时任务、并发引导和撤销后拒写、Git 信任记录、会话关联 MR 的回滚，以及 PostgreSQL 跨连接锁和统计读回。夹具均已清理。覆盖样本相对 247838bf 增加 34 条语句，与同批 MySQL 和 PostgreSQL 历史迁移证据去重后增加 33 条。 [专项回执](mantis-relational-transactions-51929880157-receipt.json) [真库作业](https://github.com/bingocatlion/agent-task/actions/runs/51929880157/job/160556241843)

@@ -787,6 +787,11 @@ jobs:
         with:
           name: mantis-relational-transaction-evidence
           path: ${{ runner.temp }}/relational-transaction-evidence
+      - name: Download this run's relational continuity profile
+        uses: actions/download-artifact@v8
+        with:
+          name: mantis-relational-continuity-evidence
+          path: ${{ runner.temp }}/relational-continuity
       - name: Download this run's PostgreSQL Runner profile
         uses: actions/download-artifact@v8
         with:
@@ -963,6 +968,28 @@ jobs:
             ] and (.subtests | length >= 21)
           ' "$transactions/test-summary.json" >/dev/null
           profiles+=(--profile "$transactions/coverage.out")
+
+          continuity="$RUNNER_TEMP/relational-continuity"
+          grep -Fxq "commit=$GITHUB_SHA" "$continuity/provenance.txt"
+          grep -Fxq "run_id=$GITHUB_RUN_ID" "$continuity/provenance.txt"
+          grep -Fxq "go version go$go_version linux/amd64" "$continuity/provenance.txt"
+          grep -Fxq 'mode=execution-continuity' "$continuity/provenance.txt"
+          cmp -s "$continuity/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          cmp -s "$continuity/bootstrap.txt" <(printf '%s\n' \
+            postgres_version_num=160015 postgres_verify_full_roles=5 postgres_cleartext_and_bad_password_denied=1)
+          grep -Fxq "$(sha256sum "$continuity/coverage.out" | cut -d ' ' -f1)" "$continuity/coverage.sha256"
+          jq -e '
+            .verified == true and .failed == [] and .skipped == [] and .missing_subtests == [] and
+            .replay_failures == {} and .passed == [
+              "TestMySQLExecutionReleaseLifecycle",
+              "TestMySQLRunnerRejectsExpiredAndPriorLeaseWrites",
+              "TestPostgresArtifactBlobInterruptedUpload",
+              "TestPostgresExecutionRunPages",
+              "TestPostgresWorkspaceCheckpointChunks",
+              "TestRelationalExecutionContinuity"
+            ] and (.subtests | length >= 8)
+          ' "$continuity/test-summary.json" >/dev/null
+          profiles+=(--profile "$continuity/coverage.out")
 
           postgres_runner="$RUNNER_TEMP/postgres-runner-coverage"
           cmp -s "$postgres_runner/fixtures-before.txt" "$postgres_runner/fixtures-after.txt"

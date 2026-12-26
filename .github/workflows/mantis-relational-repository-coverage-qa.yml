@@ -64,3 +64,37 @@ jobs:
           name: mantis-relational-transaction-evidence
           path: ${{ runner.temp }}/relational-transaction-evidence/
           if-no-files-found: ignore
+      - name: Prepare the native Linux replay sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --version
+      - name: Verify execution continuity and retained PostgreSQL data
+        run: |
+          evidence="$RUNNER_TEMP/relational-continuity"
+          bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence" execution-continuity
+          grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq 'mode=execution-continuity' "$evidence/provenance.txt"
+          cmp -s "$evidence/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.verified and (.passed | length == 6) and (.subtests | length >= 8) and .missing_subtests == []' "$evidence/test-summary.json" >/dev/null
+          printf 'run_id=%s\n' "$GITHUB_RUN_ID" >>"$evidence/provenance.txt"
+          sha256sum "$evidence/coverage.out" | cut -d' ' -f1 >"$evidence/coverage.sha256"
+      - name: Publish verified relational continuity evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-relational-continuity-evidence
+          path: ${{ runner.temp }}/relational-continuity/
+          if-no-files-found: error
+          overwrite: true
+      - name: Preserve failed relational continuity diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-relational-continuity-failure-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/relational-continuity/provenance.txt
+            ${{ runner.temp }}/relational-continuity/status.txt
+            ${{ runner.temp }}/relational-continuity/bootstrap.txt
+            ${{ runner.temp }}/relational-continuity/test-summary.json
+          if-no-files-found: ignore

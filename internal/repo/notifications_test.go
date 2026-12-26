@@ -140,7 +140,7 @@ func TestMySQLNotificationConcurrentClaims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	t.Cleanup(s.Close)
 	bot, run := notificationFixture(t, s, fmt.Sprint(time.Now().UnixNano()))
 	t.Cleanup(func() {
 		_ = s.DeleteNotificationBot(bot.ID)
@@ -148,6 +148,17 @@ func TestMySQLNotificationConcurrentClaims(t *testing.T) {
 	})
 	if err = s.PutRun(run); err != nil {
 		t.Fatal(err)
+	}
+	deliveries, err := s.NotificationDeliveries(bot.ProjectID)
+	if err != nil || len(deliveries) != 1 {
+		t.Fatalf("expected one fixture delivery, got %d: %v", len(deliveries), err)
+	}
+	target := deliveries[0].ID
+	var unrelated int64
+	if err := s.DB.Model(&domain.NotificationDelivery{}).
+		Where("id <> ? AND status IN ?", target, []string{"pending", "sending"}).
+		Count(&unrelated).Error; err != nil || unrelated != 0 {
+		t.Fatalf("notification claim test requires an isolated queue: unrelated=%d err=%v", unrelated, err)
 	}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -159,8 +170,13 @@ func TestMySQLNotificationConcurrentClaims(t *testing.T) {
 			row, err := s.ClaimNotification(fmt.Sprint(i))
 			if err != nil {
 				t.Errorf("claim: %v", err)
+				return
 			}
 			if row != nil {
+				if row.ID != target {
+					t.Errorf("claim consumed a different delivery: %s", row.ID)
+					return
+				}
 				mu.Lock()
 				count++
 				mu.Unlock()

@@ -1,0 +1,96 @@
+{
+  "status": "gate-failed",
+  "source_commit": "1e7831513879b43de372035345257ae5998bc332",
+  "run": 51879091760,
+  "job": 160404735860,
+  "artifact_id": 17886570823,
+  "artifact_sha256": "61e27b4c6d3d6a5bb7acf5792668cbc3e0337cdff6a65cca0692b1e3e8308384",
+  "artifact_size": 15646,
+  "point_percentage": "83.5618",
+  "statement_coverage": {
+    "total": 164239,
+    "covered": 137241,
+    "missed": 26998
+  },
+  "minimum_percentage": "84.8",
+  "required_covered_statements": 139275,
+  "uncovered_statements_needed": 2034,
+  "by_uncovered_statements": [
+    {
+      "source": "agentflow/internal/engine/node_execute.go",
+      "covered": 812,
+      "uncovered": 198
+    },
+    {
+      "source": "agentflow/internal/httpapi/evolution_sop.go",
+      "covered": 776,
+      "uncovered": 197
+    },
+    {
+      "source": "agentflow/internal/httpapi/evolution_jobs.go",
+      "covered": 511,
+      "uncovered": 162
+    },
+    {
+      "source": "agentflow/internal/httpapi/assistant.go",
+      "covered": 1109,
+      "uncovered": 157
+    },
+    {
+      "source": "agentflow/internal/runner/daemon.go",
+      "covered": 717,
+      "uncovered": 153
+    },
+    {
+      "source": "agentflow/internal/httpapi/catalog.go",
+      "covered": 964,
+      "uncovered": 144
+    },
+    {
+      "source": "agentflow/internal/httpapi/evolution.go",
+      "covered": 558,
+      "uncovered": 144
+    },
+    {
+      "source": "agentflow/internal/tracker/service.go",
+      "covered": 886,
+      "uncovered": 140
+    },
+    {
+      "source": "agentflow/internal/evolution/assertions.go",
+      "covered": 385,
+      "uncovered": 135
+    },
+    {
+      "source": "agentflow/internal/httpapi/assistant_workbench.go",
+      "covered": 936,
+      "uncovered": 134
+    },
+    {
+      "source": "agentflow/internal/httpapi/notifications.go",
+      "covered": 447,
+      "uncovered": 133
+    },
+    {
+      "source": "agentflow/internal/evolution/sop_metrics.go",
+      "covered": 495,
+      "uncovered": 131
+    },
+    {
+      "source": "agentflow/internal/httpapi/clarify_jobs.go",
+      "covered": 524,
+      "uncovered": 124
+    },
+    {
+      "source": "agentflow/internal/runtime/sandbox_docker.go",
+      "covered": 559,
+      "uncovered": 123
+    },
+    {
+      "source": "agentflow/internal/httpapi/bot_clarify.go",
+      "covered": 458,
+      "uncovered": 122
+    }
+  ],
+  "scope": "Authoritative whole-Platform Go statement coverage for this exact older candidate. The current Platform run must independently meet the unchanged threshold."
+}

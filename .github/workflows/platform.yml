@@ -723,7 +723,8 @@ jobs:
           jq -e --arg source "$GITHUB_SHA" --arg profile "$mysql_profile_sha" --arg migration "$mysql_migration_sha" '
             .status == "passed" and .source_commit == $source and .coverage_sha256 == $profile and
             .schema_migration_sha256 == $migration and .mysql_version == "8.4.13" and
-            .independent_admission_schemas == 5 and (.cases | length == 35 and (unique | length == 35))
+            .independent_admission_schemas == 5 and .isolated_notification_claim_schema and
+            (.cases | length == 35 and (unique | length == 35))
           ' "$mysql_adapter/mysql-adapter-proof.json"
           profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover"
             --profile "$RUNNER_TEMP/go-binary.cover" --profile "$RUNNER_TEMP/go-native-cli.cover"

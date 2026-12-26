@@ -1,0 +1,127 @@
+name: Mantis PostgreSQL Runner coverage QA
+on:
+  push:
+    branches: [codex/mantis-postgres-runner-coverage]
+
+permissions:
+  contents: read
+
+jobs:
+  runner-coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            mantis/go.sum
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Prepare PostgreSQL and the native Runner sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16 postgresql-client-16 bubblewrap
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build embedded frontend assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Capture review, control and recovery coverage with PostgreSQL TLS
+        run: |
+          evidence="$RUNNER_TEMP/postgres-runner-evidence"
+          mkdir "$evidence"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          {
+            git rev-parse HEAD
+            go version
+            postgres --version
+          } > "$evidence/provenance.txt"
+          list_fixtures() { (compgen -G '/tmp/mantis-pg-schema.*' || true) | sort; }
+          list_fixtures > "$evidence/fixtures-before.txt"
+          status=0
+          for suite in notification control recovery; do
+            suite_status=0
+            MANTIS_RUNNER_COVERAGE_PROFILE="$evidence/$suite.cover" \
+              bash e2e/mantis/postgres-schema.sh "--runner-$suite" \
+              > "$evidence/$suite.jsonl" 2> "$evidence/$suite.stderr" || suite_status=$?
+            printf '%s\t%s\n' "$suite" "$suite_status" >> "$evidence/exit-status.tsv"
+            if [[ "$suite_status" != 0 ]]; then
+              status="$suite_status"
+            fi
+          done
+          list_fixtures > "$evidence/fixtures-after.txt"
+          cmp "$evidence/fixtures-before.txt" "$evidence/fixtures-after.txt"
+          test "$status" = 0
+      - name: Verify the actual test events and coverage files
+        run: |
+          python3 - "$RUNNER_TEMP/postgres-runner-evidence" <<'PY'
+          from collections import Counter
+          from hashlib import sha256
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          root = Path(sys.argv[1])
+          suites = {
+              "notification": (
+                  "HubDispatchSendsReviewNotice", "PostgresDispatchSendsReviewNotice",
+              ),
+              "control": (
+                  "HubDispatchBlocksAfterRunnerConfirmsCancellation",
+                  "PostgresDispatchRecoversCancellationAfterRestart",
+                  "PostgresDispatchFencesResultAfterAgentRevocation",
+                  "PostgresDispatchSealsCancellationBeforeCreation",
+              ),
+              "recovery": (
+                  "HubAutomaticDispatchRecoversAfterRestart",
+                  "HubDispatchBlocksAfterRunnerFailure",
+                  "HubDispatchRecordsLateRunnerResultAfterLeaseExpiry",
+                  "HubDispatchRecoversRunnerAfterLostReceipt",
+                  "HubDispatchRecoversRunnerInSameRequestAfterGatewayError",
+                  "PostgresDispatchAutomaticRecoversAcrossWorkers",
+                  "PostgresDispatchBlocksAfterRunnerFailure",
+                  "PostgresDispatchRecoversRunnerAfterLostReceipt",
+                  "PostgresDispatchRecoversRunnerInSameRequestAfterGatewayError",
+              ),
+          }
+          reports = {}
+          for suite, cases in suites.items():
+              logs = (root / f"{suite}.jsonl").read_text().splitlines()
+              if not any(re.fullmatch(r"16\.[0-9]+(?: [^|]+)?\|TLSv1\.[23]", line) for line in logs):
+                  raise SystemExit(f"{suite}: missing PostgreSQL TLS negotiation evidence")
+              events = [json.loads(line) for line in logs if line.startswith("{")]
+              events = [event for event in events if event.get("Package") == "agentflow/internal/runner"]
+              if any(event.get("Action") in {"fail", "skip"} for event in events):
+                  raise SystemExit(f"{suite}: a Runner case failed or skipped")
+              package_passes = [event for event in events if event.get("Action") == "pass" and not event.get("Test")]
+              passed = Counter(
+                  event["Test"] for event in events
+                  if event.get("Action") == "pass" and event.get("Test") and "/" not in event["Test"]
+              )
+              if passed != Counter(f"TestMantis{case}" for case in cases) or len(package_passes) != 1:
+                  raise SystemExit(f"{suite}: incomplete Runner execution: {passed}")
+              profile = (root / f"{suite}.cover").read_bytes()
+              if not profile.startswith(b"mode: atomic\n") or not re.search(rb"^agentflow/internal/runner/[^\n]+ [1-9][0-9]*$", profile, re.M):
+                  raise SystemExit(f"{suite}: missing Runner statement counters")
+              reports[suite] = {"cases": sorted(passed), "coverage_sha256": sha256(profile).hexdigest()}
+          source = (root / "provenance.txt").read_text().splitlines()[0]
+          (root / "receipt.json").write_text(json.dumps({"source_commit": source, "suites": reports}, indent=2) + "\n")
+          PY
+      - name: Preserve PostgreSQL Runner coverage and verification evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-postgres-runner-coverage
+          path: ${{ runner.temp }}/postgres-runner-evidence/
+          if-no-files-found: error

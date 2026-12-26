@@ -6,9 +6,9 @@ repository=$(cd "$(dirname "$0")/../.." && pwd)
 postgres_migrations=("$repository"/mantis/hub/storage/postgres/migrations/[0-9][0-9][0-9]_*.sql)
 expected_pg_version=${#postgres_migrations[@]}
 case "$#:${1:-}" in
-  0:|1:--go-only|1:--cli-only|1:--notification-relay|1:--runner-notification|1:--runner-control|2:--hub-ui|2:--registration-ui|3:--mongodb-stage) ;;
+  0:|1:--go-only|1:--cli-only|1:--notification-relay|1:--runner-notification|1:--runner-control|1:--runner-recovery|2:--hub-ui|2:--registration-ui|3:--mongodb-stage) ;;
   *)
-    printf 'Usage: %s [--go-only | --cli-only | --notification-relay | --runner-notification | --runner-control | --hub-ui <web-dist> | --registration-ui <web-dist> | --mongodb-stage <mongod> <mantis-hub>]\n' "$0" >&2
+    printf 'Usage: %s [--go-only | --cli-only | --notification-relay | --runner-notification | --runner-control | --runner-recovery | --hub-ui <web-dist> | --registration-ui <web-dist> | --mongodb-stage <mongod> <mantis-hub>]\n' "$0" >&2
     exit 2
     ;;
 esac
@@ -103,19 +103,29 @@ run_pg pg_ctl -D "$work/data" -l "$work/postgres.log" -w start >/dev/null
 url() {
   printf 'postgresql://mantis_fixture@127.0.0.1:%s/%s?sslmode=verify-full&sslrootcert=%s/server.crt&pool_max_conns=4' "$port" "$1" "$work"
 }
-if [[ "${1:-}" == --runner-notification || "${1:-}" == --runner-control ]]; then
-  if [[ "$1" == --runner-control ]]; then
-    runner_tests='^TestMantis(HubDispatchBlocksAfterRunnerConfirmsCancellation|PostgresDispatch(RecoversCancellationAfterRestart|FencesResultAfterAgentRevocation|SealsCancellationBeforeCreation))$'
-  else
-    runner_tests='^TestMantis(Hub|Postgres)DispatchSendsReviewNotice$'
-  fi
+runner_tests=
+runner_timeout=2m
+case "${1:-}" in
+  --runner-control)
+    runner_tests='^TestMantis(HubDispatchBlocksAfterRunnerConfirmsCancellation|PostgresDispatch(RecoversCancellationAfterRestart|FencesResultAfterAgentRevocation|SealsCancellationBeforeCreation))$' ;;
+  --runner-notification)
+    runner_tests='^TestMantis(Hub|Postgres)DispatchSendsReviewNotice$' ;;
+  --runner-recovery)
+    runner_timeout=5m
+    runner_tests='^TestMantis((Hub|Postgres)Dispatch(RecoversRunnerAfterLostReceipt|RecoversRunnerInSameRequestAfterGatewayError|BlocksAfterRunnerFailure)|HubDispatchRecordsLateRunnerResultAfterLeaseExpiry|HubAutomaticDispatchRecoversAfterRestart|PostgresDispatchAutomaticRecoversAcrossWorkers)$' ;;
+esac
+if [[ -n "$runner_tests" ]]; then
   database=mantis_test_runner_e2e
   createdb -h "$work/socket" -p "$port" -U mantis_fixture "$database"
   PGSSLMODE=verify-full PGSSLROOTCERT="$work/server.crt" psql -h 127.0.0.1 -p "$port" -U mantis_fixture -d "$database" \
     -X -Atc "SELECT current_setting('server_version'), version FROM pg_stat_ssl WHERE pid=pg_backend_pid()"
   make -s -C "$repository" MANTIS_OUT="$work/bin" mantis-hub
+  runner_args=(-v)
+  if [[ -n "${MANTIS_RUNNER_COVERAGE_PROFILE:-}" ]]; then
+    runner_args=(-json -covermode=atomic -coverpkg=agentflow/internal/... -coverprofile="$MANTIS_RUNNER_COVERAGE_PROFILE")
+  fi
   GIN_MODE=release MANTIS_HUB_BIN="$work/bin/mantis-hub" MANTIS_POSTGRES_RUNNER_E2E_DSN="$(url "$database")" \
-    go -C "$repository" test -p 1 -race -count=1 -timeout 2m -v ./internal/runner -run "$runner_tests"
+    go -C "$repository" test -p 1 -race -count=1 -timeout "$runner_timeout" "${runner_args[@]}" ./internal/runner -run "$runner_tests"
   exit
 fi
 if [[ "${1:-}" == --hub-ui || "${1:-}" == --registration-ui ]]; then

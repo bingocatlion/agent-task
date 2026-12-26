@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 候选 `57b75892` 的 Platform 整仓 Go 语句覆盖率为 83.6010%（137,369 / 164,315），仍差 1,971 条达到 84.8% 门禁。整仓已纳入 MySQL、真实 Docker 和 MongoDB 原生恢复的同提交覆盖率。门禁及依赖门禁的 `platform-required` 作业失败。双库三机物理复验继续开放。 [整仓覆盖回执](mantis-platform-go-coverage-51887351191-receipt.json) [门禁作业](https://github.com/bingocatlion/agent-task/actions/runs/51887351191/job/160431993291)
   - 候选 `5ff5022a` 的共享 LOOP 会话专项 4 项通过。双 SQLite 核对会话打开、历史列表、需求筛选和详情的所选库权限；需求迁出后隐藏原关联，运行项目变化后拒绝会话读取。平台原有成员权限和只读视图回归通过。 [共享会话回执](mantis-shared-conversations-51885902589-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51885902589/job/160415894894)
   - 候选 `af8c981c` 的代理执行工作区、Runner 接力、终端会话与 Bash 补全均用真实容器复验，共 6 项通过，无跳过，夹具已清理。累计专项去重覆盖增量增至 318 条，其中此专项新增 24 条未变更源文件语句。Platform 将在同提交重新测量该专项。 [Docker 回执](mantis-docker-workspace-51883497213-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51883497213)
   - `1e783151` 的 Platform 整仓覆盖率为 83.5618%（137,241 / 164,239），距离既定 84.8% 门禁仍差 2,034 条。该结果只对应这一提交。 [整仓覆盖回执](mantis-platform-go-coverage-51879091760-receipt.json) [门禁作业](https://github.com/bingocatlion/agent-task/actions/runs/51879091760/job/160404735860)

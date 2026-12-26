@@ -73,6 +73,16 @@ func TestEvolutionAssetPinsUseSelectedRunAuthorization(t *testing.T) {
 	issue := domain.Issue{ID: "pin-linked-issue", ProjectID: "pin-project", Title: "Historical run"}
 	must(selected.PutIssue(issue))
 	seed(selected, historicalID, "", domain.TelemetryContext{IssueID: issue.ID})
+	// Current admission stamps the Issue project when it creates a Run.
+	// Restore the pre-admission row shape to exercise the legacy Issue lookup.
+	must(selected.DB.Exec(`UPDATE runs SET execution_context=json_remove(CAST(execution_context AS TEXT), '$.projectId'),
+		quota_project_id=NULL WHERE id=?`, historicalID).Error)
+	if run, found := selected.RunState(historicalID); !found || run.ExecutionContext.ProjectID != "" || run.ExecutionContext.IssueID != issue.ID {
+		t.Fatal("the historical fixture must carry only the original Issue reference")
+	}
+	if scope, found, err := selected.RunAccess(historicalID); err != nil || !found || scope.ProjectID != issue.ProjectID {
+		t.Fatalf("the selected store did not resolve the historical Issue scope: %+v, %v", scope, err)
+	}
 	for _, id := range []string{visibleID, missingID, foreignID, privateID, historicalID} {
 		must(env.store.PutRunAssetPins([]domain.RunAssetPin{{RunID: id, AssetKind: domain.EvoAssetAgent,
 			AssetID: env.agent.ID, Version: 3, Hash: domain.ContentHash(env.agent.Prompt)}}))
@@ -101,15 +111,11 @@ func TestEvolutionAssetPinsUseSelectedRunAuthorization(t *testing.T) {
 	requestJSONAuthed[map[string]string](t, router, viewer, http.MethodGet, path(privateID), nil, http.StatusForbidden)
 
 	runAccess.afterRead = func() {
-		run, found := selected.RunState(historicalID)
-		if !found {
-			t.Fatal("missing historical run before changing its recorded scope")
-		}
-		run.ExecutionContext.ProjectID = "pin-foreign"
-		must(selected.PutRun(run))
+		issue.ProjectID = "pin-foreign"
+		must(selected.PutIssue(issue))
 		scope, found, err := selected.RunAccess(historicalID)
 		must(err)
-		if !found || scope.ProjectID != "pin-foreign" {
+		if !found || scope.ProjectID != issue.ProjectID {
 			t.Fatalf("the fixture did not change the selected run scope: %+v", scope)
 		}
 	}

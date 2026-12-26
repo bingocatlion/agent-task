@@ -419,6 +419,7 @@ jobs:
             ${{ runner.temp }}/execution-migration-coverage/provenance.txt
             ${{ runner.temp }}/execution-migration-coverage/status.txt
             ${{ runner.temp }}/execution-migration-coverage/status-bootstrap.txt
+            ${{ runner.temp }}/execution-migration-coverage/status-mysql-bootstrap.txt
             ${{ runner.temp }}/execution-migration-coverage/test-summary.json
             ${{ runner.temp }}/execution-migration-coverage/unit-summary.json
           if-no-files-found: ignore

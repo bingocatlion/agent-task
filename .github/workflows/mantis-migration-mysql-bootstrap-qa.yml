@@ -1,0 +1,55 @@
+name: Mantis MySQL bootstrap and empty repository anchors QA
+
+on:
+  push:
+    branches: [codex/mantis-migration-mysql-bootstrap]
+
+permissions:
+  contents: read
+
+jobs:
+  mr-repository-anchors-empty:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded execution assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Verify the pinned MySQL fixture and authenticated empty repository anchors
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/execution-migration-coverage"
+          bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" mr-repository-anchors-empty
+          printf 'run_id=%s\n' "$GITHUB_RUN_ID" >> "$evidence/provenance.txt"
+          grep -Fxq 'mysql_bootstrap_image=ready' "$evidence/status-mysql-bootstrap.txt"
+          grep -Fxq 'mysql_bootstrap_source_readiness=ready' "$evidence/status-mysql-bootstrap.txt"
+          go_version=$(awk '$1 == "go" { print "go" $2; exit }' go.mod)
+          python3 -B scripts/verify-mantis-mongodb-history-coverage.py "$evidence" --mode mr-repository-anchors-empty \
+            --sha "$GITHUB_SHA" --version "$go_version" --run "$GITHUB_RUN_ID"
+      - name: Preserve sanitized bootstrap and migration receipts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-migration-mysql-bootstrap
+          path: |
+            ${{ runner.temp }}/execution-migration-coverage/provenance.txt
+            ${{ runner.temp }}/execution-migration-coverage/status.txt
+            ${{ runner.temp }}/execution-migration-coverage/status-bootstrap.txt
+            ${{ runner.temp }}/execution-migration-coverage/status-mysql-bootstrap.txt
+            ${{ runner.temp }}/execution-migration-coverage/test-summary.json
+            ${{ runner.temp }}/execution-migration-coverage/coverage.out
+            ${{ runner.temp }}/execution-migration-coverage/cli-coverage.out
+          if-no-files-found: warn

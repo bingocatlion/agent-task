@@ -1,0 +1,22 @@
+{
+  "status": "passed-linux-runner-checkpoint-publication-regression",
+  "source_commit": "d1f20e9a19e56f11fbc93944291f024455a09b5a",
+  "run": 51921252969,
+  "job": 160528756538,
+  "artifact_id": 17901862013,
+  "artifact_sha256": "f0ba90e39f478025a298b141f053851fb7118abc312b1056ba8927247a39ca81",
+  "profile_sha256": "33cfb58d3e5c584d190dfbc81bb965de7fddd68dd27bb61bb78cb80f1c9b2fbe",
+  "case": "TestRunnerCheckpointRecoveryOnHost",
+  "verification": [
+    "expired grant cannot publish",
+    "a lost response replays the same identity",
+    "a missing workspace with a durable publication marker cannot be republished",
+    "after the same identity is restored, replay returns the original receipt"
+  ],
+  "diagnostic_platform_baseline": "8cd7e939c06bc1211f243aca4413df2ac1a37b81",
+  "additional_covered_statements_in_unchanged_runner_files": 2,
+  "previously_covered_statements_executed": 304,
+  "additional_statements_by_file": {
+    "agentflow/internal/runner/checkpoint_recovery_local.go": 2
+  }
+}

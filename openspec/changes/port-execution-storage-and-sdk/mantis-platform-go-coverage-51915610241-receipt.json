@@ -1,0 +1,15 @@
+{
+  "status": "threshold-failed-compact-report-verified",
+  "source_commit": "8cd7e939c06bc1211f243aca4413df2ac1a37b81",
+  "run": 51915610241,
+  "coverage_job": 160522857492,
+  "artifact_id": 17901725066,
+  "artifact_sha256": "7d206981c8cfadd7891b0ed4b8bd92333f7ae1678f15a418757de0d8eadee592",
+  "statement_threshold_percent": 84.8,
+  "statement_percent": 83.8451,
+  "statements_covered": 137802,
+  "statements_total": 164353,
+  "statements_to_threshold": 1570,
+  "previous_covered_statements_delta": 104,
+  "scope": "Every merged statement block and per-file row was checked against the official aggregate. This records the coverage failure for 8cd7e939. The next source commit, 1dcfe388, has a separate Platform run."
+}

@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 8cd7e939 的整仓 Go 语句覆盖率为 83.8451%（137,802 / 164,353）。归档摘要和逐文件语句均已核对，较上一轮覆盖数增加 104，距 84.8% 门槛还差 1,570 条。集成候选 1dcfe388 已启动独立的整仓复验。 [覆盖率回执](mantis-platform-go-coverage-51915610241-receipt.json) [正式汇总](https://github.com/bingocatlion/agent-task/actions/runs/51915610241/job/160522857492) [新候选整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/51919531187)
   - 39d10d63 的 LOOP 策略三项 HTTP 回归已通过。Codex、Claude 模型可使用选定库账号保存，撤销选定凭据或账号读取失效时拒绝更改并保留原策略。 [策略模型回执](mantis-sop-policy-models-51916265359-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51916265359/job/160512772694)
   - 7a88cfe6 整仓 Go 覆盖率为 83.7829%（137,698 / 164,351）。逐文件核对正式明细后，较 f184a1cb 增加 49 条，距 84.8% 仍差 1,672 条。 [覆盖率回执](mantis-platform-go-coverage-51912031021-receipt.json) [正式汇总](https://github.com/bingocatlion/agent-task/actions/runs/51912031021/job/160511418020)
   - 候选 39d10d63 将 LOOP 策略模型校验切到选定执行账号。Codex 与 Claude 使用各自的凭据和模型标识，CodeBuddy 继续核对其个人及共享目录。回归覆盖选定库缺少凭据或无法读取时拒绝保存，保留原策略并给出诊断。专项 CI 正在复验。 [策略模型专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51916265359)
@@ -127,6 +128,8 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - 集成候选 1dcfe388 的 Linux amd64 Execution 和 Runner 已构建并核对归档、源码树、内嵌版本及二进制摘要。对照制品与 MongoDB、ScyllaDB 的历史物理回执一致。本机已准备双库测试证书，三机实测待 WireGuard 握手确认。 [制品回执](mantis-integrated-rf3-build-51919832740-receipt.json) [发布制品构建](https://github.com/bingocatlion/agent-task/actions/runs/51919832740)
+  - d1f20e9a 的 Linux Runner 检查点回归通过。过期授权无法发布工作区，已有持久化发布记录时，原工作区缺失也不会创建替代工作区，原工作区复位后仍返回原回执。相对上一轮整仓报告，两条此前未覆盖的 Runner 语句已执行。 [Runner 回执](mantis-runner-checkpoint-51921252969-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51921252969/job/160528756538)
   - 8cd7e939 同提交的 ScyllaDB TLS RF3 单机三容器复验通过七项。两个 Hub 完成启动与审计，数据库成员数按 3、2、1、3 变化，少数派拒绝写入，恢复后重放两份原回执。独立物理三机验收仍需执行。 [同提交回执](mantis-scylla-team-51915610241-receipt.json) [Platform 作业](https://github.com/bingocatlion/agent-task/actions/runs/51915610241/job/160510707569)
   - 5538975d 进一步核对 ScyllaDB 故障前、停一节点、失去多数派及恢复后的原成员地址、Host ID 和机架。MongoDB 和 ScyllaDB 的 503 也须对应明确的存储不可用。八项验证器回归通过，aacca503 的物理归档用两份原发布二进制完整复核通过。 [验收校验提交](https://github.com/bingocatlion/agent-task/commit/5538975de3da8e0cf97fc9a94f1a22ebd23da25f)
   - 已核验 8cd7e939 Linux amd64 发布归档、Execution 和 Runner 的摘要、源码树与两份二进制内嵌版本。新版三机夹具和两套新 TLS 证书已在本机准备。物理复验待 WireGuard 握手授权。 [发布制品回执](mantis-integrated-rf3-build-51916749811-receipt.json) [发布构建](https://github.com/bingocatlion/agent-task/actions/runs/51916749811)

@@ -19,6 +19,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/issuestore"
 	"agentflow/internal/runstore/scylladb"
+	"agentflow/internal/workflowstore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -69,6 +70,10 @@ func TestScyllaExecutionIssueContentHTTPScopesListAndMoves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	workflows, err := scylladb.OpenWorkflowsRepo(ctx, reader, keyspace, workflowstore.Lookups{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	store := &scyllaIssueListProbe{IssuesRepo: issues}
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
 	t.Setenv("AGENTFLOW_TRUST_IDENTITY_HEADERS", "false")
@@ -107,7 +112,7 @@ func TestScyllaExecutionIssueContentHTTPScopesListAndMoves(t *testing.T) {
 		}
 	}
 	dependencies := &deps{fixedExecution: true, issueStore: store, projectAccess: readerProjects, projectSettings: readerProjects,
-		accountStore: readerAccounts, tokenStore: readerTokens}
+		accountStore: readerAccounts, tokenStore: readerTokens, workflowReader: workflows}
 	handler := issuesHandlers{deps: dependencies}
 	router := gin.New()
 	router.Use((&tokenHandlers{deps: dependencies}).userAccessAuth(), dependencies.assetWriteGuard())
@@ -194,6 +199,9 @@ func TestScyllaExecutionIssueContentHTTPScopesListAndMoves(t *testing.T) {
 	check(http.MethodPut, collection, edit, memberToken, http.StatusOK)
 	edit.ProjectID, edit.AssigneeUserID = projectB, other
 	check(http.MethodPut, collection, edit, memberToken, http.StatusForbidden)
+	dependencies.workflowReader = nil
+	check(http.MethodPut, collection, edit, ownerToken, http.StatusServiceUnavailable)
+	dependencies.workflowReader = workflows
 	check(http.MethodPut, collection, edit, ownerToken, http.StatusOK)
 
 	check(http.MethodGet, detailPath, nil, viewerToken, http.StatusForbidden)

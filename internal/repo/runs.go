@@ -533,14 +533,9 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 }
 
 func (r *RunsRepo) RunViewContext(ctx context.Context, id string) (domain.Run, bool, error) {
-	reader := *r
-	reader.deps = &deps{DB: r.DB.WithContext(ctx)}
-	return reader.readRunView(id)
-}
-
-func (r *RunsRepo) readRunView(id string) (domain.Run, bool, error) {
+	db := r.DB.WithContext(ctx)
 	var row runRow
-	err := r.DB.Where("id = ?", id).Take(&row).Error
+	err := db.Where("id = ?", id).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return domain.Run{}, false, nil
 	}
@@ -548,13 +543,13 @@ func (r *RunsRepo) readRunView(id string) (domain.Run, bool, error) {
 		return domain.Run{}, false, err
 	}
 	run := runFromRow(row)
-	if err := r.loadRunNodesFrom(r.runViewNodesQuery(), &run); err != nil {
+	if err := r.loadRunNodesFrom(r.runViewNodesQuery(db), &run); err != nil {
 		return domain.Run{}, false, err
 	}
-	if err := r.loadArtifactMeta(&run); err != nil {
+	if err := loadRunArtifactMeta(db, &run); err != nil {
 		return domain.Run{}, false, err
 	}
-	events, err := runTimingEvents(r.DB, []string{run.ID})
+	events, err := runTimingEvents(db, []string{run.ID})
 	if err != nil {
 		return domain.Run{}, false, err
 	}
@@ -562,7 +557,7 @@ func (r *RunsRepo) readRunView(id string) (domain.Run, bool, error) {
 	run.Timing = &timing
 	if run.WorkflowSnapshot.CollaborationMode == "group" {
 		var rows []runEventRow
-		if err := r.DB.Where("run_id = ?", id).Order("seq DESC").Limit(80).Find(&rows).Error; err != nil {
+		if err := db.Where("run_id = ?", id).Order("seq DESC").Limit(80).Find(&rows).Error; err != nil {
 			return domain.Run{}, false, err
 		}
 		for i := len(rows) - 1; i >= 0; i-- {
@@ -573,12 +568,12 @@ func (r *RunsRepo) readRunView(id string) (domain.Run, bool, error) {
 		}
 	} else {
 		if run.WorkflowSnapshot.AutoSelectSandbox {
-			if err := r.loadRunViewEvent(&run, domain.RunEventSandboxSelected, "seq"); err != nil {
+			if err := loadRunViewEvent(db, &run, domain.RunEventSandboxSelected, "seq"); err != nil {
 				return domain.Run{}, false, err
 			}
 		}
 		if run.FailedBeforeAutoAssignment() {
-			if err := r.loadRunViewEvent(&run, domain.RunEventFailed, "seq DESC"); err != nil {
+			if err := loadRunViewEvent(db, &run, domain.RunEventFailed, "seq DESC"); err != nil {
 				return domain.Run{}, false, err
 			}
 		}
@@ -586,9 +581,9 @@ func (r *RunsRepo) readRunView(id string) (domain.Run, bool, error) {
 	return run, true, nil
 }
 
-func (r *RunsRepo) loadRunViewEvent(run *domain.Run, kind, order string) error {
+func loadRunViewEvent(db *gorm.DB, run *domain.Run, kind, order string) error {
 	var row runEventRow
-	result := r.DB.Select("payload").Where("run_id = ? AND type = ?", run.ID, kind).
+	result := db.Select("payload").Where("run_id = ? AND type = ?", run.ID, kind).
 		Order(order).Limit(1).Find(&row)
 	if result.Error != nil {
 		return result.Error
@@ -804,7 +799,7 @@ func (r *RunsRepo) loadRunNodes(run *domain.Run) error {
 // Keep one extra character beyond each HTTP byte limit so the existing
 // clipRunText still decides whether to append an ellipsis, including UTF-8.
 // Engine state reads retain the complete payload through loadRunNodes.
-func (r *RunsRepo) runViewNodesQuery() *gorm.DB {
+func (r *RunsRepo) runViewNodesQuery(db *gorm.DB) *gorm.DB {
 	parts := []string{"payload"}
 	postgres := "payload::jsonb"
 	for _, field := range []struct {
@@ -831,9 +826,9 @@ func (r *RunsRepo) runViewNodesQuery() *gorm.DB {
 		}
 	}
 	if r.isPostgres() {
-		return r.DB.Select("run_id, node_id, " + postgres + " AS payload")
+		return db.Select("run_id, node_id, " + postgres + " AS payload")
 	}
-	return r.DB.Select("run_id, node_id, JSON_SET(" + strings.Join(parts, ", ") + ") AS payload")
+	return db.Select("run_id, node_id, JSON_SET(" + strings.Join(parts, ", ") + ") AS payload")
 }
 
 func (r *RunsRepo) loadRunNodesFrom(q *gorm.DB, run *domain.Run) error {
@@ -954,8 +949,12 @@ func (r *RunsRepo) loadRunHeavy(run *domain.Run) error {
 }
 
 func (r *RunsRepo) loadArtifactMeta(run *domain.Run) error {
+	return loadRunArtifactMeta(r.DB, run)
+}
+
+func loadRunArtifactMeta(db *gorm.DB, run *domain.Run) error {
 	var rows []runArtifactRow
-	if err := r.DB.Select("id", "run_id", "node_id", "attempt", "name", "path", "media_type", "size_bytes", "sha256", "repository_dir", "blob_id", "created_at").
+	if err := db.Select("id", "run_id", "node_id", "attempt", "name", "path", "media_type", "size_bytes", "sha256", "repository_dir", "blob_id", "created_at").
 		Where("run_id = ?", run.ID).Find(&rows).Error; err != nil {
 		return err
 	}

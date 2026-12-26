@@ -28,7 +28,10 @@ func (d deps) workflowCatalog() workflowstore.Reader {
 	if d.workflowReader != nil {
 		return d.workflowReader
 	}
-	return d.repo.CatalogRepo
+	if d.repo != nil {
+		return d.repo.CatalogRepo
+	}
+	return nil
 }
 
 func (d deps) runnerTeamAccess() runnerstore.TeamAccess {

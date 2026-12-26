@@ -1,0 +1,31 @@
+{
+  "status": "linux-continuity-tests-passed-workflow-postcheck-failed",
+  "source_commit": "2e78cc594f4db1a4cb9323f11639f58a382e90b0",
+  "run": 51940522523,
+  "job": 160589789046,
+  "artifact_id": 17909642364,
+  "artifact_sha256": "204d7b01d0e8f474702ed516fed6745f273a49a4fbbb7298a893e0b106e7fb7b",
+  "coverage_sha256": "6cd22f3b922eabdb4377e7dd2b180a0c19aef976a67f3341b4abe4b268588498",
+  "test_cases": [
+    "TestMySQLExecutionReleaseLifecycle",
+    "TestMySQLRunnerRejectsExpiredAndPriorLeaseWrites",
+    "TestRelationalExecutionContinuity"
+  ],
+  "test_subcases": [
+    "TestRelationalExecutionContinuity/MySQL",
+    "TestRelationalExecutionContinuity/MySQL/SelectedReplay",
+    "TestRelationalExecutionContinuity/Postgres",
+    "TestRelationalExecutionContinuity/Postgres/SelectedReplay",
+    "TestRelationalExecutionContinuity/SQLite",
+    "TestRelationalExecutionContinuity/SQLite/SelectedReplay"
+  ],
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "workflow_postcheck_failure": "Extra literal + argument to jq; fixed in 38802329.",
+  "coverage_comparison": {
+    "baseline_commit": "e1890f17190f6a4ecc9189237eda410051827094",
+    "matched_additional_dual_database_hits": 20,
+    "matched_additional_local_postgres_retained_hits": 3,
+    "union_additional_hits": 23
+  }
+}

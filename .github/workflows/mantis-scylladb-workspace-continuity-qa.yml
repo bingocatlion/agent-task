@@ -40,6 +40,7 @@ jobs:
       - name: Verify script continuity, review rework and cleanup before release
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          go test -mod=readonly -p=2 -count=1 ./internal/httpapi -run '^TestExecutionBinaryCoverageDirectory$'
           evidence="$RUNNER_TEMP/workspace-continuity"
           mkdir "$evidence"
           result=0

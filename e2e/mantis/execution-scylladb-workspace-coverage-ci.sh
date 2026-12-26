@@ -106,6 +106,9 @@ phase='test'
 export MANTIS_EXECUTION_BIN="$2"
 export MANTIS_RUNNER_BIN="$3"
 export GOCOVERDIR="$scratch/process-coverage"
+if (( ${#http_coverage[@]} > 0 )); then
+  export MANTIS_TEST_PROCESS_COVERAGE_DIR="$GOCOVERDIR"
+fi
 if [[ $mode == git-checkout ]]; then
   export MANTIS_TEST_SCYLLADB_GIT_HTTPS=1
 fi
@@ -261,7 +264,7 @@ if http_profile.is_file():
     minimum_counter_files = 2
 for path in profile_paths:
     with path.open() as stream:
-        if next(stream).strip() != "mode: set":
+        if next(stream, "").strip() != "mode: set":
             sys.exit(f"Expected set-mode coverage in {path.name}.")
         for line in stream:
             block, statements, count = line.split()

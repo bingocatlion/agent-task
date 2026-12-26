@@ -448,12 +448,16 @@ func (h *evolutionHandlers) checkSOPBatchAutoTriggerWithRuns(policy domain.EvoSO
 }
 
 func (h *evolutionHandlers) workflowPreferredModel(wf domain.WorkflowDefinition) string {
+	lookupRole := h.repo.Agent
+	if h.assetCatalog != nil {
+		lookupRole = h.assetCatalog.Agent
+	}
 	for _, node := range wf.Nodes {
 		if strings.TrimSpace(node.AgentID) == "" {
 			continue
 		}
-		agent, ok := h.repo.Agent(node.AgentID)
-		if !ok {
+		agent, ok := lookupRole(node.AgentID)
+		if !ok || !evaluationAssetVisible(wf.ProjectID, agent.ProjectID, agent.Shared) {
 			continue
 		}
 		m := strings.TrimSpace(agent.Model)

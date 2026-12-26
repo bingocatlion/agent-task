@@ -56,13 +56,11 @@ func (h *evolutionHandlers) generateSOPAssertions(c *gin.Context) {
 
 	// Try LLM compilation when the requesting user has usable model credentials.
 	if current, loggedIn := h.requestUser(c.Request, true); loggedIn {
-		if user, found := h.repo.User(current.ID); found {
+		if user, found := h.readEvolutionAccount(current.ID); found {
 			pol := h.repo.EvoSOPPolicy(req.ProjectID, wf.ID)
 			model := strings.TrimSpace(pol.Model)
 			if model == "" {
-				if proj, ok := h.repo.Project(req.ProjectID); ok && proj.SOPDetection != nil {
-					model = strings.TrimSpace(proj.SOPDetection.Model)
-				}
+				model = h.sopDetectionModel(req.ProjectID)
 			}
 			if resolvedUser, resolvedModel, credOK := h.applySOPModelCredentials(c.Request.Context(), user, model, wf, true); credOK {
 				sys, userPrompt := evolution.BuildAssertionGenPrompt(wf, prompt, sopRuns)

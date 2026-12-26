@@ -1,0 +1,49 @@
+name: Mantis selected LOOP assertion authority QA
+on:
+  push:
+    branches: [codex/mantis-sop-assertion-authority-qa]
+permissions:
+  contents: read
+jobs:
+  assertion-authority:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Prepare embedded UI assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Verify selected account, workflow and project evidence
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/sop-assertion-authority"
+          mkdir "$evidence"
+          printf 'commit=%s\nrun_id=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > "$evidence/provenance.txt"
+          go version >> "$evidence/provenance.txt"
+          go test -mod=readonly -p=2 -count=1 -timeout=2m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$evidence/coverage.out" ./internal/httpapi \
+            -run '^(TestSOPAssertionGenerationUsesSelectedExecutionAuthority|TestSOPAssertionsGenerateSaveAndAutoReleaseGuard)$' \
+            > "$RUNNER_TEMP/sop-assertion-events.jsonl"
+          jq -es '[.[] | select(.Action == "pass" and .Test != null) | .Test] | sort |
+            . == ["TestSOPAssertionGenerationUsesSelectedExecutionAuthority", "TestSOPAssertionsGenerateSaveAndAutoReleaseGuard"]' \
+            "$RUNNER_TEMP/sop-assertion-events.jsonl" > "$evidence/verification.json"
+          sha256sum "$evidence/coverage.out" | cut -d ' ' -f1 > "$evidence/coverage.sha256"
+      - name: Preserve coverage and sanitized verification
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-sop-assertion-authority
+          path: ${{ runner.temp }}/sop-assertion-authority/
+          if-no-files-found: warn

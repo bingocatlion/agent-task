@@ -92,10 +92,10 @@ jobs:
           done
           (cd "$work" && sha256sum native/mantis-execution native/mantis-runner agentflow-restore.test scylla-workload.test) \
             > "$work/evidence/binaries.sha256"
-      - name: Verify historical report staging and abort with the measured Execution binary
+      - name: Verify historical report staging, abort and return of canceled runs
         run: |
           work="$RUNNER_TEMP/scylla-native-return"
-          for mode in report-history report-history-v2; do
+          for mode in report-history report-history-v2 cancelled-unclaimed; do
             fixture="$work/$mode-fixture"
             status=0
             bash e2e/mantis/run-scylladb-v27-restore-fixture.sh "--$mode" \
@@ -113,6 +113,10 @@ jobs:
             "$work/evidence/report-history-test.log"
           grep -Fq 'SCYLLA_REPORT_HISTORY_ABORT verified terminal offline abort, original writer resumption and candidate writer refusal' \
             "$work/evidence/report-history-v2-test.log"
+          grep -Fq 'REVERSE_CANCELLED_UNCLAIMED verified original cancellation and source-free MySQL candidate' \
+            "$work/evidence/cancelled-unclaimed-test.log"
+          grep -Fq 'REVERSE_CANCELLED_UNCLAIMED verified SQL 055 history and guarded 056 Worker readback' \
+            "$work/evidence/cancelled-unclaimed-test.log"
       - name: Verify native return, recommission and ordinary runtime restart
         run: |
           work="$RUNNER_TEMP/scylla-native-return"
@@ -219,6 +223,7 @@ jobs:
               "agentflow/internal/executionstorage/mysql_migration_scylla_return_post_write.go",
               "agentflow/internal/runstore/scylladb/mysql_project_stage.go",
               "agentflow/internal/runstore/scylladb/mysql_project_handoff.go",
+              "agentflow/internal/runstore/scylladb/mysql_project_reverse_reconciliation.go",
               "agentflow/internal/runstore/scylladb/mysql_project_restore.go",
               "agentflow/internal/runstore/scylladb/mysql_project_cutover_runtime.go",
               "agentflow/internal/runstore/scylladb/catalog_cutover_business_domains.go",
@@ -278,6 +283,8 @@ jobs:
             ${{ runner.temp }}/scylla-native-return/evidence/report-history-cleanup.log
             ${{ runner.temp }}/scylla-native-return/evidence/report-history-v2-test.log
             ${{ runner.temp }}/scylla-native-return/evidence/report-history-v2-cleanup.log
+            ${{ runner.temp }}/scylla-native-return/evidence/cancelled-unclaimed-test.log
+            ${{ runner.temp }}/scylla-native-return/evidence/cancelled-unclaimed-cleanup.log
             ${{ runner.temp }}/scylla-native-return/evidence/profile-summary.json
             ${{ runner.temp }}/scylla-native-return/evidence/binaries.sha256
           if-no-files-found: error

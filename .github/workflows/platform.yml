@@ -1581,7 +1581,11 @@ jobs:
             "$native_return/evidence/report-history-test.log"
           grep -Fq 'SCYLLA_REPORT_HISTORY_ABORT verified terminal offline abort, original writer resumption and candidate writer refusal' \
             "$native_return/evidence/report-history-v2-test.log"
-          for mode in report-history report-history-v2; do
+          grep -Fq 'REVERSE_CANCELLED_UNCLAIMED verified original cancellation and source-free MySQL candidate' \
+            "$native_return/evidence/cancelled-unclaimed-test.log"
+          grep -Fq 'REVERSE_CANCELLED_UNCLAIMED verified SQL 055 history and guarded 056 Worker readback' \
+            "$native_return/evidence/cancelled-unclaimed-test.log"
+          for mode in report-history report-history-v2 cancelled-unclaimed; do
             for witness in 'test_exit=0 harness_exit=0 cleanup_exit=0' scylla_cleanup=0 \
               owned_mysql_containers_remaining=0 owned_mysql_networks_remaining=0; do
               grep -Fxq "$witness" "$native_return/evidence/$mode-cleanup.log"
@@ -1595,6 +1599,7 @@ jobs:
             internal/executionstorage/mysql_migration_scylla_return_post_write.go \
             internal/runstore/scylladb/mysql_project_stage.go \
             internal/runstore/scylladb/mysql_project_handoff.go \
+            internal/runstore/scylladb/mysql_project_reverse_reconciliation.go \
             internal/runstore/scylladb/mysql_project_restore.go \
             internal/runstore/scylladb/mysql_project_cutover_runtime.go \
             internal/runstore/scylladb/catalog_cutover_business_domains.go \

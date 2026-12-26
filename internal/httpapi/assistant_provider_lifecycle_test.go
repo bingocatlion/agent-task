@@ -28,6 +28,88 @@ func postAssistantProviderTurn(t *testing.T, user domain.User, path string, hand
 	return rec
 }
 
+func TestAssistantCatalogAndTurnsUseSelectedAccount(t *testing.T) {
+	t.Setenv(assistantSponsorLoginEnv, "")
+	h, actor := workbenchFixture(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	legacyModels := []domain.CLIModel{{ID: "legacy-model"}}
+	if _, err := h.repo.UpdateUserCredentials(actor.ID, repo.UserCredentialUpdate{CodexAPIKey: "fixture-legacy", CodexModels: &legacyModels}); err != nil {
+		t.Fatal(err)
+	}
+	if err := selected.PutUser(domain.User{ID: actor.ID, LoginName: actor.LoginName, StaffID: actor.StaffID}); err != nil {
+		t.Fatal(err)
+	}
+	h.accountStore = selected.UsersRepo
+	update := func(t *testing.T, body string) {
+		t.Helper()
+		id := fmt.Sprint(actor.ID)
+		c, rec := workbenchContext(actor, http.MethodPut, "/api/users/"+id+"/credentials", bytes.NewBufferString(body))
+		c.Params = gin.Params{{Key: "id", Value: id}}
+		(&usersHandlers{deps: h.deps}).user(c)
+		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "fixture-selected") {
+			t.Fatalf("credential update returned %d or included the fixture key", rec.Code)
+		}
+	}
+	h.generate = func(_ context.Context, _ string, user domain.User) (string, error) {
+		if user.ID != actor.ID || user.CodexAPIKey != "fixture-selected" {
+			return "", fmt.Errorf("turn did not use the selected account credential")
+		}
+		return `{"message":"Selected account reply","drafts":[]}`, nil
+	}
+
+	for _, endpoint := range []struct {
+		name string
+		path string
+		post func(*gin.Context)
+		want int
+	}{
+		{"chat", "/api/assistant/chat", h.chat, http.StatusOK},
+		{"generation", "/api/assistant/generations", h.startGeneration, http.StatusAccepted},
+	} {
+		t.Run(endpoint.name, func(t *testing.T) {
+			req := assistantRequest{SessionID: "selected-provider-" + endpoint.name, Model: "codex:selected-model", Messages: []assistantMessage{{Role: "user", Content: "Run a check"}}}
+			rec := postAssistantProviderTurn(t, actor, endpoint.path, endpoint.post, req)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "配置 Codex API Key") {
+				t.Fatalf("turn without a selected credential returned %d: %s", rec.Code, rec.Body)
+			}
+			update(t, `{"codexApiKey":"fixture-selected","codexModels":[{"id":"selected-model"}]}`)
+			t.Cleanup(func() { update(t, `{"codexApiKeyClear":true}`) })
+			legacy, _ := h.repo.User(actor.ID)
+			if legacy.CodexAPIKey != "fixture-legacy" {
+				t.Fatal("credential update changed the primary account")
+			}
+			c, catalog := workbenchContext(actor, http.MethodGet, "/api/assistant/models", bytes.NewBuffer(nil))
+			h.models(c)
+			if catalog.Code != http.StatusOK || !strings.Contains(catalog.Body.String(), `"id":"codex:selected-model"`) || strings.Contains(catalog.Body.String(), "legacy-model") {
+				t.Fatalf("models did not use the selected account: status=%d", catalog.Code)
+			}
+			rec = postAssistantProviderTurn(t, actor, endpoint.path, endpoint.post, req)
+			if rec.Code != endpoint.want {
+				t.Fatalf("turn with a selected credential returned %d: %s", rec.Code, rec.Body)
+			}
+			if endpoint.want == http.StatusAccepted {
+				waitForCompletedGeneration(t, h, actor.ID, req.SessionID)
+			}
+			saved, found := h.repo.AssistantSession(actor.ID, req.SessionID)
+			if !found || saved.Model != req.Model || len(saved.Messages) != 2 || !strings.Contains(saved.Messages[1].Content, "Selected account reply") {
+				t.Fatalf("selected provider turn did not finish in its original conversation: found=%t model=%q messages=%d", found, saved.Model, len(saved.Messages))
+			}
+		})
+	}
+	if err := selected.PutUser(domain.User{ID: actor.ID, LoginName: "different-account", StaffID: actor.StaffID}); err != nil {
+		t.Fatal(err)
+	}
+	req := assistantRequest{SessionID: "selected-provider-renamed", Model: "codex:selected-model", Messages: []assistantMessage{{Role: "user", Content: "Run a check"}}}
+	rec := postAssistantProviderTurn(t, actor, "/api/assistant/generations", h.startGeneration, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "当前用户不可用") {
+		t.Fatalf("a mismatched account with the same ID returned %d", rec.Code)
+	}
+}
+
 func TestAssistantTurnRetainsItsProviderAfterDefaultChanges(t *testing.T) {
 	t.Setenv(assistantSponsorLoginEnv, "")
 	t.Setenv("TMPDIR", t.TempDir())

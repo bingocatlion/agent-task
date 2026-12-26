@@ -19,8 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/accountstore"
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
 
@@ -524,7 +524,11 @@ func cachedCursorModels(apiKey string) ([]assistantDiscoveredModel, bool) {
 // resolve from that saved list, so a family keeps working on every instance
 // and after a restart, and each user resolves against their own CLI's list.
 func (h *assistantHandlers) saveCursorCatalog(user domain.User) {
-	if h == nil || h.repo == nil || user.ID <= 0 || user.AgentCLICredentials[runtime.AgentCLICursor].ModelsCustomized {
+	if h == nil || h.deps == nil || user.ID <= 0 || user.AgentCLICredentials[runtime.AgentCLICursor].ModelsCustomized {
+		return
+	}
+	accounts, supported := h.accountStorage().(accountstore.ProviderAccounts)
+	if !supported {
 		return
 	}
 	key, _ := assistantEngineCredential(user, runtime.AgentCLICursor)
@@ -539,8 +543,8 @@ func (h *assistantHandlers) saveCursorCatalog(user domain.User) {
 	if cursorCatalogEqual(models, assistantCursorCatalog(user)) {
 		return
 	}
-	if _, err := h.repo.UpdateUserCredentials(user.ID, repo.UserCredentialUpdate{
-		AgentCLICredentials: map[string]repo.AgentCLICredentialUpdate{runtime.AgentCLICursor: {Models: &models, DiscoveredForKey: key}},
+	if _, err := accounts.UpdateUserCredentials(user.ID, accountstore.UserCredentialUpdate{
+		AgentCLICredentials: map[string]accountstore.AgentCLICredentialUpdate{runtime.AgentCLICursor: {Models: &models, DiscoveredForKey: key}},
 	}); err != nil {
 		log.Printf("cursor model catalog save skipped user=%d: %v", user.ID, err)
 	}

@@ -59,10 +59,10 @@ func assistantSponsoredModelFor(shared []string, requested string) (string, bool
 // usesSharedKey reports whether a chat turn for user runs on the shared key:
 // the stored account has no key of its own.
 func (h *assistantHandlers) usesSharedKey(user domain.User) bool {
-	if h == nil || h.deps == nil || h.repo == nil || user.ID <= 0 {
+	if h == nil || h.deps == nil || user.ID <= 0 {
 		return false
 	}
-	stored, ok := h.repo.User(user.ID)
+	stored, ok := h.assistantAccount(user.ID, user.LoginName)
 	return ok && strings.TrimSpace(stored.CodeBuddyAPIKey) == ""
 }
 

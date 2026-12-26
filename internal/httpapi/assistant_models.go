@@ -223,9 +223,9 @@ func (h *assistantHandlers) models(c *gin.Context) {
 			engine = assistantEngineClaude
 		}
 		var user domain.User
-		if h.repo != nil && (engine == runtime.AgentCLIKimi || engine == runtime.AgentCLIAntigravity) {
+		if engine == runtime.AgentCLIKimi || engine == runtime.AgentCLIAntigravity {
 			if current, signedIn := h.requestUser(c.Request, true); signedIn {
-				user, _ = h.repo.User(current.ID)
+				user, _ = h.assistantAccount(current.ID, current.LoginName)
 			}
 		}
 		_, kimiBaseURL := assistantEngineCredential(user, runtime.AgentCLIKimi)
@@ -258,7 +258,7 @@ func (h *assistantHandlers) models(c *gin.Context) {
 	key, shared := h.assistantSharedKey()
 	user, signedIn := domain.User{}, false
 	if current, ok := h.requestUser(c.Request, true); ok {
-		user, signedIn = h.repo.User(current.ID)
+		user, signedIn = h.assistantAccount(current.ID, current.LoginName)
 	}
 	designer := c.Query("surface") == assistantSurfaceSOPDesigner
 	projectID := strings.TrimSpace(c.Query("projectId"))

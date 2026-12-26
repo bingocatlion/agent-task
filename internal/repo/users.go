@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/accountstore"
 	"agentflow/internal/domain"
 
 	"gorm.io/gorm"
@@ -273,36 +274,9 @@ func userHasConfig(user domain.User) bool {
 		len(user.AgentCLICredentials) > 0
 }
 
-type UserCredentialUpdate struct {
-	AssistantDefaults            *domain.AssistantDefaults `json:"assistantDefaults"`
-	CodeBuddyAPIKey              string                    `json:"codeBuddyApiKey"`
-	CodeBuddyAPIKeyClear         bool                      `json:"codeBuddyApiKeyClear"`
-	CodeBuddyBaseURL             *string                   `json:"codeBuddyBaseUrl"`
-	CodeBuddyInternetEnvironment *string                   `json:"codeBuddyInternetEnvironment"`
-	CodeBuddyModels              *[]domain.CLIModel        `json:"codeBuddyModels"`
-	CodexAPIKey                  string                    `json:"codexApiKey"`
-	CodexAPIKeyClear             bool                      `json:"codexApiKeyClear"`
-	CodexBaseURL                 *string                   `json:"codexBaseUrl"`
-	CodexModels                  *[]domain.CLIModel        `json:"codexModels"`
-	ClaudeCodeAPIKey             string                    `json:"claudeCodeApiKey"`
-	ClaudeCodeAPIKeyClear        bool                      `json:"claudeCodeApiKeyClear"`
-	ClaudeCodeBaseURL            *string                   `json:"claudeCodeBaseUrl"`
-	ClaudeCodeModels             *[]domain.CLIModel        `json:"claudeCodeModels"`
-	// AgentCLICredentials updates the agent CLIs by kind; absent fields keep
-	// the stored value. CodeBuddy, Codex and Claude Code stay on their own columns.
-	AgentCLICredentials map[string]AgentCLICredentialUpdate `json:"agentCliCredentials"`
-}
+type UserCredentialUpdate = accountstore.UserCredentialUpdate
 
-type AgentCLICredentialUpdate struct {
-	APIKey      string             `json:"apiKey"`
-	APIKeyClear bool               `json:"apiKeyClear"`
-	BaseURL     *string            `json:"baseUrl"`
-	Protocol    *string            `json:"protocol"`
-	Models      *[]domain.CLIModel `json:"models"`
-	// DiscoveredForKey prevents a refresh for an old key from replacing the
-	// new key's models.
-	DiscoveredForKey string `json:"-"`
-}
+type AgentCLICredentialUpdate = accountstore.AgentCLICredentialUpdate
 
 func (r *UsersRepo) UpdateUserCredentials(id int64, update UserCredentialUpdate) (domain.User, error) {
 	var user domain.User

@@ -124,7 +124,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		c.JSON(401, gin.H{"error": "请先登录后使用 AI 助手"})
 		return
 	}
-	stored, ok := h.repo.User(current.ID)
+	stored, ok := h.assistantAccount(current.ID, current.LoginName)
 	if !ok {
 		c.JSON(400, gin.H{"error": "当前用户不可用"})
 		return

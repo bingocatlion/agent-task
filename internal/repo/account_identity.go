@@ -17,6 +17,7 @@ import (
 )
 
 var _ accountstore.Store = (*UsersRepo)(nil)
+var _ accountstore.ProviderAccounts = (*UsersRepo)(nil)
 
 const authIdentityColumns = "id, login_name, staff_id, chinese_name, dept_id, dept_name, platform_role, created_at, updated_at"
 

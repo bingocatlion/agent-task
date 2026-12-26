@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"agentflow/internal/accountstore"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 
@@ -37,7 +38,17 @@ func (h *usersHandlers) user(c *gin.Context) {
 		c.JSON(http.StatusForbidden, map[string]string{"error": "只能配置当前登录用户的凭据"})
 		return
 	}
-	var body repo.UserCredentialUpdate
+	account, supported := h.accountStorage().(accountstore.ProviderAccounts)
+	if !supported {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "个人配置存储不可用"})
+		return
+	}
+	user, found := h.assistantAccount(id, current.LoginName)
+	if !found {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "当前用户不可用"})
+		return
+	}
+	var body accountstore.UserCredentialUpdate
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
 	decoder := json.NewDecoder(c.Request.Body)
 	decoder.DisallowUnknownFields()
@@ -78,7 +89,6 @@ func (h *usersHandlers) user(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "请先选择默认模型"})
 				return
 			}
-			user, _ := h.repo.User(id)
 			if err := validateAssistantEffort(c.Request.Context(), user, defaults.Executor+":"+defaults.Model, defaults.Effort); err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
@@ -91,7 +101,7 @@ func (h *usersHandlers) user(c *gin.Context) {
 			return
 		}
 	}
-	saved, err := h.repo.UpdateUserCredentials(id, body)
+	saved, err := account.UpdateUserCredentials(id, body)
 	if err != nil {
 		if errors.Is(err, repo.ErrAssistantDefaultExecutorUnavailable) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

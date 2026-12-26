@@ -13,9 +13,25 @@ import (
 	"strconv"
 	"strings"
 
+	"agentflow/internal/accountstore"
 	"agentflow/internal/domain"
 	"agentflow/internal/runtime"
 )
+
+func (d deps) assistantAccount(id int64, login string) (domain.User, bool) {
+	accounts, supported := d.accountStorage().(accountstore.EvaluationAccounts)
+	if !supported || id <= 0 {
+		return domain.User{}, false
+	}
+	user, found, err := accounts.ReadRunEvalAccount(id)
+	if err != nil || !found || user.ID != id {
+		return domain.User{}, false
+	}
+	if expected := accountstore.CanonicalLogin(login); expected != "" && accountstore.CanonicalLogin(user.LoginName) != expected {
+		return domain.User{}, false
+	}
+	return user, true
+}
 
 func assistantExecutor(id string) string {
 	if id == "" {

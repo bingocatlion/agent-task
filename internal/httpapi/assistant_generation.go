@@ -26,7 +26,7 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 		c.JSON(401, gin.H{"error": "请先登录"})
 		return
 	}
-	stored, ok := h.repo.User(current.ID)
+	stored, ok := h.assistantAccount(current.ID, current.LoginName)
 	if !ok {
 		c.JSON(400, gin.H{"error": "当前用户不可用"})
 		return
@@ -325,12 +325,11 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 	rec := newAssistantGenerationRecorder(g, cancel)
 	defer rec.close()
 	ctx = context.WithValue(ctx, assistantDiagnosticsKey{}, rec.diagnostics)
-	diagUser, _ := h.repo.User(g.UserID)
-	if actor != nil && actor.ID != 0 && actor.ID != g.UserID {
-		if u, ok := h.repo.User(actor.ID); ok {
-			diagUser = u
-		}
+	diagID, diagLogin := g.UserID, ""
+	if actor != nil && actor.ID != 0 {
+		diagID, diagLogin = actor.ID, actor.LoginName
 	}
+	diagUser, _ := h.assistantAccount(diagID, diagLogin)
 	sink := rec.sink
 	stopped := make(chan struct{})
 	done := make(chan struct{})
@@ -516,7 +515,7 @@ func (h *assistantHandlers) steerGeneration(c *gin.Context) {
 	if !decode(c, &body) || !requireAssistantApprovalUser(c, current.ID, body.ApprovalUserID) {
 		return
 	}
-	stored, ok := h.repo.User(current.ID)
+	stored, ok := h.assistantAccount(current.ID, current.LoginName)
 	if !ok {
 		c.JSON(400, gin.H{"error": "当前用户不可用"})
 		return
@@ -692,9 +691,11 @@ func (h *assistantHandlers) followSteer(parent context.Context, prev domain.Assi
 		return
 	}
 	if steer.ActorID != 0 {
-		if stored, found := h.repo.User(steer.ActorID); found {
-			actor = domainUserToAuth(stored)
+		stored, found := h.identity(steer.ActorID)
+		if !found {
+			return
 		}
+		actor = domainUserToAuth(stored)
 	}
 	if strings.TrimSpace(steer.Model) != "" {
 		session.Model = steer.Model

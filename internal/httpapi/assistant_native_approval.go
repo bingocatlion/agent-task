@@ -30,7 +30,11 @@ func (h *assistantHandlers) nativeApprovals(c *gin.Context) {
 		return
 	}
 	if c.Request.Method == "GET" {
-		stored, _ := h.repo.User(user.ID)
+		stored, found := h.assistantAccount(user.ID, user.LoginName)
+		if !found {
+			c.JSON(503, gin.H{"error": "当前用户不可用"})
+			return
+		}
 		items := h.generationStorage().PendingNativeApprovals(owner, c.Param("id"))
 		items = slices.DeleteFunc(items, func(item domain.AssistantNativeApproval) bool { return item.ActorID != user.ID })
 		for i := range items {

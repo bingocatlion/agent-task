@@ -90,6 +90,23 @@ jobs:
             ${{ runner.temp }}/mysql-postgres-forward-evidence/test-summary.json
           if-no-files-found: ignore
 
+      - name: Verify the pre-ledger batch, source audit and MySQL ledger upgrade
+        run: |
+          evidence="$RUNNER_TEMP/legacy-dispatch-evidence"
+          bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence" legacy-dispatch
+          grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq 'mode=legacy-dispatch' "$evidence/provenance.txt"
+          cmp -s "$evidence/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          printf 'run_id=%s\n' "$GITHUB_RUN_ID" >>"$evidence/provenance.txt"
+      - name: Publish legacy dispatch coverage and fixture verdict
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: execution-storage-go-coverage-legacy-dispatch
+          path: ${{ runner.temp }}/legacy-dispatch-evidence/
+          if-no-files-found: ignore
+          overwrite: true
+
   postgres-reverse-handoff:
     name: PostgreSQL reverse handoff (${{ matrix.handoff }})
     runs-on: ubuntu-24.04

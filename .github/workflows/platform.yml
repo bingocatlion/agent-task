@@ -1473,6 +1473,30 @@ jobs:
           PY
           profiles+=(--profile "$postgres_forward/coverage.out")
 
+          legacy_dispatch="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-legacy-dispatch"
+          grep -Fxq "commit=$GITHUB_SHA" "$legacy_dispatch/provenance.txt"
+          grep -Fxq "run_id=$GITHUB_RUN_ID" "$legacy_dispatch/provenance.txt"
+          grep -Fxq "go version go$go_version linux/amd64" "$legacy_dispatch/provenance.txt"
+          grep -Fxq 'mode=legacy-dispatch' "$legacy_dispatch/provenance.txt"
+          cmp -s "$legacy_dispatch/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          cmp -s "$legacy_dispatch/bootstrap.txt" <(printf '%s\n' \
+            postgres_version_num=160015 postgres_verify_full_roles=5 postgres_cleartext_and_bad_password_denied=1)
+          jq -e '
+            .verified == true and .batch_exit == 0 and .mysql_exit == 0 and
+            (.suites["legacy-batch"] | .verified == true and .failed_or_skipped == [] and
+              .passed == ["TestMySQLPostgresMigrationBatchRecovery"]) and
+            (.suites["legacy-mysql"] | .verified == true and .failed_or_skipped == [] and
+              .passed == ["TestMySQLDispatchMigrationAudit", "TestMySQLMantisDispatchMigrationPreservesExistingRun"])
+          ' "$legacy_dispatch/test-summary.json" >/dev/null
+          awk 'NR == 1 && $0 != "mode: set" { exit 1 }
+            index($1, "agentflow/internal/executionstorage/postgres_migration_batch.go:") == 1 && $2 > 0 && $3 == 1 { reached = 1 }
+            END { if (!reached) exit 1 }' "$legacy_dispatch/coverage.out"
+          awk 'NR == 1 && $0 != "mode: set" { exit 1 }
+            index($1, "agentflow/internal/executionstorage/mysql_dispatch_migration_audit.go:") == 1 && $2 > 0 && $3 == 1 { audit = 1 }
+            index($1, "agentflow/internal/repo/run_dispatch.go:") == 1 && $2 > 0 && $3 == 1 { ledger = 1 }
+            END { if (!audit || !ledger) exit 1 }' "$legacy_dispatch/mysql-coverage.out"
+          profiles+=(--profile "$legacy_dispatch/coverage.out" --profile "$legacy_dispatch/mysql-coverage.out")
+
           arm="$RUNNER_TEMP/execution-scylla-reconciliation-coverage"
           grep -Fxq "commit=$GITHUB_SHA" "$arm/evidence/provenance.txt"
           grep -Fxq "go version go$go_version linux/arm64" "$arm/evidence/provenance.txt"

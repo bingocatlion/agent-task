@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 
 if (( $# < 1 || $# > 2 )); then
-  printf 'usage: %s evidence-directory [stage|authorize|abort|forward-evidence|space-artifacts|space-timeline|space-registration|insight-replay|repository-contracts|repository-transactions]\n' "$0" >&2
+  printf 'usage: %s evidence-directory [stage|authorize|abort|forward-evidence|legacy-dispatch|space-artifacts|space-timeline|space-registration|insight-replay|repository-contracts|repository-transactions]\n' "$0" >&2
   exit 2
 fi
 mode=${2:-stage}
@@ -13,6 +13,7 @@ relational_contract=''
 case "$mode" in
   stage) handoff_mode='' ;;
   forward-evidence) handoff_mode='' ; relational_contract=forward-evidence ;;
+  legacy-dispatch) handoff_mode='' ; relational_contract=legacy-dispatch ;;
   space-artifacts) handoff_mode='' ; relational_contract=space-artifact-contract ;;
   space-timeline) handoff_mode='' ; relational_contract=space-timeline-contract ;;
   space-registration) handoff_mode='' ; relational_contract=space-registration-contract ;;
@@ -57,6 +58,9 @@ cleanup() {
   done
   if (( result == 0 && cleanup_status == 0 )) && [[ $phase == complete ]]; then
     mv -- "$scratch/coverage.out" "$evidence/coverage.out" || cleanup_status=$?
+    if [[ $mode == legacy-dispatch ]]; then
+      mv -- "$scratch/mysql-coverage.out" "$evidence/mysql-coverage.out" || cleanup_status=$?
+    fi
     if [[ -n $handoff_mode ]]; then
       mv -- "$scratch/cli-coverage.out" "$evidence/cli-coverage.out" || cleanup_status=$?
     fi
@@ -232,6 +236,93 @@ grant_postgres_contract_roles() {
     -v runtime_role=fixture_runtime -v backup_role=fixture_reader \
     <deploy/execution/postgres/roles.sql >"$scratch/contract-roles.log" 2>&1
 }
+
+if [[ $mode == legacy-dispatch ]]; then
+  phase=legacy-forward-batch
+  batch_status=0
+  mysql_source_dsn="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$mysql_db?parseTime=true"
+  MANTIS_EXECUTION_TEST_BATCH_MYSQL_ADMIN_DSN="$mysql_source_dsn" \
+    MANTIS_EXECUTION_TEST_BATCH_MYSQL_READER_DSN="fixture_reader:$mysql_reader@tcp(127.0.0.1:$mysql_port)/$mysql_db?parseTime=true" \
+    MANTIS_EXECUTION_TEST_BATCH_POSTGRES_ADMIN_DSN="$(postgres_url fixture_admin "$pg_admin")" \
+    MANTIS_EXECUTION_TEST_BATCH_POSTGRES_STAGER_DSN="$(postgres_url fixture_stager "$pg_stager")" \
+    MANTIS_EXECUTION_TEST_BATCH_CUTOVER_MODE= \
+    go test -mod=readonly -p=2 -count=1 -timeout=8m -json -covermode=set -coverpkg=agentflow/internal/... \
+    -coverprofile="$scratch/coverage.out" ./cmd/agentflow -run '^TestMySQLPostgresMigrationBatchRecovery$' \
+    >"$scratch/legacy-batch.jsonl" 2>"$scratch/legacy-batch.stderr" || batch_status=$?
+
+  # The v1 batch requires the only database on an empty server. Allocate the
+  # two MySQL-only fixture schemas after that test has retired its writer fence.
+  phase=legacy-source-audit
+  audit_db=mantis_test_legacy_dispatch_audit
+  upgrade_db=mantis_migration_test_dispatch_ledger
+  mysql_container=$(<"$scratch/source.cid")
+  mysql_root_query "$mysql_container" >"$scratch/legacy-databases.log" 2>&1 <<SQL
+CREATE DATABASE $audit_db;
+CREATE DATABASE $upgrade_db;
+GRANT ALL ON $audit_db.* TO 'fixture'@'%';
+GRANT ALL ON $upgrade_db.* TO 'fixture'@'%';
+SQL
+  mysql_status=0
+  MANTIS_EXECUTION_TEST_MYSQL_DISPATCH_AUDIT_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$audit_db?parseTime=true" \
+    MANTIS_MYSQL_MIGRATION_TEST_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$upgrade_db?parseTime=true" \
+    go test -mod=readonly -p=2 -count=1 -timeout=8m -json -covermode=set -coverpkg=agentflow/internal/... \
+    -coverprofile="$scratch/mysql-coverage.out" ./cmd/agentflow ./internal/repo \
+    -run '^(TestMySQLDispatchMigrationAudit|TestMySQLMantisDispatchMigrationPreservesExistingRun)$' \
+    >"$scratch/legacy-mysql.jsonl" 2>"$scratch/legacy-mysql.stderr" || mysql_status=$?
+
+  phase=legacy-dispatch-verification
+  python3 - "$scratch" "$evidence/test-summary.json" "$batch_status" "$mysql_status" <<'PY'
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import sys
+
+directory, report, batch_exit, mysql_exit = sys.argv[1:]
+command = "agentflow/cmd/agentflow"
+repository = "agentflow/internal/repo"
+plans = {
+    "legacy-batch": {command: "TestMySQLPostgresMigrationBatchRecovery"},
+    "legacy-mysql": {
+        command: "TestMySQLDispatchMigrationAudit",
+        repository: "TestMySQLMantisDispatchMigrationPreservesExistingRun",
+    },
+}
+results = {}
+for suite, expected in plans.items():
+    tests, packages = Counter(), Counter()
+    rejected, locations = set(), set()
+    with (Path(directory) / (suite + ".jsonl")).open(encoding="utf-8") as lines:
+        for line in lines:
+            event = json.loads(line)
+            package = event.get("Package")
+            test = event.get("Test")
+            action = event.get("Action")
+            if action == "pass" and test:
+                tests[(package, test)] += 1
+            elif action == "pass":
+                packages[package] += 1
+            elif test and action in {"fail", "skip"}:
+                rejected.add(test)
+            elif action == "output":
+                location = re.match(r"\s*(\w+_test\.go:\d+):", event.get("Output", ""))
+                if location:
+                    locations.add(location.group(1))
+    passed = tests == Counter(expected.items()) and packages == Counter(expected.keys()) and not rejected
+    results[suite] = {
+        "verified": passed, "expected": sorted(expected.values()),
+        "passed": sorted(test for _, test in tests), "failed_or_skipped": sorted(rejected),
+        "locations": sorted(locations),
+    }
+verified = batch_exit == mysql_exit == "0" and all(result["verified"] for result in results.values())
+Path(report).write_text(json.dumps({
+    "verified": verified, "batch_exit": int(batch_exit), "mysql_exit": int(mysql_exit), "suites": results,
+}, indent=2) + "\n", encoding="utf-8")
+sys.exit(not verified)
+PY
+  phase=complete
+  exit 0
+fi
 
 if [[ $mode == forward-evidence ]]; then
   phase=forward-evidence-tests

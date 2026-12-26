@@ -1,0 +1,69 @@
+{
+  "status": "passed-platform-scylladb-storage-shards",
+  "source_commit": "e1890f17190f6a4ecc9189237eda410051827094",
+  "run": 51928663751,
+  "scylladb_image": "scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682",
+  "required_test_inventory": 189,
+  "skip_count": 0,
+  "historical_catalog_tests": [
+    "TestMySQLScyllaRuntimeRestoreConditionalWireInsert",
+    "TestScyllaCutoverCatalogReadback",
+    "TestScyllaExecutionOptionalCatalogRejectsOutOfOrderUpgrades",
+    "TestScyllaIssueDispatchImportCatalogPreservesV25AndResumesPreparedRelease",
+    "TestScyllaIssueDispatchImportCatalogRejectsLegacyRestoreReceipt",
+    "TestScyllaNativeIssueProjectRestoreCatalogPreservesSealedSnapshot",
+    "TestScyllaProjectRecommissionCatalogResume",
+    "TestScyllaProjectRestoreV26CASPersistsOneVersionAndOldFence"
+  ],
+  "diagnostic_baseline_commit": "247838bf",
+  "additional_matched_statements": 57,
+  "shards": [
+    {
+      "shard": "store-0",
+      "job": 160552409931,
+      "coverage_artifact_id": 17905600547,
+      "coverage_artifact_sha256": "b9b111848860c52ae7ffe316b758a1517d356996e2faf016836457e0220158ab",
+      "evidence_artifact_id": 17904393969,
+      "evidence_artifact_sha256": "3f6e57a178aab0f74f2faa3673533be68fc2c4e7377392a0245b30bc68433849",
+      "coverage_profile_sha256": "32fe0ed454abaee0f0d48508f0f5cce7b855a7cba7c3ef73078ee6cb535da1a9",
+      "passed": 63,
+      "cleanup_exit": 0,
+      "historical_tests": [
+        "TestMySQLScyllaRuntimeRestoreConditionalWireInsert",
+        "TestScyllaExecutionOptionalCatalogRejectsOutOfOrderUpgrades",
+        "TestScyllaNativeIssueProjectRestoreCatalogPreservesSealedSnapshot"
+      ]
+    },
+    {
+      "shard": "store-1",
+      "job": 160552409923,
+      "coverage_artifact_id": 17905332253,
+      "coverage_artifact_sha256": "7c0000ddcf00adf7802d6ee9c3a55735eddb60763afb04ff43ed2956d961e546",
+      "evidence_artifact_id": 17905731145,
+      "evidence_artifact_sha256": "79a3ce8a89c308b852969c6e49e9503a8bc93d7c7b41d140491d8687b904b5ba",
+      "coverage_profile_sha256": "f0d18c94853d94670d2fdea5c97b5e45577d4c01ae08fa2338080e35b34e1103",
+      "passed": 63,
+      "cleanup_exit": 0,
+      "historical_tests": [
+        "TestScyllaCutoverCatalogReadback",
+        "TestScyllaIssueDispatchImportCatalogPreservesV25AndResumesPreparedRelease",
+        "TestScyllaProjectRecommissionCatalogResume"
+      ]
+    },
+    {
+      "shard": "store-2",
+      "job": 160552409917,
+      "coverage_artifact_id": 17905800401,
+      "coverage_artifact_sha256": "28fbe4cc9d4c13f8b9bacf61ff827bae7c298fb3705a7c8c5a14f439f99e7e54",
+      "evidence_artifact_id": 17905501911,
+      "evidence_artifact_sha256": "a42a520e4f4108c37bde787c487d876400f7cdf5792328fd4c70b189c7506495",
+      "coverage_profile_sha256": "49ef517d150a7a24a24b141fa0c555aaf0e0aa2aaeb66a84012c4d06be36aad2",
+      "passed": 63,
+      "cleanup_exit": 0,
+      "historical_tests": [
+        "TestScyllaIssueDispatchImportCatalogRejectsLegacyRestoreReceipt",
+        "TestScyllaProjectRestoreV26CASPersistsOneVersionAndOldFence"
+      ]
+    }
+  ]
+}

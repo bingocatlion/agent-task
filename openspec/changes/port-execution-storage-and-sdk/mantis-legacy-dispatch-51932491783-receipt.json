@@ -1,0 +1,28 @@
+{
+  "status": "passed-legacy-dispatch-audit-upgrade-and-v1-staging",
+  "source_commit": "24eee50de9645e51acc983771f6644966a910ee1",
+  "run": 51932491783,
+  "job": 160564453494,
+  "artifact_id": 17906356880,
+  "artifact_sha256": "5f877a24eefd7c82d00679a7af8b2206f66536b6282c7aba38e73ed7bb195cf0",
+  "profiles_sha256": {
+    "coverage.out": "b42750d08dcf1c3a4279c58eda2d1dd98283db7a05705748a77852651d6c176f",
+    "mysql-coverage.out": "feebc60bf606a504c31f3da08c0ea57c956103c2722578edf5e04c2562a8d6b8"
+  },
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "tests_passed": [
+    "TestMySQLDispatchMigrationAudit",
+    "TestMySQLMantisDispatchMigrationPreservesExistingRun",
+    "TestMySQLPostgresMigrationBatchRecovery"
+  ],
+  "database_images": {
+    "mysql_image": "mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5",
+    "postgres_image": "postgres:16.15-bookworm@sha256:5983db9a9c6ad225a48a46cfe2e03e6680b1826662befd0465eb05b34cb1c64e"
+  },
+  "diagnostic_coverage": {
+    "baseline_commit": "e1890f17190f6a4ecc9189237eda410051827094",
+    "matched_additional_statements": 19,
+    "additional_after_other_verified_relational_profiles": 9
+  }
+}

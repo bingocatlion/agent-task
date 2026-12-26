@@ -305,8 +305,15 @@ AGENTFLOW_TEST_MYSQL_DSN="$notification_dsn" AGENTFLOW_BOT_TEST_MYSQL_DSN="$noti
   run_covered_tests notification-tests "$repo_pkg" notification-stderr.log -run "^($notification_pattern)\$"
 require_passes notification-tests "$repo_pkg" notification-stderr.log "${notification_anchors[@]}"
 
+workbench_db=mantis_test_workbench_coverage
+create_fixture_database "$workbench_db" mysql-workbench-init.log
+workbench_anchor=TestWorkbenchReferencesAndAssetsUseSelectedMySQL
+AGENTFLOW_TEST_MYSQL_DSN="root:$codec_password@tcp(127.0.0.1:$codec_port)/$workbench_db?parseTime=true" \
+  run_covered_tests workbench-tests agentflow/internal/httpapi workbench-stderr.log -run "^$workbench_anchor\$"
+require_passes workbench-tests agentflow/internal/httpapi workbench-stderr.log "$workbench_anchor"
+
 passed_tests=("${storage_anchors[@]}" "$issue_anchor" "${batch_anchors[@]}"
-  "${lease_anchors[@]}" "$artifact_anchor" "${pages_anchors[@]}" "${notification_anchors[@]}")
+  "${lease_anchors[@]}" "$artifact_anchor" "${pages_anchors[@]}" "${notification_anchors[@]}" "$workbench_anchor")
 
 python3 - "$scratch" "$storage_pkg" "$repo_pkg" "${passed_tests[@]}" <<'PY'
 import json
@@ -325,6 +332,8 @@ for name, *required in (
     ("run-pages-tests", f"{repo_pkg}/runs.go:"),
     ("notification-tests", f"{repo_pkg}/notification_delivery_receipts.go:",
      f"{repo_pkg}/notification_target_receipts.go:"),
+    ("workbench-tests", "agentflow/internal/httpapi/assistant_workbench.go:",
+     "agentflow/internal/httpapi/assistant_subagents.go:"),
 ):
     profile = scratch / (name + ".out")
     missing = set(required)

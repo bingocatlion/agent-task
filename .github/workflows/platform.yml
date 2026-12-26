@@ -1113,7 +1113,8 @@ jobs:
           mysql_execution="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql"
           test "$(<"$mysql_execution/candidate-sha.txt")" = "$GITHUB_SHA"
           cmp -s "$mysql_execution/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
-          jq -e '.required_tests_passed | index("TestMySQLRetainedRunEvidenceLive") != null' \
+          jq -e '.required_tests_passed | index("TestMySQLRetainedRunEvidenceLive") != null and
+              index("TestWorkbenchReferencesAndAssetsUseSelectedMySQL") != null' \
             "$mysql_execution/test-summary.json" >/dev/null
           profiles+=(--profile "$mysql_execution/coverage.out")
           for contract in workbench space-timeline space-registration insight-replay; do

@@ -1,0 +1,29 @@
+{
+  "source_commit": "096cc6c1456e113f93cb8ae758628267016f7a1a",
+  "baseline_commit": "aa8e4452859ee2f370437d21e715e1dff7cfadfb",
+  "tested_paths": [
+    "Select and search project, task-scoped and global references from the configured project, execution and catalog stores.",
+    "Resolve the same selected role, skill, workflow, issue, repository and Run into the assistant turn and write the selected skill bytes and role prompt to the isolated conversation home.",
+    "Verify selected MCP discovery and LOOP designer context.",
+    "Deny missing and transferred records, and refuse a run query when the configured reader cannot provide summaries."
+  ],
+  "baseline_regressions": {
+    "rejected_selected_task_http": 403,
+    "missing_summary_capability_http": 200,
+    "test_log_sha256": "c78640095b5761d95e7af59469817dbb76dd94e0118047de5aa93cb12bd6b69d"
+  },
+  "local_http_package": {
+    "passed_tests_and_subtests": 2336,
+    "skipped_tests_and_subtests": 117,
+    "failed_tests_and_subtests": 0,
+    "test_log_sha256": "d8a1d9d4fe5efb45e017b42c3db85458af6c7744e7b640d15a6e058778e59888",
+    "coverage_profile_sha256": "6a5b7bf78976123a8d5824d9ba375382e2af8d8629dee8313168878ffa07141e"
+  },
+  "selected_mysql_fixture": {
+    "test": "TestWorkbenchReferencesAndAssetsUseSelectedMySQL",
+    "topology": "Independent SQLite control store and isolated loopback MySQL 8.4.13 execution store",
+    "elapsed_seconds": 3.19,
+    "test_log_sha256": "9ffae14f2c71ec69839a35f240c13229e6d0b6a9f9893cca3380fb3fdb1bb2c3",
+    "owned_containers_remaining": 0
+  }
+}

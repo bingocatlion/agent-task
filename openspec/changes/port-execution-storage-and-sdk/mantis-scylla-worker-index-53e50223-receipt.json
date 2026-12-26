@@ -1,0 +1,48 @@
+{
+  "source_commit": "53e5022333f2351bbf939d9afadc8f8f2092f7e7",
+  "tested_base_commit": "6d90faeb14c8b1e695abbfbe85c99cef97941636",
+  "tested_diff_sha256": "702d7b1e53498c7577ea15ed7fd2374d3f84b2890e372f3ea36697dc378a1709",
+  "go": "go version go1.26.12 darwin/arm64",
+  "scylladb": "2025.1.17-0.20261111.ba0acfcb6d74",
+  "fixture": "one loopback ScyllaDB node, two independent client sessions",
+  "tested_migration": {
+    "from": 9,
+    "worker_index_version": 10,
+    "conflicting_candidate_refused": true,
+    "resumed_original_audit_batch": true,
+    "unchanged_ticket_and_operation_receipts": 4,
+    "held_candidates_indexed_in_original_order": 2,
+    "queued_and_released_candidates_excluded": true,
+    "original_queued_fifo_head_retained": true,
+    "first_worker_lease_published_on_original_run": true
+  },
+  "historical_catalog_tests_passed": {
+    "TestScyllaExecutionFixedAdmissionWorkerIndexRecoversHistoricalTickets": 6.11,
+    "TestScyllaImportedIssueDispatchContinuesOriginalTask": 8.81,
+    "TestScyllaImportedFailedTaskConsumesOnlyItsWorkflow": 8.19,
+    "TestScyllaCutoverCatalogReadback": 7.07,
+    "TestScyllaIssueDispatchImportCatalogPreservesV25AndResumesPreparedRelease": 4.65,
+    "TestScyllaIssueDispatchImportCatalogRejectsLegacyRestoreReceipt": 4.29,
+    "TestScyllaNativeIssueProjectRestoreCatalogPreservesSealedSnapshot": 7.06,
+    "TestScyllaProjectRecommissionCatalogResume": 5.88,
+    "TestScyllaProjectRestoreV26CASPersistsOneVersionAndOldFence": 4.75,
+    "TestMySQLScyllaRuntimeRestoreConditionalWireInsert": 5.02
+  },
+  "skips": 0,
+  "storage_shard_sizes": [
+    65,
+    65,
+    64
+  ],
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "remaining_test_keyspaces": 0,
+  "test_events_sha256": "4ebd5b470a214d5c09222d6f3a9d356a58a4915ce6efa05b3849ab347bf7ae97",
+  "coverage_sha256": "9c6c09a4ba38be50c65e740b323469df273c8837f71d7f8bc02f5a975808dd43",
+  "local_coverage_comparison": {
+    "official_baseline_commit": "7d0ea11964396fe3cfd5f078c855bd0eee08916b",
+    "official_baseline_run_id": 51944772791,
+    "matched_additional_statements_after_deduplicating_prior_local_evidence": 25
+  },
+  "qualification": "Local historical migration and Worker admission evidence. Linux same-commit aggregation, real Runner execution under the physical RF3 recovery workload, and release remain separate gates."
+}

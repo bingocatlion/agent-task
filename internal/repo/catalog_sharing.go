@@ -99,7 +99,7 @@ func (r *CatalogRepo) ShareSkill(id string) error {
 }
 
 // ValidateWorkflowAgentScopes is shared by LOOP saves and sharing transitions.
-func (r *CatalogRepo) ValidateWorkflowAgentScopes(workflow domain.WorkflowDefinition) error {
+func (r *CatalogRepo) ValidateWorkflowAgentScopes(_ context.Context, workflow domain.WorkflowDefinition) error {
 	projectID := strings.TrimSpace(workflow.ProjectID)
 	if projectID == "" {
 		return nil
@@ -141,7 +141,7 @@ func (r *CatalogRepo) ShareWorkflow(id string) error {
 		return nil
 	}
 	v.Shared = true
-	if err := r.ValidateWorkflowAgentScopes(v); err != nil {
+	if err := r.ValidateWorkflowAgentScopes(context.Background(), v); err != nil {
 		return err
 	}
 	if err := r.ValidateWorkflowSharing(v); err != nil {

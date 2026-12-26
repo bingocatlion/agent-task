@@ -275,19 +275,7 @@ func (r *CatalogRepo) AgentShadowsTemplateOutside(agent domain.AgentDefinition, 
 // WorkflowNamesUsingAgent lists the LOOPs whose nodes resolve to this stored
 // role at run time.
 func (r *CatalogRepo) WorkflowNamesUsingAgent(agent domain.AgentDefinition) []string {
-	var names []string
-	for _, workflow := range r.Workflows() {
-		if r.AgentShadowsTemplateOutside(agent, workflow.ProjectID) {
-			continue
-		}
-		for _, node := range workflow.Nodes {
-			if strings.TrimSpace(node.AgentID) == agent.ID {
-				names = append(names, workflow.Name)
-				break
-			}
-		}
-	}
-	return names
+	return workflowstore.NamesUsingAgent(r, agent)
 }
 
 // GenericRuleByID resolves a template rule by id across stored templates.

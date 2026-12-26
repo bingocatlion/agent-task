@@ -211,7 +211,7 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 			return
 		}
 		if isNew && h.repo != nil {
-			if err := ensureDefaultProjectMCPs(h.repo, v.ID); err != nil {
+			if err := h.ensureDefaultProjectMCPs(v.ID); err != nil {
 				log.Printf("ensure default MCPs for project %s: %v", v.ID, err)
 			} else {
 				h.configureSync(h.repo.SyncConfig())

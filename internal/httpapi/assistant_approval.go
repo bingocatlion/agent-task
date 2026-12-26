@@ -10,6 +10,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/workflowstore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -212,7 +213,7 @@ func (h *assistantHandlers) workflowDraftNodeWarnings(d assistantDraft) []string
 			if domain.IsPreviewBuildNode(node.ID) && domain.IsPreviewBuildAgent(node.AgentID) {
 				continue
 			}
-			role, ok := h.repo.Agent(strings.TrimSpace(node.AgentID))
+			role, ok := h.executionAssetCatalog().Agent(strings.TrimSpace(node.AgentID))
 			if !ok {
 				warns = append(warns, fmt.Sprintf("节点 %s 绑定的角色 %s 不存在，请先创建该角色或改用现有角色", name, node.AgentID))
 			} else if strings.TrimSpace(wf.ProjectID) != "" && !workflowCanUseRole(role, wf.ProjectID) {
@@ -278,7 +279,7 @@ func (h *assistantHandlers) assistantDraftWarnings(d assistantDraft) []string {
 	}
 	switch strings.TrimSpace(d.Tool) {
 	case "projects_delete":
-		project, ok := h.repo.Project(id)
+		project, ok := h.executionProject(id)
 		if !ok || project.ArchivedAt != nil {
 			return []string{fmt.Sprintf("项目 %s 不存在或已删除，执行将失败", id)}
 		}
@@ -288,7 +289,7 @@ func (h *assistantHandlers) assistantDraftWarnings(d assistantDraft) []string {
 		}
 		return []string{"删除后项目从列表中移除，需求、运行和设置保留，可以恢复"}
 	case "agents_delete":
-		agent, ok := h.repo.Agent(id)
+		agent, ok := h.executionAssetCatalog().Agent(id)
 		if !ok {
 			return []string{fmt.Sprintf("角色 %s 不存在，执行将失败", id)}
 		}
@@ -296,27 +297,27 @@ func (h *assistantHandlers) assistantDraftWarnings(d assistantDraft) []string {
 		if agent.Shared {
 			out = append(out, "共享状态的角色不能删除，请先取消共享")
 		}
-		if names := h.repo.WorkflowNamesUsingAgent(agent); len(names) > 0 {
+		if names := workflowstore.NamesUsingAgent(h.workflowCatalog(), agent); len(names) > 0 {
 			out = append(out, fmt.Sprintf("角色仍被 %d 个流程引用（%s），请先解除引用", len(names), strings.Join(names, "、")))
 		}
 		return out
 	case "rules_delete":
-		rule, ok := h.repo.Rule(id)
+		rule, ok := h.executionAssetCatalog().Rule(id)
 		if !ok {
 			return []string{fmt.Sprintf("规则 %s 不存在，执行将失败", id)}
 		}
 		return sharedAssetWarnings("规则", rule.Shared, h.agentNamesReferencing("rule", id), "角色")
 	case "skills_delete":
-		skill, ok := h.repo.Skill(id)
+		skill, ok := h.executionAssetCatalog().Skill(id)
 		if !ok {
 			return []string{fmt.Sprintf("技能 %s 不存在，执行将失败", id)}
 		}
 		return sharedAssetWarnings("技能", skill.Shared, h.agentNamesReferencing("skill", id), "角色")
 	case "sandboxes_delete":
-		if id == repo.GenericDockerSandboxID {
+		if id == "local" || id == repo.GenericDockerSandboxID {
 			return []string{fmt.Sprintf("内置沙箱 %s 不能删除", id)}
 		}
-		item, ok := h.repo.Sandbox(id)
+		item, ok := h.sandboxStorage().Sandbox(id)
 		if !ok {
 			return []string{fmt.Sprintf("沙箱 %s 不存在，执行将失败", id)}
 		}
@@ -331,7 +332,7 @@ func (h *assistantHandlers) assistantDraftWarnings(d assistantDraft) []string {
 // workflowDeleteWarnings 汇总删除 LOOP 前的冲突：通用模板不可删、仍有进行中的
 // 运行、仍被未关闭的 Issue 绑定。
 func (h *assistantHandlers) workflowDeleteWarnings(id string) []string {
-	workflow, ok := h.repo.Workflow(id)
+	workflow, ok := h.workflowCatalog().Workflow(id)
 	if !ok {
 		return []string{fmt.Sprintf("LOOP %s 不存在，执行将失败", id)}
 	}
@@ -339,20 +340,12 @@ func (h *assistantHandlers) workflowDeleteWarnings(id string) []string {
 	if workflow.Generic {
 		out = append(out, "通用模板不可删除，如需修改请直接保存新版本")
 	}
-	running := 0
-	for _, run := range h.repo.Runs() {
-		if run.WorkflowID == id && (run.Status == "running" || run.Status == "waiting") {
-			running++
-		}
+	running, boundIssues, err := h.workflowDeletionBlockers(context.Background(), workflow.ID)
+	if err != nil {
+		return append(out, "无法检查 LOOP 的运行和 Issue 引用，请稍后重试")
 	}
 	if running > 0 {
 		out = append(out, fmt.Sprintf("该 LOOP 还有 %d 个进行中的运行，请先终止后再删除", running))
-	}
-	var boundIssues []string
-	for _, issue := range h.repo.Issues() {
-		if issue.WorkflowID == id && issue.Status != "closed" {
-			boundIssues = append(boundIssues, issue.ID)
-		}
 	}
 	if len(boundIssues) > 0 {
 		out = append(out, fmt.Sprintf("该 LOOP 仍被 %d 个未关闭的 Issue 绑定（%s），请先改绑", len(boundIssues), strings.Join(boundIssues, "、")))
@@ -373,7 +366,7 @@ func sharedAssetWarnings(kind string, shared bool, refNames []string, refKind st
 
 func (h *assistantHandlers) agentNamesReferencing(kind, id string) []string {
 	var names []string
-	for _, agent := range h.repo.Agents() {
+	for _, agent := range h.executionAssetCatalog().Agents() {
 		refs := agent.Rules
 		if kind == "skill" {
 			refs = agent.Skills
@@ -390,7 +383,7 @@ func (h *assistantHandlers) agentNamesReferencing(kind, id string) []string {
 
 func (h *assistantHandlers) workflowNamesReferencingSandbox(id string) []string {
 	var names []string
-	for _, workflow := range h.repo.Workflows() {
+	for _, workflow := range h.workflowCatalog().Workflows() {
 		if workflow.SandboxProfileID == id {
 			names = append(names, workflow.Name)
 		}

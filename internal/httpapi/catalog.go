@@ -90,7 +90,7 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 			return
 		}
 		// 清除引用了该仓库的项目默认仓库设置
-		for _, p := range h.repo.Projects() {
+		for _, p := range h.executionProjects() {
 			if p.DefaultRepositoryID == id {
 				p.DefaultRepositoryID = ""
 				_ = h.repo.PutProject(p)
@@ -525,10 +525,11 @@ func filterAgentsForProject(agents []domain.AgentDefinition, projectID string) [
 }
 
 func (h *catalogHandlers) validateWorkflowAgentScopes(workflow domain.WorkflowDefinition) error {
-	if scopes, ok := h.assetStore.(assetstore.WorkflowAgentScopes); ok {
-		return scopes.ValidateWorkflowAgentScopes(context.Background(), workflow)
+	scopes, ok := h.assetStore.(assetstore.WorkflowAgentScopes)
+	if !ok {
+		return fmt.Errorf("workflow role scope validation unavailable")
 	}
-	return h.repo.ValidateWorkflowAgentScopes(workflow)
+	return scopes.ValidateWorkflowAgentScopes(context.Background(), workflow)
 }
 
 func (h *catalogHandlers) agent(c *gin.Context) {
@@ -555,12 +556,11 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 	switch c.FullPath() {
 	case "/api/agents/:id":
 		if c.Request.Method == http.MethodDelete {
-			v, _ := h.assetStore.Agent(id)
-			if v.Shared {
+			if current.Shared {
 				c.JSON(http.StatusConflict, map[string]string{"error": "共享状态的角色不能删除，请先取消共享"})
 				return
 			}
-			if referencing := h.repo.WorkflowNamesUsingAgent(v); len(referencing) > 0 {
+			if referencing := workflowstore.NamesUsingAgent(h.workflowStore, current); len(referencing) > 0 {
 				c.JSON(http.StatusConflict, map[string]string{"error": fmt.Sprintf("角色仍被 %d 个流程引用（%s），请先解除引用", len(referencing), strings.Join(referencing, ", "))})
 				return
 			}
@@ -646,7 +646,7 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 		}
 		v := current
 		targetProject := strings.TrimSpace(req.ProjectID)
-		if _, ok := h.repo.Project(targetProject); !ok {
+		if _, ok := h.executionProject(targetProject); !ok {
 			c.JSON(http.StatusNotFound, map[string]string{"error": "project not found"})
 			return
 		}
@@ -663,7 +663,7 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 		}
 		sourceWritable := h.projectWriterAllowed(c, v.ProjectID, userID)
 		if !v.Shared && !sourceWritable {
-			project, ok := h.repo.Project(v.ProjectID)
+			project, ok := h.executionProject(v.ProjectID)
 			if !ok || userID <= 0 || !slices.ContainsFunc(project.Members, func(member domain.ProjectMember) bool {
 				return member.UserID == userID
 			}) {
@@ -678,7 +678,7 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 			}
 		}
 		mcpServers, err := h.cloneAgentMCPServers(v.MCPServers, targetProject, userID, func(projectID string) bool {
-			_, exists := h.repo.Project(projectID)
+			_, exists := h.executionProject(projectID)
 			return exists && h.projectWriterAllowed(c, projectID, userID)
 		})
 		if err != nil {
@@ -751,7 +751,7 @@ func (h *catalogHandlers) cloneAgentMCPServers(ids []string, projectID string, u
 			// A market entry carries no project settings. Install it from
 			// the catalog when the source project's copy is not readable.
 			if source.MarketID != "" {
-				if installed, _, err := installMarketMCP(h.repo, source.MarketID, projectID); err == nil {
+				if installed, _, err := installMarketMCPForProject(h.assetStore, h.executionProject, nil, source.MarketID, projectID); err == nil {
 					if !slices.Contains(out, installed.ID) {
 						out = append(out, installed.ID)
 					}
@@ -1401,23 +1401,26 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			c.JSON(http.StatusConflict, map[string]string{"error": "通用模板不可删除，平台管理员请直接保存修改"})
 			return
 		}
-		for _, run := range h.repo.Runs() {
-			if run.WorkflowID == id && (run.Status == "running" || run.Status == "waiting") {
-				c.JSON(409, map[string]string{"error": "该 LOOP 还有进行中的运行，请先终止后再删除"})
-				return
-			}
+		ctx := c.Request.Context()
+		active, boundIssues, err := h.workflowDeletionBlockers(ctx, v.ID)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "无法检查 LOOP 的运行和 Issue 引用，请稍后重试"})
+			return
 		}
-		var boundIssues []string
-		for _, issue := range h.repo.Issues() {
-			if issue.WorkflowID == id && issue.Status != "closed" {
-				boundIssues = append(boundIssues, issue.ID)
-			}
+		if active > 0 {
+			c.JSON(http.StatusConflict, gin.H{"error": "该 LOOP 还有进行中的运行，请先终止后再删除"})
+			return
 		}
 		if len(boundIssues) > 0 {
 			c.JSON(409, map[string]string{"error": fmt.Sprintf("该 LOOP 仍被 %d 个未关闭的 Issue 绑定（%s），请先改绑", len(boundIssues), strings.Join(boundIssues, ", "))})
 			return
 		}
-		if err := h.workflowStore.DeleteWorkflow(id); err != nil {
+		deleter, ok := h.workflowStore.(workflowstore.SnapshotDeleter)
+		if !ok {
+			fixedExecutionUnavailable(c)
+			return
+		}
+		if err := deleter.DeleteWorkflowForSnapshot(ctx, v); err != nil {
 			respond(c, err)
 			return
 		}
@@ -1493,7 +1496,7 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		}
 		if user, ok := h.requestUser(c.Request, true); ok {
 			userID = user.ID
-		} else if project, ok := h.repo.Project(projectID); ok && !h.authRequired() {
+		} else if project, ok := h.executionProject(projectID); ok && !h.authRequired() {
 			userID = project.OwnerID
 		}
 		rows, err := h.engine.SOPExecutorRequirements(v, userID, projectID)

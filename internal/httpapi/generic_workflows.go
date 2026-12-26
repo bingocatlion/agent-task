@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/workflowstore"
 )
 
 // adoptGenericWorkflow clones a built-in generic template into a project: the
@@ -18,13 +19,13 @@ func (h *catalogHandlers) adoptGenericWorkflow(template domain.WorkflowDefinitio
 	if projectID == "" {
 		return domain.WorkflowDefinition{}, errors.New("通用模板必须复制到具体项目后才能使用")
 	}
-	if _, found := h.repo.Project(projectID); !found {
+	if _, found := h.executionProject(projectID); !found {
 		return domain.WorkflowDefinition{}, errors.New("目标项目不存在，请刷新后重新选择")
 	}
 	if !template.AutoSelectSandbox && template.SandboxProfileID == "" {
 		return domain.WorkflowDefinition{}, errors.New("当前项目没有可用沙箱，请先在「沙箱管理」创建或共享一个沙箱")
 	}
-	if err := ensureDefaultProjectMCPs(h.repo, projectID); err != nil {
+	if err := h.ensureDefaultProjectMCPs(projectID); err != nil {
 		return domain.WorkflowDefinition{}, fmt.Errorf("安装默认 MCP: %w", err)
 	}
 	h.configureSync(h.repo.SyncConfig())
@@ -73,7 +74,11 @@ func (h *catalogHandlers) adoptGenericWorkflow(template domain.WorkflowDefinitio
 // A role that already exists in the project is reused, so adopting the
 // template twice never overwrites local edits.
 func (h *catalogHandlers) cloneGenericTemplateAgents(workflowID, projectID string) (map[string]string, error) {
-	template, ok := h.repo.GenericTemplateByWorkflow(workflowID)
+	bundles, ok := h.workflowStore.(workflowstore.BundleReader)
+	if !ok {
+		return nil, fmt.Errorf("generic template bundles unavailable")
+	}
+	template, ok := bundles.GenericTemplateByWorkflow(workflowID)
 	if !ok {
 		return nil, fmt.Errorf("generic template %q not found", workflowID)
 	}

@@ -198,21 +198,18 @@ func installMarketMCPForProject(store assetstore.MCP, project func(string) (doma
 	return saved[0], true, nil
 }
 
-func ensureDefaultProjectMCPs(st *repo.Store, projectID string) error {
+func (d *deps) ensureDefaultProjectMCPs(projectID string) error {
 	for _, alias := range defaultProjectMarketMCPAliases {
-		if _, _, err := installMarketMCP(st, alias, projectID); err != nil {
+		if _, _, err := installMarketMCPForProject(d.executionAssetCatalog(), d.executionProject, nil, alias, projectID); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func ensureDefaultMCPsForAllProjects(st *repo.Store) error {
-	if st == nil {
-		return nil
-	}
-	for _, project := range st.Projects() {
-		if err := ensureDefaultProjectMCPs(st, project.ID); err != nil {
+func (d *deps) ensureDefaultMCPsForAllProjects() error {
+	for _, project := range d.executionProjects() {
+		if err := d.ensureDefaultProjectMCPs(project.ID); err != nil {
 			return err
 		}
 	}

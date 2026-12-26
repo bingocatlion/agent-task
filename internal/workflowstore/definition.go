@@ -175,3 +175,36 @@ func ValidateNotifications(w domain.WorkflowDefinition, checkBindings func(strin
 	}
 	return nil
 }
+
+// NamesUsingAgent lists the workflows that resolve to this stored role.
+func NamesUsingAgent(workflows Reader, agent domain.AgentDefinition) []string {
+	// A private project role can shadow a platform template role only in its
+	// own project. Outside that project the built-in role is still used.
+	privateTemplateShadow := false
+	if templates, ok := workflows.(BundleReader); ok && strings.TrimSpace(agent.ProjectID) != "" && !agent.Shared {
+		for _, template := range templates.GenericTemplates() {
+			for _, role := range template.Agents {
+				if role.ID == agent.ID {
+					privateTemplateShadow = true
+					break
+				}
+			}
+			if privateTemplateShadow {
+				break
+			}
+		}
+	}
+	var names []string
+	for _, workflow := range workflows.Workflows() {
+		if privateTemplateShadow && agent.ProjectID != workflow.ProjectID {
+			continue
+		}
+		for _, node := range workflow.Nodes {
+			if strings.TrimSpace(node.AgentID) == agent.ID {
+				names = append(names, workflow.Name)
+				break
+			}
+		}
+	}
+	return names
+}

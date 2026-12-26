@@ -1,8 +1,10 @@
 package repo
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -89,6 +91,45 @@ func (r *IssuesRepo) IssueAnalyticsViews() []domain.Issue {
 		return nil
 	}
 	return out
+}
+
+func (r *IssuesRepo) OpenWorkflowIssueIDs(ctx context.Context, workflowID string) ([]string, error) {
+	var rows []struct {
+		ID         string
+		WorkflowID string
+		Bindings   sql.NullString
+	}
+	status := "status"
+	if r.isMySQL() {
+		status = "CAST(status AS BINARY)"
+	}
+	err := r.DB.WithContext(ctx).Table("issues").
+		Select("id", "workflow_id", r.sqlPayloadJSONText("sopBindings")+" AS bindings").
+		Where(status+" <> ? OR status IS NULL", "closed").Order("id").Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, row := range rows {
+		if row.WorkflowID == workflowID {
+			ids = append(ids, row.ID)
+			continue
+		}
+		if !row.Bindings.Valid {
+			continue
+		}
+		var bindings []domain.IssueSOPBinding
+		if err := jsonUnmarshal([]byte(row.Bindings.String), &bindings); err != nil {
+			return nil, fmt.Errorf("read workflow bindings for issue %q: %w", row.ID, err)
+		}
+		for _, binding := range bindings {
+			if strings.TrimSpace(binding.WorkflowID) == workflowID {
+				ids = append(ids, row.ID)
+				break
+			}
+		}
+	}
+	return ids, nil
 }
 
 func (r *IssuesRepo) Issues() []domain.Issue {

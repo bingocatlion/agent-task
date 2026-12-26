@@ -260,12 +260,13 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 			workflowCatalog = bg.executionStorage.Workflows
 		}
 	}
+	assetCatalog := d.executionAssetCatalog()
 	d.issueDispatchRecovery = selectedSQLIssueDispatchReservationRecovery(d)
 	if trustGatewayIdentityHeaders() && strings.TrimSpace(os.Getenv("AGENTFLOW_IDENTITY_HEADER_SECRET")) == "" {
 		log.Printf("warning: AGENTFLOW_TRUST_IDENTITY_HEADERS is on without AGENTFLOW_IDENTITY_HEADER_SECRET; any loopback caller without forwarding headers, including a proxy that passes client headers through, can sign in as any user")
 	}
 	if d.executionProjectID == "" {
-		if err := ensureDefaultMCPsForAllProjects(s); err != nil {
+		if err := d.ensureDefaultMCPsForAllProjects(); err != nil {
 			log.Printf("ensure default project MCPs: %v", err)
 		} else {
 			d.configureSync(s.SyncConfig())
@@ -307,14 +308,14 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		httpsHostTrust:  &httpsHostTrustHandlers{deps: d, hosts: sqlHTTPSHostStorage{s.HTTPSHostTrustRepo}, lookupIP: net.DefaultResolver.LookupNetIP},
 		platformSetting: &platformSettingsHandlers{deps: d, envPublicURL: func() string { return notifications.PublicURL }},
 		httpHostTrust:   &gitHTTPHostTrustHandlers{deps: d, hosts: s.HTTPHostStorage()},
-		catalog:         &catalogHandlers{deps: d, workflowStore: workflowCatalog, assetStore: s.CatalogRepo},
+		catalog:         &catalogHandlers{deps: d, workflowStore: workflowCatalog, assetStore: assetCatalog},
 		businessDomains: &businessDomainsHandlers{deps: d, catalog: s.BusinessDomainsRepo, reportProjects: s.ProjectsRepo, reportReader: s.AnalyticsRepo},
 		insights:        &insightsHandlers{deps: d, store: s.InsightsRepo},
 		projects:        &projectsHandlers{deps: d, store: projectCatalog, archive: selectedSQLProjectArchive(d, projectCatalog)},
 		credentials:     &projectCredentialsHandlers{deps: d},
-		mcp:             &mcpHandlers{deps: d, assetStore: s.CatalogRepo},
+		mcp:             &mcpHandlers{deps: d, assetStore: assetCatalog},
 		market:          &marketHandlers{deps: d},
-		skillhub:        &skillhubHandlers{deps: d, client: newSkillhubClientFromEnv(), assetStore: s.CatalogRepo},
+		skillhub:        &skillhubHandlers{deps: d, client: newSkillhubClientFromEnv(), assetStore: assetCatalog},
 		issues:          &issuesHandlers{deps: d, tasks: tasks, stream: stream},
 		tasks:           tasks,
 		runs:            &runsHandlers{deps: d, analyticsReader: s.AnalyticsRepo, dispatches: d.runHTTPStorage(), runnerTasks: runnerTasks, runnerControls: runnerControls, evalJobs: newRunEvalHub()},

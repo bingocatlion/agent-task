@@ -267,6 +267,28 @@ func (r *CatalogRepo) DeleteWorkflow(id string) error {
 	return r.DB.Table("workflows").Where("id = ?", id).Delete(nil).Error
 }
 
+func (r *CatalogRepo) DeleteWorkflowForSnapshot(ctx context.Context, expected domain.WorkflowDefinition) error {
+	catalog := *r
+	catalog.deps = &deps{DB: r.DB.WithContext(ctx)}
+	return catalog.catalogWrite(func(tx *CatalogRepo) error {
+		if _, reserved, err := readGenericTemplate(tx.locking(tx.DB), expected.ID); err != nil {
+			return err
+		} else if reserved {
+			return apperr.New(apperr.Conflict, "workflow ID is reserved")
+		}
+		old, found, err := tx.lockStoredWorkflow(expected.ID)
+		if err != nil {
+			return err
+		}
+		if !found || old.ID != expected.ID || old.Generic || expected.Generic || old.ProjectID != expected.ProjectID ||
+			old.Shared != expected.Shared || old.Revision != expected.Revision || old.Version != expected.Version ||
+			!old.CreatedAt.Equal(expected.CreatedAt) || !old.UpdatedAt.Equal(expected.UpdatedAt) {
+			return workflowstore.RevisionConflict(old.Revision)
+		}
+		return tx.DB.Table("workflows").Where("id = ?", old.ID).Delete(nil).Error
+	})
+}
+
 func (r *CatalogRepo) WorkflowRevisions(workflowID string) []domain.DefinitionRevision {
 	_, generic := r.GenericWorkflowByID(workflowID)
 	revisions := r.Revisions("workflow", workflowID)

@@ -303,7 +303,7 @@ var assistantLOOPMention = regexp.MustCompile(`\bLOOP\b|(?:走|跑|运行|执行
 // Match the branded term without confusing LoopForge or a programming loop with it.
 func (h *assistantHandlers) sopRequested(projectID string, messages []assistantMessage) bool {
 	names := []string{"sop", "完整流程", "走流程"}
-	for _, wf := range h.repo.Workflows() {
+	for _, wf := range h.workflowCatalog().Workflows() {
 		if wf.ProjectID == projectID {
 			names = append(names, strings.ToLower(wf.ID), strings.ToLower(wf.Name))
 		}

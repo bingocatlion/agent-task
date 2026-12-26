@@ -99,6 +99,27 @@ func takeRun(db *gorm.DB, id string) (runRow, bool) {
 
 // ---------- Reads ----------
 
+func (r *RunsRepo) ActiveWorkflowRunCount(ctx context.Context, workflowID string) (int, error) {
+	var rows []struct {
+		WorkflowID string
+		Status     string
+	}
+	err := r.DB.WithContext(ctx).Table("runs").Select("workflow_id, status").
+		Where("workflow_id = ? AND status IN ?", workflowID, []string{"running", "waiting"}).Scan(&rows).Error
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, row := range rows {
+		// MySQL may use a case-insensitive collation. Workflow identity and
+		// status are case-sensitive in the application.
+		if row.WorkflowID == workflowID && (row.Status == "running" || row.Status == "waiting") {
+			count++
+		}
+	}
+	return count, nil
+}
+
 func (r *RunsRepo) Runs() []domain.Run {
 	var rows []runRow
 	if err := r.DB.Find(&rows).Error; err != nil {

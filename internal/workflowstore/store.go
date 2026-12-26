@@ -44,6 +44,11 @@ type SnapshotStore interface {
 	PublishWorkflowForSnapshot(workflow domain.WorkflowDefinition) (domain.WorkflowDefinition, error)
 }
 
+// SnapshotDeleter removes only the definition the caller authorized.
+type SnapshotDeleter interface {
+	DeleteWorkflowForSnapshot(ctx context.Context, workflow domain.WorkflowDefinition) error
+}
+
 type Store interface {
 	Reader
 

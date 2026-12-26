@@ -307,7 +307,7 @@ require_passes notification-tests "$repo_pkg" notification-stderr.log "${notific
 
 workbench_db=mantis_test_workbench_coverage
 create_fixture_database "$workbench_db" mysql-workbench-init.log
-workbench_anchors=(TestWorkbenchReferencesAndAssetsUseSelectedMySQL TestIssueHistoryUsesSelectedMySQL)
+workbench_anchors=(TestWorkbenchReferencesAndAssetsUseSelectedMySQL TestIssueHistoryUsesSelectedMySQL TestCatalogApprovalUsesSelectedMySQL)
 workbench_pattern=$(IFS='|'; printf '%s' "${workbench_anchors[*]}")
 AGENTFLOW_TEST_MYSQL_DSN="root:$codec_password@tcp(127.0.0.1:$codec_port)/$workbench_db?parseTime=true" \
   run_covered_tests workbench-tests agentflow/internal/httpapi workbench-stderr.log -run "^($workbench_pattern)\$"

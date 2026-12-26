@@ -76,6 +76,11 @@ type ContentStore interface {
 	PutComment(comment domain.IssueComment) error
 }
 
+// WorkflowBindingReader reports open requirements that still reference a workflow.
+type WorkflowBindingReader interface {
+	OpenWorkflowIssueIDs(ctx context.Context, workflowID string) ([]string, error)
+}
+
 // ProjectScopedLister finds only the supplied project candidates before
 // verifying their current issue scope. Nil projects selects the whole
 // catalog, and an empty string in the set selects projectless issues.

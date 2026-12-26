@@ -118,11 +118,11 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: actions/setup-node@v7.1.0
-        if: startsWith(matrix.profile, 'mongodb-http') || matrix.profile == 'mongodb-child-authority' || matrix.backend == 'scylladb' || matrix.backend == 'relational-workbench'
+        if: startsWith(matrix.profile, 'mongodb-http') || matrix.profile == 'mongodb-child-authority' || matrix.backend == 'scylladb' || matrix.backend == 'relational-workbench' || matrix.backend == 'mysql'
         with:
           node-version: '22'
       - name: Build the embedded web assets for database HTTP tests
-        if: startsWith(matrix.profile, 'mongodb-http') || matrix.profile == 'mongodb-child-authority' || matrix.backend == 'scylladb' || matrix.backend == 'relational-workbench'
+        if: startsWith(matrix.profile, 'mongodb-http') || matrix.profile == 'mongodb-child-authority' || matrix.backend == 'scylladb' || matrix.backend == 'relational-workbench' || matrix.backend == 'mysql'
         env:
           EXECUTION_BACKEND: ${{ matrix.backend }}
           EXECUTION_PROFILE: ${{ matrix.profile }}
@@ -982,6 +982,7 @@ jobs:
           jq -e '
             .verified == true and .failed == [] and .skipped == [] and .missing_subtests == [] and
             .replay_failures == {} and .passed == [
+              "TestCatalogApprovalUsesSelectedPostgres",
               "TestIssueHistoryUsesSelectedPostgres",
               "TestMySQLExecutionReleaseLifecycle",
               "TestMySQLRunnerRejectsExpiredAndPriorLeaseWrites",
@@ -1116,7 +1117,8 @@ jobs:
           cmp -s "$mysql_execution/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
           jq -e '.required_tests_passed | index("TestMySQLRetainedRunEvidenceLive") != null and
               index("TestWorkbenchReferencesAndAssetsUseSelectedMySQL") != null and
-              index("TestIssueHistoryUsesSelectedMySQL") != null' \
+              index("TestIssueHistoryUsesSelectedMySQL") != null and
+              index("TestCatalogApprovalUsesSelectedMySQL") != null' \
             "$mysql_execution/test-summary.json" >/dev/null
           profiles+=(--profile "$mysql_execution/coverage.out")
           for contract in workbench space-timeline space-registration insight-replay; do

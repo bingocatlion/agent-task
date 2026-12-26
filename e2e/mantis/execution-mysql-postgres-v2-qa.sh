@@ -423,7 +423,7 @@ if [[ -n $relational_contract ]]; then
     packages=(./internal/httpapi ./cmd/agentflow ./internal/repo)
     tests=(TestRelationalExecutionContinuity TestMySQLRunnerRejectsExpiredAndPriorLeaseWrites TestMySQLExecutionReleaseLifecycle)
     tests+=(TestPostgresArtifactBlobInterruptedUpload TestPostgresExecutionRunPages TestPostgresWorkspaceCheckpointChunks)
-    tests+=(TestIssueHistoryUsesSelectedPostgres)
+    tests+=(TestIssueHistoryUsesSelectedPostgres TestCatalogApprovalUsesSelectedPostgres)
     lease_db=mantis_test_mysql_continuity_lease
     audit_db=mantis_test_mysql_continuity_audit
     mysql_root_query "$(<"$scratch/source.cid")" >"$scratch/continuity-databases.log" 2>&1 <<SQL
@@ -434,7 +434,21 @@ GRANT ALL ON $audit_db.* TO 'fixture'@'%';
 SQL
     export MANTIS_EXECUTION_TEST_MYSQL_CONTINUITY_DSN="$contract_mysql_dsn"
     export MANTIS_EXECUTION_TEST_POSTGRES_CONTINUITY_DSN="$contract_postgres_dsn"
-    export MANTIS_EXECUTION_TEST_POSTGRES_ISSUE_HISTORY_DSN="$contract_postgres_dsn"
+    # Continuity must start from an empty catalog. Keep write-heavy HTTP
+    # contracts on separate, fully migrated databases in the same cluster.
+    for kind in ISSUE_HISTORY CATALOG; do
+      database="mantis_test_${kind,,}"
+      docker_local 20s exec "$postgres" createdb -h "$postgres_home/socket" -p "$pg_port" \
+        -U fixture_admin "$database" >>"$scratch/continuity-postgres-databases.log" 2>&1
+      (
+        pg_db=$database
+        MANTIS_EXECUTION_POSTGRES_MIGRATION_DSN="$(postgres_url fixture_admin "$pg_admin")" \
+          go run -mod=readonly ./cmd/agentflow -db-driver postgres -db-action init \
+          >>"$scratch/continuity-postgres-schemas.log" 2>&1
+        grant_postgres_contract_roles
+      )
+      export "MANTIS_EXECUTION_TEST_POSTGRES_${kind}_DSN=$(pg_db="$database" postgres_url fixture_runtime "$pg_runtime")"
+    done
     export MANTIS_EXECUTION_TEST_MYSQL_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$lease_db?parseTime=true"
     export MANTIS_EXECUTION_TEST_MYSQL_AUDIT_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$audit_db?parseTime=true"
     for kind in ARTIFACT PAGES WORKSPACE; do

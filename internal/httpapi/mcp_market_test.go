@@ -163,12 +163,12 @@ func TestEnsureDefaultProjectMCPsIsIdempotent(t *testing.T) {
 	if err := st.PutProject(domain.Project{ID: "onboard", Name: "Onboard"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ensureDefaultProjectMCPs(st, "onboard"); err != nil {
+	if err := (&deps{repo: st}).ensureDefaultProjectMCPs("onboard"); err != nil {
 		t.Fatal(err)
 	}
 	assertProjectHasDefaultTrackerMCPs(t, st, "onboard")
 	before := len(st.MCPServers())
-	if err := ensureDefaultProjectMCPs(st, "onboard"); err != nil {
+	if err := (&deps{repo: st}).ensureDefaultProjectMCPs("onboard"); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(st.MCPServers()); got != before {

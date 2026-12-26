@@ -1199,13 +1199,49 @@ func (h *evolutionHandlers) samples(c *gin.Context) {
 }
 
 func (h *evolutionHandlers) runAssetPins(c *gin.Context) {
-	run, ok := h.repo.RunState(c.Param("id"))
-	if !ok {
+	id := c.Param("id")
+	access := h.runAccessStore()
+	cached, _ := c.Get(runAccessContextKey)
+	scope, authorized := cached.(runstore.Access)
+	if !authorized {
+		var found bool
+		var err error
+		scope, found, err = access.RunAccess(id)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": errEvolutionRunStorageUnavailable.Error()})
+			return
+		}
+		if !found {
+			c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
+			return
+		}
+	}
+	if scope.ID != id {
 		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
 		return
 	}
-	if projectID := h.runProject(run); projectID != "" && !h.requireProjectReader(c, projectID) {
+	if scope.ProjectID != "" {
+		if !h.requireProjectReader(c, scope.ProjectID) {
+			return
+		}
+	} else if !h.authorizeStoredRun(c, scope, false, false) {
 		return
 	}
-	c.JSON(http.StatusOK, h.repo.RunAssetPins(run.ID))
+	// The evolution ledger stores immutable pins. The selected execution store
+	// remains authoritative for the Run and its current scope.
+	pins, err := h.repo.ReadRunAssetPins(id)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "运行资产版本暂不可用"})
+		return
+	}
+	current, found, err := access.RunAccess(id)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": errEvolutionRunStorageUnavailable.Error()})
+		return
+	}
+	if !found || current != scope {
+		c.JSON(http.StatusForbidden, gin.H{"error": "运行的项目或访问权限已变更"})
+		return
+	}
+	c.JSON(http.StatusOK, pins)
 }

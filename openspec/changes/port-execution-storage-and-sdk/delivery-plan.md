@@ -2127,3 +2127,7 @@ Platform 候选 83062412 在 Hub MongoDB 联测中遇到 PostgreSQL 激活锁冲
 候选 65552eb7 通过三台物理 ScyllaDB RF3 对照。两轮新建派发 p95 为 116.978 和 127.734 ms，p99 为 119.909 和 130.603 ms。四轮 400 项原运行均由真实 Runner 结算。故障恢复读回并结算 201 项，原节点身份和 Writer 进程一致。测试令牌已撤销，三机夹具已清理。 [容量和恢复回执](scylladb-65552eb7-physical-capacity-and-recovery-receipt.json)
 
 候选 d0f94678 同次 Go 汇总为 83.1262%，覆盖 130,317 / 156,770 条语句。距 84.8% 门槛差 2,624 条。 [同次覆盖回执](platform-d0f94678-go-coverage-83-1262-receipt.json)
+
+### 原生执行 Runner 工作区接力与返工
+
+ScyllaDB 在单节点真库通过连续脚本接力、审批驳回返工和清理后释放执行槽。三项各核对 Execution 与 Runner 的四份进程计数，返工覆盖实际原生拒绝处理器，临时夹具全部清理。相对 554ec628 的整仓基线，ScyllaDB 专项新增 22 条覆盖语句，与 MongoDB 网页专项去重后合计新增 49 条。整仓同提交汇总与物理三节点验收继续开放。 [真库复验](https://github.com/bingocatlion/agent-task/actions/runs/51901074523/job/160464454209) [专项回执](mantis-scylladb-workspace-continuity-51901074523-receipt.json)

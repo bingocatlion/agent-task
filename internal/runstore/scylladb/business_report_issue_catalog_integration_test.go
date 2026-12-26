@@ -5,7 +5,6 @@ package scylladb
 import (
 	"context"
 	"errors"
-	"os"
 	"slices"
 	"testing"
 	"time"
@@ -17,11 +16,7 @@ import (
 )
 
 func TestScyllaExecutionBusinessReportIssueCatalogBackfillsAndVerifiesCurrentHeads(t *testing.T) {
-	replication := 1
-	if os.Getenv("MANTIS_EXECUTION_TEST_SCYLLADB_REPORT_RF3") == "1" {
-		replication = 3
-	}
-	setup, writerSession, keyspace := testScyllaCatalogWithReplication(t, replication)
+	setup, writerSession, keyspace := testScyllaReportCatalog(t)
 	base := installBusinessReportProjectCatalogPredecessor(t, setup, writerSession, keyspace, false)
 	projectsAudit, err := ApplyBusinessReportProjectCatalog(setup, writerSession, keyspace)
 	assertScyllaCatalogInstalled(t, projectsAudit, base.Version+1, err)
@@ -192,7 +187,7 @@ func TestScyllaExecutionBusinessReportIssueCatalogBackfillsAndVerifiesCurrentHea
 }
 
 func TestScyllaExecutionBusinessReportIssueCatalogPreservesIssueImportLineage(t *testing.T) {
-	ctx, session, keyspace := testScyllaCatalog(t)
+	ctx, session, keyspace := testScyllaReportCatalog(t)
 	base := installBusinessReportProjectCatalogPredecessor(t, ctx, session, keyspace, true)
 	projects, err := ApplyBusinessReportProjectCatalog(ctx, session, keyspace)
 	assertScyllaCatalogInstalled(t, projects, base.Version+1, err)

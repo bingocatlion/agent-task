@@ -29,6 +29,15 @@ func testScyllaCatalog(t *testing.T) (context.Context, *gocql.Session, string) {
 	return testScyllaCatalogWithReplication(t, 1)
 }
 
+func testScyllaReportCatalog(t *testing.T) (context.Context, *gocql.Session, string) {
+	t.Helper()
+	replication := 1
+	if os.Getenv("MANTIS_EXECUTION_TEST_SCYLLADB_REPORT_RF3") == "1" {
+		replication = 3
+	}
+	return testScyllaCatalogWithReplication(t, replication)
+}
+
 func testScyllaCatalogWithReplication(t *testing.T, replication int) (context.Context, *gocql.Session, string) {
 	t.Helper()
 	keyspace := "mantis_exec_test_" + strings.ToLower(rand.Text())

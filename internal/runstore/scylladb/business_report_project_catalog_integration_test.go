@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"testing"
 	"time"
@@ -20,11 +19,7 @@ import (
 )
 
 func TestScyllaExecutionBusinessReportProjectCatalogBackfillsAndFencesCompleteness(t *testing.T) {
-	replication := 1
-	if os.Getenv("MANTIS_EXECUTION_TEST_SCYLLADB_REPORT_RF3") == "1" {
-		replication = 3
-	}
-	setup, writerSession, keyspace := testScyllaCatalogWithReplication(t, replication)
+	setup, writerSession, keyspace := testScyllaReportCatalog(t)
 	base := installBusinessReportProjectCatalogPredecessor(t, setup, writerSession, keyspace, false)
 	accounts, err := OpenAccountsRepo(setup, writerSession, keyspace)
 	if err != nil {
@@ -193,7 +188,7 @@ func TestScyllaExecutionBusinessReportProjectCatalogBackfillsAndFencesCompletene
 }
 
 func TestScyllaExecutionBusinessReportProjectCatalogProvesEmptyIssueImportLineage(t *testing.T) {
-	ctx, session, keyspace := testScyllaCatalog(t)
+	ctx, session, keyspace := testScyllaReportCatalog(t)
 	base := installBusinessReportProjectCatalogPredecessor(t, ctx, session, keyspace, true)
 	installed, err := ApplyBusinessReportProjectCatalog(ctx, session, keyspace)
 	assertScyllaCatalogInstalled(t, installed, base.Version+1, err)

@@ -1,0 +1,27 @@
+{
+  "status": "failed-with-fixture-cleanup",
+  "scope": "MongoDB 8.0.32 single-member test replica set and execution engine contracts. Whole-Platform coverage and physical RF3 were not measured.",
+  "run": 51894368263,
+  "job": 160442948825,
+  "source_commit": "96897e31ae51aa8a3df1c62543a7352470238b80",
+  "artifact_id": 17890997220,
+  "artifact_sha256": "13c3a97f35a50778dbe26362e3207242faa5d8e24e3ce74b0d87a6c3a1d34068",
+  "fixture_exit": 1,
+  "cleanup_exit": 0,
+  "passed_cases": [
+    "TestMongoEngineApprovalCommitsAcrossWaitingWorkerRelease",
+    "TestMongoEngineFixedAdmissionStartsFIFOOnWorkerStartup",
+    "TestMongoEngineRuntimeFixedDispatchDecisionAndInstanceControl",
+    "TestMongoExecutionCatalogRuntimeBundleAndFrozenSandbox",
+    "TestMongoExecutionConfigurationRuntimeCredentialAndRepository",
+    "TestMongoFixedRunnerRuntimeWithoutSQLScriptApprovalAndCleanup",
+    "TestMongoProjectAutoRunnerEngineWaitsAndPreservesFrozenCheckout"
+  ],
+  "failed_assertion": {
+    "TestMongoEngineWorkspaceBindsAndFencesWorkerTakeover": [
+      "workspace_mongodb_test.go:94"
+    ]
+  },
+  "repair_commit": "62046e27",
+  "diagnosis": "The failing assertion opens a native Linux sandbox. The QA job had no Bubblewrap installation step. The rerun adds the dependency and sanitized diagnostics; its outcome must confirm the cause."
+}

@@ -52,7 +52,7 @@
 ## 4. MongoDB and ScyllaDB
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
-  - MongoDB Engine 真库专项已启动，复核 Worker 等待审批时释放租约、同一 Run 保留原审批证据、工作区接力、准入 FIFO 和选定存储上的资产与凭据等 8 项场景。该专项使用本地单成员副本集夹具。 [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51894368263)
+  - MongoDB Engine 单成员副本集专项首轮 7/8 项通过，包含原 Run 在 Worker 释放租约后的审批、固定执行、准入 FIFO 和选定存储。工作区接力在绑定 Linux 原生沙箱时失败，夹具正常清理。复验已补装 Bubblewrap，并增加脱敏的沙箱绑定与租约诊断。该轮仍需验证工作区接力及覆盖率。 [首轮回执](mantis-mongodb-engine-51894368263-initial-receipt.json) [复验 CI](https://github.com/bingocatlion/agent-task/actions/runs/51895452316)
   - 候选 `5ff5022a` 用真实 MongoDB 副本集及同提交 Execution、Runner、Hub 复验进程分离、两种嵌套 LOOP、自动队列接力和对等工作区恢复。6 项测试事件全部通过，确认原生进程覆盖，测试和清理均退出 0。三机认证 TLS 的 RF3 容量验收继续开放。 [MongoDB 原生回执](mantis-mongodb-native-recovery-51885902589-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51885902589/job/160415895208)
   - 候选 `b7ae1072` 的真实 Execution、Runner、Hub 与 MongoDB 副本集通过四组原生恢复用例，含 API 与 Worker 分离、自动队列接力、自动与固定 Runner 的嵌套 LOOP，以及经对等 API 恢复原工作区。六项测试事件均通过，确认采集了原生进程覆盖，夹具清理无错误。该专项新增 19 条去重覆盖语句，已接入 Platform。 [原生恢复回执](mantis-mongodb-native-recovery-51874902155-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51874902155)
   - 候选 `8960c3af` 在 MongoDB 8.0.32 副本集夹具上通过六项需求派发恢复用例，无跳过。验证原 Runner 掉线后可重放原回执、被撤权的会话无法读取原回执、需求迁移后原项目历史不外露，以及回切导入的预约缺失或不一致时拒绝发布。两库本轮专项合计较整仓基线新增 25 条互不重复的已覆盖语句，整仓验收仍需新一次完整汇总。 [MongoDB 回执](mantis-mongodb-issue-dispatch-recovery-51872034644-receipt.json) [覆盖增量](mantis-dispatch-recovery-coverage-increment.json)

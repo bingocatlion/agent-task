@@ -1,0 +1,29 @@
+{
+  "status": "candidate-and-control-builds-verified",
+  "build_run": 51919832740,
+  "build_job": 160524227385,
+  "workflow_commit": "143d37a558c999a2b0779513b0110eb5995920df",
+  "control_original_build_run": 51887332482,
+  "control_matches_previous_dual_backend_physical_binary_sha256": true,
+  "builds": {
+    "candidate": {
+      "source_commit": "1dcfe38877dd9e8f3eaec2ea5d679f8dc6aa3816",
+      "source_tree": "f7ddc858c34f606b33e73fd1c67ff77746d777b0",
+      "artifact_id": 17902185511,
+      "github_artifact_digest": "sha256:48cb0354163bbac63ff8e629f050261c88134a713e4e2408bc3a7c8af41aaa3a",
+      "inner_archive_sha256": "6c2b5d777dc0548c14eb780a1d4ea431ad13df2e525eb5f9b25321be8c1c1f72",
+      "execution_sha256": "fd2088e45008cbcab1bd2a799efec5a269d479628b316f342360148980e6959f",
+      "runner_sha256": "7b9ffae1b0fd611db310417be6d0d3652f3d29f55851e9724f25f45ed0780df2"
+    },
+    "control": {
+      "source_commit": "aacca503c99c6b5989d72fb8a25cfa25252158af",
+      "source_tree": "bf9b0dab70f0e4790680918596597e68cefebe3e",
+      "artifact_id": 17888242912,
+      "github_artifact_digest": "sha256:571d1d94d336623093695325a8c52f264bd4db705dc124ad6d9e6b86f70cecc8",
+      "inner_archive_sha256": "fedaf4f8b1272a4bc341927c4685533dc53013a10d9c923113cdabdcf7cff5e6",
+      "execution_sha256": "f6210e65e003215c227bb7e1615a4189564733bc3843c097c0a9b933a080c1fc",
+      "runner_sha256": "86a5aafd037b73963c2fa79b7b1693e56b93c532d6d242d973e3ef87b69367dc"
+    }
+  },
+  "scope": "Independently verified Linux amd64 release archives and embedded Execution and Runner identities. The control matches both prior physical RF3 receipts. No physical claim is made for this candidate."
+}

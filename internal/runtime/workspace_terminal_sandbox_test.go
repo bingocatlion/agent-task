@@ -246,7 +246,8 @@ printf ready > /tmp/preparation-marker`}}}
 	defer pool.CloseScope("docker:1")
 	terminal := terminalPTYTest{t: t, pool: &pool, scope: "docker:1", id: opened.ID}
 	terminal.waitFor("root@" + name + " /workspace # ")
-	input := "cat /tmp/terminal-env-marker > terminal-result; printf '%s' \"$HOME\" > terminal-home; echo $$ > terminal-pid\n"
+	// Allow the host CI user to read the synthetic witnesses written by container root.
+	input := "cat /tmp/terminal-env-marker > terminal-result; printf '%s' \"$HOME\" > terminal-home; echo $$ > terminal-pid; chmod a+r terminal-result terminal-home terminal-pid\n"
 	if _, err := pool.HandleSandbox(ctx, nil, "docker:1", domain.WorkspaceTerminalRequest{Operation: "input", ID: opened.ID, Data: input}, nil); err != nil {
 		t.Fatal(err)
 	}

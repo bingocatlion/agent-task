@@ -99,7 +99,9 @@ func exerciseTerminalPromptAndCompletion(t *testing.T, sb Sandbox, username, ter
 	terminal := terminalPTYTest{t: t, pool: &pool, scope: scope, id: opened.ID}
 	prefix := username + "@" + sb.ID() + " "
 	terminal.waitFor(prefix + terminalWorkspace + " " + suffix)
-	terminal.input("printf '%s' \"$BASH_VERSION\" > selected-shell; printf '%s' \"$$\" > terminal-test-pid; export PATH=\"$PWD/.terminal-bin:$PATH\"\n")
+	// The terminal can run as container root while the test reads the mount
+	// as the CI user. Make the synthetic witness files readable from the host.
+	terminal.input("printf '%s' \"$BASH_VERSION\" > selected-shell; printf '%s' \"$$\" > terminal-test-pid; chmod a+r selected-shell terminal-test-pid; export PATH=\"$PWD/.terminal-bin:$PATH\"\n")
 	terminal.waitFor(prefix + terminalWorkspace + " " + suffix)
 	if data, err := os.ReadFile(filepath.Join(hostWorkspace, "selected-shell")); err != nil || len(data) == 0 {
 		t.Fatalf("terminal did not select Bash: %q %v", data, err)
@@ -110,12 +112,12 @@ func exerciseTerminalPromptAndCompletion(t *testing.T, sb Sandbox, username, ter
 	terminal.waitFor(childPrompt)
 	// These are actual Tab bytes submitted through the PTY, followed by Enter.
 	// The commands can create the expected files only if readline completes them.
-	terminal.input("cat agentflow-tab-fi\t > file-tab-result\n")
+	terminal.input("cat agentflow-tab-fi\t > file-tab-result && chmod a+r file-tab-result\n")
 	terminal.waitFor(childPrompt)
 	if data, err := os.ReadFile(filepath.Join(hostWorkspace, "prompt-child", "file-tab-result")); err != nil || string(data) != "file-completion-ok" {
 		t.Fatalf("filename Tab completion failed: %q %v; PTY=%q", data, err, terminal.transcript)
 	}
-	terminal.input("agentflow-terminal-completion-u\t > command-tab-result\n")
+	terminal.input("agentflow-terminal-completion-u\t > command-tab-result && chmod a+r command-tab-result\n")
 	terminal.waitFor(childPrompt)
 	if data, err := os.ReadFile(filepath.Join(hostWorkspace, "prompt-child", "command-tab-result")); err != nil || string(data) != "command-completion-ok" {
 		t.Fatalf("command Tab completion failed: %q %v; PTY=%q", data, err, terminal.transcript)

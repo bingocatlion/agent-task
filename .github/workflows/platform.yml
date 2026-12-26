@@ -1030,7 +1030,9 @@ jobs:
             grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
             grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
           done
-          jq -e '.suite == "http" and .fixed_http.passed == true' \
+          jq -e '.suite == "http" and .fixed_http.passed == true and
+            .fixed_http.test_results["TestMongoHTTPFixtureCleanupChecksAmbiguousDrop/drop_did_not_apply"] == "pass" and
+            .fixed_http.test_results["TestMongoHTTPFixtureCleanupChecksAmbiguousDrop/drop_applied_before_timeout"] == "pass"' \
             "$mongo/execution-storage-go-coverage-mongodb-http/test-summary.json"
           for suite in http-notifications http-native-recovery; do
             evidence="$mongo/execution-storage-go-coverage-mongodb-$suite"

@@ -161,8 +161,8 @@ authenticated_checkouts = 0
 git_continuations = []
 git_scenario = mode in {"git-checkout", "git-checkout-chain"}
 worker_read_errors = set()
-insight_status_mismatches = set()
-insight_status = re.compile(r"\breturned (?:HTTP )?([1-5][0-9]{2}), want ([1-5][0-9]{2}):")
+http_status_mismatches = set()
+http_status = re.compile(r"\breturned (?:HTTP )?([1-5][0-9]{2}), want ([1-5][0-9]{2}):")
 pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_(?:worker|chain|gate_rework|cleanup_recovery)_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test|scylladb_git_checkout_binary_test|scylladb_insights_binary_test|scylladb_execution_approval_binary_test|scylladb_issue_(?:dispatch|calendar|deletion)_binary_test)\.go:(\d+):")
 checkout_proof = re.compile(r": verified private HTTPS checkout commit=[0-9a-f]+ branch=\S+ authorized_uploads=[1-9][0-9]*\s*$")
 checkout_continuation = re.compile(
@@ -182,8 +182,8 @@ with Path(source).open() as stream:
             if match := pattern.match(message):
                 location = f"{match[1]}.go:{match[2]}"
                 locations.add(location)
-                if mode == "insight-boundary" and (statuses := insight_status.search(message)):
-                    insight_status_mismatches.add((location, int(statuses[1]), int(statuses[2])))
+                if mode in {"insight-boundary", "issue-dispatch"} and (statuses := http_status.search(message)):
+                    http_status_mismatches.add((location, int(statuses[1]), int(statuses[2])))
             if git_scenario and checkout_proof.search(message):
                 authenticated_checkouts += 1
             if mode == "git-checkout-chain" and (match := checkout_continuation.search(message)):
@@ -223,11 +223,12 @@ if mode == "git-checkout-chain":
     report["git_continuations"] = git_continuations
 if mode == "worker-recovery":
     report["lease_read_error_categories"] = sorted(worker_read_errors)
-if mode == "insight-boundary":
+if mode in {"insight-boundary", "issue-dispatch"}:
     report["http_status_mismatches"] = [
         {"location": location, "received": received, "expected": expected}
-        for location, received, expected in sorted(insight_status_mismatches)
+        for location, received, expected in sorted(http_status_mismatches)
     ] if not passed else []
+if mode == "insight-boundary":
     report["catalog_cases"] = {key.removeprefix(selector + "/"): dict(events)
                                for key, events in cases.items() if key != selector}
 if mode == "issue-dispatch":

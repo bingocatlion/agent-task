@@ -33,6 +33,7 @@ package=agentflow/internal/runstore/mongodb
 http_package=agentflow/internal/httpapi
 engine_package=agentflow/internal/engine
 http_tests=(
+  TestMongoHTTPFixtureCleanupChecksAmbiguousDrop
   TestMongoFixedExecutionTAPDIssues
   TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing
   TestMongoFixedExecutionGateRejection
@@ -460,6 +461,8 @@ else
   http_environment=("MANTIS_EXECUTION_TEST_MONGODB_URI=$uri" 'MANTIS_EXECUTION_PLAYWRIGHT=')
   if [[ $suite == http-runner-daemon ]]; then
     http_environment+=('MANTIS_EXECUTION_TEST_MONGODB_RUNNER_DAEMON=1')
+  elif [[ $suite == http ]]; then
+    http_environment+=('MANTIS_EXECUTION_TEST_MONGODB_FAULTS=1')
   fi
   env "${http_environment[@]}" \
     go test "${go_flags[@]}" -parallel=1 -timeout=7m -coverprofile="$scratch/tests.out" \
@@ -490,6 +493,8 @@ git_checkout_tests = {
 }
 if suite == "http":
     http_required.update({
+        "TestMongoHTTPFixtureCleanupChecksAmbiguousDrop/drop_did_not_apply",
+        "TestMongoHTTPFixtureCleanupChecksAmbiguousDrop/drop_applied_before_timeout",
         "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing/issue_calendar",
         "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing/project_schedule",
         "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_defaults",

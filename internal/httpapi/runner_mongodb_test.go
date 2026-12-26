@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -270,13 +271,13 @@ func newHTTPMongoExecutionDatabase(t *testing.T) (context.Context, *mongo.Databa
 	db := client.Database("mantis_http_execution_fixture_" + bson.NewObjectID().Hex())
 	t.Cleanup(func() {
 		defer cancel()
-		if err := dropHTTPMongoExecutionDatabase(db); err != nil {
-			t.Error("drop HTTP execution fixture:", err)
-		}
 		disconnect, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
 		if err := client.Disconnect(disconnect); err != nil {
 			t.Error("disconnect HTTP execution fixture:", err)
+		}
+		if err := dropHTTPMongoExecutionDatabase(raw, db.Name()); err != nil {
+			t.Error("drop HTTP execution fixture:", err)
 		}
 	})
 	if err := client.Ping(ctx, readpref.Primary()); err != nil {
@@ -285,15 +286,38 @@ func newHTTPMongoExecutionDatabase(t *testing.T) (context.Context, *mongo.Databa
 	return ctx, db
 }
 
-func dropHTTPMongoExecutionDatabase(db *mongo.Database) error {
-	var err error
-	// Native processes are stopped before cleanup. A checkout timeout during
-	// the drop can still leave its outcome unknown, so retry the same database.
+func dropHTTPMongoExecutionDatabase(uri, name string) (cleanupErr error) {
+	if !strings.HasPrefix(name, "mantis_http_execution_fixture_") {
+		return errors.New("refusing to drop a database outside the HTTP execution fixture namespace")
+	}
+	// Use a fresh primary connection after the workload client and any
+	// native processes have stopped. A timeout can hide a committed drop.
+	client, err := mongo.Connect(options.Client().ApplyURI(uri).
+		SetAppName("mantis-http-fixture-cleanup").SetReadPreference(readpref.Primary()).
+		SetServerSelectionTimeout(5 * time.Second))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		cleanupErr = errors.Join(cleanupErr, client.Disconnect(ctx))
+	}()
+
 	for range 3 {
 		attempt, stop := context.WithTimeout(context.Background(), 10*time.Second)
-		err = db.Drop(attempt)
+		err = client.Database(name).Drop(attempt)
 		stop()
-		if err == nil || !mongo.IsTimeout(err) && !mongo.IsNetworkError(err) {
+		if err == nil {
+			return nil
+		}
+		probe, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		names, probeErr := client.ListDatabaseNames(probe, bson.M{"name": name})
+		cancel()
+		if probeErr == nil && len(names) == 0 {
+			return nil
+		}
+		if !mongo.IsTimeout(err) && !mongo.IsNetworkError(err) {
 			return err
 		}
 	}

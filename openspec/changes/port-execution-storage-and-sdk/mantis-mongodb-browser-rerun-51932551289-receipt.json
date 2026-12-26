@@ -1,0 +1,32 @@
+{
+  "status": "official-mongodb-browser-rerun-passed",
+  "source_commit": "4745c6f0d9e45ff6d5c668ed3c0b771f6842d62c",
+  "run": 51932551289,
+  "attempt": 2,
+  "job": 160577931081,
+  "successful_artifact_id": 17907398503,
+  "successful_artifact_sha256": "860f4a3cb7e0ae9d6b835c8fb62651498c6d3b280ad7b1c64d8c6c7e48d63765",
+  "coverage_profile_sha256": "e7e54aa85b765261d75360eeaaaf99d24a61aecdeae6a23e532afee36832e536",
+  "failed_artifact_id": 17907460630,
+  "failed_artifact_sha256": "3f8d3df87260bcff9ea07e7fa5c28e2077aec48ceffd4df8411fe22e0676bdd8",
+  "aggregation_job": 160581455043,
+  "aggregation_selected_artifact_id": 17907460630,
+  "aggregation_failure": "fixture lifecycle failed on first-attempt artifact",
+  "aggregate_threshold_measured": false,
+  "database_version": "8.0.32",
+  "platform": "linux/amd64",
+  "cases": {
+    "TestMongoExecutionBinaryAuditsThenRunsHubApproval": "pass",
+    "TestMongoExecutionBinaryBrowserRejectsAndReworks": "pass",
+    "TestMongoExecutionBinaryBrowserDispatchesIssue": "pass",
+    "TestMongoExecutionBinaryWorkerReconcilesHistoricalIssueTask": "pass",
+    "TestMongoExecutionBinaryBrowserClosesAndReopensIssue": "pass",
+    "TestMongoExecutionBinaryBrowserDeletesSettledIssue": "pass"
+  },
+  "native_processes": {
+    "builds_with_counters": 2,
+    "counter_files": 43
+  },
+  "fixture_exit": 0,
+  "cleanup_exit": 0
+}

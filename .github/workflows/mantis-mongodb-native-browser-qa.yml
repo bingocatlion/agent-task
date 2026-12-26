@@ -60,7 +60,6 @@ jobs:
             .native_processes.builds_with_counters >= 2' "$evidence/test-summary.json" >/dev/null
           sha256sum "$evidence/coverage.out" | cut -d' ' -f1 > "$evidence/coverage.sha256"
       - name: Publish validated counters and sanitized fixture evidence
-        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: mantis-mongodb-native-browser-coverage
@@ -72,3 +71,15 @@ jobs:
             ${{ runner.temp }}/mongodb-native-browser/status.txt
             ${{ runner.temp }}/mongodb-native-browser/test-summary.json
           if-no-files-found: error
+          overwrite: true
+      - name: Preserve failed fixture diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-mongodb-native-browser-failure-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/mongodb-native-browser/fixture-resources.txt
+            ${{ runner.temp }}/mongodb-native-browser/provenance.txt
+            ${{ runner.temp }}/mongodb-native-browser/status.txt
+            ${{ runner.temp }}/mongodb-native-browser/test-summary.json
+          if-no-files-found: ignore

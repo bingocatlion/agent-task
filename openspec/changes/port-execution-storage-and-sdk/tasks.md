@@ -78,6 +78,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
 ## 4. MongoDB and ScyllaDB
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
+  - 4745c6f0 的 Linux amd64 同提交复跑在 MongoDB 8.0.32 通过全部六项浏览器与真实 Runner 用例，捕获 43 份进程计数，夹具已清理。汇总下载的是首次失败的同名制品，未进入覆盖率计算。已让通过的覆盖计数和失败诊断以不同的制品名发布。 [复跑回执](mantis-mongodb-browser-rerun-51932551289-receipt.json) [复跑作业](https://github.com/bingocatlion/agent-task/actions/runs/51932551289/job/160577931081)
   - 247838bf 的 MongoDB 三个 Runstore 分片通过，同提交复核确认 207 项测试的分片清单完整。工作区编辑与事务中止两项回归及其子用例合计 11 项通过，命中工作区编辑文件的 38 条语句。三个测试夹具均已清理。 [同提交回执](mantis-mongodb-runstore-workspace-51924055600-receipt.json) [分片 1](https://github.com/bingocatlion/agent-task/actions/runs/51924055600/job/160537857682) [分片 2](https://github.com/bingocatlion/agent-task/actions/runs/51924055600/job/160537857936)
   - MongoDB 8.0.32 副本集上的 Runner 专项通过终端与产物、执行台派发与审批，以及 Hub 原任务和 tasks.md 回写。使用进程内的实际 Go Runner 与同提交 Hub，三项均通过，夹具已清理。另已核对 f184a1cb 同提交的六项 Chrome 与独立 Runner 进程验收和 43 份覆盖计数。 [Runner 回执](mantis-mongodb-runner-daemon-contract-51909341322-receipt.json) [同提交 Chrome 回执](mantis-mongodb-native-browser-51907785093-receipt.json)
   - MongoDB 的六项 Chrome 和真实 Runner 验收通过。删除用例在原 Run 成功后观察到预期的短暂繁忙，随后取得强制删除确认，核对了原派发回执和 Runner 清理证据。43 份原生进程计数和夹具清理均通过，较 554ec628 新增 27 条可匹配覆盖语句。 [网页与 Runner 回执](mantis-mongodb-native-browser-51906147276-receipt.json)

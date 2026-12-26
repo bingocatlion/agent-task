@@ -4,11 +4,14 @@ package scylladb
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gocql/gocql"
 )
@@ -67,6 +70,146 @@ func assertFixedAdmissionLoad(t *testing.T, ctx context.Context, queue *FixedAdm
 	load, err := queue.Load(ctx, runnerID)
 	if err != nil || load.QueuedRuns != queued || load.OccupiedRuns != held || load.RunningRuns != 0 {
 		t.Fatalf("unexpected FIFO counters: queued=%d held=%d running=%d err=%v", load.QueuedRuns, load.OccupiedRuns, load.RunningRuns, err)
+	}
+}
+
+func TestScyllaExecutionFixedAdmissionWorkerIndexRecoversHistoricalTickets(t *testing.T) {
+	ctx, session, keyspace := testScyllaCatalog(t)
+	db, plan := installScyllaCatalogBeforeProjectExtensions(t, ctx, session, keyspace)
+	for _, step := range plan[4:catalogFixedAdmissionVersion] {
+		receipt, err := db.prepare(ctx, step)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.ensureMigrationSchema(ctx, plan, step); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.seal(ctx, receipt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := AuditCatalog(ctx, session, keyspace)
+	if err != nil || before.Version != catalogFixedAdmissionVersion || len(before.Attempts) != 0 {
+		t.Fatalf("expected a sealed pre-Worker catalog: version=%d err=%v", before.Version, err)
+	}
+
+	const runner = "historical-fixed-worker"
+	legacy := &FixedAdmissionQueue{session: session, table: qualifiedTable(keyspace, fixedAdmissionQueueTable)}
+	legacyRuns := versionedRunsRepo(session, keyspace, before.Version)
+	first := prepareWorkerClaimAdmission(t, ctx, legacyRuns, legacy, "index-held-first", runner)
+	originalRun, err := legacyRuns.ConfirmFixedRunHeld(ctx, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold := func(key string) FixedAdmissionTicket {
+		t.Helper()
+		queued := mustQueueFixedAdmission(t, ctx, legacy, runner, key)
+		held, err := legacy.Reserve(ctx, queued, 0, fixedAdmissionTestOperation(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return held
+	}
+	second := hold("index-held-second")
+	released, err := legacy.Release(ctx, hold("index-released"), fixedAdmissionTestOperation(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued := mustQueueFixedAdmission(t, ctx, legacy, runner, "index-queued")
+	assertFixedAdmissionLoad(t, ctx, legacy, runner, 1, 2)
+	for _, ticket := range []FixedAdmissionTicket{first, second, released, queued} {
+		if _, _, found, err := legacy.readReceiptRow(ctx, runner, fixedAdmissionHeldKind, ticket.Sequence, ticket.RunID); err != nil || found {
+			t.Fatalf("pre-Worker catalog already had a candidate for %q: found=%t err=%v", ticket.RunID, found, err)
+		}
+	}
+
+	// Leave one correct index row from an interrupted attempt and a conflicting
+	// row at the next coordinate. Recovery must keep the queue's authority.
+	stage := func(ticket FixedAdmissionTicket) {
+		t.Helper()
+		body, err := json.Marshal(ticket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stmt := "INSERT INTO " + legacy.table + " (runner_id,kind,sequence,run_id,version,receipt) VALUES (?,?,?,?,?,?)"
+		if err := legacy.query(ctx, stmt, runner, fixedAdmissionHeldKind, ticket.Sequence, ticket.RunID, ticket.Version, body).DefaultTimestamp(false).Exec(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stage(first)
+	conflicting := second
+	conflicting.OperationID = fixedAdmissionTestOperation(t)
+	stage(conflicting)
+	failed, err := ApplyCatalog(ctx, session, keyspace, false)
+	if err == nil || !strings.Contains(err.Error(), "could not backfill held tickets") || failed.Version != before.Version ||
+		len(failed.Attempts) != 1 || failed.Attempts[0].Version != catalogWorkerClaimVersion {
+		t.Fatalf("conflicting index row did not fence the migration: version=%d attempts=%+v err=%v", failed.Version, failed.Attempts, err)
+	}
+	prepared := failed.Attempts[0]
+	if prepared.BatchID == "" || prepared.State != catalogPrepared {
+		t.Fatalf("failed upgrade lost its prepared audit record: %+v", prepared)
+	}
+	assertFixedAdmissionLoad(t, ctx, legacy, runner, 1, 2)
+	stmt := "DELETE FROM " + legacy.table + " WHERE runner_id=? AND kind=? AND sequence=? AND run_id=?"
+	if err := legacy.query(ctx, stmt, runner, fixedAdmissionHeldKind, second.Sequence, second.RunID).DefaultTimestamp(false).Exec(); err != nil {
+		t.Fatal(err)
+	}
+
+	peer, err := OpenConnection(ctx, testScyllaConnection(t, keyspace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(peer.Close)
+	after, err := ApplyCatalog(ctx, peer, keyspace, false)
+	if err != nil || after.Version != after.TargetVersion || len(after.Attempts) != 0 ||
+		len(after.History) <= before.Version || after.History[before.Version].BatchID != prepared.BatchID ||
+		!slices.Equal(after.History[:before.Version], before.History) {
+		t.Fatalf("upgrade did not resume its exact prepared release: version=%d attempts=%+v err=%v", after.Version, after.Attempts, err)
+	}
+	upgraded, err := OpenFixedAdmissionQueue(ctx, peer, keyspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ticket := range []FixedAdmissionTicket{first, second, released, queued} {
+		if got, found, err := upgraded.ReadTicket(ctx, runner, ticket.RunID); err != nil || !found || got != ticket {
+			t.Fatalf("migration changed ticket %q: found=%t err=%v", ticket.RunID, found, err)
+		}
+		if got, found, err := upgraded.ReadOperation(ctx, runner, ticket.OperationID); err != nil || !found || got != ticket {
+			t.Fatalf("migration changed operation evidence for %q: found=%t err=%v", ticket.RunID, found, err)
+		}
+	}
+	if tickets, next, err := upgraded.ListHeld(ctx, runner, 0, 1); err != nil || !slices.Equal(tickets, []FixedAdmissionTicket{first}) || next != first.Sequence {
+		t.Fatalf("first page lost original held Run: tickets=%+v next=%d err=%v", tickets, next, err)
+	}
+	if tickets, next, err := upgraded.ListHeld(ctx, runner, first.Sequence, 8); err != nil || !slices.Equal(tickets, []FixedAdmissionTicket{second}) || next != second.Sequence {
+		t.Fatalf("remaining page included settled or queued work: tickets=%+v next=%d err=%v", tickets, next, err)
+	}
+	assertFixedAdmissionLoad(t, ctx, upgraded, runner, 1, 2)
+	if head, found, err := upgraded.Head(ctx, runner); err != nil || !found || head != queued {
+		t.Fatalf("catalog upgrade changed the next queued Run: found=%t err=%v", found, err)
+	}
+	upgradedRuns, err := OpenRunsRepo(ctx, peer, keyspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, err := upgradedRuns.RunHeader(first.RunID)
+	if err != nil || header.ID != originalRun.ID || header.Status != originalRun.Status ||
+		header.Revision != originalRun.Revision || header.Generation != originalRun.Generation || header.OwnerInstanceID != "" {
+		t.Fatalf("migration changed the original Run before Worker takeover: id=%q err=%v", header.ID, err)
+	}
+	guard := WorkerClaimGuard{RunID: first.RunID, OperationID: fixedAdmissionTestOperation(t), Epoch: 1}
+	const worker = "post-upgrade-worker"
+	if _, err := upgradedRuns.PrepareFixedWorkerClaim(ctx, first, worker, guard, 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := upgradedRuns.grantFixedWorkerClaim(ctx, guard, time.Minute, time.Time{})
+	if err != nil || !claim.Live || claim.WorkerID != worker || claim.Generation != originalRun.Generation+1 {
+		t.Fatalf("original held Run did not grant its first Worker lease: %+v %v", claim, err)
+	}
+	header, err = upgradedRuns.RunHeader(first.RunID)
+	if err != nil || header.ID != originalRun.ID || header.OwnerInstanceID != worker || header.Revision != originalRun.Revision ||
+		header.Generation != claim.Generation || !header.LeaseUntil.Equal(claim.LeaseUntil) {
+		t.Fatalf("Worker lease was not attached to the original Run: id=%q err=%v", header.ID, err)
 	}
 }
 

@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 
 if [[ $# -lt 3 || $# -gt 4 || $2 != /* || $3 != /* || ! -f $2 || ! -x $2 || ! -f $3 || ! -x $3 ]]; then
-  printf 'usage: %s evidence-directory /absolute/mantis-execution /absolute/mantis-runner [relay|rework|worker-recovery|git-checkout|insight-boundary|issue-dispatch|issue-calendar|issue-deletion]\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory /absolute/mantis-execution /absolute/mantis-runner [relay|rework|worker-recovery|git-checkout|insight-boundary|issue-dispatch|issue-calendar|issue-deletion|script-chain|gate-rework|cleanup-recovery]\n' "${0##*/}" >&2
   exit 2
 fi
 
@@ -19,6 +19,9 @@ case "$mode" in
   issue-dispatch) selector=TestScyllaExecutionBinaryDispatchesAndApprovesOriginalIssueTask ;;
   issue-calendar) selector=TestScyllaExecutionBinaryCalendarResumesOriginalScheduledIssue ;;
   issue-deletion) selector=TestScyllaExecutionBinaryDeletesOnlyVerifiedOriginalIssueHistory ;;
+  script-chain) selector=TestScyllaNativeChainThroughHTTPAndProductionRunner ;;
+  gate-rework) selector=TestScyllaNativeGateReworkThroughHTTPAndProductionRunner ;;
+  cleanup-recovery) selector=TestScyllaExecutionBinaryRunnerRecoversCleanupBeforeRelease ;;
   *) printf 'Unknown ScyllaDB coverage scenario: %s\n' "$mode" >&2; exit 2 ;;
 esac
 
@@ -59,7 +62,11 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 source_sha=$(git rev-parse HEAD)
 { printf '%s\n' "$source_sha"; go version; printf '%s\n' "$SCYLLA_IMAGE"; } >"$evidence/provenance.txt"
-if [[ $mode == git-checkout || $mode == insight-boundary || $mode == issue-* ]]; then
+http_coverage=()
+if [[ $mode == script-chain || $mode == gate-rework || $mode == cleanup-recovery ]]; then
+  http_coverage=(-covermode=set -coverpkg=agentflow/internal/... -coverprofile="$scratch/http.out")
+fi
+if [[ $mode == git-checkout || $mode == insight-boundary || $mode == issue-* || ${#http_coverage[@]} -gt 0 ]]; then
   go_version=$(go env GOVERSION)
   for program in "agentflow/cmd/agentflow:$2" "agentflow/cmd/agentflow-runner:$3"; do
     package=${program%%:*}
@@ -104,7 +111,7 @@ if [[ $mode == git-checkout ]]; then
 fi
 mkdir -- "$GOCOVERDIR"
 test_exit=0
-go test -mod=readonly -p=1 -count=1 -timeout=6m -json ./internal/httpapi -run "^${selector}$" \
+go test -mod=readonly -p=1 -count=1 -timeout=6m -json "${http_coverage[@]}" ./internal/httpapi -run "^${selector}$" \
   >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_exit=$?
 python3 - "$scratch/test.jsonl" "$evidence/test-summary.json" "$selector" "$test_exit" "$mode" <<'PY'
 from collections import Counter
@@ -129,7 +136,7 @@ authenticated_checkouts = 0
 worker_read_errors = set()
 insight_status_mismatches = set()
 insight_status = re.compile(r"\breturned (?:HTTP )?([1-5][0-9]{2}), want ([1-5][0-9]{2}):")
-pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_worker_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test|scylladb_git_checkout_binary_test|scylladb_insights_binary_test|scylladb_issue_(?:dispatch|calendar|deletion)_binary_test)\.go:(\d+):")
+pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_(?:worker|chain|gate_rework|cleanup_recovery)_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test|scylladb_git_checkout_binary_test|scylladb_insights_binary_test|scylladb_issue_(?:dispatch|calendar|deletion)_binary_test)\.go:(\d+):")
 checkout_proof = re.compile(r": verified private HTTPS checkout commit=[0-9a-f]+ branch=\S+ authorized_uploads=[1-9][0-9]*\s*$")
 read_error = re.compile(r"^\s*runner_scylladb_worker_binary_test\.go:[0-9]+: worker recovery lease read kind="
                         r"(cql-request code=[0-9]{1,6}|timeout|context-canceled|cql-client|command-validation)\s*$")
@@ -183,6 +190,9 @@ print(json.dumps(report))
 sys.exit(0 if passed else 1)
 PY
 phase=coverage
+if (( ${#http_coverage[@]} > 0 )); then
+  test -s "$scratch/http.out"
+fi
 go tool covdata textfmt -i="$GOCOVERDIR" -o="$scratch/coverage.out"
 python3 - "$scratch/coverage.out" "$GOCOVERDIR" "$evidence/coverage-summary.json" "$mode" <<'PY'
 from collections import Counter
@@ -227,28 +237,65 @@ files = {
         "agentflow/internal/httpapi/issue_fixed_deletion.go",
         "agentflow/internal/runstore/scylladb/issue_deletion_service.go",
     },
+    "script-chain": {
+        "agentflow/internal/runstore/scylladb/fixed_native_script.go",
+        "agentflow/internal/scyllaworker/service.go",
+    },
+    "gate-rework": {
+        "agentflow/internal/httpapi/run_gate_rejection.go",
+        "agentflow/internal/runstore/scylladb/fixed_native_rework.go",
+    },
+    "cleanup-recovery": {
+        "agentflow/internal/runstore/scylladb/fixed_native_cleanup.go",
+        "agentflow/internal/runstore/scylladb/fixed_native_cleanup_coordinator.go",
+    },
 }[mode]
 minimum_builds = 1 if mode == "insight-boundary" else 2
 minimum_counter_files = 2 if mode in {"worker-recovery", "insight-boundary"} else 4
+http_profile = profile.with_name("http.out")
+blocks = {}
+native_commands = set()
+profile_paths = [profile]
+if http_profile.is_file():
+    profile_paths.append(http_profile)
+    minimum_counter_files = 2
+for path in profile_paths:
+    with path.open() as stream:
+        if next(stream).strip() != "mode: set":
+            sys.exit(f"Expected set-mode coverage in {path.name}.")
+        for line in stream:
+            block, statements, count = line.split()
+            statements, hit = int(statements), int(count) > 0
+            old_statements, old_hit = blocks.get(block, (statements, False))
+            if old_statements != statements:
+                sys.exit(f"Coverage block width changed: {block}")
+            blocks[block] = (statements, hit or old_hit)
+            if path == profile and hit and block.startswith("agentflow/cmd/"):
+                native_commands.add(block.split("/", 3)[2])
 covered, total = Counter(), Counter()
-with profile.open() as stream:
-    if next(stream).strip() != "mode: set":
-        sys.exit("Expected a set-mode binary coverage profile.")
-    for line in stream:
-        block, statements, count = line.split()
-        name = block.split(":", 1)[0]
-        if name in files:
-            total[name] += int(statements)
-            if int(count) > 0:
-                covered[name] += int(statements)
+for block, (statements, hit) in blocks.items():
+    name = block.split(":", 1)[0]
+    if name in files:
+        total[name] += statements
+        if hit:
+            covered[name] += statements
 metadata = {path.name.split(".")[1] for path in process_coverage.glob("covmeta.*")}
 counters = list(process_coverage.glob("covcounters.*"))
 counter_builds = {path.name.split(".")[1] for path in counters}
 report = {"scenario": mode, "builds_with_counters": len(metadata & counter_builds), "counter_files": len(counters),
           "files": {name: {"covered": covered[name], "statements": total[name]} for name in sorted(files)}}
+if http_profile.is_file():
+    report["native_commands"] = sorted(native_commands)
 Path(output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report))
 if len(metadata & counter_builds) < minimum_builds or len(counters) < minimum_counter_files or not all(covered[name] > 0 for name in files):
     sys.exit("Missing native process counters or required scenario coverage.")
+if http_profile.is_file():
+    if not {"agentflow", "agentflow-runner"} <= native_commands:
+        sys.exit("Missing coverage from the packaged Execution or Runner process.")
+    with profile.open("w") as merged:
+        merged.write("mode: set\n")
+        for block, (statements, hit) in sorted(blocks.items()):
+            merged.write(f"{block} {statements} {int(hit)}\n")
 PY
 phase=complete

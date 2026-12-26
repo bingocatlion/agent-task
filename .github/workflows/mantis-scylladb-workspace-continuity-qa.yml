@@ -1,0 +1,68 @@
+name: Mantis ScyllaDB workspace continuity QA
+
+on:
+  push:
+    branches: [codex/mantis-scylladb-workspace-continuity]
+
+permissions:
+  contents: read
+
+jobs:
+  workspace-continuity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 42
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Prepare native Linux sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build packaged Execution and Runner with statement counters
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+          go build -mod=readonly -buildvcs=true -p=2 -cover -covermode=set \
+            -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+          go build -mod=readonly -buildvcs=true -p=2 -cover -covermode=set \
+            -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+      - name: Verify script continuity, review rework and cleanup before release
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/workspace-continuity"
+          mkdir "$evidence"
+          result=0
+          for scenario in script-chain gate-rework cleanup-recovery; do
+            report="$evidence/$scenario"
+            if ! bash e2e/mantis/execution-scylladb-workspace-coverage-ci.sh "$report" \
+                "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/mantis-runner" "$scenario"; then
+              result=1
+              continue
+            fi
+            grep -Fxq "$GITHUB_SHA" "$report/provenance.txt"
+            cmp "$report/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+            jq -e --arg scenario "$scenario" '.scenario == $scenario and .passed and .test_events == {run: 1, pass: 1}' \
+              "$report/test-summary.json" >/dev/null
+            jq -e '.builds_with_counters >= 2 and .counter_files >= 2 and
+              .native_commands == ["agentflow", "agentflow-runner"]' "$report/coverage-summary.json" >/dev/null
+            sha256sum "$report/coverage.out" | cut -d' ' -f1 > "$report/coverage.sha256"
+          done
+          exit "$result"
+      - name: Preserve scenario test evidence and counters
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-scylladb-workspace-continuity
+          path: ${{ runner.temp }}/workspace-continuity/
+          if-no-files-found: error

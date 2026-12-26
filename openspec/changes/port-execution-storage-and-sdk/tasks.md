@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 247838bf 的同提交 MySQL 8.4.13 产物专项通过。旧字段升级、原产物保留和中断上传回放均执行，专用夹具已清理。已独立核对候选提交、作业编号、SQL 042 与覆盖文件摘要。 [同提交回执](mantis-mysql-artifact-51924055600-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51924055600/job/160537857573)
   - 集成候选 1dcfe388 的整仓 Go 语句覆盖率为 83.8402%（137,798 / 164,358），距 84.8% 门槛还差 1,578 条。98 项作业通过，覆盖率和最终放行检查未通过。 [覆盖率回执](mantis-platform-go-coverage-51919531187-receipt.json) [正式汇总](https://github.com/bingocatlion/agent-task/actions/runs/51919531187/job/160535274687)
   - MySQL 8.4.13 的旧产物字段升级和中断上传回放通过。MongoDB 8.0.32 的工作区编辑及事务中止回调验证通过，核对人类编辑、Main Bot 写入限制、旧租约及副作用只执行一次。两套真库夹具已清理。MongoDB 与 Runner 检查点专项的覆盖样本相对 1dcfe388 新增 40 条不同语句，正式覆盖率仍待下一轮。 [双库回执](mantis-mysql-mongodb-storage-contracts-51923187384-receipt.json) [MySQL 复验](https://github.com/bingocatlion/agent-task/actions/runs/51922635607) [MongoDB 复验](https://github.com/bingocatlion/agent-task/actions/runs/51923187384)
   - 8cd7e939 的整仓 Go 语句覆盖率为 83.8451%（137,802 / 164,353）。归档摘要和逐文件语句均已核对，较上一轮覆盖数增加 104，距 84.8% 门槛还差 1,570 条。集成候选 1dcfe388 已启动独立的整仓复验。 [覆盖率回执](mantis-platform-go-coverage-51915610241-receipt.json) [正式汇总](https://github.com/bingocatlion/agent-task/actions/runs/51915610241/job/160522857492) [新候选整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/51919531187)

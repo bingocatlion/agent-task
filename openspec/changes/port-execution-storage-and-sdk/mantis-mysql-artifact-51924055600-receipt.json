@@ -1,0 +1,17 @@
+{
+  "status": "passed-same-commit-mysql-artifact-contract",
+  "source_commit": "247838bf354d727dbf0c4d9d9bc0c1747b98bdf1",
+  "run": 51924055600,
+  "job": 160537857573,
+  "artifact_id": 17903105910,
+  "artifact_sha256": "6c57e151bf389a61335643aea10ec3fadffd4be73157ae21f8466385bc544267",
+  "database_version": "8.4.13",
+  "database_image_content_id": "sha256:33f341bb4280a492e81e481adfb539cfaf0f47e3874bdf8f28f3fcb8fc13fd9a",
+  "coverage_profile_sha256": "8e5419f87b66ccd39edfda5f01a6d1f1767fba2d3ce5c0ebe85377ffaf90f03f",
+  "migration_042_sha256": "bfbc327dc75b3ff56049ebe3890be5be1b4e2ee4be5134bc05de666eefe811bc",
+  "fixture_removed": true,
+  "cases": [
+    "TestMySQLArtifactBlobInterruptedUpload",
+    "TestMySQLNodeArtifactCommit"
+  ]
+}

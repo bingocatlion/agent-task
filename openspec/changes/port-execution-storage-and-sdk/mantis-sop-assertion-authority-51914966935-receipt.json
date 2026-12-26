@@ -1,0 +1,22 @@
+{
+  "status": "selected-loop-assertion-authority-verified",
+  "source_commit": "8cd7e939c06bc1211f243aca4413df2ac1a37b81",
+  "scoped_run": 51914966935,
+  "scoped_job": 160508607796,
+  "artifact_id": 17899213508,
+  "artifact_sha256": "7091a426c3c42bbaa80c074c951455943bd58a8e18b919a346ed293921e70817",
+  "coverage_sha256": "4eb1220fc08e80a33fbec1489d2a34989e1d1f4d5771885cd51ca488c71c05ce",
+  "passed_cases": [
+    "TestSOPAssertionGenerationUsesSelectedExecutionAuthority",
+    "TestSOPAssertionsGenerateSaveAndAutoReleaseGuard"
+  ],
+  "baseline_run": 51907785093,
+  "supplemental_exact_matching_statements": 42,
+  "supplemental_files": {
+    "agentflow/internal/evolution/assertions.go": 40,
+    "agentflow/internal/httpapi/evolution.go": 1,
+    "agentflow/internal/httpapi/evolution_assertions.go": 1
+  },
+  "same_commit_platform_run": 51915610241,
+  "scope": "Two SQLite execution stores and authenticated HTTP with a controlled model response. The exact same-commit full aggregate and physical release verification remain open."
+}

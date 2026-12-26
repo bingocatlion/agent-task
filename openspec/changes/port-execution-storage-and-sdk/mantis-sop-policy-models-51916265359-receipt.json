@@ -1,0 +1,17 @@
+{
+  "status": "selected-loop-policy-models-verified",
+  "source_commit": "39d10d63544a97272eeee7ef77d1738ae6c3d52d",
+  "run": 51916265359,
+  "job": 160512772694,
+  "artifact_id": 17900150859,
+  "artifact_sha256": "f34e7a1b28d0bedcf1518cf43c8b27256cc327c3b9507959ad13a1e6580a16e2",
+  "coverage_sha256": "c063c90f8614b9d862f22064593329a262761b9d99ebea8124e3b90c61748d11",
+  "passed_cases": [
+    "TestSOPAssertionGenerationUsesSelectedExecutionAuthority",
+    "TestSOPAssertionsGenerateSaveAndAutoReleaseGuard",
+    "TestSOPPolicyModelsUseSelectedAccountAndProvider"
+  ],
+  "coverage_baseline_run": 51912031021,
+  "supplemental_new_matching_statements": 42,
+  "scope": "Authenticated HTTP on two independent SQLite stores with local model fixtures. Does not establish the same-commit full Platform coverage result."
+}

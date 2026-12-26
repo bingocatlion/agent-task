@@ -1,0 +1,15 @@
+{
+  "status": "threshold-failed-compact-report-verified",
+  "source_commit": "7a88cfe6d32f6acf0268cccf94fb5129235d4eac",
+  "run": 51912031021,
+  "coverage_job": 160511418020,
+  "artifact_id": 17899989149,
+  "artifact_sha256": "553c59e16e4594e2991099895dfdaaea4dfa7a275ee65845a4e9a60babeb57f6",
+  "statement_threshold_percent": 84.8,
+  "statement_percent": 83.7829,
+  "statements_covered": 137698,
+  "statements_total": 164351,
+  "statements_to_threshold": 1672,
+  "previous_covered_statements_delta": 49,
+  "scope": "Coverage counts re-summed by exact statement block and compared to every file row. Earlier hosted ScyllaDB Hub startup failure is tracked separately."
+}

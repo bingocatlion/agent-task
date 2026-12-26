@@ -33,6 +33,13 @@ scratch=$(mktemp -d /tmp/mantis-mysql-postgres-v2.XXXXXXXX)
 phase=images
 postgres_started=0
 postgres_home=/var/lib/postgresql/data/fixture
+postgres_autovacuum=on
+# The reverse reader has no monitor privileges. It sees autovacuum workers
+# as unknown sessions, so keep that background activity out of this isolated
+# handoff fixture. The tests still open real competing client sessions.
+if [[ -z $relational_contract ]]; then
+  postgres_autovacuum=off
+fi
 mysql_image=mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
 postgres_image=postgres:16.15-bookworm@sha256:5983db9a9c6ad225a48a46cfe2e03e6680b1826662befd0465eb05b34cb1c64e
 
@@ -169,11 +176,12 @@ postgres=$(<"$scratch/postgres.cid")
 docker_local 10s exec "$postgres" mkdir -m 700 "$postgres_home" >"$scratch/postgres-mkdir.log" 2>&1
 tar -C "$scratch" -cf - server.crt server.key pg-admin-password |
   docker_local 20s exec -i "$postgres" tar -xf - -C "$postgres_home" >"$scratch/postgres-copy.log" 2>&1
-docker_local 60s exec -i "$postgres" sh -s -- "$postgres_home" "$pg_port" >"$scratch/postgres-init.log" 2>&1 <<'PG'
+docker_local 60s exec -i "$postgres" sh -s -- "$postgres_home" "$pg_port" "$postgres_autovacuum" >"$scratch/postgres-init.log" 2>&1 <<'PG'
 set -eu
 umask 077
 home=$1
 port=$2
+autovacuum=$3
 mkdir "$home/socket"
 chmod 600 "$home/server.key"
 initdb -D "$home/cluster" -U fixture_admin --encoding=UTF8 --no-locale \
@@ -192,11 +200,16 @@ ssl_cert_file = '$home/server.crt'
 ssl_key_file = '$home/server.key'
 password_encryption = 'scram-sha-256'
 timezone = 'UTC'
+autovacuum = $autovacuum
 CONF
 pg_ctl -D "$home/cluster" -l "$home/server.log" -w -t 45 start
 PG
 postgres_started=1
 rm -- "$scratch/pg-admin-password"
+observed_autovacuum=$(docker_local 10s exec "$postgres" psql -h "$postgres_home/socket" -p "$pg_port" \
+  -U fixture_admin -d postgres -X -qAt -v ON_ERROR_STOP=1 -c 'SHOW autovacuum')
+test "$observed_autovacuum" = "$postgres_autovacuum"
+printf 'postgres_autovacuum=%s\n' "$observed_autovacuum" >>"$evidence/provenance.txt"
 
 phase='postgres-roles'
 docker_local 20s exec -i "$postgres" psql -h "$postgres_home/socket" -p "$pg_port" \

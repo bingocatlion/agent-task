@@ -36,6 +36,7 @@ jobs:
           bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence"
           test -s "$evidence/coverage.out"
           grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq 'postgres_autovacuum=off' "$evidence/provenance.txt"
           grep -Fxq 'phase=complete' "$evidence/status.txt"
           grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
           grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
@@ -145,6 +146,7 @@ jobs:
           grep -Fxq "cli_commit=$GITHUB_SHA" "$evidence/provenance.txt"
           grep -Fxq 'mode=postgres-issue-dispatch-v2' "$evidence/provenance.txt"
           grep -Fxq "handoff=$HANDOFF" "$evidence/provenance.txt"
+          grep -Fxq 'postgres_autovacuum=off' "$evidence/provenance.txt"
           go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
           grep -Fxq "go version go$go_version linux/amd64" "$evidence/provenance.txt"
           cmp -s "$evidence/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')

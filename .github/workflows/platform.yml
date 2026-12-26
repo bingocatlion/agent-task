@@ -1400,6 +1400,7 @@ jobs:
             fi
             grep -Fxq "commit=$GITHUB_SHA" "$postgres/provenance.txt"
             grep -Fxq 'mode=postgres-issue-dispatch-v2' "$postgres/provenance.txt"
+            grep -Fxq 'postgres_autovacuum=off' "$postgres/provenance.txt"
             grep -Fxq "go version go$go_version linux/amd64" "$postgres/provenance.txt"
             cmp -s "$postgres/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
             cmp -s "$postgres/bootstrap.txt" <(printf '%s\n' \

@@ -104,7 +104,7 @@ func (h *agentToolGateway) callMainBotWorkspace(ctx context.Context, s *AgentToo
 	if runID == "" {
 		return "", fmt.Errorf("本对话还没有工作区：先调用 workbench_workspace_open 打开一个")
 	}
-	run, ok := h.repo.RunState(runID)
+	run, ok := h.executionRunState(runID)
 	if !ok || !h.mayUseWorkspace(s, run) {
 		return "", errAgentToolForbidden
 	}

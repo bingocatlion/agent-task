@@ -72,6 +72,75 @@ func TestAssistantPlatformReadsRunControlFromSelectedStorage(t *testing.T) {
 	}
 }
 
+func TestMainBotWorkspaceAndBrowserUseSelectedRunStorage(t *testing.T) {
+	h, actor := workbenchFixture(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	const projectID, otherProjectID = "workbench", "another-project"
+	for _, seed := range []struct {
+		store   *repo.Store
+		id      string
+		project string
+	}{
+		{selected, "selected-workspace", projectID},
+		{selected, "moved-workspace", projectID},
+		{h.repo, "moved-workspace", otherProjectID},
+		{h.repo, "legacy-workspace", projectID},
+	} {
+		if err := seed.store.PutRun(domain.Run{
+			ID: seed.id, WorkflowID: "implementation", Status: "running",
+			ExecutionContext: domain.TelemetryContext{ProjectID: seed.project, ResponsibleUserID: actor.ID},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.runHTTP, h.runAccess = selected.RunsRepo, selected.RunsRepo
+	gateway := &agentToolGateway{deps: h.deps}
+	api := gin.New()
+	var requests []string
+	api.GET("/api/runs/:id/workspace/tree", func(c *gin.Context) {
+		requests = append(requests, c.Param("id")+"/tree")
+		c.JSON(200, gin.H{"entries": []string{}})
+	})
+	api.POST("/api/runs/:id/browser", func(c *gin.Context) {
+		requests = append(requests, c.Param("id")+"/browser")
+		c.JSON(200, domain.BrowserState{Available: true})
+	})
+	gateway.api = api
+	for _, tc := range []struct {
+		id      string
+		allowed bool
+	}{
+		{"selected-workspace", true},
+		{"moved-workspace", true},
+		{"legacy-workspace", false},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			requests = nil
+			session := &AgentToolSession{
+				Mode: AgentToolAssistant, RunID: tc.id, ProjectID: projectID,
+				UserID: actor.ID, User: actor,
+			}
+			ctx := context.Background()
+			_, treeErr := gateway.callMainBotWorkspace(ctx, session, "workbench_workspace_tree", nil)
+			browser, browserErr := gateway.callMainBotBrowser(ctx, session, mainBotBrowserPrefix+"snapshot", nil)
+			if !tc.allowed {
+				if !errors.Is(treeErr, errAgentToolForbidden) || !errors.Is(browserErr, errAgentToolForbidden) || len(requests) != 0 {
+					t.Fatalf("legacy run reached a workspace endpoint: tree=%v browser=%v requests=%v", treeErr, browserErr, requests)
+				}
+				return
+			}
+			if treeErr != nil || browserErr != nil || browser["isError"] == true ||
+				len(requests) != 2 || requests[0] != tc.id+"/tree" || requests[1] != tc.id+"/browser" {
+				t.Fatalf("selected workspace was unavailable: tree=%v browser=%v result=%v requests=%v", treeErr, browserErr, browser, requests)
+			}
+		})
+	}
+}
+
 func TestAssistantPlatformMergesIssueEditsFromSelectedStorage(t *testing.T) {
 	h, actor := workbenchFixture(t)
 	selected, err := repo.OpenTest()

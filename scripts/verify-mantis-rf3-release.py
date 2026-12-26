@@ -5,17 +5,20 @@
 import argparse
 from collections import Counter
 import hashlib
+from ipaddress import ip_address
 import json
 import math
 from pathlib import Path
 import re
 import sys
+from uuid import UUID
 
 
 ARMS = ("control", "candidate", "candidate", "control")
 HOSTS = ("Server2", "Server3", "Server4")
 OPERATIONS = {"dispatch_create": 201, "dispatch_replay": 201, "read_run": 200, "read_dispatch_key": 200}
 QUORUM_FAILURES = {"prior_lookup", "probe_lookup", "prior_replay", "probe_dispatch"}
+QUORUM_REFUSALS = {"credential_lookup_unavailable", "dispatch_association_unavailable"}
 
 
 def require(condition, detail):
@@ -106,6 +109,12 @@ def check_round(folder, entry, number, arm, backend, p95, p99):
     return created
 
 
+def check_quorum_refusals(samples):
+    check_samples(samples, 503)
+    require(all(item["response_kind"] in QUORUM_REFUSALS and item["api_error"]["code"] == item["response_kind"]
+                for item in samples), "Quorum loss lacks a structured storage refusal")
+
+
 def check_recovery(folder, receipt, candidates):
     expected_counts = {
         "degraded": {"read_run": 200, "read_dispatch_key": 200, "probe_absence": 1},
@@ -122,9 +131,7 @@ def check_recovery(folder, receipt, candidates):
                 f"{phase} does not cover the full expected scenario")
         groups = {name: [item for item in result["samples"] if item["operation"] == name] for name in counts}
         if phase == "quorum-lost":
-            check_samples(result["samples"], 503)
-            require(all(item["api_error"]["code"] == item["response_kind"] and item["response_kind"] for item in result["samples"]),
-                    "Quorum loss lacks a structured refusal")
+            check_quorum_refusals(result["samples"])
             continue
         check_samples(groups["probe_absence"], 404)
         for operation in ("read_run", "read_dispatch_key"):
@@ -146,6 +153,38 @@ def check_recovery(folder, receipt, candidates):
                     "Recovered Runner did not settle the 200 original Runs and the single probe exactly")
 
 
+def read_scylla_ring(path):
+    members, online = {}, set()
+    for line in path.read_text().splitlines():
+        columns = line.split()
+        if not columns or not re.fullmatch(r"[UD][NLJM]", columns[0]):
+            continue
+        require(len(columns) >= 5 and columns[0] in ("UN", "DN"),
+                f"ScyllaDB reported a non-normal member in {path.name}")
+        address = ip_address(columns[1])
+        node_id = UUID(columns[-2])
+        require(address not in members, f"ScyllaDB reported a repeated member in {path.name}")
+        members[address] = (node_id, columns[-1])
+        if columns[0] == "UN":
+            online.add(address)
+    require(len(members) == len({node_id for node_id, _ in members.values()}) ==
+            len({rack for _, rack in members.values()}) == len(HOSTS),
+            f"ScyllaDB did not report three unique member identities and racks in {path.name}")
+    return members, online
+
+
+def verify_scylla_ring_recovery(folder):
+    baseline, before = read_scylla_ring(folder / "before.ring")
+    require(len(before) == len(HOSTS), "ScyllaDB was not healthy before the fault scenario")
+    previous = before
+    for phase, expected in (("degraded", 2), ("quorum-lost", 1), ("recovered", 3)):
+        members, online = read_scylla_ring(folder / f"{phase}.ring")
+        require(members == baseline, f"ScyllaDB member identities changed in {phase}")
+        require(len(online) == expected, f"ScyllaDB membership in {phase} does not match the tested quorum")
+        require(phase == "recovered" or online < previous, f"ScyllaDB restored a member before {phase}")
+        previous = online
+
+
 def verify_backend(root, receipt, backend):
     prefix, p95, p99 = ("mongo", 100, None) if backend == "mongodb" else ("scylla", 150, 200)
     require(receipt["p95_strictly_below_ms"] == p95 and receipt["p99_strictly_below_ms"] == p99,
@@ -158,10 +197,7 @@ def verify_backend(root, receipt, backend):
     evidence = root / f"{prefix}-evidence"
     folder = evidence / "evidence"
     if backend == "scylladb":
-        for phase, live in (("degraded", 2), ("quorum-lost", 1), ("recovered", 3)):
-            ring = (folder / f"{phase}.ring").read_text().splitlines()
-            require(sum(line.lstrip().startswith("UN ") for line in ring) == live,
-                    f"ScyllaDB membership in {phase} does not match the tested quorum")
+        verify_scylla_ring_recovery(folder)
     require(len(receipt["rounds"]) == len(ARMS), "Capacity evidence does not contain A/B/B/A rounds")
     candidates, all_keys, all_runs = set(), set(), set()
     for number, (round_receipt, arm) in enumerate(zip(receipt["rounds"], ARMS), 1):

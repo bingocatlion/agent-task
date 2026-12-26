@@ -83,6 +83,51 @@ class PhysicalCapacityTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "settlement contains different Run IDs"):
                     rf3.check_round(self.root, receipt, 2, "candidate", backend, p95, p99)
 
+    def write_ring(self, phase, online, replaced=None):
+        rows = ["Datacenter: mantis_dc", "-- Address Load Tokens Owns Host ID Rack"]
+        for node in (3, 1, 2):
+            identity = replaced[1] if replaced and replaced[0] == node else node
+            state = "UN" if node in online else "DN"
+            rows.append(f"{state} 192.0.2.{node} 6 MiB 1 ? 00000000-0000-0000-0000-{identity:012d} rack{node}")
+        (self.root / f"{phase}.ring").write_text("\n".join(rows) + "\n")
+
+    def write_ring_recovery(self):
+        self.write_ring("before", {1, 2, 3})
+        self.write_ring("degraded", {2, 3})
+        self.write_ring("quorum-lost", {3})
+        self.write_ring("recovered", {1, 2, 3})
+
+    def test_scylla_keeps_the_original_three_members(self):
+        self.write_ring_recovery()
+        rf3.verify_scylla_ring_recovery(self.root)
+        self.write_ring("recovered", {1, 2, 3}, replaced=(2, 4))
+        with self.assertRaisesRegex(ValueError, "member identities changed in recovered"):
+            rf3.verify_scylla_ring_recovery(self.root)
+
+    def test_scylla_cannot_recover_a_member_during_majority_loss(self):
+        self.write_ring_recovery()
+        self.write_ring("quorum-lost", {1})
+        with self.assertRaisesRegex(ValueError, "restored a member before quorum-lost"):
+            rf3.verify_scylla_ring_recovery(self.root)
+
+    def test_scylla_excludes_duplicate_hosts_even_with_three_online_rows(self):
+        self.write_ring_recovery()
+        recovered = self.root / "recovered.ring"
+        recovered.write_text(recovered.read_text().replace("192.0.2.3", "192.0.2.1"))
+        with self.assertRaisesRegex(ValueError, "repeated member"):
+            rf3.verify_scylla_ring_recovery(self.root)
+
+    def test_only_storage_unavailability_is_valid_quorum_refusal(self):
+        refusal = {
+            "verified": True, "errors": [], "http_status": 503,
+            "response_kind": "credential_lookup_unavailable",
+            "api_error": {"code": "credential_lookup_unavailable"},
+        }
+        rf3.check_quorum_refusals([refusal])
+        unrelated = {**refusal, "response_kind": "maintenance", "api_error": {"code": "maintenance"}}
+        with self.assertRaisesRegex(ValueError, "structured storage refusal"):
+            rf3.check_quorum_refusals([unrelated])
+
     def test_cli_rejects_current_commit_with_unverified_binary(self):
         commit = "1" * 40
         runner = self.root / "runner"

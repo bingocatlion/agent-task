@@ -579,11 +579,40 @@ func executionProcessURL(t *testing.T, ctx context.Context, p mongoFixtureProces
 }
 
 func executionBinaryTestEnv(settings ...string) []string {
+	processCoverageDir := os.Getenv("MANTIS_TEST_PROCESS_COVERAGE_DIR")
 	var env []string
 	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "AGENTFLOW_") && !strings.HasPrefix(entry, "MANTIS_") {
-			env = append(env, entry)
+		if strings.HasPrefix(entry, "AGENTFLOW_") || strings.HasPrefix(entry, "MANTIS_") ||
+			processCoverageDir != "" && strings.HasPrefix(entry, "GOCOVERDIR=") {
+			continue
 		}
+		env = append(env, entry)
+	}
+	if processCoverageDir != "" {
+		// go test -cover sets GOCOVERDIR for the test process. Keep native
+		// Execution and Runner counters in the fixture's separate directory.
+		env = append(env, "GOCOVERDIR="+processCoverageDir)
 	}
 	return append(env, settings...)
+}
+
+func TestExecutionBinaryCoverageDirectory(t *testing.T) {
+	for _, tc := range []struct{ name, processDir, want string }{
+		{"ordinary", "", "/test-coverage"},
+		{"instrumented parent", "/native-coverage", "/native-coverage"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GOCOVERDIR", "/test-coverage")
+			t.Setenv("MANTIS_TEST_PROCESS_COVERAGE_DIR", tc.processDir)
+			var coverageEntries []string
+			for _, entry := range executionBinaryTestEnv() {
+				if strings.HasPrefix(entry, "GOCOVERDIR=") {
+					coverageEntries = append(coverageEntries, entry)
+				}
+			}
+			if len(coverageEntries) != 1 || coverageEntries[0] != "GOCOVERDIR="+tc.want {
+				t.Fatalf("native coverage entries = %q, want exactly GOCOVERDIR=%s", coverageEntries, tc.want)
+			}
+		})
+	}
 }

@@ -5,14 +5,13 @@ set -euo pipefail
 umask 077
 
 if [[ $# != 2 ]]; then
-  printf 'usage: %s evidence-directory runstore-0|runstore-1|runstore-2|fixed-dispatch|issue-dispatch-recovery|child-authority|http|http-notifications|http-native-recovery\n' "$0" >&2
+  printf 'usage: %s evidence-directory runstore-0|runstore-1|runstore-2|fixed-dispatch|issue-dispatch-recovery|child-authority|engine-recovery|http|http-notifications|http-native-recovery\n' "$0" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
   runstore-[0-2]|fixed-dispatch|issue-dispatch-recovery) suite=runstore ;;
-  child-authority) suite=child-authority ;;
-  http|http-notifications|http-native-recovery) suite=$shard ;;
+  child-authority|engine-recovery|http|http-notifications|http-native-recovery) suite=$shard ;;
   *) printf 'Unknown MongoDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
 esac
 
@@ -71,7 +70,9 @@ scratch=$(mktemp -d "$evidence/.work.XXXXXX")
 profile="$evidence/.coverage-${scratch##*.}.out"
 log_dir="$evidence"
 parallelism=2
-if [[ $suite == child-authority ]]; then
+strict_plan=false
+if [[ $suite == child-authority || $suite == engine-recovery ]]; then
+  strict_plan=true
   log_dir="$scratch"
   parallelism=1
 fi
@@ -140,7 +141,7 @@ cleanup() {
   fi
   snapshot_resources after_mongod_wait
   printf 'mongod_shutdown=%s\nmongod_wait_exit=%s\n' "$shutdown" "$child_status" >> "$evidence/fixture-resources.txt"
-  if [[ $suite != child-authority ]]; then
+  if [[ $strict_plan == false ]]; then
     for log in mongodb.log mongodb-process.log; do
       if [[ -f $scratch/$log ]]; then
         mv -- "$scratch/$log" "$evidence/$log" || cleanup_status=$?
@@ -273,6 +274,27 @@ Path(plan).write_text(json.dumps({"shard": "child-authority", "selected_tests": 
 print("^(" + "|".join([*runstore_tests, engine_test]) + ")$")
 PY
 )
+elif [[ $suite == engine-recovery ]]; then
+  engine_recovery_tests=(
+    TestMongoEngineApprovalCommitsAcrossWaitingWorkerRelease
+    TestMongoEngineFixedAdmissionStartsFIFOOnWorkerStartup
+    TestMongoEngineRuntimeFixedDispatchDecisionAndInstanceControl
+    TestMongoEngineWorkspaceBindsAndFencesWorkerTakeover
+    TestMongoExecutionCatalogRuntimeBundleAndFrozenSandbox
+    TestMongoExecutionConfigurationRuntimeCredentialAndRepository
+    TestMongoFixedRunnerRuntimeWithoutSQLScriptApprovalAndCleanup
+    TestMongoProjectAutoRunnerEngineWaitsAndPreservesFrozenCheckout
+  )
+  engine_recovery_pattern=$(python3 - "$evidence/test-plan.json" "$engine_package" "${engine_recovery_tests[@]}" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+plan, package, *selected = sys.argv[1:]
+Path(plan).write_text(json.dumps({"shard": "engine-recovery", "selected_tests": {package: selected}}, indent=2) + "\n")
+print("^(" + "|".join(selected) + ")$")
+PY
+)
 fi
 
 curl --fail --silent --show-error --location --retry 2 --max-time 120 --output "$scratch/$deb" "$deb_url"
@@ -381,6 +403,11 @@ elif [[ $suite == child-authority ]]; then
   MANTIS_EXECUTION_TEST_MONGODB_URI="$uri" MANTIS_EXECUTION_TEST_MONGODB_FAILOVER=0 MANTIS_EXECUTION_TEST_MONGODB_FAULTS=0 \
     go test "${go_flags[@]}" -parallel=1 -timeout=5m -coverprofile="$scratch/tests.out" \
       -run "$child_authority_pattern" ./internal/runstore/mongodb ./internal/engine \
+      > "$log_dir/tests.jsonl" 2> "$log_dir/go-test.stderr.log" || test_status=$?
+elif [[ $suite == engine-recovery ]]; then
+  MANTIS_EXECUTION_TEST_MONGODB_URI="$uri" \
+    go test "${go_flags[@]}" -parallel=1 -timeout=8m -coverprofile="$scratch/tests.out" \
+      -run "$engine_recovery_pattern" ./internal/engine \
       > "$log_dir/tests.jsonl" 2> "$log_dir/go-test.stderr.log" || test_status=$?
 elif [[ $suite == http-native-recovery ]]; then
   http_pattern=$(IFS='|'; printf '^(%s)$' "${http_tests[*]}")
@@ -650,7 +677,7 @@ def http_summary(results, locations, runs, package_result, diagnostics, blocks):
     }}, verdict
 
 
-def child_authority_summary(blocks):
+def strict_plan_summary(blocks):
     plan = json.loads((evidence / "test-plan.json").read_text(encoding="utf-8"))
     build_locations = set()
     if test_status:
@@ -711,8 +738,8 @@ if suite == "http-native-recovery":
     }
 else:
     blocks = read_profile(scratch / "tests.out")
-if suite == "child-authority":
-    summary, passed = child_authority_summary(blocks)
+if suite in {"child-authority", "engine-recovery"}:
+    summary, passed = strict_plan_summary(blocks)
 else:
     target_package = package if suite == "runstore" else http_package
     results, locations, runs, terminals, package_result, package_timeout, diagnostics, _ = read_events(
@@ -742,7 +769,7 @@ with coverage.open("w") as stream:
         stream.write(f"{location} {statements} {int(hit)}\n")
 PY
 if (( test_status != 0 )); then
-  if [[ $suite == child-authority ]]; then
+  if [[ $strict_plan == true ]]; then
     printf 'go test exited %s. Safe diagnostics are in test-summary.json.\n' "$test_status" >&2
   else
     printf 'go test exited %s. Local diagnostics are in tests.jsonl and go-test.stderr.log.\n' "$test_status" >&2

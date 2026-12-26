@@ -1,0 +1,49 @@
+name: Mantis MongoDB execution engine recovery QA
+
+on:
+  push:
+    branches: [codex/mantis-mongodb-engine-recovery-coverage]
+
+permissions:
+  contents: read
+
+jobs:
+  mongodb-engine-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded frontend assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Verify release, approval and takeover against the real MongoDB engine stores
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/mongodb-engine-recovery"
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" engine-recovery
+          grep -Fxq "$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq 'suite=engine-recovery' "$evidence/provenance.txt"
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.passed and (.packages["agentflow/internal/engine"] |
+            .expected_test_count == 8 and .passed_test_count == 8 and
+            .skipped_test_count == 0 and .unexpected_test_count == 0)' "$evidence/test-summary.json" >/dev/null
+          sha256sum "$evidence/coverage.out" | cut -d' ' -f1 > "$evidence/coverage.sha256"
+      - name: Preserve engine statement coverage and safe test and cleanup evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-mongodb-engine-recovery-coverage
+          path: ${{ runner.temp }}/mongodb-engine-recovery/
+          if-no-files-found: error

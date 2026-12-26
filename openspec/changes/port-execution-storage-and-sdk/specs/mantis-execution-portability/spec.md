@@ -17,6 +17,13 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **THEN** the selected run store applies the authorized project scope before calculating totals, timing, token usage, and recent runs
 - **AND** a reader without project access sees no run samples, and a workflow removed from the catalog contributes only its authorized historical runs
 
+#### Scenario: Save the optimization model with selected execution account authority
+
+- **WHEN** a project writer selects an explicit model for a LOOP optimization policy
+- **THEN** the policy uses the current execution account and validates the model using the corresponding provider credentials and provider-specific model rules
+- **AND** a provider credential from the primary database cannot substitute for a missing credential in the selected execution account
+- **AND** when the configured execution account cannot be read, the requested change is rejected and the previous policy remains intact
+
 #### Scenario: Generate LOOP acceptance assertions from the selected execution data
 
 - **WHEN** a project writer requests a new acceptance assertion for an available LOOP

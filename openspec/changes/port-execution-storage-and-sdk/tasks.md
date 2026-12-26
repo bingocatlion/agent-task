@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 候选 39d10d63 将 LOOP 策略模型校验切到选定执行账号。Codex 与 Claude 使用各自的凭据和模型标识，CodeBuddy 继续核对其个人及共享目录。回归覆盖选定库缺少凭据或无法读取时拒绝保存，保留原策略并给出诊断。专项 CI 正在复验。 [策略模型专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51916265359)
   - 8cd7e939 修复 LOOP 验收规则生成的存储选择。HTTP 专项用两个独立 SQLite 库核对同 ID 账号、项目配置、角色和运行，验证模型请求只拿到选定库证据，选定账号能力缺失时走规则生成。受控模型响应与既有规则保存、自动发布保护共 2 项通过。ScyllaDB 启动修正和 Runner 账号模型目录三库回归已纳入同一候选。 [专项回执](mantis-sop-assertion-authority-51914966935-receipt.json) [同提交整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/51915610241)
   - ffe91ac9 的 SQLite、MySQL 8.4.13 和认证 TLS PostgreSQL 16.15 共通过 33 项仓储合同。Runner 账号模型目录三库均验证跨账号写入拒绝、重新注册保留目录、按提供方清空以及切换到 API Key 认证后拒绝写入账号目录。三套夹具已清理。 [三库回执](mantis-runner-model-catalog-51913939525-receipt.json) [真库作业](https://github.com/bingocatlion/agent-task/actions/runs/51913939525/job/160505364924)
   - 已核对 7a88cfe6 同提交的 PostgreSQL TLS 执行、MongoDB Runner 回写和 MUI 三模式产物。五份覆盖文件通过提交、用例结果及摘要校验，相比 f184a1cb 精确基线去重后新增 52 条语句。新增 SQLite、MySQL、PostgreSQL 的 Runner 账号模型目录合同，验证跨账号写入拒绝、重新绑定后目录保留、按提供方清空及切换认证方式后的拒绝。真库专项 ffe91ac9 已提交运行。 [同提交回执](mantis-execution-contracts-51912031021-verified-receipt.json) [账号模型目录专项](https://github.com/bingocatlion/agent-task/actions/runs/51913939525)

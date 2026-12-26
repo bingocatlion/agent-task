@@ -45,8 +45,9 @@ func TestKnowledgeWriteApprovalUsesSelectedGeneration(t *testing.T) {
 				ctx: context.WithValue(ctx, assistantControlScopeKey{}, assistantControlScope{GenerationID: turn.ID}),
 			}
 			var approvalID string
-			s.Notify = func(event string, fields map[string]string) {
-				if event != "native_approval" || fields["id"] == "" || approvalID != "" {
+			s.Notify = func(event string, payload any) {
+				fields, ok := payload.(map[string]string)
+				if event != "native_approval" || !ok || fields["id"] == "" || approvalID != "" {
 					t.Fatalf("unexpected approval notification %q", event)
 				}
 				approvalID = fields["id"]

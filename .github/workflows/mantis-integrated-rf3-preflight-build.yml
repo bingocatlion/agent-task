@@ -2,7 +2,7 @@ name: Mantis integrated RF3 preflight capacity binaries
 
 on:
   push:
-    branches: [codex/mantis-integrated-rf3-554ec628-build]
+    branches: [codex/mantis-integrated-rf3-f184a1cb-build]
 
 permissions:
   contents: read
@@ -16,7 +16,7 @@ jobs:
       matrix:
         include:
           - arm: candidate
-            commit: 554ec62845f40848d6f0943128b9a0e9557edf39
+            commit: f184a1cbbeb82fa766ffe73ef75990416eea3369
     env:
       SOURCE_COMMIT: ${{ matrix.commit }}
       CAPACITY_ARM: ${{ matrix.arm }}

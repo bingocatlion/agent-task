@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 
 if (( $# < 1 || $# > 2 )); then
-  printf 'usage: %s evidence-directory [stage|authorize|abort|forward-evidence|legacy-dispatch|space-artifacts|space-timeline|space-registration|insight-replay|repository-contracts|repository-transactions]\n' "$0" >&2
+  printf 'usage: %s evidence-directory [stage|authorize|abort|forward-evidence|legacy-dispatch|space-artifacts|space-timeline|space-registration|insight-replay|repository-contracts|repository-transactions|execution-continuity]\n' "$0" >&2
   exit 2
 fi
 mode=${2:-stage}
@@ -14,6 +14,7 @@ case "$mode" in
   stage) handoff_mode='' ;;
   forward-evidence) handoff_mode='' ; relational_contract=forward-evidence ;;
   legacy-dispatch) handoff_mode='' ; relational_contract=legacy-dispatch ;;
+  execution-continuity) handoff_mode='' ; relational_contract=execution-continuity ;;
   space-artifacts) handoff_mode='' ; relational_contract=space-artifact-contract ;;
   space-timeline) handoff_mode='' ; relational_contract=space-timeline-contract ;;
   space-registration) handoff_mode='' ; relational_contract=space-registration-contract ;;
@@ -417,6 +418,23 @@ if [[ -n $relational_contract ]]; then
       TestInsightsValidationAndHTTP TestInsightIngressPermissionsAndValidation)
     export MANTIS_EXECUTION_TEST_INSIGHT_REPLAY_MYSQL_DSN="$contract_mysql_dsn"
     export MANTIS_EXECUTION_TEST_INSIGHT_REPLAY_POSTGRES_DSN="$contract_postgres_dsn"
+  elif [[ $mode == execution-continuity ]]; then
+    phase=continuity-schemas
+    packages=(./internal/httpapi ./cmd/agentflow)
+    tests=(TestRelationalExecutionContinuity TestMySQLRunnerRejectsExpiredAndPriorLeaseWrites TestMySQLExecutionReleaseLifecycle)
+    lease_db=mantis_test_mysql_continuity_lease
+    audit_db=mantis_test_mysql_continuity_audit
+    mysql_root_query "$(<"$scratch/source.cid")" >"$scratch/continuity-databases.log" 2>&1 <<SQL
+CREATE DATABASE $lease_db;
+CREATE DATABASE $audit_db;
+GRANT ALL ON $lease_db.* TO 'fixture'@'%';
+GRANT ALL ON $audit_db.* TO 'fixture'@'%';
+SQL
+    export MANTIS_EXECUTION_TEST_MYSQL_CONTINUITY_DSN="$contract_mysql_dsn"
+    export MANTIS_EXECUTION_TEST_POSTGRES_CONTINUITY_DSN="$contract_postgres_dsn"
+    export MANTIS_EXECUTION_TEST_MYSQL_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$lease_db?parseTime=true"
+    export MANTIS_EXECUTION_TEST_MYSQL_AUDIT_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$audit_db?parseTime=true"
+    phase=contract-tests
   else
     packages=(./internal/repo)
     tests=()
@@ -500,6 +518,8 @@ input_path, report_path, status, mode, *expected = sys.argv[1:]
 packages = {"agentflow/internal/repo"}
 if mode not in {"repository-contracts", "repository-transactions"}:
     packages.add("agentflow/internal/httpapi")
+if mode == "execution-continuity":
+    packages = {"agentflow/internal/httpapi", "agentflow/cmd/agentflow"}
 package_pass = Counter()
 test_pass = Counter()
 subtests = Counter()
@@ -523,7 +543,7 @@ with Path(input_path).open() as stream:
             failed.add(name)
         elif name and action == "skip":
             skipped.add(name)
-        elif name and action == "output" and mode == "repository-transactions":
+        elif name and action == "output" and mode in {"repository-transactions", "execution-continuity"}:
             location = re.match(r"\s*(\w+_test\.go:\d+):", event.get("Output", ""))
             if location:
                 locations.add(location.group(1))
@@ -537,12 +557,16 @@ if mode == "repository-transactions":
         else:
             suffixes = ("sqlite", "mysql", "postgres")
         required_subtests.update(f"{test}/{suffix}" for suffix in suffixes)
+elif mode == "execution-continuity":
+    for backend in ("SQLite", "Postgres", "MySQL"):
+        continuity = f"TestRelationalExecutionContinuity/{backend}"
+        required_subtests.update((continuity, continuity + "/SelectedReplay"))
 missing_subtests = sorted(test for test in required_subtests if subtests[test] != 1)
 passed = (status == "0" and package_pass == Counter(packages) and test_pass == Counter(expected)
           and not failed and not skipped and not missing_subtests)
 result = {"verified": passed, "expected": expected,
           "passed": sorted(test_pass), "failed": sorted(failed), "skipped": sorted(skipped)}
-if mode == "repository-transactions":
+if mode in {"repository-transactions", "execution-continuity"}:
     result.update(subtests=sorted(subtests), missing_subtests=missing_subtests, locations=sorted(locations))
 Path(report_path).write_text(json.dumps(result, indent=2) + "\n")
 sys.exit(not passed)

@@ -909,7 +909,7 @@ jobs:
           cmp -s "$relational/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
           grep -Fxq 'postgres_verify_full_roles=5' "$relational/bootstrap.txt"
           grep -Fxq 'postgres_cleartext_and_bad_password_denied=1' "$relational/bootstrap.txt"
-          jq -e '.verified and (.passed | length == 30 and (unique | length == 30)) and .failed == [] and .skipped == []' \
+          jq -e '.verified and (.passed | length == 33 and (unique | length == 33)) and .failed == [] and .skipped == []' \
             "$relational/test-summary.json" >/dev/null
 
           postgres_runner="$RUNNER_TEMP/postgres-runner-coverage"

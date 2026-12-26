@@ -303,6 +303,7 @@ RunStore RUNSTORE empty
 IssueStore ISSUESTORE runtime
 PreviewStore PREVIEWSTORE runtime
 RunEvalStore RUNEVAL runtime
+RunnerLoginCatalog RUNNERMODELS empty
 PLAN
     phase=contract-tests
   fi

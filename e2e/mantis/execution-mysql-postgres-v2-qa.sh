@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 
 if (( $# < 1 || $# > 2 )); then
-  printf 'usage: %s evidence-directory [stage|authorize|abort|space-artifacts|space-timeline|space-registration|insight-replay]\n' "$0" >&2
+  printf 'usage: %s evidence-directory [stage|authorize|abort|space-artifacts|space-timeline|space-registration|insight-replay|repository-contracts]\n' "$0" >&2
   exit 2
 fi
 mode=${2:-stage}
@@ -16,8 +16,9 @@ case "$mode" in
   space-timeline) handoff_mode='' ; relational_contract=space-timeline-contract ;;
   space-registration) handoff_mode='' ; relational_contract=space-registration-contract ;;
   insight-replay) handoff_mode='' ; relational_contract=insight-replay-contract ;;
+  repository-contracts) handoff_mode='' ; relational_contract=execution-repository-contracts ;;
   authorize|abort) handoff_mode=$mode ;;
-  *) printf 'Choose stage, authorize, abort, space-artifacts, space-timeline, space-registration, or insight-replay.\n' >&2; exit 2 ;;
+  *) printf 'Unknown fixture mode: %s\n' "$mode" >&2; exit 2 ;;
 esac
 test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
 test -S /var/run/docker.sock
@@ -223,16 +224,22 @@ postgres_url() {
     "$1" "$2" "$pg_port" "$pg_db" "$scratch"
 }
 
-if [[ -n $relational_contract ]]; then
-  phase=contract-schema
-  MANTIS_EXECUTION_POSTGRES_MIGRATION_DSN="$(postgres_url fixture_admin "$pg_admin")" \
-    go run -mod=readonly ./cmd/agentflow -db-driver postgres -db-action init \
-    >"$scratch/contract-schema.log" 2>&1
+grant_postgres_contract_roles() {
   docker_local 20s exec -i "$postgres" psql -h "$postgres_home/socket" -p "$pg_port" \
     -U fixture_admin -d "$pg_db" -X -qAt -v ON_ERROR_STOP=1 \
     -v runtime_role=fixture_runtime -v backup_role=fixture_reader \
     <deploy/execution/postgres/roles.sql >"$scratch/contract-roles.log" 2>&1
+}
 
+if [[ -n $relational_contract ]]; then
+  packages=(./internal/repo ./internal/httpapi)
+  if [[ $mode != repository-contracts ]]; then
+    phase=contract-schema
+    MANTIS_EXECUTION_POSTGRES_MIGRATION_DSN="$(postgres_url fixture_admin "$pg_admin")" \
+      go run -mod=readonly ./cmd/agentflow -db-driver postgres -db-action init \
+      >"$scratch/contract-schema.log" 2>&1
+    grant_postgres_contract_roles
+  fi
   phase=contract-tests
   contract_mysql_dsn="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$mysql_db?parseTime=true"
   contract_postgres_dsn="$(postgres_url fixture_runtime "$pg_runtime")"
@@ -255,27 +262,67 @@ if [[ -n $relational_contract ]]; then
       TestSpaceAIPromptAndPureHelpers TestSpaceValidationAndArtifactBranches)
     export MANTIS_EXECUTION_TEST_SPACE_REGISTRATION_MYSQL_DSN="$contract_mysql_dsn"
     export MANTIS_EXECUTION_TEST_SPACE_REGISTRATION_POSTGRES_DSN="$contract_postgres_dsn"
-  else
+  elif [[ $mode == insight-replay ]]; then
     tests=(TestSQLiteInsightReplayContract TestMySQLInsightReplayContract TestPostgresInsightReplayContract
       TestInsightsValidationAndHTTP TestInsightIngressPermissionsAndValidation)
     export MANTIS_EXECUTION_TEST_INSIGHT_REPLAY_MYSQL_DSN="$contract_mysql_dsn"
     export MANTIS_EXECUTION_TEST_INSIGHT_REPLAY_POSTGRES_DSN="$contract_postgres_dsn"
+  else
+    packages=(./internal/repo)
+    tests=()
+    phase=contract-schemas
+    go build -mod=readonly -o "$scratch/execution-migration" ./cmd/agentflow
+    while read -r name suffix postgres_fixture; do
+      # Global queue and bootstrap contracts each need a newly created database.
+      database="mantis_test_repo_${suffix,,}"
+      mysql_root_query "$(<"$scratch/source.cid")" >>"$scratch/repository-databases.log" 2>&1 <<SQL
+CREATE DATABASE $database;
+GRANT ALL ON $database.* TO 'fixture'@'%';
+SQL
+      docker_local 20s exec "$postgres" createdb -h "$postgres_home/socket" -p "$pg_port" \
+        -U fixture_admin "$database" >>"$scratch/repository-databases.log" 2>&1
+      pg_db=$database
+      postgres_dsn=$(postgres_url fixture_admin "$pg_admin")
+      if [[ $postgres_fixture == runtime ]]; then
+        MANTIS_EXECUTION_POSTGRES_MIGRATION_DSN="$postgres_dsn" \
+          "$scratch/execution-migration" -db-driver postgres -db-action init >>"$scratch/contract-schema.log" 2>&1
+        grant_postgres_contract_roles
+        postgres_dsn=$(postgres_url fixture_runtime "$pg_runtime")
+      fi
+      export "MANTIS_EXECUTION_TEST_MYSQL_${suffix}_DSN=fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$database?parseTime=true"
+      export "MANTIS_EXECUTION_TEST_POSTGRES_${suffix}_DSN=$postgres_dsn"
+      tests+=("TestSQLite${name}Contract" "TestMySQL${name}Contract" "TestPostgres${name}Contract")
+    done <<'PLAN'
+ExecutionAccountStore ACCOUNTSTORE empty
+AccessStore ACCESSSTORE empty
+AssetStore ASSETSTORE empty
+ProjectStore PROJECTSTORE empty
+WorkflowStore WORKFLOWSTORE empty
+AdmissionStore ADMISSION empty
+RunStore RUNSTORE empty
+IssueStore ISSUESTORE runtime
+PreviewStore PREVIEWSTORE runtime
+RunEvalStore RUNEVAL runtime
+PLAN
+    phase=contract-tests
   fi
   pattern=$(IFS='|'; printf '^(%s)$' "${tests[*]}")
   test_status=0
   go test -mod=readonly -p=2 -count=1 -timeout=6m -json -covermode=set -coverpkg=agentflow/internal/... \
-    -coverprofile="$scratch/coverage.out" ./internal/repo ./internal/httpapi -run "$pattern" \
+    -coverprofile="$scratch/coverage.out" "${packages[@]}" -run "$pattern" \
     >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_status=$?
 
   phase=contract-evidence
-  python3 - "$scratch/test.jsonl" "$evidence/test-summary.json" "$test_status" "${tests[@]}" <<'PY'
+  python3 - "$scratch/test.jsonl" "$evidence/test-summary.json" "$test_status" "$mode" "${tests[@]}" <<'PY'
 import json
 from collections import Counter
 from pathlib import Path
 import sys
 
-input_path, report_path, status, *expected = sys.argv[1:]
-packages = {"agentflow/internal/repo", "agentflow/internal/httpapi"}
+input_path, report_path, status, mode, *expected = sys.argv[1:]
+packages = {"agentflow/internal/repo"}
+if mode != "repository-contracts":
+    packages.add("agentflow/internal/httpapi")
 package_pass = Counter()
 test_pass = Counter()
 failed = set()

@@ -177,7 +177,7 @@ func (s *AgentToolSession) rotateMode(mode string) error {
 }
 
 func (h *assistantHandlers) switchConversationProcessMode(s *AgentToolSession, root, mode string) (agentToolFiles, error) {
-	if err := h.repo.SetAssistantRuntimeMode(s.ChatOwnerID, s.ChatSessionID, s.ProjectID, mode, assistantControlScopeFrom(s.ctx).GenerationID); err != nil {
+	if err := h.historyStorage().SetAssistantRuntimeMode(s.ChatOwnerID, s.ChatSessionID, s.ProjectID, mode, assistantControlScopeFrom(s.ctx).GenerationID); err != nil {
 		return agentToolFiles{}, err
 	}
 	if err := s.rotateMode(mode); err != nil {

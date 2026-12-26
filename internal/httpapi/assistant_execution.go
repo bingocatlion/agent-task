@@ -132,7 +132,8 @@ func (h *assistantHandlers) sessionMode(c *gin.Context) {
 		c.JSON(403, gin.H{"error": err.Error()})
 		return
 	}
-	saved, ok := h.repo.AssistantSession(owner, c.Param("id"))
+	history := h.historyStorage()
+	saved, ok := history.AssistantSession(owner, c.Param("id"))
 	if !ok {
 		c.JSON(404, gin.H{"error": "会话不存在"})
 		return
@@ -152,9 +153,13 @@ func (h *assistantHandlers) sessionMode(c *gin.Context) {
 		if saved.RunID != "" {
 			runID = saved.RunID
 		}
-		run, exists := h.repo.RunState(runID)
+		run, exists := h.executionRunState(runID)
 		if !exists || run.ExecutionContext.ExecutionRunnerID != saved.Execution().RunnerID {
 			c.JSON(409, gin.H{"error": "工作区与会话不在同一执行机器"})
+			return
+		}
+		if run.ExecutionContext.ProjectID != saved.ProjectID {
+			c.JSON(403, gin.H{"error": "工作区不属于会话项目"})
 			return
 		}
 		if run.IsPersonalWorkspace() && (user.ID != saved.UserID || !conversationMayBind(saved, run, saved.ProjectID)) {
@@ -175,10 +180,10 @@ func (h *assistantHandlers) sessionMode(c *gin.Context) {
 			return
 		}
 	}
-	if err := h.repo.SetAssistantRuntimeMode(owner, saved.ID, saved.ProjectID, body.Mode); err != nil {
+	if err := history.SetAssistantRuntimeMode(owner, saved.ID, saved.ProjectID, body.Mode); err != nil {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
 	}
-	saved, _ = h.repo.AssistantSession(owner, saved.ID)
+	saved, _ = history.AssistantSession(owner, saved.ID)
 	c.JSON(200, sanitizeAssistantSessionForViewer(saved, user.ID))
 }

@@ -102,7 +102,7 @@ func conversationMayBind(conv domain.AssistantSession, run domain.Run, projectID
 // sopWorkspaceReadOnly reports whether conv is bound to a LOOP run whose
 // workspace the speaker may not write: the turn then stays in platform mode.
 func (d deps) sopWorkspaceReadOnly(c *gin.Context, conv domain.AssistantSession, projectID string, userID int64) bool {
-	run, ok := d.repo.RunState(conv.WorkspaceRunID)
+	run, ok := d.executionRunState(conv.WorkspaceRunID)
 	return ok && !run.IsWorkspace() && !d.projectWriterAllowed(c, projectID, userID)
 }
 
@@ -112,7 +112,7 @@ func loadTurnWorkspace(d *deps, s *AgentToolSession, conv domain.AssistantSessio
 	s.workspaceMu.Lock()
 	defer s.workspaceMu.Unlock()
 	s.workspaceRunID = ""
-	if run, ok := d.repo.RunState(conv.WorkspaceRunID); ok && conversationMayBind(conv, run, s.ProjectID) {
+	if run, ok := d.executionRunState(conv.WorkspaceRunID); ok && conversationMayBind(conv, run, s.ProjectID) {
 		s.workspaceRunID = run.ID
 	}
 }

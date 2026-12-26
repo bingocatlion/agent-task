@@ -125,7 +125,7 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 			}
 			preparingWorkspace = true
 			runID := s.workspaceRun()
-			run, ok := h.repo.RunState(runID)
+			run, ok := h.executionRunState(runID)
 			if !ok {
 				return "", fmt.Errorf("工作区不存在")
 			}
@@ -143,7 +143,7 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 				}
 				// The lease may rebind a workspace whose previous instance is
 				// gone. The run loaded above would still look foreign.
-				run, ok = h.repo.RunState(runID)
+				run, ok = h.executionRunState(runID)
 				if !ok {
 					return "", fmt.Errorf("工作区不存在")
 				}

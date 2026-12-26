@@ -59,7 +59,7 @@ func (h *agentToolGateway) mayUseWorkspace(s *AgentToolSession, run domain.Run) 
 	if !s.canOpenConversationWorkspace() {
 		return false
 	}
-	conv, ok := h.repo.AssistantSession(s.UserID, s.ChatSessionID)
+	conv, ok := h.historyStorage().AssistantSession(s.UserID, s.ChatSessionID)
 	return ok && conv.WorkspaceRunID == run.ID && conversationMayBind(conv, run, s.ProjectID)
 }
 

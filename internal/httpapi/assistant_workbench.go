@@ -1628,7 +1628,7 @@ func (h *assistantHandlers) workspaceTurnContext(req *assistantRequest, user dom
 	}
 	var b strings.Builder
 	if ok {
-		current, bound := h.repo.RunState(session.WorkspaceRunID)
+		current, bound := h.executionRunState(session.WorkspaceRunID)
 		bound = bound && conversationMayBind(session, current, req.ProjectID)
 		if bound {
 			fmt.Fprintf(&b, "本对话当前绑定的工作区：%s。", describeConversationWorkspace(current))
@@ -1641,7 +1641,7 @@ func (h *assistantHandlers) workspaceTurnContext(req *assistantRequest, user dom
 		}
 		others := []string{}
 		for _, id := range ownWorkspaceRunIDs(session) {
-			if run, ok := h.repo.RunState(id); ok && id != session.WorkspaceRunID && run.IsWorkspace() && conversationMayBind(session, run, req.ProjectID) {
+			if run, ok := h.executionRunState(id); ok && id != session.WorkspaceRunID && run.IsWorkspace() && conversationMayBind(session, run, req.ProjectID) {
 				others = append(others, "- "+describeConversationWorkspace(run))
 			}
 		}

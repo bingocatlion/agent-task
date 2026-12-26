@@ -266,7 +266,7 @@ func (h *agentToolGateway) openConversationWorkspace(ctx context.Context, s *Age
 	if run.IsWorkspace() && bound.Created && len(run.RepositoryContexts()) == 0 {
 		notice.WriteString("工作区已提供空白可写目录，可创建文件、运行命令和预览。有仓库相关任务时，用 git clone 拉取所需仓库。")
 	}
-	if previous, ok := h.repo.RunState(bound.Previous); ok {
+	if previous, ok := h.executionRunState(bound.Previous); ok {
 		out["previousRunId"] = previous.ID
 		if previous.IsWorkspace() {
 			fmt.Fprintf(&notice, "之前的工作区 %s 已解绑，空闲时保存快照并回收。", previous.ID)
@@ -319,7 +319,7 @@ func (h *agentToolGateway) openConversationWorkspace(ctx context.Context, s *Age
 }
 
 func (h *agentToolGateway) resolveWorkspaceRunTarget(conv domain.AssistantSession, projectID, targetID string) (domain.Run, error) {
-	run, ok := h.repo.RunState(targetID)
+	run, ok := h.executionRunState(targetID)
 	if projectID == "" {
 		if !ok || !run.IsPersonalWorkspace() || !conversationMayBind(conv, run, projectID) {
 			return domain.Run{}, fmt.Errorf("工作区 %s 不存在或不属于当前个人对话", targetID)
@@ -331,7 +331,7 @@ func (h *agentToolGateway) resolveWorkspaceRunTarget(conv domain.AssistantSessio
 	}
 	if !run.IsWorkspace() {
 		if canonicalID := engine.WorkspaceRunID(run); canonicalID != "" && canonicalID != run.ID {
-			parent, found := h.repo.RunState(canonicalID)
+			parent, found := h.executionRunState(canonicalID)
 			if found && parent.IsWorkspace() && conversationMayBind(conv, parent, projectID) {
 				return parent, nil
 			}
@@ -380,7 +380,7 @@ func (h *agentToolGateway) executionMachineLabel(runnerID string) string {
 
 // openTaskWorkspace hands a task conversation over to its task's workspace.
 func (h *agentToolGateway) openTaskWorkspace(s *AgentToolSession) (string, error) {
-	run, ok := h.repo.RunState(s.RunID)
+	run, ok := h.executionRunState(s.RunID)
 	if !ok || run.IsPersonalWorkspace() || run.ExecutionContext.ProjectID != s.ProjectID {
 		return "", errAgentToolForbidden
 	}
@@ -402,7 +402,7 @@ func (h *agentToolGateway) rollbackConversationWorkspaceBinding(ctx context.Cont
 	if bound.Created {
 		h.cancelUnpreparedConversationWorkspace(bound.Run.ID)
 	}
-	active, err := h.repo.RollbackAssistantSessionWorkspaceRun(s.ChatOwnerID, s.ChatSessionID, s.ProjectID, bound.Run.ID, bound.Previous, bound.Created)
+	active, err := h.historyStorage().RollbackAssistantSessionWorkspaceRun(s.ChatOwnerID, s.ChatSessionID, s.ProjectID, bound.Run.ID, bound.Previous, bound.Created)
 	if err != nil {
 		return "", err
 	}
@@ -456,12 +456,12 @@ func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *Age
 	}
 	s.workspaceMu.Lock()
 	defer s.workspaceMu.Unlock()
-	conv, exists := h.repo.AssistantSession(s.ChatOwnerID, s.ChatSessionID)
+	conv, exists := h.historyStorage().AssistantSession(s.ChatOwnerID, s.ChatSessionID)
 	if s.ProjectID == "" {
 		if !s.canOpenConversationWorkspace() || s.User.ID != s.UserID || !exists || conv.ProjectID != "" || conv.Shared || conv.RunID != "" {
 			return conversationWorkspaceBinding{}, errAgentToolForbidden
 		}
-	} else if _, ok := h.repo.Project(s.ProjectID); !ok {
+	} else if _, ok := h.executionProject(s.ProjectID); !ok {
 		return conversationWorkspaceBinding{}, fmt.Errorf("项目不存在")
 	}
 	binding := conversationWorkspaceBinding{}
@@ -481,7 +481,7 @@ func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *Age
 		}
 		reuse := false
 		if s.workspaceRunID != "" {
-			run, ok := h.repo.RunState(s.workspaceRunID)
+			run, ok := h.executionRunState(s.workspaceRunID)
 			if ok && conversationMayBind(conv, run, s.ProjectID) && (wanted == "" || h.workspaceSandboxIDsMatch(wanted, run.WorkflowSnapshot.SandboxProfileID) || !run.IsWorkspace() && choice.SandboxID == "") {
 				binding.Run, reuse = run, true
 			}
@@ -538,7 +538,7 @@ func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *Age
 		}
 	}
 	binding.Previous = s.workspaceRunID
-	if err := h.repo.SetAssistantSessionWorkspaceRun(s.ChatOwnerID, s.ChatSessionID, s.ProjectID, binding.Run.ID, binding.Run.IsWorkspace()); err != nil {
+	if err := h.historyStorage().SetAssistantSessionWorkspaceRun(s.ChatOwnerID, s.ChatSessionID, s.ProjectID, binding.Run.ID, binding.Run.IsWorkspace()); err != nil {
 		if binding.Created {
 			h.cancelUnpreparedConversationWorkspace(binding.Run.ID)
 		}
@@ -558,7 +558,7 @@ func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *Age
 func (h *agentToolGateway) ownConversationWorkspace(conv domain.AssistantSession, projectID, sandboxID string) (domain.Run, bool) {
 	own := ownWorkspaceRunIDs(conv)
 	for i := len(own) - 1; i >= 0; i-- {
-		run, ok := h.repo.RunState(own[i])
+		run, ok := h.executionRunState(own[i])
 		if ok && conversationMayBind(conv, run, projectID) && h.workspaceSandboxIDsMatch(sandboxID, run.WorkflowSnapshot.SandboxProfileID) {
 			return run, true
 		}

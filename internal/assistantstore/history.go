@@ -49,6 +49,9 @@ type History interface {
 	SetAssistantSessionArchived(ownerID int64, id string, archived bool) error
 	SetAssistantSessionKnowledge(ownerID int64, id string, refs []domain.KnowledgeRef) error
 	SetAssistantSessionMedia(ownerID int64, id string, expected time.Time, messages []domain.AssistantMessage) (bool, error)
+	SetAssistantSessionWorkspaceRun(ownerID int64, id, projectID, runID string, own bool) error
+	RollbackAssistantSessionWorkspaceRun(ownerID int64, id, projectID, failedRunID, previousRunID string, discardFailedRun bool) (string, error)
+	SetAssistantRuntimeMode(ownerID int64, id, projectID, mode string, generationID ...string) error
 	MarkAssistantSessionRead(readerID, ownerID int64, id, generationID string) (bool, error)
 	DeleteAssistantSession(ownerID int64, id string) error
 }

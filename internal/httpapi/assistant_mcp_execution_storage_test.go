@@ -3,15 +3,19 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/engine"
 	"agentflow/internal/issuestore"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
 )
@@ -138,6 +142,113 @@ func TestMainBotWorkspaceAndBrowserUseSelectedRunStorage(t *testing.T) {
 				t.Fatalf("selected workspace was unavailable: tree=%v browser=%v result=%v requests=%v", treeErr, browserErr, browser, requests)
 			}
 		})
+	}
+}
+
+func TestAssistantWorkspaceHandoffUsesSelectedRunAndHistoryStores(t *testing.T) {
+	h, actor := workbenchFixture(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	const projectID, chatID = "workbench", "selected-workspace-chat"
+	const selectedRunID, interruptedRunID, legacyRunID = "selected-run", "unavailable-run", "legacy-run"
+	if err := selected.PutProject(domain.Project{ID: projectID, Name: projectID, OwnerID: actor.ID}); err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct {
+		store *repo.Store
+		id    string
+	}{
+		{selected, selectedRunID}, {selected, interruptedRunID}, {h.repo, legacyRunID},
+	} {
+		if err := fixture.store.PutRun(domain.Run{
+			ID: fixture.id, WorkflowID: "implementation", Status: "succeeded",
+			ExecutionContext: domain.TelemetryContext{ProjectID: projectID, ExecutionMode: domain.ExecutionModeCloud, ExecutionPinned: true},
+			WorkflowSnapshot: domain.WorkflowDefinition{ID: "implementation", SandboxProfileID: repo.TestNativeSandboxID},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, store := range []*repo.Store{selected, h.repo} {
+		if err := store.PutAssistantSession(actor.ID, domain.AssistantSession{ID: chatID, ProjectID: projectID, Title: "Workspace handoff"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	(ExecutionHTTPStorage{Runs: selected.RunsRepo, Projects: selected.ProjectsRepo}).configure(h.deps)
+	h.historyStore, h.generationStore = selected.AssistantRepo, selected.AssistantRepo
+	api := gin.New()
+	api.GET("/api/runs/:id/workspace/tree", func(c *gin.Context) {
+		if c.Param("id") == selectedRunID {
+			c.JSON(http.StatusOK, gin.H{"entries": []string{}})
+			return
+		}
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "fixture workspace unavailable"})
+	})
+	gateway := &agentToolGateway{deps: h.deps}
+	gateway.api = api
+	session := &AgentToolSession{Mode: AgentToolAssistant, ProjectID: projectID, UserID: actor.ID, User: actor, ChatSessionID: chatID, ChatOwnerID: actor.ID}
+	open := func(runID string) (string, error) {
+		return gateway.callMainBotWorkspace(context.Background(), session, "workbench_workspace_open", map[string]any{"workspaceRunId": runID})
+	}
+	if raw, err := open(selectedRunID); err != nil || !strings.Contains(raw, `"handoff":true`) || session.requestedMode() != domain.AssistantModeWorkspace {
+		t.Fatalf("selected workspace handoff failed: %s, %v", raw, err)
+	}
+	if _, err := open(interruptedRunID); err == nil || !strings.Contains(err.Error(), "已恢复原绑定") {
+		t.Fatalf("workspace preparation failure did not restore the binding: %v", err)
+	}
+	if _, err := open(legacyRunID); err == nil {
+		t.Fatal("a legacy-only run became the conversation workspace")
+	}
+	stored, _ := selected.AssistantSession(actor.ID, chatID)
+	nextTurn := &AgentToolSession{ProjectID: projectID}
+	loadTurnWorkspace(h.deps, nextTurn, stored)
+	if stored.WorkspaceRunID != selectedRunID || session.workspaceRun() != selectedRunID || nextTurn.workspaceRun() != selectedRunID {
+		t.Fatalf("workspace binding not retained after failed switch: selected=%q current=%q next=%q", stored.WorkspaceRunID, session.workspaceRun(), nextTurn.workspaceRun())
+	}
+
+	h.engine = engine.New(selected, runtime.NewManager(t.TempDir()))
+	setMode := func(mode string, want int) {
+		t.Helper()
+		body, err := json.Marshal(gin.H{"mode": mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, rec := workbenchContext(actor, http.MethodPut, "/api/assistant/sessions/"+chatID+"/mode", bytes.NewBuffer(body))
+		c.Params = gin.Params{{Key: "id", Value: chatID}}
+		h.sessionMode(c)
+		if rec.Code != want {
+			t.Fatalf("set mode %s: got %d, want %d: %s", mode, rec.Code, want, rec.Body.String())
+		}
+	}
+	setMode(domain.AssistantModeWorkspace, http.StatusOK)
+	stored, _ = selected.AssistantSession(actor.ID, chatID)
+	legacy, _ := h.repo.AssistantSession(actor.ID, chatID)
+	if stored.RuntimeMode != domain.AssistantModeWorkspace || legacy.RuntimeMode == domain.AssistantModeWorkspace || legacy.WorkspaceRunID != "" {
+		t.Fatalf("mode or binding written to the wrong history: selected=%s legacy=%s/%s", stored.RuntimeMode, legacy.RuntimeMode, legacy.WorkspaceRunID)
+	}
+	setMode(domain.AssistantModePlatform, http.StatusOK)
+	stored, _ = selected.AssistantSession(actor.ID, chatID)
+	if stored.RuntimeMode != domain.AssistantModePlatform || stored.WorkspaceRunID != selectedRunID {
+		t.Fatalf("platform mode lost the selected workspace binding: %s/%s", stored.RuntimeMode, stored.WorkspaceRunID)
+	}
+	moved, ok := selected.RunState(selectedRunID)
+	if !ok {
+		t.Fatal("selected workspace disappeared")
+	}
+	moved.ID = "other-project-run"
+	moved.ExecutionContext.ProjectID = "another-project"
+	if err := selected.PutRun(moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := selected.SetAssistantSessionWorkspaceRun(actor.ID, chatID, projectID, moved.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	setMode(domain.AssistantModeWorkspace, http.StatusForbidden)
+	stored, _ = selected.AssistantSession(actor.ID, chatID)
+	if stored.RuntimeMode != domain.AssistantModePlatform {
+		t.Fatalf("project mismatch changed the stored mode to %s", stored.RuntimeMode)
 	}
 }
 

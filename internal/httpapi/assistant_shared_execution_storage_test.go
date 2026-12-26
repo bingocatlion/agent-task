@@ -154,11 +154,18 @@ func TestSharedConversationUsesSelectedExecutionStorage(t *testing.T) {
 			if items := list(); len(items) != 0 {
 				t.Fatalf("moved issue still exposed the former session: %+v", items)
 			}
-			if err := selected.PutRun(domain.Run{
-				ID: runID, WorkflowID: "review", Status: "waiting",
-				ExecutionContext: domain.TelemetryContext{ProjectID: foreign, IssueID: issueID},
-			}); err != nil {
+			// Simulate a new execution-store snapshot. PutRun preserves the
+			// original project of an existing run and cannot create this fixture.
+			contextJSON, err := json.Marshal(domain.TelemetryContext{ProjectID: foreign, IssueID: issueID})
+			if err != nil {
 				t.Fatal(err)
+			}
+			updated := selected.DB.Table("runs").Where("id = ?", runID).Update("execution_context", string(contextJSON))
+			if updated.Error != nil || updated.RowsAffected != 1 {
+				t.Fatalf("could not set selected run scope: rows=%d err=%v", updated.RowsAffected, updated.Error)
+			}
+			if current, found := selected.RunState(runID); !found || current.ExecutionContext.ProjectID != foreign {
+				t.Fatal("selected run did not move in the fixture")
 			}
 			view(http.StatusForbidden)
 		})

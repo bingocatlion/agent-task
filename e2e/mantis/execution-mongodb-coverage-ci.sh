@@ -502,6 +502,9 @@ def read_events(path, target_package):
         "ping MongoDB execution fixture:": "ping",
         "drop MongoDB execution fixture:": "drop",
         "disconnect MongoDB execution fixture:": "disconnect",
+        "reach HTTP execution fixture:": "ping",
+        "drop HTTP execution fixture:": "drop",
+        "disconnect HTTP execution fixture:": "disconnect",
     }
     fixture_error_kinds = (
         ("server selection error", "server_selection"),
@@ -613,7 +616,7 @@ def runstore_summary(results, locations, runs, terminals, package_result, packag
     }, verdict
 
 
-def http_summary(results, locations, runs, package_result, blocks):
+def http_summary(results, locations, runs, package_result, diagnostics, blocks):
     missing = sorted(name for name in http_required
                      if results.get(name) != "pass" or runs.get(name) != 1)
     unexpected = sorted((results.keys() | runs.keys()) - http_required)
@@ -641,6 +644,7 @@ def http_summary(results, locations, runs, package_result, blocks):
         "required_tests_not_passed_once": missing,
         "unexpected_tests": unexpected,
         "failed_test_locations": locations,
+        "fixture_diagnostics": {name: sorted(codes) for name, codes in diagnostics.items()},
         "files": files,
         "files_without_hits": uncovered,
     }}, verdict
@@ -723,7 +727,7 @@ else:
         summary, passed = runstore_summary(results, failed_locations, runs, terminals, package_result,
                                            package_timeout, diagnostics, blocks)
     else:
-        summary, passed = http_summary(results, failed_locations, runs, package_result, blocks)
+        summary, passed = http_summary(results, failed_locations, runs, package_result, diagnostics, blocks)
         if native_processes is not None:
             summary["native_processes"] = native_processes
             passed = passed and native_processes["builds_with_counters"] >= 2 and native_processes["counter_files"] >= 4

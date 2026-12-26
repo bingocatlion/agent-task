@@ -270,12 +270,12 @@ func newHTTPMongoExecutionDatabase(t *testing.T) (context.Context, *mongo.Databa
 	db := client.Database("mantis_http_execution_fixture_" + bson.NewObjectID().Hex())
 	t.Cleanup(func() {
 		defer cancel()
-		cleanup, stop := context.WithTimeout(context.Background(), 10*time.Second)
-		defer stop()
-		if err := db.Drop(cleanup); err != nil {
+		if err := dropHTTPMongoExecutionDatabase(db); err != nil {
 			t.Error("drop HTTP execution fixture:", err)
 		}
-		if err := client.Disconnect(cleanup); err != nil {
+		disconnect, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stop()
+		if err := client.Disconnect(disconnect); err != nil {
 			t.Error("disconnect HTTP execution fixture:", err)
 		}
 	})
@@ -283,4 +283,19 @@ func newHTTPMongoExecutionDatabase(t *testing.T) (context.Context, *mongo.Databa
 		t.Fatal("reach HTTP execution fixture:", err)
 	}
 	return ctx, db
+}
+
+func dropHTTPMongoExecutionDatabase(db *mongo.Database) error {
+	var err error
+	// Native processes are stopped before cleanup. A checkout timeout during
+	// the drop can still leave its outcome unknown, so retry the same database.
+	for range 3 {
+		attempt, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		err = db.Drop(attempt)
+		stop()
+		if err == nil || !mongo.IsTimeout(err) && !mongo.IsNetworkError(err) {
+			return err
+		}
+	}
+	return err
 }

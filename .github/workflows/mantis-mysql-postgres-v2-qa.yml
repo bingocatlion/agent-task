@@ -63,6 +63,32 @@ jobs:
             ${{ runner.temp }}/mysql-postgres-v2/test-summary.json
           if-no-files-found: ignore
           overwrite: true
+      - name: Verify historical source evidence and PostgreSQL staging
+        run: |
+          evidence="$RUNNER_TEMP/mysql-postgres-forward-evidence"
+          bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence" forward-evidence
+          grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq 'mode=forward-evidence' "$evidence/provenance.txt"
+          cmp -s "$evidence/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          printf 'run_id=%s\n' "$GITHUB_RUN_ID" >>"$evidence/provenance.txt"
+      - name: Publish historical staging coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: execution-storage-go-coverage-mysql-postgres-forward-evidence
+          path: ${{ runner.temp }}/mysql-postgres-forward-evidence/
+          if-no-files-found: error
+          overwrite: true
+      - name: Preserve safe historical staging verdicts
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-postgres-forward-evidence-failure
+          path: |
+            ${{ runner.temp }}/mysql-postgres-forward-evidence/provenance.txt
+            ${{ runner.temp }}/mysql-postgres-forward-evidence/status.txt
+            ${{ runner.temp }}/mysql-postgres-forward-evidence/bootstrap.txt
+            ${{ runner.temp }}/mysql-postgres-forward-evidence/test-summary.json
+          if-no-files-found: ignore
 
   postgres-reverse-handoff:
     name: PostgreSQL reverse handoff (${{ matrix.handoff }})

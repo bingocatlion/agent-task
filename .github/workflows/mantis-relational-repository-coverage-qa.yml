@@ -48,3 +48,19 @@ jobs:
           name: mantis-relational-repository-coverage
           path: ${{ runner.temp }}/relational-repository-evidence/
           if-no-files-found: error
+      - name: Verify relational transaction contracts against real databases
+        run: |
+          evidence="$RUNNER_TEMP/relational-transaction-evidence"
+          bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence" repository-transactions
+          grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq 'mode=execution-repository-transactions' "$evidence/provenance.txt"
+          cmp -s "$evidence/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          printf 'run_id=%s\n' "$GITHUB_RUN_ID" >>"$evidence/provenance.txt"
+          sha256sum "$evidence/coverage.out" | cut -d' ' -f1 >"$evidence/coverage.sha256"
+      - name: Preserve transaction coverage, test results and fixture cleanup
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-relational-transaction-evidence
+          path: ${{ runner.temp }}/relational-transaction-evidence/
+          if-no-files-found: ignore

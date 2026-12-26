@@ -782,6 +782,11 @@ jobs:
         with:
           name: mantis-relational-repository-coverage
           path: ${{ runner.temp }}/relational-repository-coverage
+      - name: Download this run's relational transaction profile
+        uses: actions/download-artifact@v8
+        with:
+          name: mantis-relational-transaction-evidence
+          path: ${{ runner.temp }}/relational-transaction-evidence
       - name: Download this run's PostgreSQL Runner profile
         uses: actions/download-artifact@v8
         with:
@@ -933,6 +938,31 @@ jobs:
           grep -Fxq 'postgres_cleartext_and_bad_password_denied=1' "$relational/bootstrap.txt"
           jq -e '.verified and (.passed | length == 33 and (unique | length == 33)) and .failed == [] and .skipped == []' \
             "$relational/test-summary.json" >/dev/null
+
+          transactions="$RUNNER_TEMP/relational-transaction-evidence"
+          grep -Fxq "commit=$GITHUB_SHA" "$transactions/provenance.txt"
+          grep -Fxq "run_id=$GITHUB_RUN_ID" "$transactions/provenance.txt"
+          grep -Fxq "go version go$go_version linux/amd64" "$transactions/provenance.txt"
+          grep -Fxq 'mode=execution-repository-transactions' "$transactions/provenance.txt"
+          cmp -s "$transactions/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          cmp -s "$transactions/bootstrap.txt" <(printf '%s\n' \
+            postgres_version_num=160015 postgres_verify_full_roles=5 postgres_cleartext_and_bad_password_denied=1)
+          grep -Fxq "$(sha256sum "$transactions/coverage.out" | cut -d ' ' -f1)" "$transactions/coverage.sha256"
+          jq -e '
+            .verified == true and .failed == [] and .skipped == [] and .missing_subtests == [] and
+            .passed == [
+              "TestAssistantGenerationCoordinatesSteering",
+              "TestAssistantGenerationReplyRejectsCancelledAndReplacedWriters",
+              "TestAssistantHistoryStoreSQLContract",
+              "TestAssistantScheduledTaskSQLContract",
+              "TestConversationMRStorageContract",
+              "TestGitHostTrustStorageContract",
+              "TestPostgresExecutionAnalytics",
+              "TestPostgresIntegrationLockBetweenPools",
+              "TestProjectScheduleSQLContract"
+            ] and (.subtests | length >= 21)
+          ' "$transactions/test-summary.json" >/dev/null
+          profiles+=(--profile "$transactions/coverage.out")
 
           postgres_runner="$RUNNER_TEMP/postgres-runner-coverage"
           cmp -s "$postgres_runner/fixtures-before.txt" "$postgres_runner/fixtures-after.txt"
@@ -1400,6 +1430,48 @@ jobs:
               profiles+=(--profile "$postgres/cli-coverage.out")
             fi
           done
+
+          postgres_forward="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql-postgres-forward-evidence"
+          grep -Fxq "commit=$GITHUB_SHA" "$postgres_forward/provenance.txt"
+          grep -Fxq "run_id=$GITHUB_RUN_ID" "$postgres_forward/provenance.txt"
+          grep -Fxq 'mode=forward-evidence' "$postgres_forward/provenance.txt"
+          grep -Fxq "go version go$go_version linux/amd64" "$postgres_forward/provenance.txt"
+          cmp -s "$postgres_forward/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          cmp -s "$postgres_forward/bootstrap.txt" <(printf '%s\n' \
+            postgres_version_num=160015 postgres_verify_full_roles=5 postgres_cleartext_and_bad_password_denied=1)
+          python3 -B - "$postgres_forward" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          directory = Path(sys.argv[1])
+          report = json.loads((directory / "test-summary.json").read_text(encoding="utf-8"))
+          root = "TestMySQLMigrationSourceEvidence"
+          settled = root + "/settled_root"
+          stage = settled + "/postgres_stage"
+          families = stage + "/nested_run_families"
+          expected = sorted((root, settled, stage, stage + "/frozen_project", families, families + "/migration_plan"))
+          if (report.get("verified") is not True or report.get("test_exit") != 0
+                  or report.get("passed") != expected or report.get("expected") != expected
+                  or any(report.get(field) != [] for field in ("failed", "skipped", "locations"))):
+              sys.exit("PostgreSQL historical staging evidence is incomplete.")
+
+          prefix = "agentflow/internal/executionstorage/"
+          missing = {prefix + name + ".go" for name in (
+              "mysql_migration_source_evidence", "mysql_migration_settled_root",
+              "postgres_migration_stage", "postgres_migration_project_stage",
+          )}
+          with (directory / "coverage.out").open(encoding="utf-8") as profile:
+              if next(profile, "").strip() != "mode: set":
+                  sys.exit("Expected set-mode coverage for PostgreSQL historical staging.")
+              for row in profile:
+                  block, statements, hit = row.split()
+                  if hit == "1" and int(statements) > 0:
+                      missing.discard(block.split(":", 1)[0])
+          if missing:
+              sys.exit("Missing PostgreSQL historical staging statements in " + ", ".join(sorted(missing)))
+          PY
+          profiles+=(--profile "$postgres_forward/coverage.out")
 
           arm="$RUNNER_TEMP/execution-scylla-reconciliation-coverage"
           grep -Fxq "commit=$GITHUB_SHA" "$arm/evidence/provenance.txt"

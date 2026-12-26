@@ -854,10 +854,11 @@ jobs:
           docker_workspace="$RUNNER_TEMP/docker-workspace-coverage"
           docker_workspace_sha=$(sha256sum "$docker_workspace/docker-workspace.cover" | cut -d ' ' -f 1)
           grep -Fxq 'workspace fixture containers removed' "$docker_workspace/cleanup.txt"
+          grep -Fxq 2 "$docker_workspace/cgroup-version.txt"
           cmp -s "$docker_workspace/containers-before.txt" "$docker_workspace/containers-clean.txt"
           jq -e --arg source "$GITHUB_SHA" --arg profile "$docker_workspace_sha" '
             .status == "passed" and .source_commit == $source and .coverage_sha256 == $profile and
-            .cases == ["TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount",
+            .cases == ["TestDockerSandboxResourceLimitsOnLiveDaemon", "TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount",
               "TestSOPReusesConversationCheckoutInDocker", "TestSOPReusesRunnerConversationCheckoutInDocker",
               "TestWorkspacePreparationRefreshesIdleLegacyDocker",
               "TestWorkspaceTerminalDockerBashPromptAndTabCompletion", "TestWorkspaceTerminalDockerRealPTY"]

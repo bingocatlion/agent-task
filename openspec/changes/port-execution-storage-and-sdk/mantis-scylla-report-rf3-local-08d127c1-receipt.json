@@ -1,0 +1,97 @@
+{
+  "scope": "ScyllaDB RF3 Execution report, Insight, and directory contracts on three local containers",
+  "topology": {
+    "hosts": 1,
+    "containers": 3,
+    "logical_racks": 3,
+    "replication_factor": 3,
+    "transport": "local development CQL"
+  },
+  "go_version": "go1.26.12 darwin/arm64",
+  "scylladb_version": "2025.1.17-0.20261111.ba0acfcb6d74",
+  "scylladb_image_id": "sha256:ccc8b90808dae716921398b35bb97cdd2f62a4b91454d35a58d0ce2884053c30",
+  "batches": [
+    {
+      "source_commit": "78656cc68bb409ad80a45b68646302e5f076cd6e",
+      "passed": [
+        {
+          "name": "TestScyllaExecutionBusinessInsightEvidenceUsesOneAuthorizedWindow",
+          "elapsed_seconds": 107.6
+        }
+      ],
+      "failed": [
+        "TestScyllaExecutionBusinessNativeMRRequiresCompleteDeliveryEvidence",
+        "TestScyllaExecutionBusinessReportEvidenceSealsRunMRAndInsight",
+        "TestScyllaExecutionBusinessReportIssueCatalogBackfillsAndVerifiesCurrentHeads",
+        "TestScyllaExecutionBusinessReportIssueCatalogPreservesIssueImportLineage"
+      ],
+      "healthy_ring_members_before": 3,
+      "healthy_ring_members_after": null,
+      "remaining_test_keyspaces": null,
+      "fixture_exit": 1,
+      "cleanup_exit": 0,
+      "rf1_passed": [],
+      "test_events_sha256": "9e106a37111e8de6640eba16fdb7cdd4817179781440dfa332309d49a491eaa9"
+    },
+    {
+      "source_commit": "6d17ebfabc4cc922e756c44502fa581f519b4271",
+      "passed": [
+        {
+          "name": "TestScyllaExecutionBusinessNativeMRRequiresCompleteDeliveryEvidence",
+          "elapsed_seconds": 105.9
+        },
+        {
+          "name": "TestScyllaExecutionBusinessReportEvidenceSealsRunMRAndInsight",
+          "elapsed_seconds": 107.2
+        },
+        {
+          "name": "TestScyllaExecutionBusinessReportIssueCatalogBackfillsAndVerifiesCurrentHeads",
+          "elapsed_seconds": 86
+        }
+      ],
+      "failed": [
+        "TestScyllaExecutionBusinessReportIssueCatalogPreservesIssueImportLineage"
+      ],
+      "healthy_ring_members_before": 3,
+      "healthy_ring_members_after": 3,
+      "remaining_test_keyspaces": 0,
+      "fixture_exit": 1,
+      "cleanup_exit": 0,
+      "rf1_passed": [
+        "TestScyllaExecutionAssetSkillConcurrentReplacementAndRecreation",
+        "TestScyllaExecutionCatalogAuditsInitUpgradeAndPhysicalDrift"
+      ],
+      "test_events_sha256": "ec6b79780694368759ce0a97e7f5354c920f90d4df82c5fce7a84710de70ed9d"
+    },
+    {
+      "source_commit": "08d127c15b85cac33053a7f7e6dc461de85e7b60",
+      "passed": [
+        {
+          "name": "TestScyllaExecutionBusinessReportIssueCatalogPreservesIssueImportLineage",
+          "elapsed_seconds": 88.53
+        },
+        {
+          "name": "TestScyllaExecutionBusinessReportProjectCatalogProvesEmptyIssueImportLineage",
+          "elapsed_seconds": 90.06
+        }
+      ],
+      "failed": [],
+      "healthy_ring_members_before": 3,
+      "healthy_ring_members_after": 3,
+      "remaining_test_keyspaces": 0,
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "rf1_passed": [
+        "TestScyllaExecutionBusinessReportIssueCatalogPreservesIssueImportLineage",
+        "TestScyllaExecutionBusinessReportProjectCatalogProvesEmptyIssueImportLineage"
+      ],
+      "test_events_sha256": "497e0b83d7ef23ba7b2d99ab632b74330f52ee7741d8f838d83cdd66eefa5fca"
+    }
+  ],
+  "distinct_rf3_cases_passed": 6,
+  "root_causes": [
+    "The original 45-second fixture deadline expired during staged catalog bootstrap and schema agreement.",
+    "Two Issue import-lineage tests did not use the RF3 report setting. Both now share the topology selector with the ordinary lineage."
+  ],
+  "qualification": "The positive cases are tied to their listed commits. Team deployment, authenticated TLS, physical capacity, and recovery remain separate release gates."
+}

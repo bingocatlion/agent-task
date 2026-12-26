@@ -1,0 +1,39 @@
+name: Mantis Runner checkpoint publication QA
+on:
+  push:
+    branches: [codex/mantis-runner-checkpoint-replay-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  publication-replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: d1f20e9a19e56f11fbc93944291f024455a09b5a
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify that a checkpoint publication cannot be repeated
+        run: |
+          set -o pipefail
+          test "$(git rev-parse HEAD)" = d1f20e9a19e56f11fbc93944291f024455a09b5a
+          evidence="$RUNNER_TEMP/checkpoint-publication"
+          mkdir "$evidence"
+          { git rev-parse HEAD; go version; } > "$evidence/provenance.txt"
+          go test -mod=readonly -p=2 -count=1 -timeout=2m -json -covermode=set \
+            -coverprofile="$evidence/coverage.out" ./internal/runner \
+            -run '^TestRunnerCheckpointRecoveryOnHost$' | tee "$RUNNER_TEMP/runner-test.jsonl"
+          jq -es '[.[] | select(.Package=="agentflow/internal/runner" and (.Action=="pass" or .Action=="fail" or .Action=="skip")) | [.Action, .Test]] |
+            . == [["pass", "TestRunnerCheckpointRecoveryOnHost"], ["pass", null]]' \
+            "$RUNNER_TEMP/runner-test.jsonl" > "$evidence/verification.json"
+          sha256sum "$evidence/coverage.out" | cut -d ' ' -f 1 > "$evidence/coverage.sha256"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mantis-runner-checkpoint-publication
+          path: ${{ runner.temp }}/checkpoint-publication/
+          if-no-files-found: error

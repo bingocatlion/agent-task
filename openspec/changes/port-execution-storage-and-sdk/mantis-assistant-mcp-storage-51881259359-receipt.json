@@ -1,0 +1,21 @@
+{
+  "source_commit": "0fbcfef3d1cdc869d23a2ac4d1469879222d1c43",
+  "cases": [
+    "TestAssistantPlatformMergesIssueEditsFromSelectedStorage",
+    "TestAssistantPlatformReadsCurrentProjectIssues",
+    "TestAssistantPlatformReadsRunControlFromSelectedStorage",
+    "TestAssistantScheduledWritesApplyIssuePatches"
+  ],
+  "coverage_sha256": "83dd60095c1cc182e51a50f4419c31bd5d8ab5433f125a05807e0e129b7cd44f",
+  "status": "passed",
+  "run": 51881259359,
+  "job": 160400887518,
+  "artifact_id": 17886122776,
+  "artifact_size": 874595,
+  "artifact_sha256": "3ab7398f728f2d341dd306c79fd5505536dd8d3c41fc3b06f6c89803c031db6d",
+  "statement_increment_in_unchanged_sources": 0,
+  "statement_increment_by_file": {},
+  "baseline_run": 51865827847,
+  "prior_nonoverlapping_compatible_statements": 277,
+  "scope": "Focused SQLite execution-store and HTTP tests. Additional compatible blocks exclude changed source files and previously verified increments. Whole-Platform coverage, native storage and physical RF3 require their independent evidence."
+}

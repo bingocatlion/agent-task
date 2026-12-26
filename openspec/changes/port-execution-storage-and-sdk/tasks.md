@@ -7,6 +7,9 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 候选 `8d3f2f66` 通过经认证的 MySQL 8.4.13 存储专项，共 35 项，无跳过。应用观测迁移并为五项全局准入用例使用独立库，核对跨实例准入、审批代次、检查点、凭证和通知，夹具已清理。未变更源文件新增 17 条去重覆盖语句。Platform 将在同次运行中重新验证并汇总该覆盖率。 [MySQL 回执](mantis-mysql-adapter-51882052981-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51882052981)
+  - 候选 `1e783151` 通过四项知识库定向回归。签名运行代次、角色及用量归属都读取所选执行库，旧代次与移出项目的需求处理符合预期。与六份已核对专项去重后，未变更源文件再新增 8 条覆盖语句。整仓门禁仍待完整汇总。 [知识库回执](mantis-knowledge-authority-51877677197-receipt.json) [覆盖增量](mantis-knowledge-compatible-coverage-increment.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51877677197)
+  - 候选 `0fbcfef3` 通过四项助手存储 HTTP 回归。两套独立 SQLite 检查原 Run 的状态和会话绑定，需求局部编辑保留所选库原文。仅旧库可见的记录、跨项目写入、请求中途迁出的需求均被拦截。既有需求读取与定时更新回归通过。 [助手验收回执](mantis-assistant-mcp-storage-51881259359-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51881259359)
   - 候选 `a03853b8` 的固定版本 Codex 与 Claude Code 通过本地协议验收，无跳过。实际执行了需求澄清、审批、报告、评估和机器人用例，去重后新增 99 条已覆盖语句，已纳入 Platform 整仓汇总。使用回环提供方夹具，未调用计费模型服务。 [CLI 回执](mantis-native-cli-coverage-51876358677-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51876358677)
   - 候选 `bccd3687` 在真实 MongoDB 副本集、候选 Runner 和 Hub 上通过钉钉 Stream 通知闭环，覆盖绑定、审批、送达状态确认和原 Hub 任务回写。该专项较整仓基线新增 51 条已覆盖语句，已接入 Platform 的同提交验收。钉钉提供方在本专项使用回环夹具。 [通知回执](mantis-mongodb-native-notifications-51873446657-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51873446657)
   - 候选 `1f3b78d3` 的整仓 Go 语句覆盖率为 83.3661%（136,913 / 164,231）。正式汇总已经纳入同提交的 ScyllaDB ARM64 回迁制品，增加了 3,817 条可匹配的覆盖语句，仍差 2,355 条达到 84.8% 门禁。 [覆盖回执](mantis-platform-go-coverage-51865827847-receipt.json) [门禁作业](https://github.com/bingocatlion/agent-task/actions/runs/51865827847/job/160361523803)

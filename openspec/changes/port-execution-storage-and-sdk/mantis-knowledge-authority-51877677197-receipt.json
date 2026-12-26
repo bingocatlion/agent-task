@@ -1,0 +1,17 @@
+{
+  "source_commit": "1e7831513879b43de372035345257ae5998bc332",
+  "cases": [
+    "TestChatSessionKnowledgeForkPromptAndProxyGuardEdges",
+    "TestKnowledgeProxyRPCHandleInitializeAndToolsList",
+    "TestKnowledgeProxyUsesSelectedRunAttemptAndAsset",
+    "TestKnowledgeSessionUsageReadsSelectedHistoryAndIssue"
+  ],
+  "coverage_sha256": "7434ef386c7f2dbc91999db1a801ab5271603679ee7bb8d0006d81d45f1cd508",
+  "status": "passed",
+  "run": 51877677197,
+  "job": 160389424402,
+  "artifact_id": 17884772214,
+  "artifact_size": 874326,
+  "artifact_sha256": "d487b3f2ee5b08094d31abcec5c5a76f542dd2da43438e99b6f5ab98fb8bb973",
+  "scope": "Focused knowledge authorization and selected execution storage tests."
+}

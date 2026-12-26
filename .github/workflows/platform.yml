@@ -609,9 +609,12 @@ jobs:
   execution-scylla-recovery-coverage:
     uses: ./.github/workflows/mantis-scylla-execution-recovery-coverage-qa.yml
 
+  execution-mysql-adapter-coverage:
+    uses: ./.github/workflows/mantis-mysql-adapter-coverage.yml
+
   go-coverage-required:
     name: Go statement coverage
-    needs: [core, browser, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage, execution-scylla-recovery-coverage]
+    needs: [core, browser, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage, execution-scylla-recovery-coverage, execution-mysql-adapter-coverage]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -654,6 +657,11 @@ jobs:
         run: |
           echo 'Required native ScyllaDB recovery coverage is incomplete.' >&2
           exit 1
+      - name: Require live MySQL execution adapter coverage
+        if: needs.execution-mysql-adapter-coverage.result != 'success'
+        run: |
+          echo 'Required live MySQL execution adapter coverage is incomplete.' >&2
+          exit 1
       - name: Require the browser acceptance and route gate
         if: needs.browser.result != 'success'
         run: |
@@ -694,6 +702,11 @@ jobs:
         with:
           pattern: execution-recovery-go-coverage-*
           path: ${{ runner.temp }}/execution-recovery-coverage
+      - name: Download this run's MySQL execution adapter profile
+        uses: actions/download-artifact@v8
+        with:
+          name: mantis-mysql-execution-adapter-coverage
+          path: ${{ runner.temp }}/mysql-adapter-coverage
       - name: Go statement coverage gate
         run: |
           min=$(tr -d '[:space:]' < scripts/coverage-go.min)
@@ -703,8 +716,18 @@ jobs:
           python3 -B scripts/check-mongodb-coverage-plans.py "$mongo"
           python3 -B scripts/verify-native-cli-coverage.py "$RUNNER_TEMP/go-native-cli.cover" \
             "$RUNNER_TEMP/go-native-cli-proof.json" --source "$GITHUB_SHA"
+          mysql_adapter="$RUNNER_TEMP/mysql-adapter-coverage"
+          mysql_profile_sha=$(sha256sum "$mysql_adapter/mysql-adapter.cover" | cut -d ' ' -f 1)
+          mysql_migration_sha=$(sha256sum migrations/001_run_obs_generated_columns.sql | cut -d ' ' -f 1)
+          grep -Fxq 'isolated MySQL fixture removed' "$mysql_adapter/fixture-cleanup.txt"
+          jq -e --arg source "$GITHUB_SHA" --arg profile "$mysql_profile_sha" --arg migration "$mysql_migration_sha" '
+            .status == "passed" and .source_commit == $source and .coverage_sha256 == $profile and
+            .schema_migration_sha256 == $migration and .mysql_version == "8.4.13" and
+            .independent_admission_schemas == 5 and (.cases | length == 35 and (unique | length == 35))
+          ' "$mysql_adapter/mysql-adapter-proof.json"
           profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover"
-            --profile "$RUNNER_TEMP/go-binary.cover" --profile "$RUNNER_TEMP/go-native-cli.cover")
+            --profile "$RUNNER_TEMP/go-binary.cover" --profile "$RUNNER_TEMP/go-native-cli.cover"
+            --profile "$mysql_adapter/mysql-adapter.cover")
           for profile in mongodb-runstore-{0..2} mongodb-http mongodb-http-notifications mongodb-http-native-recovery mongodb-runner-election mongodb-child-authority scylladb-store-{0..2} scylladb-http scylladb-workspace scylladb-insight-boundary scylladb-native-mr-{discovery,report,tracker} scylladb-business-{run-catalog,report-evidence}; do
             evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
             if [[ ! -s "$evidence/candidate-sha.txt" || "$(<"$evidence/candidate-sha.txt")" != "$GITHUB_SHA" ]]; then

@@ -1,0 +1,14 @@
+{
+  "baseline_run": 51865827847,
+  "baseline_covered": 136913,
+  "baseline_total": 164231,
+  "prior_nonoverlapping_compatible_statements": 269,
+  "knowledge_focused_run": 51877677197,
+  "knowledge_focused_source": "1e7831513879b43de372035345257ae5998bc332",
+  "additional_unchanged_source_statements": 8,
+  "additional_by_file": {
+    "agentflow/internal/httpapi/knowledge.go": 2,
+    "agentflow/internal/httpapi/knowledge_reference.go": 6
+  },
+  "scope": "Exact previously uncovered blocks with unchanged source, deduplicated against the prior six focused profiles. Not a whole-platform coverage verdict."
+}

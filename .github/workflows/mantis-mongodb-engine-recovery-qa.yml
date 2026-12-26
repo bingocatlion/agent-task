@@ -21,6 +21,11 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: '22'
+      - name: Install the native Linux sandbox used by the workspace takeover test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          bwrap --version
       - name: Build the embedded frontend assets
         run: |
           rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
@@ -31,6 +36,7 @@ jobs:
       - name: Verify release, approval and takeover against the real MongoDB engine stores
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          command -v bwrap >/dev/null
           evidence="$RUNNER_TEMP/mongodb-engine-recovery"
           bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" engine-recovery
           grep -Fxq "$GITHUB_SHA" "$evidence/provenance.txt"

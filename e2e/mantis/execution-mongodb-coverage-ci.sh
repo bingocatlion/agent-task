@@ -532,6 +532,8 @@ def read_events(path, target_package):
         "reach HTTP execution fixture:": "ping",
         "drop HTTP execution fixture:": "drop",
         "disconnect HTTP execution fixture:": "disconnect",
+        "engine did not bind the MongoDB run's initial workspace:": "workspace_bind",
+        "replacement worker did not reuse the bound host workspace:": "workspace_takeover",
     }
     fixture_error_kinds = (
         ("server selection error", "server_selection"),
@@ -539,6 +541,8 @@ def read_events(path, target_package):
         ("connection refused", "connection_refused"),
         ("i/o timeout", "network_timeout"),
         ("no space left on device", "storage_exhaustion"),
+        ("bwrap sandbox unavailable", "missing_bubblewrap"),
+        ("run lease lost", "lease_lost"),
     )
     with path.open() as stream:
         for line in stream:

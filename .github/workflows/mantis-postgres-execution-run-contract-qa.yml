@@ -1,0 +1,88 @@
+name: Mantis PostgreSQL execution HTTP contract QA
+
+on:
+  push:
+    branches: [codex/mantis-postgres-execution-run-contract]
+
+permissions:
+  contents: read
+
+jobs:
+  verified-tls-run-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Prepare PostgreSQL and native sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16 postgresql-client-16 bubblewrap
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build the embedded execution web assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Verify two-API dispatch, stale approval and prior attempt Runner fencing
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/postgres-execution-run-contract"
+          private="$RUNNER_TEMP/postgres-execution-run-contract.jsonl"
+          mkdir "$evidence"
+          { git rev-parse HEAD; go version; postgres --version; } > "$evidence/provenance.txt"
+          list_fixtures() { (compgen -G '/tmp/mantis-pg-schema.*' || true) | sort; }
+          list_fixtures > "$evidence/fixtures-before.txt"
+          status=0
+          MANTIS_EXECUTION_HTTP_COVERAGE_PROFILE="$evidence/coverage.out" \
+            bash e2e/mantis/postgres-schema.sh --execution-run-http > "$private" 2> "$private.stderr" || status=$?
+          list_fixtures > "$evidence/fixtures-after.txt"
+          python3 - "$evidence" "$private" "$status" <<'PY'
+          from collections import Counter
+          from hashlib import sha256
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          evidence, log = map(Path, sys.argv[1:3])
+          status = int(sys.argv[3])
+          names = {"TestPostgresConcurrentPlatformDispatch", "TestPostgresWorkbenchDecisionRejectsStaleAttempt",
+                   "TestPostgresRunnerRejectsExpiredAndPriorLeaseWrites"}
+          lines = log.read_text().splitlines()
+          tls = Counter(m[1] for line in lines if (m := re.fullmatch(
+              r"execution_http_tls_(dispatch|approval|lease)=16\.[0-9]+(?: [^|]+)?\|TLSv1\.[23]", line)))
+          events = [json.loads(line) for line in lines if line.startswith("{")]
+          outcomes = Counter((e.get("Test"), e["Action"]) for e in events if e.get("Package") == "agentflow/internal/httpapi"
+                             and e["Action"] in {"run", "pass", "fail", "skip"})
+          want = Counter((name, state) for name in names for state in ("run", "pass"))
+          want[None, "pass"] = 1
+          profile = evidence / "coverage.out"
+          data = profile.read_bytes() if profile.is_file() else b""
+          cleaned = (evidence / "fixtures-before.txt").read_bytes() == (evidence / "fixtures-after.txt").read_bytes()
+          passed = status == 0 and outcomes == want and tls == {"dispatch": 1, "approval": 1, "lease": 1} and cleaned and data.startswith(b"mode: atomic\n")
+          summary = {"source_commit": (evidence / "provenance.txt").read_text().splitlines()[0], "passed": passed,
+                     "test_exit": status, "tls_cases": sorted(tls), "fixture_cleaned": cleaned,
+                     "passed_cases": sorted(name for (name, state) in outcomes if name and state == "pass"),
+                     "coverage_sha256": sha256(data).hexdigest() if data else None}
+          (evidence / "receipt.json").write_text(json.dumps(summary, indent=2) + "\n")
+          if not passed:
+              sys.exit(f"PostgreSQL execution contract incomplete: {summary}")
+          PY
+      - name: Preserve sanitized HTTP verdict and coverage
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-postgres-execution-run-contract
+          path: ${{ runner.temp }}/postgres-execution-run-contract/
+          if-no-files-found: warn

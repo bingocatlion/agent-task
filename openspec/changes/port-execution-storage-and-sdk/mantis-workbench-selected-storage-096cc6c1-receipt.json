@@ -25,5 +25,15 @@
     "elapsed_seconds": 3.19,
     "test_log_sha256": "9ffae14f2c71ec69839a35f240c13229e6d0b6a9f9893cca3380fb3fdb1bb2c3",
     "owned_containers_remaining": 0
+  },
+  "local_mysql_coverage_workflow": {
+    "workflow_commit": "072950f0ab364d0a9d8ece353ca88d6af38ae943",
+    "environment": "Go darwin/arm64, pinned local linux/arm64 MySQL 8.4.13. The temporary script used the cached ARM64 image instead of the official linux/amd64 image.",
+    "passed_required_tests": 24,
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "coverage_sha256": "d37e4e20b9e531b760928b62cd7e7e2d875d0651e457c36cbf2676ce4c924de8",
+    "test_summary_sha256": "216b16b0f00ea99edde2ab4a88214845e0f44b14c09aedca0dc57b54f01ecf79",
+    "workbench_test_log_sha256": "6629b421cf6d278daecc29ca347abdef480e6d8f34a18fd1663b2a4c847cd218"
   }
 }

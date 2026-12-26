@@ -788,14 +788,16 @@ jobs:
               "$workbench/test-summary.json"
             profiles+=(--profile "$workbench/coverage.out")
           done
-          for scenario in rework worker-recovery git-checkout; do
+          for scenario in rework worker-recovery git-checkout issue-dispatch issue-calendar issue-deletion; do
             if [[ $scenario == git-checkout ]]; then
               evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-git-checkout"
+            else
+              evidence="$RUNNER_TEMP/execution-recovery-coverage/execution-recovery-go-coverage-$scenario"
+            fi
+            if [[ $scenario == git-checkout || $scenario == issue-* ]]; then
               for package in agentflow/cmd/agentflow agentflow/cmd/agentflow-runner; do
                 grep -Fxq "candidate_build=$package go$go_version $GITHUB_SHA" "$evidence/provenance.txt"
               done
-            else
-              evidence="$RUNNER_TEMP/execution-recovery-coverage/execution-recovery-go-coverage-$scenario"
             fi
             test "$(<"$evidence/candidate-sha.txt")" = "$GITHUB_SHA"
             grep -Fxq 'phase=complete' "$evidence/status.txt"
@@ -823,6 +825,18 @@ jobs:
                   "agentflow/internal/runner/verified_git_checkout.go",
                   "agentflow/internal/runstore/scylladb/fixed_native_git_checkout.go",
               )),
+              "issue-dispatch": ("TestScyllaExecutionBinaryDispatchesAndApprovesOriginalIssueTask", (
+                  "agentflow/internal/httpapi/issue_fixed_dispatch.go",
+                  "agentflow/internal/runstore/scylladb/issue_dispatch.go",
+              )),
+              "issue-calendar": ("TestScyllaExecutionBinaryCalendarResumesOriginalScheduledIssue", (
+                  "agentflow/internal/httpapi/fixed_issue_calendar.go",
+                  "agentflow/internal/runstore/scylladb/issue_calendar_dispatch.go",
+              )),
+              "issue-deletion": ("TestScyllaExecutionBinaryDeletesOnlyVerifiedOriginalIssueHistory", (
+                  "agentflow/internal/httpapi/issue_fixed_deletion.go",
+                  "agentflow/internal/runstore/scylladb/issue_deletion_service.go",
+              )),
           }
           test, sources = required[scenario]
           verdict = json.loads((evidence / "test-summary.json").read_text())
@@ -834,6 +848,16 @@ jobs:
               sys.exit(f"Native ScyllaDB {scenario} did not pass the exact candidate test.")
           if scenario == "git-checkout" and verdict.get("authenticated_checkouts") != 1:
               sys.exit("ScyllaDB Git checkout did not fetch from the authenticated HTTPS origin.")
+          if scenario == "issue-dispatch" and verdict.get("concurrent_api_cases") != {
+              name: {"run": 1, "pass": 1}
+              for name in ("concurrent_same_key", "concurrent_same_key/source", "concurrent_same_key/peer")
+          }:
+              sys.exit("Native ScyllaDB dispatch did not verify both APIs and the original request key.")
+          if scenario.startswith("issue-"):
+              metrics = json.loads((evidence / "coverage-summary.json").read_text())
+              if (metrics.get("scenario") != scenario or metrics.get("builds_with_counters", 0) < 2
+                      or metrics.get("counter_files", 0) < 4):
+                  sys.exit(f"Native ScyllaDB {scenario} did not measure both candidate processes.")
           with (evidence / "coverage.out").open() as profile:
               if profile.readline().strip() != "mode: set":
                   sys.exit(f"Native ScyllaDB {scenario} coverage must be in set mode.")

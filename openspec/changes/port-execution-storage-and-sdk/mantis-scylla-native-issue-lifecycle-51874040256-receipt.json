@@ -1,0 +1,102 @@
+{
+  "status": "passed",
+  "source_commit": "19adb3675a305b4b70d682364c9f64f66f728ea7",
+  "run": 51874040256,
+  "scenarios": {
+    "issue-deletion": {
+      "job": 160377710582,
+      "artifact": {
+        "id": 17883490547,
+        "size_in_bytes": 896324,
+        "digest": "sha256:a504d43553092d916f8022e75904c38610b37b8de7984d0b885147b271dc25eb"
+      },
+      "test": "TestScyllaExecutionBinaryDeletesOnlyVerifiedOriginalIssueHistory",
+      "native_processes": {
+        "scenario": "issue-deletion",
+        "builds_with_counters": 2,
+        "counter_files": 5,
+        "files": {
+          "agentflow/internal/httpapi/issue_fixed_deletion.go": {
+            "covered": 27,
+            "statements": 36
+          },
+          "agentflow/internal/runstore/scylladb/issue_deletion_service.go": {
+            "covered": 80,
+            "statements": 120
+          }
+        }
+      },
+      "cleanup_exit": 0
+    },
+    "issue-dispatch": {
+      "job": 160377710852,
+      "artifact": {
+        "id": 17883470657,
+        "size_in_bytes": 896365,
+        "digest": "sha256:48e44ad2c652bf3d305aceb2184c53f7ab0b2b705c95b10c0c9567a8ecdfe770"
+      },
+      "test": "TestScyllaExecutionBinaryDispatchesAndApprovesOriginalIssueTask",
+      "native_processes": {
+        "scenario": "issue-dispatch",
+        "builds_with_counters": 2,
+        "counter_files": 5,
+        "files": {
+          "agentflow/internal/httpapi/issue_fixed_dispatch.go": {
+            "covered": 101,
+            "statements": 165
+          },
+          "agentflow/internal/runstore/scylladb/issue_dispatch.go": {
+            "covered": 177,
+            "statements": 297
+          }
+        }
+      },
+      "cleanup_exit": 0
+    },
+    "issue-calendar": {
+      "job": 160377710916,
+      "artifact": {
+        "id": 17883357347,
+        "size_in_bytes": 896327,
+        "digest": "sha256:88b23509d1cdb5c684e63839514bb5c9ff0fd8f7bc36a47a1a62900bd0cc9b62"
+      },
+      "test": "TestScyllaExecutionBinaryCalendarResumesOriginalScheduledIssue",
+      "native_processes": {
+        "scenario": "issue-calendar",
+        "builds_with_counters": 2,
+        "counter_files": 7,
+        "files": {
+          "agentflow/internal/httpapi/fixed_issue_calendar.go": {
+            "covered": 78,
+            "statements": 131
+          },
+          "agentflow/internal/runstore/scylladb/issue_calendar_dispatch.go": {
+            "covered": 81,
+            "statements": 134
+          }
+        }
+      },
+      "cleanup_exit": 0
+    }
+  },
+  "passed": 3,
+  "skipped": 0,
+  "covered_statements_new_against_baseline": 75,
+  "new_statements_after_deduplication_against_prior_focused_work": 75,
+  "compatible_focused_delta_total": 151,
+  "new_coverage_by_file": {
+    "agentflow/internal/httpapi/issue_fixed_dispatch.go": 28,
+    "agentflow/internal/runstore/scylladb/issue_dispatch.go": 13,
+    "agentflow/internal/httpapi/fixed_issue_calendar.go": 9,
+    "agentflow/internal/runstore/scylladb/issue_deletion_service.go": 8,
+    "agentflow/internal/runstore/scylladb/issue_deletion_runs.go": 7,
+    "agentflow/internal/runstore/scylladb/issue_calendar_dispatch.go": 3,
+    "agentflow/internal/runstore/scylladb/issue_content.go": 2,
+    "agentflow/internal/runstore/scylladb/issue_dispatch_recovery.go": 1,
+    "agentflow/internal/runstore/scylladb/issue_execution_closure.go": 1,
+    "agentflow/internal/runstore/scylladb/issue_calendar.go": 1,
+    "agentflow/internal/httpapi/runs.go": 1,
+    "agentflow/internal/runstore/scylladb/issue_execution_history.go": 1
+  },
+  "scope": "Native Execution, Runner and a real single-node ScyllaDB fixture. Increment uses the official baseline compatible blocks; a new full Platform run and physical RF3 are separate gates."
+}

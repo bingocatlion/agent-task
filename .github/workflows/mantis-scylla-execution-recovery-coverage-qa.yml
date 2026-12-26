@@ -12,11 +12,11 @@ jobs:
   recovery-coverage:
     name: Native recovery coverage (${{ matrix.scenario }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        scenario: [rework, worker-recovery]
+        scenario: [rework, worker-recovery, issue-dispatch, issue-calendar, issue-deletion]
     env:
       RECOVERY_SCENARIO: ${{ matrix.scenario }}
     steps:

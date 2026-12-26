@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 
 if (( $# < 1 || $# > 2 )); then
-  printf 'usage: %s evidence-directory [stage|authorize|abort|space-artifacts|space-timeline|space-registration|insight-replay|repository-contracts]\n' "$0" >&2
+  printf 'usage: %s evidence-directory [stage|authorize|abort|space-artifacts|space-timeline|space-registration|insight-replay|repository-contracts|repository-transactions]\n' "$0" >&2
   exit 2
 fi
 mode=${2:-stage}
@@ -17,6 +17,7 @@ case "$mode" in
   space-registration) handoff_mode='' ; relational_contract=space-registration-contract ;;
   insight-replay) handoff_mode='' ; relational_contract=insight-replay-contract ;;
   repository-contracts) handoff_mode='' ; relational_contract=execution-repository-contracts ;;
+  repository-transactions) handoff_mode='' ; relational_contract=execution-repository-transactions ;;
   authorize|abort) handoff_mode=$mode ;;
   *) printf 'Unknown fixture mode: %s\n' "$mode" >&2; exit 2 ;;
 esac
@@ -233,7 +234,7 @@ grant_postgres_contract_roles() {
 
 if [[ -n $relational_contract ]]; then
   packages=(./internal/repo ./internal/httpapi)
-  if [[ $mode != repository-contracts ]]; then
+  if [[ $mode != repository-contracts && $mode != repository-transactions ]]; then
     phase=contract-schema
     MANTIS_EXECUTION_POSTGRES_MIGRATION_DSN="$(postgres_url fixture_admin "$pg_admin")" \
       go run -mod=readonly ./cmd/agentflow -db-driver postgres -db-action init \
@@ -272,6 +273,35 @@ if [[ -n $relational_contract ]]; then
     tests=()
     phase=contract-schemas
     go build -mod=readonly -o "$scratch/execution-migration" ./cmd/agentflow
+    if [[ $mode == repository-transactions ]]; then
+      fixture_plan=$(cat <<'PLAN'
+TestAssistantHistoryStoreSQLContract ASSISTANT_HISTORY runtime
+TestAssistantScheduledTaskSQLContract ASSISTANT_TASK runtime
+TestProjectScheduleSQLContract PROJECT_SCHEDULE runtime
+TestGitHostTrustStorageContract GIT_HOST_TRUST runtime
+TestConversationMRStorageContract CONVERSATION_MR runtime
+TestAssistantGenerationCoordinatesSteering GENERATION_STEER empty
+TestAssistantGenerationReplyRejectsCancelledAndReplacedWriters GENERATION_REPLY empty
+TestPostgresIntegrationLockBetweenPools INTEGRATION empty
+TestPostgresExecutionAnalytics ANALYTICS empty
+PLAN
+      )
+    else
+      fixture_plan=$(cat <<'PLAN'
+ExecutionAccountStore ACCOUNTSTORE empty
+AccessStore ACCESSSTORE empty
+AssetStore ASSETSTORE empty
+ProjectStore PROJECTSTORE empty
+WorkflowStore WORKFLOWSTORE empty
+AdmissionStore ADMISSION empty
+RunStore RUNSTORE empty
+IssueStore ISSUESTORE runtime
+PreviewStore PREVIEWSTORE runtime
+RunEvalStore RUNEVAL runtime
+RunnerLoginCatalog RUNNERMODELS empty
+PLAN
+      )
+    fi
     while read -r name suffix postgres_fixture; do
       # Global queue and bootstrap contracts each need a newly created database.
       database="mantis_test_repo_${suffix,,}"
@@ -291,20 +321,16 @@ SQL
       fi
       export "MANTIS_EXECUTION_TEST_MYSQL_${suffix}_DSN=fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$database?parseTime=true"
       export "MANTIS_EXECUTION_TEST_POSTGRES_${suffix}_DSN=$postgres_dsn"
-      tests+=("TestSQLite${name}Contract" "TestMySQL${name}Contract" "TestPostgres${name}Contract")
-    done <<'PLAN'
-ExecutionAccountStore ACCOUNTSTORE empty
-AccessStore ACCESSSTORE empty
-AssetStore ASSETSTORE empty
-ProjectStore PROJECTSTORE empty
-WorkflowStore WORKFLOWSTORE empty
-AdmissionStore ADMISSION empty
-RunStore RUNSTORE empty
-IssueStore ISSUESTORE runtime
-PreviewStore PREVIEWSTORE runtime
-RunEvalStore RUNEVAL runtime
-RunnerLoginCatalog RUNNERMODELS empty
-PLAN
+      if [[ $mode == repository-contracts ]]; then
+        tests+=("TestSQLite${name}Contract" "TestMySQL${name}Contract" "TestPostgres${name}Contract")
+      else
+        tests+=("$name")
+      fi
+    done <<< "$fixture_plan"
+    if [[ $mode == repository-transactions ]]; then
+      # Both generation tests use the same MySQL helper and distinct session IDs.
+      export AGENTFLOW_TEST_MYSQL_DSN="$MANTIS_EXECUTION_TEST_MYSQL_GENERATION_REPLY_DSN"
+    fi
     phase=contract-tests
   fi
   pattern=$(IFS='|'; printf '^(%s)$' "${tests[*]}")
@@ -318,16 +344,19 @@ PLAN
 import json
 from collections import Counter
 from pathlib import Path
+import re
 import sys
 
 input_path, report_path, status, mode, *expected = sys.argv[1:]
 packages = {"agentflow/internal/repo"}
-if mode != "repository-contracts":
+if mode not in {"repository-contracts", "repository-transactions"}:
     packages.add("agentflow/internal/httpapi")
 package_pass = Counter()
 test_pass = Counter()
+subtests = Counter()
 failed = set()
 skipped = set()
+locations = set()
 with Path(input_path).open() as stream:
     for line in stream:
         event = json.loads(line)
@@ -339,14 +368,34 @@ with Path(input_path).open() as stream:
             package_pass[package] += 1
         elif name and action == "pass" and "/" not in name:
             test_pass[name] += 1
+        elif name and action == "pass":
+            subtests[name] += 1
         elif name and action == "fail":
             failed.add(name)
         elif name and action == "skip":
             skipped.add(name)
+        elif name and action == "output" and mode == "repository-transactions":
+            location = re.match(r"\s*(\w+_test\.go:\d+):", event.get("Output", ""))
+            if location:
+                locations.add(location.group(1))
+required_subtests = set()
+if mode == "repository-transactions":
+    for test in expected:
+        if test.startswith("TestPostgres"):
+            continue
+        if test.endswith("SQLContract"):
+            suffixes = ("SQLite", "MySQL", "PostgreSQL")
+        else:
+            suffixes = ("sqlite", "mysql", "postgres")
+        required_subtests.update(f"{test}/{suffix}" for suffix in suffixes)
+missing_subtests = sorted(test for test in required_subtests if subtests[test] != 1)
 passed = (status == "0" and package_pass == Counter(packages) and test_pass == Counter(expected)
-          and not failed and not skipped)
-Path(report_path).write_text(json.dumps({"verified": passed, "expected": expected,
-    "passed": sorted(test_pass), "failed": sorted(failed), "skipped": sorted(skipped)}, indent=2) + "\n")
+          and not failed and not skipped and not missing_subtests)
+result = {"verified": passed, "expected": expected,
+          "passed": sorted(test_pass), "failed": sorted(failed), "skipped": sorted(skipped)}
+if mode == "repository-transactions":
+    result.update(subtests=sorted(subtests), missing_subtests=missing_subtests, locations=sorted(locations))
+Path(report_path).write_text(json.dumps(result, indent=2) + "\n")
 sys.exit(not passed)
 PY
   phase=complete

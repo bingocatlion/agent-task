@@ -1,0 +1,53 @@
+{
+  "scylladb_settled_reverse": {
+    "candidate_commit": "5163c8ff20ea840d7a7dff252386d711d4fb112f",
+    "previous_linux_run": 51958404608,
+    "previous_linux_artifact": 17916111906,
+    "previous_linux_artifact_sha256": "8845ef0261e0c70fef06b2639b60f0d227a716298ed52cafb66c481a52a147cc",
+    "previous_linux_cancelled_unclaimed_passed": true,
+    "previous_linux_settled_reconciliation_error": "ScyllaDB reconciliation cannot represent the authoritative Run timestamps exactly in MySQL",
+    "fix": "For format-one ordinary settled Runs, require exact reconstruction of the audited DATETIME(6) projections from the archived original timestamps, with approved single-attempt history and completed cleanup. Leave the stage and archive digests unchanged.",
+    "local_toolchain": "go version go1.26.12 darwin/arm64",
+    "local_execution_binary_sha256": "254fd34be9b2ac4a1fb778694ad7f247c0547486a44bac4347074c8f5b132f2a",
+    "local_test_binary_sha256": "69fafaf8b2e0dec20c1612fda56f2bceb4e551487566e9b66813957b951757c8",
+    "local_fixture": "MySQL 8.4.13 and hostname-verified TLS ScyllaDB 2026.2.12",
+    "local_passed_modes": ["settled", "unsettled", "wrong-index", "changed-prior-task"],
+    "settled_elapsed_seconds": 26.64,
+    "settled_test_log_sha256": "a1deb07585b08de4512d0bc7db11be0b2da2c328b94035e5e7086b7643983991",
+    "settled_cleanup_log_sha256": "8b0523dc8ae898933a8a21fa98010f5e523020b9b58d519387cd3a8bc9f85a27",
+    "local_compatibility_regressions": {
+      "cancelled-unclaimed": {
+        "elapsed_seconds": 29.93,
+        "test_log_sha256": "73ecfb4e671935af4bd25e50867b1bc9a76cad82d373dc70145b9867bc908c8d",
+        "cleanup_log_sha256": "6c91cdf7243db19c85b3b9e1f519081b0587f56f6e8cbf916ccdefbd97bec519",
+        "test_and_cleanup_exit": 0
+      },
+      "checkpoint-rework": {
+        "elapsed_seconds": 106.81,
+        "test_log_sha256": "756905c31eca7baaa93e837bf3cc13a77f49d999053cdb9053bd80fdbe994195",
+        "cleanup_log_sha256": "75c5e538a83aaa5152df74501f2484c8ae5df1a3461aadff2f0f92a255be0e15",
+        "test_and_cleanup_exit": 0
+      }
+    },
+    "linux_arm64_retest": 51960560391
+  },
+  "mongodb_private_git": {
+    "workflow_commit": "c66cfbd4c1423689ae75f78ce16855c59b754e22",
+    "local_binary_source_commit": "e89576fca2e4528a5d6aaec7cd37e9e2ff0ced37",
+    "local_database": "MongoDB 7.0.34 single-member replica set on loopback",
+    "local_environment_note": "The local MongoDB 8.0.32 container refused to start on the Docker VM kernel; its pinned Linux CI fixture remains required.",
+    "local_execution_binary_sha256": "93290cff7782a5133d985e76876ef97f1cb69e2292534d90d257487c8aacae6d",
+    "local_runner_binary_sha256": "fae4b4a6d7db06218943eefce8081b30e48d10af12eef1c23104a0e7073ecbba",
+    "local_hub_binary_sha256": "112c0032245333a319e004142cbd1bdffa31e479dc6fc029b5a3ee9c1c81cb40",
+    "local_cases": {
+      "TestMongoExecutionBinaryChecksOutPrivateGitThenApprovesHub": {"elapsed_seconds": 8.45, "authenticated_pack_requests": 2, "approval_surface": "Chrome"},
+      "TestMongoExecutionBinarySeparateWorkerChecksOutPrivateGit": {"elapsed_seconds": 5.36, "authenticated_pack_requests": 2, "approval_surface": "HTTP"}
+    },
+    "local_process_profile_sha256": "7223b8e05502f2ba9a15d42cb8f1fdf8cd9f3d61e1ef22b769dfdb757b4f5c37",
+    "local_test_log_sha256": "fe4ac1aaf6327188826304fa8b53d5c29fa0a88ced539a742861254ee953ea95",
+    "local_cleanup_exit": 0,
+    "local_matching_statement_increment_against_51944772791": 30,
+    "linux_amd64_retest": 51960528886
+  },
+  "qualification": "This receipt records local verification and a diagnosed prior Linux failure. The two fresh Linux runs, final source aggregate and physical RF3 release acceptance are separate gates."
+}

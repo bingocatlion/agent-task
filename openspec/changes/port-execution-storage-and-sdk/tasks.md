@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 候选 `1f3b78d3` 的整仓 Go 语句覆盖率为 83.3661%（136,913 / 164,231）。正式汇总已经纳入同提交的 ScyllaDB ARM64 回迁制品，增加了 3,817 条可匹配的覆盖语句，仍差 2,355 条达到 84.8% 门禁。 [覆盖回执](mantis-platform-go-coverage-51865827847-receipt.json) [门禁作业](https://github.com/bingocatlion/agent-task/actions/runs/51865827847/job/160361523803)
   - 定时助理从选定的执行存储读取需求、仓库和运行引用。同一条记录用于核对项目并生成提示上下文。双 SQLite 隔离测试及既有授权回归共 5 项通过，覆盖同 ID 冲突、选定库缺失和项目转移。 [引用存储回归](https://github.com/bingocatlion/agent-task/actions/runs/51211523277)
   - 定时任务权限的 5 项双库与兼容回归已通过。绑定执行人失去当前项目写权限、或权限库读失败时，任务会在打开会话前停止。旧任务从选定库查当前负责人。 [执行权限回归](https://github.com/bingocatlion/agent-task/actions/runs/51215592409)
   - 候选 68389d48 把关系库业务域报表的项目范围读取改用可返回错误的仓储接口。空范围继续显示零值汇总。项目目录不可用或数据损坏时返回 503，即使此前已有缓存。SQLite 发布库范围回归与 HTTP 错误处理均在精确候选 3563cb77 的专项 CI 通过。 [SQLite 范围验收](https://github.com/bingocatlion/agent-task/actions/runs/51242051452/job/158280612807)
@@ -50,6 +51,7 @@
   - 候选 7c4e3ebf 新增可选的 v2 冻结 Issue 证据，涵盖原项目全部需求，包括没有 Run 和 MR 的历史需求。导出保留原身份、归属、生命周期、完成与澄清事实、操作和可核对 MR 引用。原 v1 回执仍可复验。v2 原生 CLI、冻结源重放及目标只读验证已在候选 83062412 的认证双库通过。完整历史报表继续等待 Insight 去重证明与交付归因。 [认证双库证据](platform-83062412-authenticated-recovery-receipt.json) [Platform 双库复验](https://github.com/bingocatlion/agent-task/actions/runs/51242972723)
   - 已新增可选的冻结 Insight v2 离线导出。它沿用独立批准的冻结归档，校验原范围和两个原始标识，并提供逐条可复算的业务数据摘要。v1 维持原校验。跨来源统计仍需独立的别名授权。有数据的归档在 MySQL 与 MongoDB 双库通过，并核对真实 CLI 执行 v2 导出和摘要生成。空归档也通过同候选双库复验，附带两项参数与审批校验回执。 [空归档复验](https://github.com/bingocatlion/agent-task/actions/runs/51250117133) [专项回执](platform-1196f5ff-domain-and-replay-receipt.json)
 - [ ] 4.2 Implement ScyllaDB conditional writes and partitioned projections.
+  - 同一集成候选 `1f3b78d3` 通过认证 ScyllaDB 原生回迁、Worker 重新启用、普通运行重启和 v42 历史联合报表。已核对原生进程覆盖的 20 个必需源码文件及测试夹具清理。三节点物理验收继续开放。 [原生回迁回执](mantis-scylladb-native-return-51865827847-receipt.json) [Platform 专项](https://github.com/bingocatlion/agent-task/actions/runs/51865827847/job/160351217031)
   - 候选 `4861a319` 在两套真实 MySQL、认证 TLS ScyllaDB 和真实 Runner 上通过 v42 联合报表。已核对原归档与实时 Insight 各计一次、原 Run 与 MR 事实保留、只读账号隔离、API 重启后汇总一致，以及夹具正常清理。同提交 MongoDB 历史 Insight 兼容作业通过。最终原生进程覆盖率和三节点容量仍待整仓验收。 [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51863568335) [回执](scylladb-v42-report-restart-51863568335-receipt.json)
   - v42 真库复验完成目录安装和独立核验，API 启动成功，Worker 在心跳前因共享初始化要求封存报表授权而退出。候选 `e93da037` 将报表初始化移到 API 启动路径。Worker 继续使用自身角色运行日历、MR 观察与执行结算。修复后的联合报表与真 Runner 验收正在执行。 [故障日志](https://github.com/bingocatlion/agent-task/actions/runs/51856099219/job/160319987721) [修复复验](https://github.com/bingocatlion/agent-task/actions/runs/51858724675)
   - 候选 ee80ef38 实现业务域目录并增加显式审计升级。普通目录与已导入 Issue 的历史目录各使用独立升级路径。权威目录通过同分区条件写校验当前版本与名称唯一性。项目归属、报表与 API 接线仍开放。

@@ -5,12 +5,12 @@ set -euo pipefail
 umask 077
 
 if (( $# != 2 )); then
-  printf 'usage: %s evidence-directory {store-0|store-1|store-2|http|enqueue|target-fence|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker}\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory {store-0|store-1|store-2|http|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker}\n' "${0##*/}" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
-  store-0|store-1|store-2|enqueue|target-fence|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker) package=agentflow/internal/runstore/scylladb ;;
+  store-0|store-1|store-2|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker) package=agentflow/internal/runstore/scylladb ;;
   http) package=agentflow/internal/httpapi ;;
   *) printf 'Unknown ScyllaDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
 esac
@@ -141,6 +141,7 @@ anchors = {
     "http": "TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput",
     "enqueue": "TestScyllaExecutionFixedAdmissionEnqueueBatchReusesConfirmedHead",
     "target-fence": "TestScyllaExecutionFixedAdmissionSubmitClosesAgainAfterRunnerChange",
+    "issue-dispatch-recovery": "TestScyllaExecutionIssueDispatchRecoveryFencesExpiredHeadAcrossPages",
     "business-domains": "TestScyllaExecutionBusinessReportScopeRevalidatesBetweenAPIInstances",
     "insight-management": "TestScyllaExecutionInsightManagementFencesAuthorityAndRecovers",
     "native-mr": "TestScyllaExecutionNativeMRObservationKeepsExactSettledAuthority",
@@ -153,7 +154,7 @@ anchors = {
 anchor = anchors[shard]
 native_mr_shards = {"native-mr", "native-mr-discovery", "native-mr-report", "business-report-evidence", "native-mr-tracker"}
 lineage_shards = {"native-mr-discovery", "business-run-catalog"}
-focused = shard in {"enqueue", "target-fence", "business-domains", "insight-management", "business-run-catalog"} | native_mr_shards
+focused = shard in {"enqueue", "target-fence", "issue-dispatch-recovery", "business-domains", "insight-management", "business-run-catalog"} | native_mr_shards
 if shard == "enqueue":
     required = {
         anchor,
@@ -169,6 +170,13 @@ elif shard == "target-fence":
         "TestScyllaExecutionFixedAdmissionSubmitClosingFence",
         "TestScyllaExecutionFixedAdmissionSubmitOpeningCohort",
         "TestScyllaExecutionFixedAdmissionSubmitMiddleCohorts",
+    }
+elif shard == "issue-dispatch-recovery":
+    required = {
+        anchor,
+        "TestScyllaExecutionIssueDispatchRecoveryPreservesFreshStage",
+        "TestScyllaExecutionIssueDispatchRecoversOriginalPublication",
+        "TestScyllaExecutionIssueDispatchRevocationClearsOwnPendingClaim",
     }
 elif shard in {"native-mr", "native-mr-report", "business-run-catalog", "business-report-evidence", "native-mr-tracker"}:
     required = {anchor}

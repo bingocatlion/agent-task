@@ -1,0 +1,215 @@
+{
+  "status": "complete-platform-coverage-below-threshold",
+  "source_commit": "1f3b78d3b46d3910121adc6eca7142b612069e38",
+  "platform_run": 51865827847,
+  "coverage_job": 160361523803,
+  "required_percent": 84.8,
+  "coverage_percent": 83.3661,
+  "covered_statements": 136913,
+  "statements": 164231,
+  "additional_covered_statements_required_on_current_source": 2355,
+  "profile_scope": "All required same-commit coverage producers passed and the union gate finished counting.",
+  "verified_artifacts": {
+    "platform-go-arm64-native-return-admission": {
+      "id": 17881545721,
+      "size_in_bytes": 22989,
+      "digest": "sha256:4f7f82da0e0ec85fa97bef4fd7e2ce9d1f91a3b1de7c4d024f112d5401ac6afd"
+    },
+    "platform-go-file-coverage": {
+      "id": 17881376077,
+      "size_in_bytes": 15638,
+      "digest": "sha256:a5c92b964ef988bce12834ed78e7275db01f6614be9490899861684ba58699b0"
+    }
+  },
+  "per_file_coverage_sha256": "781b6e8b090a53741073d36b90fb51c7a22d74e2dd1a283e73556d41f4ec83a1",
+  "native_arm64_admission_sha256": "f9f4e4098db204bfe2167349b5460b976c4a1d41e152741005a1bec0c79d03ae",
+  "native_arm64_admission": {
+    "added": {
+      "blocks": 2460,
+      "statements": 3817
+    },
+    "already_covered": {
+      "blocks": 11712,
+      "statements": 18978
+    },
+    "filtered_by_gate": {
+      "blocks": 853,
+      "statements": 1480
+    },
+    "arm_only": {
+      "blocks": 0,
+      "statements": 0
+    },
+    "block_map_mismatch": {
+      "blocks": 0,
+      "statements": 0
+    }
+  },
+  "largest_gaps_by_package": {
+    "agentflow/internal/httpapi": 6579,
+    "agentflow/internal/runstore/scylladb": 5806,
+    "agentflow/internal/runstore/mongodb": 3186,
+    "agentflow/internal/repo": 2432,
+    "agentflow/internal/executionstorage": 2237,
+    "agentflow/internal/runtime": 2010,
+    "agentflow/internal/engine": 1471,
+    "agentflow/internal/runner": 767,
+    "agentflow/internal/knowledge": 616,
+    "agentflow/internal/evolution": 477,
+    "agentflow/internal/tracker": 282,
+    "agentflow/internal/botinteraction": 246
+  },
+  "largest_gaps_by_file": [
+    {
+      "file": "agentflow/internal/engine/node_execute.go",
+      "total": "1010",
+      "covered": "802",
+      "missed": "208"
+    },
+    {
+      "file": "agentflow/internal/httpapi/evolution_sop.go",
+      "total": "973",
+      "covered": "776",
+      "missed": "197"
+    },
+    {
+      "file": "agentflow/internal/httpapi/evolution_jobs.go",
+      "total": "673",
+      "covered": "511",
+      "missed": "162"
+    },
+    {
+      "file": "agentflow/internal/httpapi/assistant.go",
+      "total": "1266",
+      "covered": "1109",
+      "missed": "157"
+    },
+    {
+      "file": "agentflow/internal/runner/daemon.go",
+      "total": "870",
+      "covered": "717",
+      "missed": "153"
+    },
+    {
+      "file": "agentflow/internal/httpapi/catalog.go",
+      "total": "1108",
+      "covered": "963",
+      "missed": "145"
+    },
+    {
+      "file": "agentflow/internal/httpapi/evolution.go",
+      "total": "702",
+      "covered": "558",
+      "missed": "144"
+    },
+    {
+      "file": "agentflow/internal/tracker/service.go",
+      "total": "1026",
+      "covered": "886",
+      "missed": "140"
+    },
+    {
+      "file": "agentflow/internal/httpapi/notifications.go",
+      "total": "580",
+      "covered": "444",
+      "missed": "136"
+    },
+    {
+      "file": "agentflow/internal/evolution/assertions.go",
+      "total": "520",
+      "covered": "385",
+      "missed": "135"
+    },
+    {
+      "file": "agentflow/internal/httpapi/assistant_workbench.go",
+      "total": "1070",
+      "covered": "936",
+      "missed": "134"
+    },
+    {
+      "file": "agentflow/internal/evolution/sop_metrics.go",
+      "total": "626",
+      "covered": "495",
+      "missed": "131"
+    },
+    {
+      "file": "agentflow/internal/runtime/sandbox_docker.go",
+      "total": "682",
+      "covered": "557",
+      "missed": "125"
+    },
+    {
+      "file": "agentflow/internal/httpapi/clarify_jobs.go",
+      "total": "648",
+      "covered": "524",
+      "missed": "124"
+    },
+    {
+      "file": "agentflow/internal/httpapi/bot_clarify.go",
+      "total": "580",
+      "covered": "457",
+      "missed": "123"
+    },
+    {
+      "file": "agentflow/internal/repo/delivery.go",
+      "total": "520",
+      "covered": "398",
+      "missed": "122"
+    },
+    {
+      "file": "agentflow/internal/runstore/scylladb/catalog.go",
+      "total": "486",
+      "covered": "368",
+      "missed": "118"
+    },
+    {
+      "file": "agentflow/internal/repo/runs.go",
+      "total": "1052",
+      "covered": "937",
+      "missed": "115"
+    },
+    {
+      "file": "agentflow/internal/httpapi/evolution_detection.go",
+      "total": "326",
+      "covered": "215",
+      "missed": "111"
+    },
+    {
+      "file": "agentflow/internal/httpapi/agent_tool_mcp.go",
+      "total": "400",
+      "covered": "292",
+      "missed": "108"
+    },
+    {
+      "file": "agentflow/internal/repo/evolution.go",
+      "total": "686",
+      "covered": "578",
+      "missed": "108"
+    },
+    {
+      "file": "agentflow/internal/knowledge/service_oauth.go",
+      "total": "529",
+      "covered": "423",
+      "missed": "106"
+    },
+    {
+      "file": "agentflow/internal/runstore/scylladb/issue_dispatch.go",
+      "total": "297",
+      "covered": "192",
+      "missed": "105"
+    },
+    {
+      "file": "agentflow/internal/httpapi/evolution_assertions.go",
+      "total": "260",
+      "covered": "159",
+      "missed": "101"
+    },
+    {
+      "file": "agentflow/internal/httpapi/assistant_provider.go",
+      "total": "115",
+      "covered": "17",
+      "missed": "98"
+    }
+  ],
+  "physical_rf3_separate": true
+}

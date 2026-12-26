@@ -4,6 +4,7 @@ package scylladb
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -112,6 +113,79 @@ func (f scyllaIssueDispatchFixture) reconcileFixtureIssue(t *testing.T, issueID 
 	cursor := IssueDispatchRecoveryCursor{bucket: issueDispatchRecoveryBucket(issueID)}
 	if err := f.right.ReconcileIssueDispatches(f.ctx, &cursor); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestScyllaExecutionIssueDispatchRecoveryFencesExpiredHeadAcrossPages(t *testing.T) {
+	f := testScyllaIssueDispatches(t)
+	const issueID = "issue-dispatch-abandoned"
+	f.seedIssue(t, issueID)
+	command, draft := f.prepareFixtureDispatch(t, issueID, "old-producer", "primary", f.actor)
+	head, stale := f.prepareFixtureReceipt(t, f.left, command, draft)
+	bucket := issueDispatchRecoveryBucket(issueID)
+	expired := head.now.Add(-2 * issueDispatchStageTimeout).UnixMilli()
+	query := "INSERT INTO " + f.left.recovery + " (bucket,issue_id,head_revision,request_key,created_ms) VALUES (?,?,?,?,?)"
+	for i := range issueDispatchRecoveryPage + 1 {
+		key := fmt.Sprintf("abandoned-%02d", i)
+		if i == 0 {
+			key = command.Key
+		}
+		if err := f.left.issues.query(f.ctx, query, bucket, issueID, head.revision, key, expired).Exec(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cursor := IssueDispatchRecoveryCursor{bucket: bucket}
+	if err := f.right.ReconcileIssueDispatches(f.ctx, &cursor); err != nil {
+		t.Fatal(err)
+	}
+	if cursor.bucket != bucket || cursor.after.issue != issueID {
+		t.Fatalf("full page did not leave a continuation at this Issue: %+v", cursor)
+	}
+	remaining, err := f.left.readIssueDispatchRecoveryPage(f.ctx, cursor)
+	if err != nil || len(remaining) != 1 {
+		t.Fatalf("continuation did not preserve the remaining staged row: count=%d err=%v", len(remaining), err)
+	}
+	if ok, err := f.left.issues.beginIssueDispatch(f.ctx, head, stale); err != nil || ok {
+		t.Fatalf("original producer committed against a fenced Issue revision: applied=%t err=%v", ok, err)
+	}
+	if err := f.right.ReconcileIssueDispatches(f.ctx, &cursor); err != nil {
+		t.Fatal(err)
+	}
+	remaining, err = f.left.readIssueDispatchRecoveryPage(f.ctx, IssueDispatchRecoveryCursor{bucket: bucket})
+	if err != nil || len(remaining) != 0 || cursor.bucket != (bucket+1)%issueDispatchRecoveryBuckets || cursor.after != (issueDispatchCandidate{}) {
+		t.Fatalf("drained bucket did not reset the continuation: count=%d cursor=%+v err=%v", len(remaining), cursor, err)
+	}
+	current, _, err := f.right.dispatchIssue(f.ctx, command.DispatchIntent)
+	if err != nil || current.revision != head.revision+1 || current.executionPending != 0 || current.dispatchKey != "" {
+		t.Fatalf("recovery changed the Issue beyond fencing its obsolete revision: revision=%d pending=%d err=%v", current.revision, current.executionPending, err)
+	}
+	if _, err := f.right.LookupIssueDispatch(f.ctx, command.DispatchIntent); !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+		t.Fatalf("abandoned staged rows created an Issue dispatch receipt: %v", err)
+	}
+}
+
+func TestScyllaExecutionIssueDispatchRecoveryPreservesFreshStage(t *testing.T) {
+	f := testScyllaIssueDispatches(t)
+	const issueID = "issue-dispatch-fresh-stage"
+	f.seedIssue(t, issueID)
+	command, draft := f.prepareFixtureDispatch(t, issueID, "fresh-producer", "primary", f.actor)
+	head, receipt := f.prepareFixtureReceipt(t, f.left, command, draft)
+	if err := f.left.stageIssueDispatchRecovery(f.ctx, receipt); err != nil {
+		t.Fatal(err)
+	}
+	bucket := IssueDispatchRecoveryCursor{bucket: issueDispatchRecoveryBucket(issueID)}
+	f.reconcileFixtureIssue(t, issueID)
+	remaining, err := f.left.readIssueDispatchRecoveryPage(f.ctx, bucket)
+	if err != nil || len(remaining) != 1 || remaining[0].revision != head.revision || remaining[0].key != command.Key {
+		t.Fatalf("peer recovery dropped a fresh stage before the producer could commit: %+v %v", remaining, err)
+	}
+	if ok, err := f.left.issues.beginIssueDispatch(f.ctx, head, receipt); err != nil || !ok {
+		t.Fatalf("producer could not commit after recovery left its fresh stage alone: applied=%t err=%v", ok, err)
+	}
+	f.reconcileFixtureIssue(t, issueID)
+	result, err := f.right.LookupIssueDispatch(f.ctx, command.DispatchIntent)
+	if err != nil || result.Run.ID != receipt.Task.RunID || result.Task.ID != receipt.Task.ID || result.Run.Input != draft.Input {
+		t.Fatalf("recovery did not preserve the producer's original Run and Task: run=%q task=%q err=%v", result.Run.ID, result.Task.ID, err)
 	}
 }
 

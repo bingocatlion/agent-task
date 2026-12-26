@@ -1,0 +1,88 @@
+{
+  "status": "same-commit-scylladb-native-return-and-report-passed",
+  "source_commit": "1f3b78d3b46d3910121adc6eca7142b612069e38",
+  "platform_run": 51865827847,
+  "job": 160351217031,
+  "artifacts": {
+    "execution-scylla-native-return-evidence": {
+      "id": 17881026116,
+      "size_in_bytes": 2188,
+      "digest": "sha256:0012de0da8bb8c88267823773d184795dec0479d54a198b8f83a84b3c1519ac4"
+    },
+    "execution-scylla-native-return-go-coverage-arm64": {
+      "id": 17880223909,
+      "size_in_bytes": 2647817,
+      "digest": "sha256:6c100b16d36b453f9a0283885cbc4aef87f8c1764eb32b062bc62902a825933e"
+    }
+  },
+  "native_return": {
+    "test": "TestMySQLScyllaReverseNativeIssueDispatch",
+    "fixture_exit": 0,
+    "required_passes": [
+      "TestMySQLScyllaReverseNativeIssueDispatch",
+      "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority",
+      "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority/ordinary_runtime",
+      "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority/overgrant_refusal"
+    ],
+    "skipped": 0,
+    "checks": {
+      "runner_http": true,
+      "cutover_authority": true,
+      "cutover_overgrant": true,
+      "cutover_restart": true
+    },
+    "cleaned_up": true,
+    "cleanup_receipts": [
+      "owned_mysql_containers_remaining=0",
+      "owned_mysql_networks_remaining=0",
+      "scylla_cleanup=0",
+      "test_exit=0 harness_exit=0 cleanup_exit=0"
+    ],
+    "fixture_locations": [],
+    "passed": true
+  },
+  "report_history": {
+    "test": "TestMySQLScyllaIssueDispatchReportHistory",
+    "fixture_exit": 0,
+    "checks": {
+      "historical_insight": true,
+      "same_runner": true,
+      "ordinary_runtime": true,
+      "report_directory": true,
+      "report_scope": true,
+      "insight": true,
+      "native_report": true,
+      "scoped_run_census": true,
+      "original_runs": true,
+      "mixed_insight": true,
+      "business_report": true
+    },
+    "skipped": 0,
+    "failed": 0,
+    "cleaned_up": true,
+    "passed": true
+  },
+  "required_process_coverage_covered_statements": {
+    "agentflow/internal/executionstorage/mysql_migration_scylla_return_post_write.go": 149,
+    "agentflow/internal/runstore/scylladb/mysql_project_restore.go": 178,
+    "agentflow/internal/runstore/scylladb/mysql_project_cutover_runtime.go": 227,
+    "agentflow/internal/runstore/scylladb/catalog_cutover_business_domains.go": 127,
+    "agentflow/internal/runstore/scylladb/mysql_project_cutover_business_domains.go": 129,
+    "agentflow/internal/runstore/scylladb/catalog_business_report_projects.go": 31,
+    "agentflow/internal/runstore/scylladb/catalog_business_report_issues.go": 33,
+    "agentflow/internal/runstore/scylladb/insight_management.go": 93,
+    "agentflow/internal/runstore/scylladb/insight_execution_write.go": 121,
+    "agentflow/internal/runstore/scylladb/cutover_report_run_partition.go": 26,
+    "agentflow/internal/runstore/scylladb/catalog_business_report_runs.go": 44,
+    "agentflow/internal/runstore/scylladb/business_frozen_historical_mr.go": 64,
+    "agentflow/internal/httpapi/business_historical_mr.go": 36,
+    "agentflow/internal/runstore/scylladb/business_report.go": 67,
+    "agentflow/internal/runstore/scylladb/business_report_evidence.go": 98,
+    "agentflow/internal/runstore/scylladb/cutover_business_report_archive.go": 48,
+    "agentflow/internal/runstore/scylladb/cutover_business_insight.go": 23,
+    "agentflow/internal/runstore/scylladb/cutover_report_original_runs.go": 23,
+    "agentflow/internal/runstore/scylladb/mysql_project_report_reverse.go": 84,
+    "agentflow/internal/executionstorage/mysql_migration_scylla_reverse_insight.go": 38
+  },
+  "scope": "Authenticated native ScyllaDB return, recommission, runtime restart and v42 history report with measured ARM64 process coverage. Entire-repo coverage and physical RF3 require separate results."
+}

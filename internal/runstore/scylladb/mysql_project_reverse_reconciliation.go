@@ -338,6 +338,24 @@ func readScyllaReconciliationRunWithCheckpoints(project string, row ScyllaMySQLR
 			return out, errors.New("ScyllaDB reverse reconciliation found unproved rework and approval history")
 		}
 	}
+	if isChainTask(out.script.TaskID) {
+		command := runCommand{state: commandActive, address: row.text("command_id"), projectID: project,
+			run: out.run, nativeScript: &out.script, nativeApproval: out.approval, workspaceCleanup: &out.cleanup}
+		command.fixedAdmission, err = decodeFixedRunAdmission(row.cell("fixed_admission"), command, true)
+		if err != nil || len(row.cell("native_checkpoint")) != 0 {
+			return out, errors.New("ScyllaDB reverse reconciliation could not bind Shell chain admission and workspace evidence")
+		}
+		command.workerClaim, err = decodeWorkerClaimEvidence(row.cell("worker_claim"), row.number("worker_claim_until_ms"), command)
+		if err != nil {
+			return out, err
+		}
+		if _, err := decodeFixedNativeScriptEvidence(row.cell("native_script"), command, true); err != nil {
+			return out, err
+		}
+		if err := checkScyllaReverseChain(command, row.cell("native_script")); err != nil {
+			return out, err
+		}
+	}
 	out.spans, out.cursor, err = scyllaReverseScriptSpans(out.script)
 	if err != nil {
 		return out, err
@@ -407,7 +425,7 @@ func (e scyllaReconciliationEvidence) bindRunnerEvidence(plan *ScyllaMySQLReconc
 				}
 			} else if state.attempt < 1 {
 				return errors.New("ScyllaDB reverse reconciliation found cleanup without a Runner attempt")
-			} else if err := span.checkReworkTask(item.run, state, task, item.script, item.cleanup.WorkspaceIdentity); err != nil {
+			} else if err := span.checkContinuedTask(item.run, state, task, item.script, item.cleanup.WorkspaceIdentity); err != nil {
 				return err
 			}
 			seenTasks[state.id] = true
@@ -453,9 +471,7 @@ func (e scyllaReconciliationEvidence) bindRunnerEvidence(plan *ScyllaMySQLReconc
 		plan.observeWidth("runners.id", runner.ID)
 		plan.TerminalRunIDs = append(plan.TerminalRunIDs, id)
 		plan.ReleasedQueueTickets++
-		if item.approval != nil {
-			plan.NodeApprovals++
-		}
+		plan.NodeApprovals += len(reverseChainApprovals(item.script, item.approval))
 	}
 	if len(seenRunners) != len(e.runners) || len(seenTasks) != len(e.tasks) || len(e.tickets) != len(e.runs) {
 		return errors.New("ScyllaDB reverse reconciliation contains detached Runner identities or task authorities")
@@ -554,17 +570,34 @@ func checkScyllaReconciliationRunSQL(ctx context.Context, tx *sql.Tx, item scyll
 			return errors.New("ScyllaDB reverse reconciliation SQL history changed a never-leased cancellation")
 		}
 	}
-	if err := checkScyllaReconciliationEventsAndArtifacts(ctx, tx, item.run, plan, item.neverLeased != nil || len(item.script.Reworks) != 0); err != nil {
+	chain := isChainTask(item.script.TaskID)
+	if chain {
+		if err := checkScyllaReconciliationChainNodes(ctx, tx, item.run); err != nil {
+			return err
+		}
+	}
+	if err := checkScyllaReconciliationEventsAndArtifacts(ctx, tx, item.run, plan, chain || item.neverLeased != nil || len(item.script.Reworks) != 0); err != nil {
 		return err
 	}
-	if item.approval != nil {
+	for _, approval := range reverseChainApprovals(item.script, item.approval) {
 		var body []byte
 		var node domain.NodeRun
-		if err := tx.QueryRowContext(ctx, `SELECT payload FROM run_nodes WHERE BINARY run_id=? AND BINARY node_id=?`, item.run.ID, item.approval.NodeID).
-			Scan(&body); err != nil || json.Unmarshal(body, &node) != nil || node.Approval == nil || *node.Approval != item.approval.Decision.Approver {
+		if err := tx.QueryRowContext(ctx, `SELECT payload FROM run_nodes WHERE BINARY run_id=? AND BINARY node_id=?`, item.run.ID, approval.NodeID).
+			Scan(&body); err != nil || json.Unmarshal(body, &node) != nil || node.Approval == nil || *node.Approval != approval.Decision.Approver {
 			return errors.New("ScyllaDB reverse reconciliation SQL node lost its exact approval authority")
 		}
-		artifact := item.approval.artifact(item.run.ID)
+		if chain {
+			var login string
+			if err := tx.QueryRowContext(ctx, `SELECT login_name FROM users WHERE id=?`, approval.Decision.Approver.UserID).Scan(&login); err != nil {
+				return errors.New("ScyllaDB reverse reconciliation lost the original MySQL Shell chain approver")
+			}
+			stored, valid := accountLogin(login)
+			expected, _ := accountLogin(approval.Decision.Approver.Login)
+			if !valid || stored != expected {
+				return errors.New("ScyllaDB reverse reconciliation changed the original MySQL Shell chain approver")
+			}
+		}
+		artifact := approval.artifact(item.run.ID)
 		var blobID, digest string
 		var size int64
 		if err := tx.QueryRowContext(ctx, `SELECT blob_id,sha256,size_bytes FROM run_artifacts WHERE BINARY id=? AND BINARY run_id=? AND BINARY node_id=?`,
@@ -582,6 +615,36 @@ func checkScyllaReconciliationRunSQL(ctx context.Context, tx *sql.Tx, item scyll
 		if !valid || stored != expected {
 			return errors.New("ScyllaDB reverse reconciliation changed the original MySQL rejection actor")
 		}
+	}
+	return nil
+}
+
+func checkScyllaReconciliationChainNodes(ctx context.Context, tx *sql.Tx, run domain.Run) error {
+	rows, err := tx.QueryContext(ctx, `SELECT node_id,status,attempt,payload FROM run_nodes WHERE BINARY run_id=?`, run.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var count int
+	for rows.Next() {
+		var id, status string
+		var attempt int
+		var body []byte
+		if err := rows.Scan(&id, &status, &attempt, &body); err != nil {
+			return err
+		}
+		node := run.Nodes[id]
+		expected, err := json.Marshal(node)
+		if node == nil || status != node.Status || attempt != node.Attempt || err != nil || !sameMySQLScyllaJSON(body, expected) {
+			return errors.New("ScyllaDB reverse reconciliation changed a Shell chain node")
+		}
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if count != len(run.Nodes) {
+		return errors.New("ScyllaDB reverse reconciliation lost Shell chain nodes")
 	}
 	return nil
 }

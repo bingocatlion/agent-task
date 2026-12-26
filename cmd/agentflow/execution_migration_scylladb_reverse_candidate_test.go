@@ -31,7 +31,7 @@ func markSQL065FixturePhase(t *testing.T, phase string) {
 	t.Logf("SQL065 fixture phase=%s", phase)
 }
 
-func (f mysqlScyllaHandoffFixture) testScyllaReverseCandidate(t *testing.T, dsn string, plan scylladb.ScyllaMySQLReversePlan, run domain.Run, reworked bool) {
+func (f mysqlScyllaHandoffFixture) testScyllaReverseCandidate(t *testing.T, dsn string, plan scylladb.ScyllaMySQLReversePlan, run domain.Run, reworked bool, chainTasks ...domain.RunnerTask) {
 	markSQL065FixturePhase(t, "candidate-bootstrap")
 	ctx := t.Context()
 	var originalUUID string
@@ -119,16 +119,19 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseCandidate(t *testing.T, dsn 
 	if err != nil {
 		t.Fatal(err)
 	}
-	tasks, events, timeline, taskWidth := 2, 2, 2, 71
+	tasks, events, timeline, taskWidth, approvals := 2, 2, 2, 71, 1
 	if reworked {
 		second, _ := scylladb.FixedNativeScriptTaskID(run.ID, "shell", 2)
 		tasks, events, timeline, taskWidth = 3, 5, 4, len(second)
+	}
+	if len(chainTasks) != 0 {
+		tasks, events, timeline, taskWidth, approvals = 3, 4, 4, len(chainTasks[0].ID), 2
 	}
 	var report scylladb.ScyllaMySQLReconciliationPlan
 	if err := json.Unmarshal(preflight, &report); err != nil || report.Kind != "scylladb-mysql-reconciliation-preflight" ||
 		report.VerifiedStageSHA256 != scyllaReverseReceiptDigest(staged) || !slices.Equal(report.TerminalRunIDs, []string{run.ID}) ||
 		report.DormantRunners != 1 || report.TerminalRunnerTasks != tasks || report.RunnerEvents != events || report.ObservedRunTimelineEvents != timeline ||
-		report.NodeApprovals != 1 || report.NativeCleanupReceipts != 1 || report.ReleasedQueueTickets != 1 || report.RunnerSessionsToRetire != 1 ||
+		report.NodeApprovals != approvals || report.NativeCleanupReceipts != 1 || report.ReleasedQueueTickets != 1 || report.RunnerSessionsToRetire != 1 ||
 		report.RunnerEventPrecisionGaps != events || report.NarrowTargetColumns["runner_tasks.id"] != taskWidth ||
 		!slices.Contains(report.BlockedBy, "runner-history-materialization") || !slices.Contains(report.BlockedBy, "runner-cleanup-payload-readback") {
 		t.Fatalf("reconciliation preflight did not prove terminal history and identify unresolved target behavior: %+v %v", report, err)
@@ -150,6 +153,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseCandidate(t *testing.T, dsn 
 	f.testScyllaRunnerHistoryCatalog(t, candidate, plan, staged, reader)
 	markSQL065FixturePhase(t, "runner-history-materialization")
 	f.testScyllaRunnerHistoryMaterialization(t, candidate, intent, plan, staged, writer, reader, reworked, run)
+	if len(chainTasks) != 0 {
+		f.assertScyllaShellChainReadback(t, candidate, run, chainTasks)
+	}
 
 	markSQL065FixturePhase(t, "reverse-candidate-fence")
 	var maxArtifactID, maxBlobID int
@@ -441,6 +447,8 @@ func (f mysqlScyllaHandoffFixture) testScyllaRunnerHistoryMaterialization(t *tes
 		wantTasks, wantEvents = 1, 0
 	} else if reworked {
 		wantTasks, wantEvents = 3, 5
+	} else if len(runs) == 1 && reverseRowsShellChain(runs[0].WorkflowSnapshot) {
+		wantTasks, wantEvents = 3, 4
 	}
 	var receipt executionstorage.ScyllaMySQLReconciliationReceipt
 	if err := json.Unmarshal(written, &receipt); err != nil || receipt.Kind != "scylladb-mysql-offline-reconciliation" ||
@@ -494,7 +502,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaRunnerHistoryMaterialization(t *tes
 		if err != nil || len(active) != 0 {
 			t.Fatalf("ordinary MySQL read found active Runner work for settled Run %s: %v", expected.ID, err)
 		}
-		assertScyllaReturnFixtureRunHistory(t, store, expected)
+		if !reverseRowsShellChain(expected.WorkflowSnapshot) {
+			assertScyllaReturnFixtureRunHistory(t, store, expected)
+		}
 		if neverLeased {
 			continue
 		}
@@ -513,6 +523,13 @@ func (f mysqlScyllaHandoffFixture) testScyllaRunnerHistoryMaterialization(t *tes
 
 	wantClock := time.Date(2026, 12, 15, 1, 2, 3, 456789123, time.UTC)
 	scriptID, _ := scylladb.FixedNativeScriptTaskID(run.ID, "shell", 1)
+	if reverseRowsShellChain(run.WorkflowSnapshot) {
+		first := slices.IndexFunc(tasks, func(task domain.RunnerTask) bool { return task.NodeID == "shell" && task.RunID == run.ID })
+		if first < 0 {
+			t.Fatal("ordinary MySQL readers lost the first Shell chain task")
+		}
+		scriptID = tasks[first].ID
+	}
 	if reworked {
 		second, _ := scylladb.FixedNativeScriptTaskID(run.ID, "shell", 2)
 		nextTask, found := store.RunnerTask(second)

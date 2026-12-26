@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 	"agentflow/internal/runstore"
 	"agentflow/internal/runstore/scylladb"
 	"agentflow/internal/runtime"
@@ -34,9 +35,9 @@ func TestMySQLScyllaProjectReverseRows(t *testing.T) {
 		t.Skip("requires fresh loopback MySQL and authenticated TLS ScyllaDB")
 	}
 	switch mode {
-	case "settled", "unsettled", "wrong-index", "reworked", "checkpoint-rework", "changed-prior-task":
+	case "settled", "unsettled", "wrong-index", "reworked", "checkpoint-rework", "changed-prior-task", "shell-chain":
 	default:
-		t.Fatal("set the reverse rows scenario to settled, unsettled, wrong-index, reworked, checkpoint-rework or changed-prior-task")
+		t.Fatalf("unknown reverse rows scenario %q", mode)
 	}
 	reworked := mode == "reworked" || mode == "checkpoint-rework" || mode == "changed-prior-task"
 	workflow := reverseRowsWorkflow()
@@ -45,6 +46,16 @@ func TestMySQLScyllaProjectReverseRows(t *testing.T) {
 	}
 	if reworked {
 		workflow.Nodes[1].RejectTo, workflow.Nodes[1].MaxReworks = "shell", 1
+	}
+	if mode == "shell-chain" {
+		verify := workflow.Nodes[0]
+		verify.ID, verify.Name = "verify", "Verify"
+		workflow.Nodes = []domain.WorkflowNode{workflow.Nodes[0], {ID: "review-build", Name: "Review build", Type: "approval"}, verify, workflow.Nodes[1]}
+		workflow.Edges = []domain.WorkflowEdge{
+			{ID: "build-review", Source: "shell", Target: "review-build", When: "success"},
+			{ID: "review-verify", Source: "review-build", Target: "verify", When: "success"},
+			{ID: "verify-review", Source: "verify", Target: "review", When: "success"},
+		}
 	}
 	f := prepareMySQLScyllaHandoff(t, func(f mysqlScyllaHandoffFixture) { f.seedReverseRowsWorkflow(t, workflow) })
 	if mode == "checkpoint-rework" && os.Getenv(scyllaReturnFixtureModeEnv) == "recovery" {
@@ -60,7 +71,7 @@ func TestMySQLScyllaProjectReverseRows(t *testing.T) {
 	settledEventTime := time.Now().UTC().Truncate(time.Microsecond).Add(time.Nanosecond)
 	seed := func(t *testing.T, stores scyllaRunStores) domain.Run {
 		proposed := f.prepareNativeHandoffRun(t, stores, workflow)
-		if mode == "settled" {
+		if mode == "settled" || mode == "shell-chain" {
 			proposed.Events = []domain.RunEvent{{ID: "native-settled-queued", Type: "run.queued", Timestamp: settledEventTime}}
 		}
 		seeded, created, err := stores.admission.Submit(t.Context(), proposed, runstore.Dispatch{ProjectID: f.intent.Stage.ProjectID,
@@ -71,9 +82,10 @@ func TestMySQLScyllaProjectReverseRows(t *testing.T) {
 		return seeded
 	}
 	var settle func(context.Context, scyllaRunStores, domain.Run)
+	var chainTasks []domain.RunnerTask
 	if mode != "unsettled" {
 		settle = func(ctx context.Context, stores scyllaRunStores, run domain.Run) {
-			f.finishReverseRowsRun(t, ctx, stores, run, reworked)
+			chainTasks = f.finishReverseRowsRun(t, ctx, stores, run, reworked)
 		}
 	}
 	run := f.runWorkerScenario(t, password, auth, seed, settle)
@@ -101,6 +113,20 @@ func TestMySQLScyllaProjectReverseRows(t *testing.T) {
 	}
 	fence := scyllaReverseReceiptDigest(sealed)
 	plan, raw, err := f.reverseRowsPlan(t.Context(), auth, fence)
+	if mode == "shell-chain" {
+		dsn := os.Getenv(scyllaReverseCandidateFixtureDSN)
+		if err != nil || dsn == "" || len(chainTasks) != 2 || !slices.Equal(plan.NewRunIDs, []string{run.ID}) ||
+			plan.MySQLRows["run_logs"] != 3 || plan.MySQLRows["run_telemetry"] != 3 || plan.MySQLRows["run_artifacts"] != 6 ||
+			plan.RequiredNativeRows["mantis_execution_runner_task_by_run"] != 3 || plan.ProjectedDateTimeCells["run_events.ts"] == 0 {
+			t.Fatalf("incomplete Shell chain reverse plan: %+v %v", plan, err)
+		}
+		if _, replay, err := f.reverseRowsPlan(t.Context(), auth, fence); err != nil || !bytes.Equal(raw, replay) {
+			t.Fatalf("replanning the same Shell chain did not reproduce the source digest: %v", err)
+		}
+		f.testScyllaReverseCandidate(t, dsn, plan, run, false, chainTasks...)
+		t.Log("SCYLLA_SHELL_CHAIN_REVERSE verified original Run, two task IDs and approvals, sparse timelines, binary outputs and fenced MySQL readback")
+		return
+	}
 	if mode != "settled" && mode != "reworked" && mode != "checkpoint-rework" {
 		want := "fully settled"
 		if mode == "wrong-index" {
@@ -263,6 +289,56 @@ func reverseRowsWorkflow() domain.WorkflowDefinition {
 		}, Edges: []domain.WorkflowEdge{{ID: "then", Source: "shell", Target: "review", When: "success"}}}
 }
 
+func reverseRowsShellChain(workflow domain.WorkflowDefinition) bool {
+	return workflow.ID == reverseRowsWorkflow().ID && len(workflow.Nodes) == 4
+}
+
+func (f mysqlScyllaHandoffFixture) assertScyllaShellChainReadback(t *testing.T, candidate reverseCandidateFixture, run domain.Run, tasks []domain.RunnerTask) {
+	t.Helper()
+	store, err := repo.OpenMySQLExecution(t.Context(), candidate.readerDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	actual, found := store.RunState(run.ID)
+	if !found || actual.Status != "succeeded" || actual.AdmissionState != scylladb.FixedAdmissionReleased || actual.WorkspaceCleanedAt.IsZero() ||
+		actual.ExecutionContext.IssueID != run.ExecutionContext.IssueID || actual.ExecutionContext.TaskID != run.ExecutionContext.TaskID || len(actual.Artifacts) != 4 {
+		t.Fatalf("the original Run and its four artifacts did not survive MySQL readback: found=%t status=%s", found, actual.Status)
+	}
+	for _, gateID := range []string{"review-build", "review"} {
+		gate := actual.Nodes[gateID]
+		if gate == nil || gate.Approval == nil || gate.Approval.Attempt != 1 ||
+			gate.Approval.UserID != myScyllaFixtureUser || gate.Approval.Login != myScyllaFixtureActor {
+			t.Fatalf("lost the original approval for %s", gateID)
+		}
+	}
+	clock := time.Date(2026, 12, 15, 1, 2, 3, 456789123, time.UTC)
+	for i, expected := range tasks {
+		actual, found := store.RunnerTask(expected.ID)
+		coords := [][2]int64{{3, 9}, {2, 13}}[i]
+		instant := clock.Add(time.Duration(3*i) * time.Nanosecond)
+		events := store.RunnerTaskEvents(expected.ID)
+		blobID := domain.RunnerOutputBlobID(expected.ID, "report.bin", 1)
+		if !found || actual.ID != expected.ID || actual.NodeID != expected.NodeID || actual.RunID != run.ID || actual.Attempt != 1 || actual.Action != expected.Action ||
+			actual.ExpectedWorkspaceIdentity != expected.ExpectedWorkspaceIdentity || actual.Outputs == nil || actual.Outputs.FileBlobs["report.bin"].ID != blobID ||
+			len(events) != 2 || events[0].Seq != coords[0] || events[1].Seq != coords[1] || !events[0].Ts.Equal(instant) || !events[1].Ts.Equal(instant.Add(time.Nanosecond)) {
+			t.Fatalf("lost the original Shell task, workspace or sparse events for %s", expected.NodeID)
+		}
+		artifact, ok := store.Artifact(run.ID, "artifact-sc-"+blobID)
+		contents := [][]byte{reverseRowsArtifact(), []byte(reverseRowsReworkArtifact)}[i]
+		if !ok || !bytes.Equal([]byte(artifact.Content), contents) {
+			t.Fatalf("lost the exact binary for %s", expected.NodeID)
+		}
+		logs, logErr := store.QueryRunLogs(run.ID, expected.NodeID, 9*int64(i), 0, true, false, 10)
+		telemetry, telemetryErr := store.QueryRunTelemetry(run.ID, expected.NodeID, "", 9*int64(i), 0, true, false, 10)
+		if logErr != nil || telemetryErr != nil || logs.Sequence != 22 || telemetry.Sequence != 22 ||
+			len(logs.Logs) != 1 || logs.Logs[0].ID != fmt.Sprintf("%s/%d", expected.ID, coords[0]) || logs.Logs[0].Context.Attempt != 1 ||
+			len(telemetry.Events) != 1 || telemetry.Events[0].ID != fmt.Sprintf("%s/%d", expected.ID, coords[1]) || telemetry.Events[0].Context.Attempt != 1 {
+			t.Fatalf("lost the stage or global timeline cursor for %s: %v %v", expected.NodeID, logErr, telemetryErr)
+		}
+	}
+}
+
 func (f mysqlScyllaHandoffFixture) seedReverseRowsWorkflow(t *testing.T, workflow domain.WorkflowDefinition) {
 	t.Helper()
 	body, err := json.Marshal(workflow)
@@ -312,7 +388,7 @@ func reverseRowsCheckpointBody(t *testing.T, attempt int) []byte {
 	return body
 }
 
-func (f mysqlScyllaHandoffFixture) finishReverseRowsRun(t *testing.T, ctx context.Context, stores scyllaRunStores, run domain.Run, reworked bool) {
+func (f mysqlScyllaHandoffFixture) finishReverseRowsRun(t *testing.T, ctx context.Context, stores scyllaRunStores, run domain.Run, reworked bool) []domain.RunnerTask {
 	t.Helper()
 	runner := run.ExecutionContext.ExecutionRunnerID
 	claim := func(wantAction string) domain.RunnerTask {
@@ -336,13 +412,17 @@ func (f mysqlScyllaHandoffFixture) finishReverseRowsRun(t *testing.T, ctx contex
 	now := time.Date(2026, 12, 15, 1, 2, 3, 456789123, time.UTC)
 	exit, identity := 0, strings.Repeat("b", 64)
 	actor := scylladb.FixedNativeApprovalActor{UserID: myScyllaFixtureUser, Login: myScyllaFixtureActor}
-	terminalScript := func(attempt int, action string, wantEvents []domain.RunnerTaskEvent, contents []byte) {
+	chain := reverseRowsShellChain(run.WorkflowSnapshot)
+	terminalScript := func(node, gate string, attempt int, action string, wantEvents []domain.RunnerTaskEvent, contents []byte) domain.RunnerTask {
 		t.Helper()
 		task := claim(action)
 		id, _ := scylladb.FixedNativeScriptTaskID(run.ID, "shell", attempt)
-		if task.ID != id || task.Attempt != 1 || attempt > 1 && (task.ExpectedWorkspaceIdentity != identity ||
+		if task.NodeID != node || task.RunID != run.ID || !chain && task.ID != id || task.Attempt != 1 || attempt > 1 && (task.ExpectedWorkspaceIdentity != identity ||
 			task.Invocation == nil || task.Invocation.HumanContext != reverseRowsReworkFeedback) {
 			t.Fatalf("did not receive the exact Shell attempt %d: %+v", attempt, task)
+		}
+		if action == domain.RunnerTaskActionContinueScript && task.ExpectedWorkspaceIdentity != identity {
+			t.Fatal("Shell chain continued with a different workspace identity")
 		}
 		if count, err := stores.tasks.AppendLeasedRunnerTaskEvents(task.ID, runner, task.Attempt, time.Now(), wantEvents); err != nil || count != len(wantEvents) {
 			t.Fatalf("could not persist actual sparse Runner events: %d %v", count, err)
@@ -358,8 +438,8 @@ func (f mysqlScyllaHandoffFixture) finishReverseRowsRun(t *testing.T, ctx contex
 		}
 		waitScyllaReverseRows(t, ctx, "Worker to publish approval", func() bool {
 			current, found := stores.runs.RunState(run.ID)
-			return found && current.Status == "waiting" && current.Nodes["review"] != nil &&
-				current.Nodes["review"].Status == "waiting_approval" && current.Nodes["review"].Attempt == attempt
+			return found && current.Status == "waiting" && current.Nodes[gate] != nil &&
+				current.Nodes[gate].Status == "waiting_approval" && current.Nodes[gate].Attempt == attempt
 		})
 		if reworked && os.Getenv(scyllaReverseRowsFixtureEnv) == "checkpoint-rework" {
 			bodies, err := scylladb.OpenCheckpointArchivesRepo(ctx, f.admin, f.candidate.Administrator.Keyspace)
@@ -380,12 +460,35 @@ func (f mysqlScyllaHandoffFixture) finishReverseRowsRun(t *testing.T, ctx contex
 				t.Fatalf("checkpoint attempt %d not bound to the saved archive: %v", attempt, err)
 			}
 		}
+		return task
 	}
-	terminalScript(1, "", []domain.RunnerTaskEvent{
+	approve := func(node string, attempt int) {
+		t.Helper()
+		if _, err := stores.runs.ApproveFixedNativeRun(ctx, run.ID, myScyllaFixtureProject,
+			domain.HumanDecision{NodeID: node, Expected: &domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: attempt}, Context: "Review the native result", Reason: "Keep exact approval"},
+			actor, stores.artifacts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	firstGate := "review"
+	if chain {
+		firstGate = "review-build"
+	}
+	first := terminalScript("shell", firstGate, 1, "", []domain.RunnerTaskEvent{
 		{Seq: 3, Type: "stdout", Data: "native retained stdout", Ts: now},
 		{Seq: 9, Type: "observation", Data: `{"category":"fixture","name":"reverse-fixture"}`, Ts: now.Add(time.Nanosecond)},
 	}, reverseRowsArtifact())
 	gateAttempt, artifacts := 1, 2
+	var chainTasks []domain.RunnerTask
+	if chain {
+		approve(firstGate, 1)
+		second := terminalScript("verify", "review", 1, domain.RunnerTaskActionContinueScript, []domain.RunnerTaskEvent{
+			{Seq: 2, Type: "stdout", Data: "verify retained stdout", Ts: now.Add(3 * time.Nanosecond)},
+			{Seq: 13, Type: "observation", Data: `{"category":"fixture","name":"verify-fixture"}`, Ts: now.Add(4 * time.Nanosecond)},
+		}, []byte(reverseRowsReworkArtifact))
+		chainTasks = []domain.RunnerTask{first, second}
+		artifacts = 4
+	}
 	if reworked {
 		if _, err := stores.runs.RejectFixedNativeRun(ctx, run.ID, myScyllaFixtureProject,
 			domain.RejectRequest{NodeID: "review", TargetID: "shell", Reason: reverseRowsReworkReason, Context: reverseRowsReworkContext,
@@ -393,17 +496,13 @@ func (f mysqlScyllaHandoffFixture) finishReverseRowsRun(t *testing.T, ctx contex
 			actor, stores.tasks, stores.artifacts); err != nil {
 			t.Fatal(err)
 		}
-		terminalScript(2, domain.RunnerTaskActionReworkScript, []domain.RunnerTaskEvent{
+		terminalScript("shell", "review", 2, domain.RunnerTaskActionReworkScript, []domain.RunnerTaskEvent{
 			{Seq: 2, Type: "stdout", Data: "reworked retained stdout", Ts: now.Add(3 * time.Nanosecond)},
 			{Seq: 13, Type: "observation", Data: `{"category":"fixture","name":"reworked-fixture"}`, Ts: now.Add(4 * time.Nanosecond)},
 		}, []byte(reverseRowsReworkArtifact))
 		gateAttempt, artifacts = 2, 4
 	}
-	if _, err := stores.runs.ApproveFixedNativeRun(ctx, run.ID, myScyllaFixtureProject,
-		domain.HumanDecision{NodeID: "review", Expected: &domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: gateAttempt}, Context: "Review the native result", Reason: "Keep exact approval"},
-		actor, stores.artifacts); err != nil {
-		t.Fatal(err)
-	}
+	approve("review", gateAttempt)
 	cleanup := claim(domain.RunnerTaskActionCleanupRun)
 	outputs := &domain.RunnerTaskOutputs{WorkspaceIdentity: identity}
 	if cleanup.WorkspaceCleanupGeneration != 0 {
@@ -438,6 +537,7 @@ func (f mysqlScyllaHandoffFixture) finishReverseRowsRun(t *testing.T, ctx contex
 		}
 		return errors.Is(err, gocql.ErrNotFound)
 	})
+	return chainTasks
 }
 
 const (

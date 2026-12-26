@@ -313,7 +313,7 @@ func checkScyllaReverseOriginalIssueSQLRows(rows []executionstorage.MySQLReverse
 	return nil
 }
 
-func reverseGeneratedWidths(rework bool) map[string]int {
+func reverseGeneratedWidths(rework, chain bool) map[string]int {
 	widths := make(map[string]int)
 	runWidth := len(runIDPrefix) + commandDigest.EncodedLen(sha256.Size)
 	for _, field := range []string{"runs.id", "run_dispatch_keys.run_id", "run_nodes.run_id", "run_events.run_id",
@@ -333,6 +333,11 @@ func reverseGeneratedWidths(rework bool) map[string]int {
 	if rework {
 		widths["runner_tasks.id"] = max(widths["runner_tasks.id"], len(fixedNativeReworkTaskPrefix)+digestWidth)
 		widths["run_events.event_id"] = max(widths["run_events.event_id"], len("node.succeeded:"+fixedNativeReworkTaskPrefix)+digestWidth)
+	}
+	if chain {
+		taskWidth := max(len(fixedNativeChainPrefix), len(fixedNativeNextPrefix)) + digestWidth
+		widths["runner_tasks.id"] = max(widths["runner_tasks.id"], taskWidth)
+		widths["run_events.event_id"] = max(widths["run_events.event_id"], len("node.succeeded:")+taskWidth)
 	}
 	widths["runner_task_events.task_id"] = widths["runner_tasks.id"]
 	return widths
@@ -522,7 +527,7 @@ func (target *mySQLScyllaTarget) projectScyllaReverseArchive(ctx context.Context
 		OriginalMySQLIdentitySHA256: stage.SourceIdentitySHA256, OriginalMySQLSHA256: stage.SourceSHA256,
 		AuthorizationSHA256: fence.AuthorizationSHA256, FenceSHA256: fenceSHA256, NativeSnapshotSHA256: fence.NativeSnapshotSHA256,
 		OriginalRunID: stage.OriginalRunID, NewRunIDs: codec.runIDs, RequiredNativeRows: archiveCounts, ProjectedDateTimeCells: codec.projection, RequiredMySQLTextWidths: codec.widening,
-		ObservedIdentityWidths: codec.widths, GeneratedIdentityWidths: reverseGeneratedWidths(codec.hasRework), RequiredMySQLDateTimeScale: 6,
+		ObservedIdentityWidths: codec.widths, GeneratedIdentityWidths: reverseGeneratedWidths(codec.hasRework, codec.hasChain), RequiredMySQLDateTimeScale: 6,
 		RequiresReconciliation: true}
 	if archive.issueDispatch {
 		plan.Version, plan.Format = executionstorage.ScyllaMySQLReverseIssueDispatchFormat, executionstorage.ScyllaMySQLReverseIssueDispatchDigestFormat

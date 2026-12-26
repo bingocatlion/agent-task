@@ -22,26 +22,31 @@ type scyllaReverseScriptSpan struct {
 // Match the live Scylla timeline. A task-local sequence and its task ID
 // survive intact. Each later task begins after its predecessor's high water mark.
 func scyllaReverseScriptSpans(script fixedNativeScriptEvidence) ([]scyllaReverseScriptSpan, int64, error) {
-	if isChainTask(script.TaskID) {
-		return nil, 0, errors.New("ScyllaDB reverse history cannot represent native script chains")
+	if isChainTask(script.TaskID) && len(script.Reworks) != 0 || !isChainTask(script.TaskID) && len(script.Prior) != 0 {
+		return nil, 0, errors.New("ScyllaDB reverse history contains incompatible Shell chain or rework records")
 	}
-	attempts := make([]scyllaReverseScriptSpan, 0, script.nodeAttempt())
+	attempts := make([]scyllaReverseScriptSpan, 0, len(script.Prior)+script.nodeAttempt())
 	var cursor int64
-	appendSpan := func(attempt fixedNativeScriptEvidence) error {
+	appendSpan := func(attempt fixedNativeScriptEvidence, nodeAttempt int) error {
 		if attempt.Result == nil || attempt.Result.EventCursor < 0 || attempt.Result.EventCursor > math.MaxInt64-cursor {
 			return errors.New("ScyllaDB reverse history cannot prove a settled Run timeline cursor")
 		}
 		attempts = append(attempts, scyllaReverseScriptSpan{script: attempt, nativeRunTimelineSpan: nativeRunTimelineSpan{
-			taskID: attempt.TaskID, nodeID: attempt.NodeID, attempt: len(attempts) + 1, offset: cursor, cursor: attempt.Result.EventCursor}})
+			taskID: attempt.TaskID, nodeID: attempt.NodeID, attempt: nodeAttempt, offset: cursor, cursor: attempt.Result.EventCursor}})
 		cursor += attempt.Result.EventCursor
 		return nil
 	}
-	for _, prior := range script.Reworks {
-		if err := appendSpan(prior.Script); err != nil {
+	for _, prior := range script.Prior {
+		if err := appendSpan(prior, 1); err != nil {
 			return nil, 0, err
 		}
 	}
-	if err := appendSpan(script); err != nil {
+	for i, prior := range script.Reworks {
+		if err := appendSpan(prior.Script, i+1); err != nil {
+			return nil, 0, err
+		}
+	}
+	if err := appendSpan(script, script.nodeAttempt()); err != nil {
 		return nil, 0, err
 	}
 	return attempts, cursor, nil
@@ -131,38 +136,48 @@ func checkScyllaReverseRework(command runCommand, rawScript []byte, checkpoints 
 
 // Validate the original task action, workspace and complete attempt-scoped
 // output set, including each task's immutable upload IDs.
-func (span scyllaReverseScriptSpan) checkReworkTask(run domain.Run, row scyllaTaskRow, task domain.RunnerTask,
+func (span scyllaReverseScriptSpan) checkContinuedTask(run domain.Run, row scyllaTaskRow, task domain.RunnerTask,
 	current fixedNativeScriptEvidence, workspaceIdentity string,
 ) error {
-	if len(current.Reworks) == 0 {
+	if len(current.Reworks) == 0 && !isChainTask(current.TaskID) {
 		return nil
 	}
-	var expectedIdentity, feedback string
-	if span.attempt > 1 {
-		decision := current.Reworks[span.attempt-2].Decision
-		expectedIdentity, feedback = decision.WorkspaceIdentity, decision.feedback()
-	}
-	expected, err := buildFixedNativeScriptTask(run, span.attempt, expectedIdentity, feedback)
-	if err != nil {
-		return err
-	}
-	input, err := encodeTaskInput(expected)
-	if err != nil || !bytes.Equal(input, row.input) {
-		return errors.New("ScyllaDB reverse history found a changed original or reworked Shell input")
+	var definition domain.WorkflowNode
+	if isChainTask(current.TaskID) {
+		// The chain graph validator has already rebuilt each exact input.
+		index := slices.IndexFunc(run.WorkflowSnapshot.Nodes, func(node domain.WorkflowNode) bool { return node.ID == span.nodeID })
+		if index < 0 || run.WorkflowSnapshot.Nodes[index].Type != "script" {
+			return errors.New("ScyllaDB reverse history found a detached Shell chain task")
+		}
+		definition = run.WorkflowSnapshot.Nodes[index]
+	} else {
+		var expectedIdentity, feedback string
+		if span.attempt > 1 {
+			decision := current.Reworks[span.attempt-2].Decision
+			expectedIdentity, feedback = decision.WorkspaceIdentity, decision.feedback()
+		}
+		expected, err := buildFixedNativeScriptTask(run, span.attempt, expectedIdentity, feedback)
+		if err != nil {
+			return err
+		}
+		input, err := encodeTaskInput(expected)
+		if err != nil || !bytes.Equal(input, row.input) {
+			return errors.New("ScyllaDB reverse history found a changed original or reworked Shell input")
+		}
+		definition, err = fixedNativeScriptNode(run)
+		if err != nil {
+			return err
+		}
 	}
 	result, err := encodeTaskSnapshot(scyllaTaskResult{task.ExitCode, task.Result, task.Error, task.Artifacts, task.Outputs})
 	if err != nil || !bytes.Equal(result, row.result) || task.Status != domain.RunnerTaskSuccess ||
 		task.ExitCode == nil || *task.ExitCode != 0 || task.StartedAt == nil || task.CompletedAt == nil ||
 		task.Outputs == nil || task.Outputs.WorkspaceIdentity != workspaceIdentity || len(task.Artifacts) != 0 ||
 		len(task.Outputs.Patches) != 0 || len(task.Outputs.Files) != 0 {
-		return errors.New("ScyllaDB reverse history found a changed terminal rework task or workspace")
+		return errors.New("ScyllaDB reverse history found a changed terminal Shell task or workspace")
 	}
 	if span.attempt <= len(current.Reworks) && row.completed > current.Reworks[span.attempt-1].Gate.PendingMS {
 		return errors.New("ScyllaDB reverse history found a rework receipt before its Runner task finished")
-	}
-	definition, err := fixedNativeScriptNode(run)
-	if err != nil {
-		return err
 	}
 	reported := make([]domain.Artifact, 0, len(task.Outputs.FileBlobs))
 	for _, contract := range definition.ArtifactOutputs {

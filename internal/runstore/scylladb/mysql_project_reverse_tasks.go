@@ -65,7 +65,7 @@ func (codec *scyllaReverseCodec) collectRunnerEvidence(ctx context.Context) erro
 				if !row.neverLeasedCancellation() || row.created != span.script.PreparedMS {
 					return errors.New("ScyllaDB reverse history found an unproved never-leased Runner task")
 				}
-			} else if err := span.checkReworkTask(command.run, row, task, *command.nativeScript, cleanup.WorkspaceIdentity); err != nil {
+			} else if err := span.checkContinuedTask(command.run, row, task, *command.nativeScript, cleanup.WorkspaceIdentity); err != nil {
 				return err
 			}
 			scriptSpans[span.taskID] = span
@@ -76,6 +76,16 @@ func (codec *scyllaReverseCodec) collectRunnerEvidence(ctx context.Context) erro
 			account, err := accounts.readAccount(ctx, actor.UserID, false)
 			if err != nil || !codec.accounts[actor.UserID] || account.state != accountActive || login != account.canonical {
 				return errors.New("ScyllaDB reverse history could not bind the rejection actor to the original MySQL account")
+			}
+		}
+		if isChainTask(command.nativeScript.TaskID) {
+			for _, gate := range reverseChainApprovals(*command.nativeScript, command.nativeApproval) {
+				actor := gate.Decision.Approver
+				login, _ := accountLogin(actor.Login)
+				account, err := accounts.readAccount(ctx, actor.UserID, false)
+				if err != nil || !codec.accounts[actor.UserID] || account.state != accountActive || login != account.canonical {
+					return errors.New("ScyllaDB reverse history could not bind the Shell chain approver to the original MySQL account")
+				}
 			}
 		}
 		if cleanup != nil {

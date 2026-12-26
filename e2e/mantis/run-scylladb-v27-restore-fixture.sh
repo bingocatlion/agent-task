@@ -18,8 +18,8 @@ elif [[ ${1:-} == --checkpoint-rework ]]; then
   shift
 elif [[ ${1:-} == --reverse-rows ]]; then
   case ${2:-} in
-    settled|unsettled|wrong-index|changed-prior-task) reverse_rows=$2 ;;
-    *) echo 'Choose settled, unsettled, wrong-index or changed-prior-task for --reverse-rows.' >&2; exit 2 ;;
+    settled|unsettled|wrong-index|changed-prior-task|shell-chain) reverse_rows=$2 ;;
+    *) echo 'Choose settled, unsettled, wrong-index, changed-prior-task or shell-chain for --reverse-rows.' >&2; exit 2 ;;
   esac
   shift 2
 elif [[ ${1:-} == --report-history ]]; then
@@ -57,7 +57,7 @@ else
   echo "Usage: $0 /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory [/absolute/workload.test [/absolute/mantis-runner]]" >&2
   echo "       $0 --scylla-smoke /absolute/evidence-directory" >&2
   echo "       $0 --checkpoint-rework /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
-  echo "       $0 --reverse-rows {settled|unsettled|wrong-index|changed-prior-task} /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
+  echo "       $0 --reverse-rows {settled|unsettled|wrong-index|changed-prior-task|shell-chain} /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
   echo "       $0 --cancelled-unclaimed /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
   echo "       $0 --report-history /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
   echo "       $0 --report-history-v2 /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
@@ -509,6 +509,10 @@ if [[ -n $reverse_rows ]]; then
     exit 1
   fi
   printf 'REVERSE_ROWS verified scenario=%s\n' "$reverse_rows" >> "$scratch/test.raw"
+  if [[ $reverse_rows == shell-chain ]] && ! grep -Fq 'SCYLLA_SHELL_CHAIN_REVERSE verified original Run' "$scratch/test.raw"; then
+    echo 'Missing native Shell chain MySQL readback proof' >> "$scratch/test.raw"
+    exit 1
+  fi
   exit 0
 fi
 if (( cancelled_unclaimed )); then

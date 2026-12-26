@@ -169,10 +169,18 @@ func (f mysqlScyllaHandoffFixture) runWorkerScenario(t *testing.T, password, aut
 		if err != nil {
 			t.Fatal(err)
 		}
-		task, taskFound := core.tasks.RunnerTask(taskID)
-		if found && claim.State == scylladb.FixedWorkerClaimGranted && strings.HasPrefix(claim.WorkerID, "fixture-mysql-scylla-handoff-") &&
-			instances.HasLiveWorker() && taskFound && task.RunID == run.ID && task.ID == taskID {
-			break
+		if found && claim.State == scylladb.FixedWorkerClaimGranted && strings.HasPrefix(claim.WorkerID, "fixture-mysql-scylla-handoff-") && instances.HasLiveWorker() {
+			if reverseRowsShellChain(run.WorkflowSnapshot) {
+				tasks, err := core.tasks.ActiveRunnerTasksForRun(run.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(tasks) == 1 && tasks[0].NodeID == "shell" && tasks[0].RunID == run.ID {
+					break
+				}
+			} else if task, ok := core.tasks.RunnerTask(taskID); ok && task.RunID == run.ID && task.ID == taskID {
+				break
+			}
 		}
 		select {
 		case err := <-done:
@@ -248,6 +256,9 @@ func (f mysqlScyllaHandoffFixture) prepareNativeHandoffRun(t *testing.T, core sc
 		RunnerVersion: domain.RunnerVersionRecoverableWorkspaceCleanup,
 		Status:        domain.RunnerStatusOnline, LastSeenAt: &now, NativeSandboxAvailable: true,
 		Runtimes: []domain.RunnerRuntime{{Provider: "terminal", Status: domain.RuntimeStatusOnline}}}
+	if reverseRowsShellChain(workflow) {
+		machine.RunnerVersion = domain.RunnerVersionBoundScriptChain
+	}
 	for _, node := range workflow.Nodes {
 		if node.Type == "approval" && node.RejectTo != "" {
 			machine.RunnerVersion = domain.RunnerVersionBoundScriptRework

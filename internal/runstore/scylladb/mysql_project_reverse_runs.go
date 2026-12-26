@@ -33,6 +33,7 @@ type scyllaReverseCodec struct {
 	widening     map[string]int
 	widths       map[string]int
 	hasRework    bool
+	hasChain     bool
 	checkpoints  reverseCheckpointInventory
 }
 
@@ -309,7 +310,11 @@ func (codec *scyllaReverseCodec) collectNewRun(command runCommand, row ScyllaMyS
 	if err := checkScyllaReverseRework(command, row.cell("native_script"), codec.checkpoints); err != nil {
 		return err
 	}
+	if err := checkScyllaReverseChain(command, row.cell("native_script")); err != nil {
+		return err
+	}
 	codec.hasRework = codec.hasRework || len(script.Reworks) != 0
+	codec.hasChain = codec.hasChain || isChainTask(script.TaskID)
 	graph, err := encodeRunGraph(run)
 	if err != nil || !bytes.Equal(graph, row.cell("run_payload")) {
 		return errors.New("ScyllaDB reverse history cannot account for all native Run graph fields")

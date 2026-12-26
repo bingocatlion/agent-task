@@ -120,7 +120,7 @@ jobs:
       - name: Verify settled native history and refusals before reverse staging
         run: |
           work="$RUNNER_TEMP/scylla-native-return"
-          for mode in settled unsettled wrong-index changed-prior-task; do
+          for mode in settled unsettled wrong-index changed-prior-task shell-chain; do
             name="reverse-rows-$mode"
             fixture="$work/$name-fixture"
             status=0
@@ -138,6 +138,8 @@ jobs:
           done
           grep -Fq 'SCYLLA_RECONCILIATION replay and independent readback reproduced the exact stage receipt' \
             "$work/evidence/reverse-rows-settled-test.log"
+          grep -Fq 'SCYLLA_SHELL_CHAIN_REVERSE verified original Run' \
+            "$work/evidence/reverse-rows-shell-chain-test.log"
       - name: Verify native return, recommission and ordinary runtime restart
         run: |
           work="$RUNNER_TEMP/scylla-native-return"
@@ -246,6 +248,7 @@ jobs:
               "agentflow/internal/runstore/scylladb/mysql_project_handoff.go",
               "agentflow/internal/runstore/scylladb/mysql_project_reverse_reconciliation.go",
               "agentflow/internal/runstore/scylladb/mysql_project_reverse_runs.go",
+              "agentflow/internal/runstore/scylladb/mysql_project_reverse_chain.go",
               "agentflow/internal/runstore/scylladb/mysql_project_reverse_indexes.go",
               "agentflow/internal/runstore/scylladb/mysql_project_reverse_tasks.go",
               "agentflow/internal/runstore/scylladb/mysql_project_restore.go",

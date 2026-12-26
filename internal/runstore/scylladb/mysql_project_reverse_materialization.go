@@ -124,24 +124,33 @@ func (e scyllaReconciliationEvidence) exactCancellationProjection(plan ScyllaMyS
 }
 
 // The format-one stage already binds the full SQL snapshot and raw native
-// evidence. Accept DATETIME(6) projections for approved, cleaned-up Runs
-// with a single execution attempt when all differences match that archive.
+// evidence. Accept DATETIME(6) projections for cleaned-up single-attempt
+// Runs and independently verified Shell chains when differences match it.
 func (e scyllaReconciliationEvidence) exactSettledProjection(plan ScyllaMySQLReconciliationPlan) bool {
 	if plan.Source.Format != 0 || len(e.runs) == 0 || plan.RejectedCheckpoints+plan.CurrentCheckpoints != 0 ||
-		plan.NeverLeasedCancellations != 0 || plan.NativeCleanupReceipts != len(e.runs) || plan.NodeApprovals != len(e.runs) {
+		plan.NeverLeasedCancellations != 0 || plan.NativeCleanupReceipts != len(e.runs) {
 		return false
 	}
 	codec := scyllaReverseCodec{projection: make(map[string]int)}
+	var approvals int
 	for _, item := range e.runs {
 		if item.issue != nil || item.run.Status != "succeeded" || item.run.WorkspaceCleanedAt.IsZero() ||
-			item.cleanup.Receipt == nil || item.approval == nil || item.approval.Decision == nil ||
+			item.cleanup.Receipt == nil ||
 			item.script.Result == nil || item.script.Result.RunnerAttempt < 1 ||
-			len(item.script.Reworks) != 0 || len(item.spans) != 1 {
+			len(item.script.Reworks) != 0 {
 			return false
 		}
+		if isChainTask(item.script.TaskID) {
+			if len(item.spans) < 2 || len(item.spans) != len(item.script.Prior)+1 {
+				return false
+			}
+		} else if len(item.spans) != 1 || item.approval == nil || item.approval.Decision == nil {
+			return false
+		}
+		approvals += len(reverseChainApprovals(item.script, item.approval))
 		codec.recordReconciliationRunTimes(item.run)
 	}
-	return maps.Equal(codec.projection, plan.RunTimePrecisionGaps)
+	return approvals == plan.NodeApprovals && maps.Equal(codec.projection, plan.RunTimePrecisionGaps)
 }
 
 func (codec *scyllaReverseCodec) recordReconciliationRunTimes(run domain.Run) {

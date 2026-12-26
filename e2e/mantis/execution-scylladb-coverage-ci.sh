@@ -5,12 +5,12 @@ set -euo pipefail
 umask 077
 
 if (( $# != 2 )); then
-  printf 'usage: %s evidence-directory {store-0|store-1|store-2|http|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker}\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory {store-0|store-1|store-2|http|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker|historical-catalogs}\n' "${0##*/}" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
-  store-0|store-1|store-2|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker) package=agentflow/internal/runstore/scylladb ;;
+  store-0|store-1|store-2|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker|historical-catalogs) package=agentflow/internal/runstore/scylladb ;;
   http) package=agentflow/internal/httpapi ;;
   *) printf 'Unknown ScyllaDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
 esac
@@ -136,6 +136,15 @@ storage_anchors = {
     "store-1": "TestScyllaExecutionAccountsConcurrentBootstrapAndPrivacy",
     "store-2": "TestScyllaExecutionWorkflowGenericBundlePrecedenceAndHistory",
 }
+historical_catalog_tests = {
+    "TestMySQLScyllaRuntimeRestoreConditionalWireInsert",
+    "TestScyllaCutoverCatalogReadback",
+    "TestScyllaIssueDispatchImportCatalogPreservesV25AndResumesPreparedRelease",
+    "TestScyllaIssueDispatchImportCatalogRejectsLegacyRestoreReceipt",
+    "TestScyllaNativeIssueProjectRestoreCatalogPreservesSealedSnapshot",
+    "TestScyllaProjectRecommissionCatalogResume",
+    "TestScyllaProjectRestoreV26CASPersistsOneVersionAndOldFence",
+}
 anchors = {
     **storage_anchors,
     "http": "TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput",
@@ -150,11 +159,12 @@ anchors = {
     "business-run-catalog": "TestScyllaExecutionBusinessReportRunCatalogProvesNativeMembership",
     "business-report-evidence": "TestScyllaExecutionBusinessReportEvidenceSealsRunMRAndInsight",
     "native-mr-tracker": "TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority",
+    "historical-catalogs": "TestScyllaCutoverCatalogReadback",
 }
 anchor = anchors[shard]
 native_mr_shards = {"native-mr", "native-mr-discovery", "native-mr-report", "business-report-evidence", "native-mr-tracker"}
 lineage_shards = {"native-mr-discovery", "business-run-catalog"}
-focused = shard in {"enqueue", "target-fence", "issue-dispatch-recovery", "business-domains", "insight-management", "business-run-catalog"} | native_mr_shards
+focused = shard in {"enqueue", "target-fence", "issue-dispatch-recovery", "business-domains", "insight-management", "business-run-catalog", "historical-catalogs"} | native_mr_shards
 if shard == "enqueue":
     required = {
         anchor,
@@ -184,6 +194,8 @@ elif shard == "native-mr-discovery":
     required = {anchor, "TestScyllaNativeMRHostCredentialRequiresLiveExactAuthority"}
 elif shard == "insight-management":
     required = {anchor, "TestScyllaExecutionBusinessInsightEvidenceUsesOneAuthorizedWindow"}
+elif shard == "historical-catalogs":
+    required = historical_catalog_tests
 elif shard == "business-domains":
     required = {
         anchor,
@@ -207,6 +219,8 @@ else:
     required = {anchor} if shard == "http" else set(storage_anchors.values())
 if focused:
     include = "^(" + "|".join(sorted(required)) + ")$"
+if shard in storage_anchors:
+    include += "|^(" + "|".join(sorted(historical_catalog_tests)) + ")$"
 go = [
     "go", "test", "-mod=readonly", "-p=1", "-count=1", "-timeout=18m", "-json",
     "-covermode=set", "-coverpkg=agentflow/internal/...", "-skip", exclude,
@@ -248,8 +262,9 @@ def collect_name(event):
 
 print(f"Compiling and listing Go tests for {shard} ({package}).")
 list_status = read_events(["-list", include], "test-list", collect_name)
-if list_status or not required <= eligible:
-    summary.update(phase="list", go_exit=list_status, missing_anchors=sorted(required - eligible))
+expected_inventory = required | historical_catalog_tests if shard in storage_anchors else required
+if list_status or not expected_inventory <= eligible:
+    summary.update(phase="list", go_exit=list_status, missing_anchors=sorted(expected_inventory - eligible))
     write_json("test-summary.json", summary)
     sys.exit(list_status or "Go test listing omitted a required ScyllaDB test.")
 
@@ -355,12 +370,14 @@ missing = [
     if events[name]["run"] != 1 or sum(events[name][result] for result in ("pass", "fail", "skip")) != 1
 ]
 failed = [name for name in selected if events[name]["fail"]]
+historical_not_passed = sorted(name for name in selected_set & historical_catalog_tests if events[name]["pass"] != 1)
 anchor_passed = (events[anchor]["run"] == 1 and events[anchor]["pass"] == 1 and
                  not events[anchor]["fail"] and not events[anchor]["required_skip"])
 summary.update(
     phase="tests", go_exit=test_status, package_result=package_result,
     build_failure=build_failure, timeout=timeout_seen, timed_out_tests=sorted(timed_out),
     failed_tests=failed, missing_results=missing, optional_skip_events=optional_skips,
+    historical_catalog_tests_not_passed=historical_not_passed,
     failed_test_log_locations={name: sorted(log_locations[name]) for name in failed if log_locations[name]},
     keyspace_cleanup={name: sorted(keyspace_cleanup[name]) for name in selected if keyspace_cleanup[name]},
     required_test_passed=anchor_passed,
@@ -374,13 +391,15 @@ if shard in lineage_shards:
     lineage_key = "native_mr_lineages" if shard == "native-mr-discovery" else "catalog_lineages"
     summary[lineage_key] = {name: dict(events) for name, events in catalog_lineages.items()}
 write_json("test-summary.json", summary)
-if test_status or package_result != "pass" or missing or failed or not anchor_passed or (focused and optional_skips):
+if test_status or package_result != "pass" or missing or failed or historical_not_passed or not anchor_passed or (focused and optional_skips):
     if build_failure:
         print("Go reported a build failure. Diagnostics are in the private fixture logs.")
     elif not timeout_seen:
         print("The ScyllaDB shard did not complete successfully. Diagnostics are in the private fixture logs.")
     if not anchor_passed:
         print(f"Required real test did not run and pass without skips: {anchor}")
+    if historical_not_passed:
+        print("Required historical catalog tests without a pass: " + ", ".join(historical_not_passed))
     sys.exit(test_status or 1)
 if shard in lineage_shards and not all(events == Counter({"run": 1, "pass": 1}) for events in catalog_lineages.values()):
     sys.exit("The required ScyllaDB test did not verify both catalog lineages without skips.")

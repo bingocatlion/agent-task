@@ -5,13 +5,13 @@ set -euo pipefail
 umask 077
 
 if [[ $# != 2 ]]; then
-  printf 'usage: %s evidence-directory runstore-0|runstore-1|runstore-2|fixed-dispatch|issue-dispatch-recovery|child-authority|engine-recovery|http|http-notifications|http-native-recovery|http-native-browser\n' "$0" >&2
+  printf 'usage: %s evidence-directory runstore-0|runstore-1|runstore-2|fixed-dispatch|issue-dispatch-recovery|child-authority|engine-recovery|http|http-notifications|http-native-recovery|http-native-browser|http-runner-daemon\n' "$0" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
   runstore-[0-2]|fixed-dispatch|issue-dispatch-recovery) suite=runstore ;;
-  child-authority|engine-recovery|http|http-notifications|http-native-recovery|http-native-browser) suite=$shard ;;
+  child-authority|engine-recovery|http|http-notifications|http-native-recovery|http-native-browser|http-runner-daemon) suite=$shard ;;
   *) printf 'Unknown MongoDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
 esac
 
@@ -48,6 +48,17 @@ if [[ $suite == http-notifications ]]; then
     exit 2
   fi
   http_tests=(TestMongoFixedExecutionBindsDingTalkAndDeliversWorkflow)
+fi
+if [[ $suite == http-runner-daemon ]]; then
+  if [[ ! -x ${MANTIS_HUB_BIN:-} ]]; then
+    printf 'Set MANTIS_HUB_BIN to the candidate Hub binary.\n' >&2
+    exit 2
+  fi
+  http_tests=(
+    TestMongoRunnerDaemonTerminalAndOutput
+    TestMongoWorkbenchActualRunnerDispatchAndApproval
+    TestMongoHubDispatchActualRunnerApprovalAndTasksWriteback
+  )
 fi
 browser_module=''
 native_processes=false
@@ -190,10 +201,13 @@ snapshot_resources before_startup
 } > "$evidence/provenance.txt"
 
 go_flags=(-mod=readonly "-p=$parallelism" -count=1 -json -covermode=set -coverpkg=agentflow/internal/...)
-if [[ $suite == http-notifications || $native_processes == true ]]; then
+if [[ $suite == http-notifications || $native_processes == true || $suite == http-runner-daemon ]]; then
   candidate=$(git rev-parse HEAD)
   go_version=$(go env GOVERSION)
-  programs=("runner:$MANTIS_RUNNER_BIN" "hub:$MANTIS_HUB_BIN")
+  programs=("hub:$MANTIS_HUB_BIN")
+  if [[ $suite != http-runner-daemon ]]; then
+    programs+=("runner:$MANTIS_RUNNER_BIN")
+  fi
   if [[ $native_processes == true ]]; then
     programs+=("execution:$MANTIS_EXECUTION_BIN")
   fi
@@ -441,7 +455,11 @@ elif [[ $native_processes == true ]]; then
 else
   http_pattern=$(IFS='|'; printf '^(%s)$' "${http_tests[*]}")
   # The provider is isolated on loopback. The notification test uses the supplied native binaries.
-  MANTIS_EXECUTION_TEST_MONGODB_URI="$uri" MANTIS_EXECUTION_PLAYWRIGHT='' \
+  http_environment=("MANTIS_EXECUTION_TEST_MONGODB_URI=$uri" 'MANTIS_EXECUTION_PLAYWRIGHT=')
+  if [[ $suite == http-runner-daemon ]]; then
+    http_environment+=('MANTIS_EXECUTION_TEST_MONGODB_RUNNER_DAEMON=1')
+  fi
+  env "${http_environment[@]}" \
     go test "${go_flags[@]}" -parallel=1 -timeout=7m -coverprofile="$scratch/tests.out" \
       -run "$http_pattern" ./internal/httpapi \
       > "$evidence/tests.jsonl" 2> "$evidence/go-test.stderr.log" || test_status=$?
@@ -516,6 +534,12 @@ elif suite == "http-native-browser":
         http_package + "/run_gate_rejection.go",
         package + "/issue_dispatch.go",
         package + "/gate_rejection.go",
+        "agentflow/internal/runner/daemon.go",
+    )
+elif suite == "http-runner-daemon":
+    http_files = (
+        http_package + "/runners.go",
+        package + "/runner_tasks.go",
         "agentflow/internal/runner/daemon.go",
     )
 required = {

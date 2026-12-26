@@ -1,0 +1,61 @@
+name: Mantis MongoDB Runner daemon contract QA
+
+on:
+  push:
+    branches: [codex/mantis-mongodb-runner-daemon-contract]
+
+permissions:
+  contents: read
+
+jobs:
+  runner-terminal-and-hub-writeback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Prepare the release assets and native sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+          go -C mantis build -mod=readonly -buildvcs=true -trimpath -p=2 -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
+      - name: Verify terminal output, native approval and tasks.md writeback
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/mongo-runner-daemon-contract"
+          MANTIS_HUB_BIN="$RUNNER_TEMP/mantis-hub" \
+            bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" http-runner-daemon
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.suite == "http-runner-daemon" and .fixed_http.passed and
+            .fixed_http.test_results == {
+              TestMongoRunnerDaemonTerminalAndOutput:"pass",
+              TestMongoWorkbenchActualRunnerDispatchAndApproval:"pass",
+              TestMongoHubDispatchActualRunnerApprovalAndTasksWriteback:"pass"
+            }' "$evidence/test-summary.json" >/dev/null
+          sha256sum "$evidence/coverage.out" | cut -d ' ' -f1 > "$evidence/coverage.sha256"
+      - name: Preserve sanitized daemon and database receipts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-mongodb-runner-daemon-contract
+          path: |
+            ${{ runner.temp }}/mongo-runner-daemon-contract/coverage.out
+            ${{ runner.temp }}/mongo-runner-daemon-contract/coverage.sha256
+            ${{ runner.temp }}/mongo-runner-daemon-contract/fixture-resources.txt
+            ${{ runner.temp }}/mongo-runner-daemon-contract/provenance.txt
+            ${{ runner.temp }}/mongo-runner-daemon-contract/status.txt
+            ${{ runner.temp }}/mongo-runner-daemon-contract/test-summary.json
+          if-no-files-found: warn

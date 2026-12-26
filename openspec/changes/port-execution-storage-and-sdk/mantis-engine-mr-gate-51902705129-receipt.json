@@ -1,0 +1,22 @@
+{
+  "status": "engine-mr-gate-scenarios-verified",
+  "run": 51902705129,
+  "job": 160469644844,
+  "artifact_id": 17894367296,
+  "artifact_sha256": "f7318ac23bf541311c390fd109636b303dd3bb9cdc521e5d753faa1e666d31d9",
+  "source_commit": "c0631c0ca6eb20192daed74339abb5a5f8aa4bfb",
+  "cases": [
+    "TestMRGateFencesDeliveryOnTheOriginalRun",
+    "TestMRGateFencesDeliveryOnTheOriginalRun/exact_tip",
+    "TestMRGateFencesDeliveryOnTheOriginalRun/provider_unavailable",
+    "TestMRGateFencesDeliveryOnTheOriginalRun/stale_tip",
+    "TestMRGateRunsInTheNodeLoop"
+  ],
+  "coverage_sha256": "e2d2897d9ccd5cb60c19cd24de1bb13e55fe46adff64b24710e8a03fc5b94cb5",
+  "platform_source_commit": "554ec62845f40848d6f0943128b9a0e9557edf39",
+  "platform_run": 51896549351,
+  "additional_statements": 16,
+  "unique_statements_after_native_browser_and_workspace_profiles": 16,
+  "unmatched_covered_blocks_excluded": 0,
+  "scope": "Real Engine, SQLite and local Git checkout with a controlled hosting lookup. Whole-Platform same-commit admission remains pending."
+}

@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 执行引擎验收通过五项 MR 门禁检查。最新推送可继续，旧提交三次后停止，托管平台不可用时在原 Run 暂停，人工批准保留原尝试。使用真实 Engine、SQLite 与本地 Git，托管查询由测试控制。相对 554ec628 专项新增 16 条覆盖语句，与 MongoDB 网页和 ScyllaDB 工作区去重后共新增 65 条。集成候选 f177f81f 已提交 Platform CI，仍待同提交正式汇总。 [MR 门禁 CI](https://github.com/bingocatlion/agent-task/actions/runs/51902705129/job/160469644844) [MR 回执](mantis-engine-mr-gate-51902705129-receipt.json) [同提交 Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/51903304896)
   - 集成候选 `554ec628` 有 93 项 Platform 作业通过，包括同提交的三库仓储 30 项、PostgreSQL Runner 15 项和 MongoDB Engine 8 项。整仓覆盖率为 83.7166%（137,559 / 164,315），较 `57b75892` 净增 190 条，距 84.8% 仍差 1,781 条。官方去重压缩明细已逐文件复核，门禁未通过。 [整仓回执](mantis-platform-go-coverage-51896549351-receipt.json) [同提交专项回执](mantis-aggregate-verified-inputs-51896549351-receipt.json)
   - 验收分支 `8e946814` 在原整仓门禁同时输出约 887 KB 的去重覆盖率 gzip。原门禁按语句的计算、阈值及退出状态未变。15 项脚本回归通过，并用 `57b75892` 的精确基线逐块复核，覆盖明细和逐文件统计完全一致。报表动作将在下一版完整 Platform 上复验。
   - 关系库专项通过 30 项顶层用例，对 SQLite、MySQL 8.4.13 和认证 TLS PostgreSQL 16.15 逐库核对账号、权限、资产、项目、工作流、准入、运行、需求、预览及评测。每个真库合同使用独立数据库，已确认 TLS 角色、错误密码及明文拒绝，夹具已清理。相对 `57b75892` 的精确整仓基线增加 22 条覆盖语句，其中 14 条来自测试数据库初始化。与 Runner 和澄清 MCP 两个专项去重后合计增加 44 条，最终版本仍需同提交汇总。 [三库仓储回执](mantis-relational-repository-coverage-51893102232-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51893102232)

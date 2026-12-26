@@ -1,0 +1,66 @@
+name: Mantis Engine MR delivery gate QA
+
+on:
+  push:
+    branches: [codex/mantis-engine-mr-gate]
+
+permissions:
+  contents: read
+
+jobs:
+  mr-delivery-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Install the native sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Verify the original Run and MR gate outcomes
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/mr-delivery-evidence"
+          mkdir "$evidence"
+          git rev-parse HEAD > "$evidence/source-commit.txt"
+          go test -mod=readonly -p=2 -count=1 -timeout=4m -json ./internal/engine \
+            -run '^(TestMRGateRunsInTheNodeLoop|TestMRGateFencesDeliveryOnTheOriginalRun)$' \
+            -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$evidence/coverage.out" > "$evidence/events.jsonl"
+          python3 - "$evidence" <<'PY'
+          import json
+          from collections import Counter
+          from hashlib import sha256
+          from pathlib import Path
+          import sys
+
+          root = Path(sys.argv[1])
+          cases = {
+              "TestMRGateRunsInTheNodeLoop",
+              "TestMRGateFencesDeliveryOnTheOriginalRun",
+              "TestMRGateFencesDeliveryOnTheOriginalRun/exact_tip",
+              "TestMRGateFencesDeliveryOnTheOriginalRun/stale_tip",
+              "TestMRGateFencesDeliveryOnTheOriginalRun/provider_unavailable",
+          }
+          with (root / "events.jsonl").open() as events:
+              parsed = [json.loads(line) for line in events]
+          parsed = [event for event in parsed if event.get("Package") == "agentflow/internal/engine"]
+          outcomes = Counter((event.get("Test"), event["Action"]) for event in parsed if event["Action"] in {"pass", "fail", "skip"})
+          if outcomes != Counter((case, "pass") for case in (*cases, None)):
+              raise SystemExit(f"MR gate test results differ from the plan: {outcomes}")
+          summary = {"source_commit": (root / "source-commit.txt").read_text().strip(), "cases": sorted(cases),
+                     "coverage_sha256": sha256((root / "coverage.out").read_bytes()).hexdigest()}
+          (root / "receipt.json").write_text(json.dumps(summary, indent=2) + "\n")
+          PY
+      - name: Preserve the MR gate receipt and counters
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-engine-mr-gate-coverage
+          path: ${{ runner.temp }}/mr-delivery-evidence/
+          if-no-files-found: error

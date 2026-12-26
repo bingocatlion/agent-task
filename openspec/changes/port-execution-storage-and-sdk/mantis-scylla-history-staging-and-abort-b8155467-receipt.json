@@ -1,0 +1,41 @@
+{
+  "candidate_commit": "b8155467c10f451f59435a20d52e55abf077266d",
+  "local_binary_source_commit": "b1ffbf5bdcb4b51f13da7c49ac5a92de605e782f",
+  "changes_since_binary_build": [
+    "two Platform workflow files"
+  ],
+  "local_build_toolchain": "go version go1.26.12 darwin/arm64",
+  "mysql_image": "linux/arm64 sha256:590434b762074df697911938e0af62bcc7934bd59fd54f0436cf5154856625d5",
+  "scylladb_image": "linux/arm64 sha256:4ef0b2824e0aa01642e00ebc2f732804e4c9fc29629bd69e646e7c01c0063932",
+  "execution_binary_sha256": "099a4120df66d60ab62c8e64bd93e4d3737019fce30a735b6e770cca54c6d555",
+  "test_binary_sha256": "683b26e2f8177ae005b10deb9d422468bdb0740c4a599a160cc0ac0ab4bdf298",
+  "environment": "separate local database containers, distinct authenticated MySQL and ScyllaDB roles, hostname-verified TLS for ScyllaDB",
+  "verified": {
+    "report-history": {
+      "test": "TestMySQLScyllaProjectMigrationOffline",
+      "elapsed_seconds": 7.91,
+      "required_marker": "SCYLLA_REPORT_HISTORY verified original Issue, MR repository anchor and Insight rows through source-free CLI and Make replay",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "test_log_sha256": "2f0a43fd9ac8fc78b9e06e6f07089e8893f8aa60dfb3d79a1d3bdf42a83e00f0",
+      "cleanup_log_sha256": "01601422ced9d815c77fae5c3c61c2a4c411250aa7cc7d36acce88c1cdc2f838"
+    },
+    "report-history-v2": {
+      "test": "TestMySQLScyllaIssueDispatchReportHistory",
+      "elapsed_seconds": 15.44,
+      "required_marker": "SCYLLA_REPORT_HISTORY_ABORT verified terminal offline abort, original writer resumption and candidate writer refusal",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "test_log_sha256": "3abb10ed7eb93ead14c6472a20921d6b0665c35ee5368a8d17c44f6a63c740a7",
+      "cleanup_log_sha256": "c0d8fccc48b50d53d32ee40660c0e9b2a055cae1cb6fe525632d4119b68b5d64"
+    }
+  },
+  "coverage_comparison": {
+    "official_baseline_commit": "7d0ea11964396fe3cfd5f078c855bd0eee08916b",
+    "official_baseline_run": 51944772791,
+    "process_profile_sha256": "7ef3b6b13f7e16c595dc9f78a113dc7f84571bd3cc6a34f8ef624849f640f756",
+    "additional_matched_statements_after_deduplicating_prior_local_evidence": 23
+  },
+  "linux_arm64_qa_run": 51954870366,
+  "qualification": "Local binary and workflow step reproduction. The Linux candidate aggregate and physical RF3 release acceptance remain open."
+}

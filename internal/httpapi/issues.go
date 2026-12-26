@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -69,7 +70,7 @@ func (h issuesHandlers) importTAPD(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if _, ok := h.repo.Project(req.ProjectID); !ok {
+	if _, ok := h.executionProject(req.ProjectID); !ok {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "project not found"})
 		return
 	}
@@ -89,14 +90,12 @@ func (h issuesHandlers) importTAPD(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if err := h.assignIssueWorkflow(&probe, req.WorkflowID); err != nil {
-		c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	if flow, ok := h.repo.Workflow(probe.WorkflowID); ok && !flow.Generic && !flow.Shared &&
-		flow.ProjectID != "" && flow.ProjectID != req.ProjectID {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "所选 LOOP 不属于导入项目"})
-		return
+	probe.WorkflowID = strings.TrimSpace(req.WorkflowID)
+	if probe.WorkflowID != "" {
+		if err := h.validateSOPWorkflow(c.Request.Context(), req.ProjectID, probe.WorkflowID); err != nil {
+			respond(c, err)
+			return
+		}
 	}
 	if h.sync == nil {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "TAPD 同步未配置"})
@@ -362,6 +361,24 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		} else if !ok {
 			c.JSON(400, map[string]string{"error": "project not found"})
 			return
+		}
+		if !v.WithoutSOP() {
+			projectChanged := v.ProjectID != existing.ProjectID
+			v.WorkflowID = strings.TrimSpace(v.WorkflowID)
+			if v.WorkflowID != "" && (projectChanged || v.WorkflowID != existing.WorkflowID) {
+				if err := h.validateSOPWorkflow(r.Context(), v.ProjectID, v.WorkflowID); err != nil {
+					respondIssueContent(c, err)
+					return
+				}
+			}
+			if len(v.SOPBindings) > 0 && (projectChanged || !reflect.DeepEqual(v.SOPBindings, existing.SOPBindings)) {
+				bindings, err := h.normalizeSOPBindings(r.Context(), v.ProjectID, v.SOPBindings)
+				if err != nil {
+					respondIssueContent(c, err)
+					return
+				}
+				v.SOPBindings = bindings
+			}
 		}
 		h.bindRequirementPlaybook(&v)
 		if v.AssigneeUserID > 0 {
@@ -970,29 +987,6 @@ func keepExistingTrackerBinding(v *domain.Issue, existing domain.Issue) {
 	repo.RestoreTrackerBinding(v, existing)
 }
 
-func (h issuesHandlers) normalizeIssueSOPBindings(projectID string, in []domain.IssueSOPBinding) ([]domain.IssueSOPBinding, error) {
-	return normalizeSOPBindings(h.repo, projectID, in)
-}
-
-func normalizeSOPBindings(store *repo.Store, projectID string, in []domain.IssueSOPBinding) ([]domain.IssueSOPBinding, error) {
-	bindings := domain.NormalizeSOPBindings(in)
-	for i, binding := range bindings {
-		if !knownWorkflow(store, binding.WorkflowID) {
-			return nil, fmt.Errorf("LOOP %s 不存在", binding.WorkflowID)
-		}
-		if binding.AssigneeUserID > 0 {
-			if _, ok := store.User(binding.AssigneeUserID); !ok {
-				return nil, fmt.Errorf("步骤责任人必须是有效用户")
-			}
-		}
-		if wf, ok := store.Workflow(binding.WorkflowID); ok && strings.TrimSpace(wf.ProjectID) != "" && wf.ProjectID != projectID && !wf.Shared && !wf.Generic {
-			return nil, fmt.Errorf("LOOP %s 不属于当前项目", binding.WorkflowID)
-		}
-		bindings[i] = binding
-	}
-	return bindings, nil
-}
-
 func (h issuesHandlers) bindRequirementPlaybook(issue *domain.Issue) {
 	if issue == nil || !domain.IsRequirementWorkItem(*issue) || issue.WithoutSOP() {
 		return
@@ -1000,36 +994,6 @@ func (h issuesHandlers) bindRequirementPlaybook(issue *domain.Issue) {
 	if project, ok := h.executionProject(issue.ProjectID); ok {
 		issuestore.BindRequirementPlaybook(issue, project)
 	}
-}
-
-func (h issuesHandlers) assignIssueWorkflow(issue *domain.Issue, workflowID string) error {
-	if issue == nil {
-		return nil
-	}
-	workflowID = strings.TrimSpace(workflowID)
-	if workflowID == "" {
-		return nil
-	}
-	if !knownWorkflow(h.repo, workflowID) {
-		return fmt.Errorf("workflow not found")
-	}
-	issue.WorkflowID = workflowID
-	return nil
-}
-
-func (h issuesHandlers) knownWorkflow(id string) bool {
-	return knownWorkflow(h.repo, id)
-}
-
-func knownWorkflow(store *repo.Store, id string) bool {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return false
-	}
-	if _, ok := store.Workflow(id); ok {
-		return true
-	}
-	return id == repo.DefaultWorkflowID("tapd", "requirement") || id == repo.DefaultWorkflowID("gongfeng", "issue")
 }
 
 func (h issuesHandlers) createIssueOnTracker(v domain.Issue, target string) (domain.Issue, error) {

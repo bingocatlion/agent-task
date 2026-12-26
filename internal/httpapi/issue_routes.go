@@ -364,42 +364,59 @@ func (h issuesHandlers) issueSOPs(c *gin.Context, issue domain.Issue) {
 	if !decode(c, &request) {
 		return
 	}
-	project, _ := h.executionProject(issue.ProjectID)
-	if id := strings.TrimSpace(request.PlaybookID); id != "" {
-		if _, ok := project.Playbook(id); !ok {
-			c.JSON(http.StatusBadRequest, map[string]string{"error": "未知的需求套餐"})
+	ctx := c.Request.Context()
+	playbookID := strings.TrimSpace(request.PlaybookID)
+	var playbook domain.SOPPlaybook
+	if playbookID != "" {
+		project, _ := h.executionProject(issue.ProjectID)
+		var found bool
+		playbook, found = project.Playbook(playbookID)
+		if !found {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "未知的需求套餐"})
 			return
 		}
-		issue.PlaybookID = id
-		if request.Bindings == nil {
-			issue.SOPBindings = nil
-		}
-		if book, ok := project.Playbook(id); ok && len(book.Bindings) > 0 {
-			issue.WorkflowID = book.Bindings[0].WorkflowID
-		}
 	}
-	if request.Bindings != nil {
-		bindings, err := h.normalizeIssueSOPBindings(issue.ProjectID, *request.Bindings)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		if bindings == nil {
-			bindings = []domain.IssueSOPBinding{}
-		}
-		issue.SOPBindings = bindings
-		if len(bindings) > 0 {
-			issue.WorkflowID = bindings[0].WorkflowID
-		}
-	}
-	if issue.WithoutSOP() && strings.TrimSpace(issue.WorkflowID) != "" {
-		issue.SOPMode, issue.AutomationState = domain.IssueSOPUse, "eligible"
-	}
-	if err := h.issueStorage().PutIssue(issue); err != nil {
-		respond(c, err)
+	if _, err := h.normalizeSOPBindings(ctx, issue.ProjectID, playbook.Bindings); err != nil {
+		respondIssueContent(c, err)
 		return
 	}
-	stored, _ := h.issueStorage().Issue(issue.ID)
+	var bindings []domain.IssueSOPBinding
+	if request.Bindings != nil {
+		var err error
+		bindings, err = h.normalizeSOPBindings(ctx, issue.ProjectID, *request.Bindings)
+		if err != nil {
+			respondIssueContent(c, err)
+			return
+		}
+	}
+	stored, err := h.issueStorage().PatchIssue(issue.ID, func(current *domain.Issue) error {
+		if current.ProjectID != issue.ProjectID {
+			return issuestore.ErrIssueScopeChanged
+		}
+		if playbookID != "" {
+			current.PlaybookID = playbookID
+			if request.Bindings == nil {
+				current.SOPBindings = nil
+			}
+			if len(playbook.Bindings) > 0 {
+				current.WorkflowID = playbook.Bindings[0].WorkflowID
+			}
+		}
+		if request.Bindings != nil {
+			current.SOPBindings = bindings
+			if len(bindings) > 0 {
+				current.WorkflowID = bindings[0].WorkflowID
+			}
+		}
+		if current.WithoutSOP() && strings.TrimSpace(current.WorkflowID) != "" {
+			current.SOPMode, current.AutomationState = domain.IssueSOPUse, "eligible"
+		}
+		return nil
+	})
+	if err != nil {
+		respondIssueContent(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, stored)
 }
 

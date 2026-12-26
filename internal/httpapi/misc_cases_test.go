@@ -266,36 +266,36 @@ func TestMiscProjectPlaybooksPermissionsAndAssignments(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &projectsHandlers{deps: &deps{repo: f.s}, store: f.s.ProjectsRepo}
-	if err := h.applyProjectPlaybook(nil); err != nil {
+	if err := h.applyProjectPlaybook(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	emptyBooks := domain.Project{ID: "platform", SOPPlaybooks: []domain.SOPPlaybook{}}
-	if err := h.applyProjectPlaybook(&emptyBooks); err != nil {
+	if err := h.applyProjectPlaybook(t.Context(), &emptyBooks); err != nil {
 		t.Fatal(err)
 	}
 	badBook := domain.Project{ID: "platform", SOPPlaybooks: []domain.SOPPlaybook{{
 		ID: "bad", Bindings: []domain.IssueSOPBinding{{WorkflowID: "missing"}},
 	}}}
-	if err := h.applyProjectPlaybook(&badBook); err == nil {
+	if err := h.applyProjectPlaybook(t.Context(), &badBook); err == nil {
 		t.Fatal("missing playbook workflow accepted")
 	}
 	goodBook := domain.Project{ID: "platform", SOPPlaybooks: []domain.SOPPlaybook{{
 		ID: "good", Name: "Good", Default: true,
 		Bindings: []domain.IssueSOPBinding{{WorkflowID: "cvb-playbook-wf"}},
 	}}}
-	if err := h.applyProjectPlaybook(&goodBook); err != nil || goodBook.WorkflowID != "cvb-playbook-wf" {
+	if err := h.applyProjectPlaybook(t.Context(), &goodBook); err != nil || goodBook.WorkflowID != "cvb-playbook-wf" {
 		t.Fatalf("good playbook = %+v, %v", goodBook, err)
 	}
 	legacyEmpty := domain.Project{ID: "platform", SOPBindings: []domain.IssueSOPBinding{}}
-	if err := h.applyProjectPlaybook(&legacyEmpty); err != nil || legacyEmpty.SOPBindings != nil {
+	if err := h.applyProjectPlaybook(t.Context(), &legacyEmpty); err != nil || legacyEmpty.SOPBindings != nil {
 		t.Fatalf("empty legacy bindings = %+v, %v", legacyEmpty, err)
 	}
 	legacyBad := domain.Project{ID: "platform", SOPBindings: []domain.IssueSOPBinding{{WorkflowID: "missing"}}}
-	if err := h.applyProjectPlaybook(&legacyBad); err == nil {
+	if err := h.applyProjectPlaybook(t.Context(), &legacyBad); err == nil {
 		t.Fatal("missing legacy workflow accepted")
 	}
 	legacyGood := domain.Project{ID: "platform", SOPBindings: []domain.IssueSOPBinding{{WorkflowID: "cvb-playbook-wf"}}}
-	if err := h.applyProjectPlaybook(&legacyGood); err != nil || legacyGood.WorkflowID != "cvb-playbook-wf" {
+	if err := h.applyProjectPlaybook(t.Context(), &legacyGood); err != nil || legacyGood.WorkflowID != "cvb-playbook-wf" {
 		t.Fatalf("legacy binding = %+v, %v", legacyGood, err)
 	}
 

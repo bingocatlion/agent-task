@@ -257,33 +257,23 @@ func TestIssuesMoreRepositoryWorkflowHelpers(t *testing.T) {
 	if err := h.bindIssueRepositories(&wrong); err == nil {
 		t.Fatal("cross-project repository accepted")
 	}
-	if err := h.assignIssueWorkflow(nil, workflow); err != nil {
+	if err := h.validateSOPWorkflow(t.Context(), projectID, workflow); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.assignIssueWorkflow(&issue, " "); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.assignIssueWorkflow(&issue, "missing"); err == nil {
-		t.Fatal("missing workflow accepted")
-	}
-	if err := h.assignIssueWorkflow(&issue, workflow); err != nil || issue.WorkflowID != workflow {
-		t.Fatalf("workflow assignment: %+v %v", issue, err)
-	}
-	if h.knownWorkflow(" ") || !knownWorkflow(f.s, workflow) ||
-		!knownWorkflow(f.s, repo.DefaultWorkflowID("tapd", "requirement")) {
-		t.Fatal("known workflow checks failed")
+	if err := h.validateSOPWorkflow(t.Context(), projectID, repo.DefaultWorkflowID("tapd", "requirement")); err != nil {
+		t.Fatalf("historical workflow default: %v", err)
 	}
 
-	if _, err := h.normalizeIssueSOPBindings(projectID, []domain.IssueSOPBinding{{WorkflowID: "missing"}}); err == nil {
+	if _, err := h.normalizeSOPBindings(t.Context(), projectID, []domain.IssueSOPBinding{{WorkflowID: "missing"}}); err == nil {
 		t.Fatal("missing LOOP accepted")
 	}
-	if _, err := h.normalizeIssueSOPBindings(projectID, []domain.IssueSOPBinding{{WorkflowID: workflow, AssigneeUserID: 999999}}); err == nil {
+	if _, err := h.normalizeSOPBindings(t.Context(), projectID, []domain.IssueSOPBinding{{WorkflowID: workflow, AssigneeUserID: 999999}}); err == nil {
 		t.Fatal("missing assignee accepted")
 	}
-	if _, err := h.normalizeIssueSOPBindings(otherID, []domain.IssueSOPBinding{{WorkflowID: workflow}}); err == nil {
+	if _, err := h.normalizeSOPBindings(t.Context(), otherID, []domain.IssueSOPBinding{{WorkflowID: workflow}}); err == nil {
 		t.Fatal("foreign LOOP accepted")
 	}
-	if bindings, err := h.normalizeIssueSOPBindings(projectID, []domain.IssueSOPBinding{{WorkflowID: workflow}}); err != nil || len(bindings) != 1 {
+	if bindings, err := h.normalizeSOPBindings(t.Context(), projectID, []domain.IssueSOPBinding{{WorkflowID: workflow}}); err != nil || len(bindings) != 1 {
 		t.Fatalf("valid LOOP binding: %+v %v", bindings, err)
 	}
 	if _, err := h.createIssueOnTracker(domain.Issue{}, "gongfeng"); err == nil {

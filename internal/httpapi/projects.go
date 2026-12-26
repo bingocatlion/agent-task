@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -125,8 +126,8 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 				v.SOPPlaybooks = existing.SOPPlaybooks
 			}
 		}
-		if err := h.applyProjectPlaybook(&v); err != nil {
-			c.JSON(400, map[string]string{"error": err.Error()})
+		if err := h.applyProjectPlaybook(r.Context(), &v); err != nil {
+			respond(c, err)
 			return
 		}
 		// A brand-new project starts with the built-in LoopForge backend
@@ -223,13 +224,13 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 	}
 }
 
-func (h *projectsHandlers) applyProjectPlaybook(project *domain.Project) error {
+func (h *projectsHandlers) applyProjectPlaybook(ctx context.Context, project *domain.Project) error {
 	if project == nil {
 		return nil
 	}
 	if h.fixedExecution {
 		if len(project.SOPPlaybooks) != 0 || len(project.SOPBindings) != 0 {
-			return issueLifecycleUnavailable()
+			return HTTPError{Status: http.StatusBadRequest, Message: issueLifecycleUnavailable().Message}
 		}
 		if project.WorkflowID != "" {
 			workflow, ok := h.workflowCatalog().Workflow(project.WorkflowID)
@@ -242,7 +243,7 @@ func (h *projectsHandlers) applyProjectPlaybook(project *domain.Project) error {
 	if project.SOPPlaybooks != nil {
 		books := domain.NormalizeSOPPlaybooks(project.SOPPlaybooks)
 		for i := range books {
-			bindings, err := normalizeSOPBindings(h.repo, project.ID, books[i].Bindings)
+			bindings, err := h.normalizeSOPBindings(ctx, project.ID, books[i].Bindings)
 			if err != nil {
 				return err
 			}
@@ -257,7 +258,7 @@ func (h *projectsHandlers) applyProjectPlaybook(project *domain.Project) error {
 	if project.SOPBindings == nil {
 		return nil
 	}
-	bindings, err := normalizeSOPBindings(h.repo, project.ID, project.SOPBindings)
+	bindings, err := h.normalizeSOPBindings(ctx, project.ID, project.SOPBindings)
 	if err != nil {
 		return err
 	}

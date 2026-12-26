@@ -101,9 +101,25 @@ func TestScyllaImportedFailedTaskConsumesOnlyItsWorkflow(t *testing.T) {
 	f.seedIssue(t, issueID)
 	command, draft := f.prepareFixtureDispatch(t, issueID, "blocked-primary", "primary", f.actor)
 	original := f.seedImportedIssueTask(t, issueID, draft.WorkflowID, "old-sql-failed-task", "failed", 1)
+	if _, found, err := f.right.IssueDispatchTask(f.ctx, original.ID); found || !errors.Is(err, errMySQLRunImportPending) {
+		t.Fatalf("unpublished import was visible as an original Task: found=%t err=%v", found, err)
+	}
+	if _, err := f.left.CreateIssueDispatchedRun(f.ctx, command, draft); !errors.Is(err, errMySQLRunImportPending) {
+		t.Fatalf("dispatch did not wait for the import publication: %v", err)
+	}
+	if _, found, err := f.right.issues.readIssueDispatch(f.ctx, issueID, command.Key); found || err != nil {
+		t.Fatalf("refused unpublished import created a native receipt: found=%t err=%v", found, err)
+	}
 	f.publishImportedIssueFixture(t, 1)
 	if _, err := f.left.CreateIssueDispatchedRun(f.ctx, command, draft); !errors.Is(err, issuestore.ErrDispatchAlreadyStarted) {
 		t.Fatalf("failed SQL attempt left its first-dispatch lane open: %v", err)
+	}
+	other, alternate := f.prepareFixtureDispatch(t, issueID, "allowed-other-workflow", "primary", f.actor)
+	alternate.WorkflowID, alternate.WorkflowSnapshot.ID = "other-import-workflow", "other-import-workflow"
+	alternate.ExecutionContext.TaskID = other.TaskID(alternate.WorkflowID)
+	native, err := f.left.CreateIssueDispatchedRun(f.ctx, other, alternate)
+	if err != nil || !native.Created || native.Task.ID == original.ID || native.Task.WorkflowID != alternate.WorkflowID {
+		t.Fatalf("imported failure consumed a different workflow's first dispatch: %+v %v", native, err)
 	}
 	rerun, next := f.prepareFixtureDispatch(t, issueID, "explicit-rerun-of-sql-task", "rerun", f.actor)
 	got, err := f.right.CreateIssueDispatchedRun(f.ctx, rerun, next)

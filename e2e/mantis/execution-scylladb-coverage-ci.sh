@@ -139,6 +139,8 @@ storage_anchors = {
 historical_catalog_tests = {
     "TestMySQLScyllaRuntimeRestoreConditionalWireInsert",
     "TestScyllaCutoverCatalogReadback",
+    "TestScyllaImportedFailedTaskConsumesOnlyItsWorkflow",
+    "TestScyllaImportedIssueDispatchContinuesOriginalTask",
     "TestScyllaIssueDispatchImportCatalogPreservesV25AndResumesPreparedRelease",
     "TestScyllaIssueDispatchImportCatalogRejectsLegacyRestoreReceipt",
     "TestScyllaNativeIssueProjectRestoreCatalogPreservesSealedSnapshot",

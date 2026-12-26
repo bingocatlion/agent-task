@@ -1,0 +1,33 @@
+{
+  "status": "passed-mysql-retained-run-evidence",
+  "source_commit": "ac9da520a81ec89ce88923c48c7ea698646f5ba7",
+  "run": 51924818756,
+  "job": 160540267257,
+  "artifact_id": 17903361500,
+  "artifact_sha256": "ab881ead53564cc8a75726ed540e1adf4bd944ba5b85ebfdb9d7f9796cd96298",
+  "coverage_profile_sha256": "8ed9f85a33e2c2a5cc3ac082bd9ae0f50d71ade1fdd9becc12701597455602b9",
+  "database_version": "8.4.13",
+  "fixture_removed": true,
+  "cases": [
+    "blank-legacy-id",
+    "corrupt-blob-content",
+    "event-from-another-run",
+    "event-id-disagreement",
+    "incorrect-inline-size",
+    "missing-blob-manifest",
+    "negative-approver",
+    "noncontiguous-chunk",
+    "retains-scoped-originals",
+    "telemetry-missing-run",
+    "telemetry-sequence-disagreement",
+    "wrong-approval-node"
+  ],
+  "retained_run_file_covered_statements": 61,
+  "retained_run_file_total_statements": 65,
+  "diagnostic_baseline_commit": "1dcfe38877dd9e8f3eaec2ea5d679f8dc6aa3816",
+  "diagnostic_additional_hits_over_baseline": 54,
+  "diagnostic_additional_hits_by_file": {
+    "agentflow/internal/executionstorage/mysql_migration_artifact_evidence.go": 5,
+    "agentflow/internal/executionstorage/mysql_migration_run_evidence.go": 49
+  }
+}

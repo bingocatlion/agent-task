@@ -1,0 +1,33 @@
+{
+  "workflow_commit": "b57592de009dc1e7cfc7a8f6ac86f9f788806fe6",
+  "local_test_source_commit": "b07d74a02bb79f93ed0ef0e3d8a579d0072c0696",
+  "toolchain": "go version go1.26.12 darwin/arm64",
+  "docker": {
+    "server_version": "29.7.2",
+    "cgroup_version": "2",
+    "storage_driver": "overlay2",
+    "image_manifest": "alpine@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc",
+    "image_platform": "linux/arm64"
+  },
+  "test": "TestDockerSandboxResourceLimitsOnLiveDaemon",
+  "elapsed_seconds": [1.55, 1.39, 1.35],
+  "passed": 3,
+  "skipped": 0,
+  "test_exit": 0,
+  "observed": {
+    "cpu_millicores": 250,
+    "memory_mib": 64,
+    "pids_limit": 32,
+    "changed_limits_replace_container_and_retain_workspace": true,
+    "unchanged_limits_reuse_container": true,
+    "daemon_rejected_storage_quota_option_and_workspace_remained_writable": true,
+    "owned_test_container_set_unchanged_after_cleanup": true
+  },
+  "test_event_log_sha256": "8317a2530d42d6f74abbb8d225d183b61f7256f1bc0623366db1061cb0c7402e",
+  "local_profile_sha256": "ce109cfc70574f7286a7c2f6972abf057b52a10f2a9f1e01868b37c70d06bc51",
+  "coverage_diagnostic": {
+    "reference_platform_run": 51944772791,
+    "added_matching_sandbox_docker_statements": 6
+  },
+  "qualification": "Local Docker cgroup v2 verification. Storage quota enforcement on a quota-capable daemon and CI of the final candidate are not established by these runs."
+}

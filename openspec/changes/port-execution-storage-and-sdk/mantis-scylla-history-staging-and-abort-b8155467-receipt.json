@@ -37,5 +37,25 @@
     "additional_matched_statements_after_deduplicating_prior_local_evidence": 23
   },
   "linux_arm64_qa_run": 51954870366,
-  "qualification": "Local binary and workflow step reproduction. The Linux candidate aggregate and physical RF3 release acceptance remain open."
+  "linux_arm64_verified_artifact": {
+    "job": 160634806632,
+    "artifact": 17916122148,
+    "artifact_sha256": "f8b51d5429136572715106cbfd3ce81db5db928c4ab1647d886c7fed9f619e6a",
+    "source_commit": "b8155467c10f451f59435a20d52e55abf077266d",
+    "toolchain": "go version go1.26.12 linux/arm64",
+    "execution_binary_sha256": "9e617ad24e5bb1771533b5c23d5f66b9e43546f7be0673bf806b4d1b4a99d7a2",
+    "runner_binary_sha256": "734e6be4194fb49905f0e2d5115cbcabdb114595b707e4c022a7d9d783e59315",
+    "process_profile_sha256": "eecef021b7008d009d2c3fc8bd5b11d2fef8c2659639750a6dcbeaa2b55753b2",
+    "report_verdict_sha256": "6787fbf57cea2900feb265195a8ced97749ea554d5d90b919836f5c4e355220e",
+    "verified": [
+      "Original Issue, MR repository anchor and Insight history with source-free CLI and Make replay",
+      "Offline abort restores the original writer and rejects the candidate writer",
+      "Native recommission and ordinary runtime restart with the original Runner",
+      "Historical and live business reports, scoped readback and durable restart"
+    ],
+    "matching_amd64_baseline_statements_added": 23,
+    "coverage_block_map_mismatches": 0,
+    "fixture_and_cleanup_checks_passed": true
+  },
+  "qualification": "The Linux ARM64 job verified the candidate artifact. Matching blocks against the previous amd64 aggregate is a diagnostic. Final source aggregate and physical RF3 release acceptance remain open."
 }

@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - b57592de 将真实 Docker Runner 的资源约束纳入同提交 Platform 验收。本地 cgroup v2 连跑三次均通过，读回 250 毫核、64 MiB 和 32 个进程上限。相同配置重用容器，调整配置后重建容器并保留工作区。当前 Docker 驱动拒绝磁盘配额配置，回归验证工作区仍可写。夹具已清理，较整仓基线新增 6 条本地语句命中。 [Runner 沙箱回执](mantis-docker-runner-limits-b57592de-receipt.json)
   - 2124c4ea 用真实 MySQL 8.4.13 验证 SQL 001 第一段 DDL 已提交后的报错与安装中断。启动审计拒绝未结迁移，显式升级保留两条原尝试记录和旧日志，并补齐生成列。账本摘要或物理索引偏移时启动均被拒绝，恢复后完整审核与启动成功。原派发审计和旧 Run 回归两项均通过，夹具已清理。相对 7d0ea119 的正式明细去重后新增 13 条本地命中。 [双库回执](mantis-startup-and-runner-storage-dc5ba6b2-receipt.json)
   - 7d0ea119 的正式 Go 语句覆盖率为 84.1352%（138,283 / 164,358）。99 项上游作业通过，覆盖率和最终放行检查仍失败。与 50eda556 的逐语句明细对齐后，新命中 87 条、少命中 31 条，净增 56 条，距 84.8% 还差 1,093 条。 [整仓回执](mantis-platform-go-coverage-51944772791-receipt.json) [正式汇总](https://github.com/bingocatlion/agent-task/actions/runs/51944772791/job/160616887790)
   - becf6a22 的澄清 SSE 回归以确定的顺序验证订阅后作业完成、取消和权限撤销，原有 3 项断开与重连用例也通过。新增用例连跑 10 次。澄清与 ScyllaDB 历史派发专项相对 7d0ea119 的正式明细分别新增 11 和 12 条本地命中。正式结果由后续同提交 CI 汇总。
@@ -226,6 +227,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 容量脚本 7ea1d8e7 为新建和重放写入记录服务端 p95、p99 对应的实际请求和阶段耗时。客户端往返单列。达到门槛的样本单独计数，证据不足沿用原判定。容量与多数派恢复脚本的 21 项本地合约测试通过。 [诊断提交](https://github.com/bingocatlion/agent-task/commit/7ea1d8e7594d0f08d0d127952f65e30d008a901e)
   - 进化策略的 2 项托管回归均通过。成员降权后系统保留失败回放并停止继续修正。平台管理员无法强制发布正在执行的灰度。 [灰度回归](https://github.com/bingocatlion/agent-task/actions/runs/51208459257) [降权回归](https://github.com/bingocatlion/agent-task/actions/runs/51211587029)
 - [ ] 4.4 Validate export, import, audit and rollback with real MySQL source data.
+  - b8155467 的 Linux ARM64 专项全部通过，已下载并核对同提交制品 SHA-256、两段实际运行回执及两份历史归档清理日志。真实 Runner 恢复、普通 API 重启以及历史和实时联合报表均通过，较 7d0ea119 的 amd64 明细新增 23 个匹配语句，证实此前的本地结果。b07d74a0 已进入下一轮 Linux ARM64 专项，追加取消回迁和四种原运行回迁验收。 [专项回执](mantis-scylla-history-staging-and-abort-b8155467-receipt.json) [后续专项](https://github.com/bingocatlion/agent-task/actions/runs/51958404608)
   - 559542ff 将四种 ScyllaDB 原运行回迁纳入 ARM64 真库和 Platform 证据门禁。已结算运行保留原 ID、原时间证据、稀疏游标和二进制产物，MySQL 独立读回与原暂存回执一致。未结算任务、错位索引和旧 Runner 任务版本变化均被拒绝，未返回迁移计划。四种本地双库夹具均通过并清理，较 7d0ea119 和已有本地证据去重后再新增 18 条进程覆盖命中。 [真库回执](mantis-scylla-reverse-history-559542ff-receipt.json)
   - b8155467 将历史报表暂存与中止纳入 Platform 的 ARM64 原生进程覆盖。用 b1ffbf5b 同源码制品在本地真实 MySQL 8.4.13 和认证 TLS ScyllaDB 2026.2.12 通过两项复验。旧记录、原始时间戳和来源清册可独立核对，断开源库后 CLI 与 Make 返回原回执。v2 中止后原库写入恢复，候选 Worker 仍被拒绝。两个夹具均已清理，较 7d0ea119 新增 23 条去重的本地进程覆盖命中。 [本地验收回执](mantis-scylla-history-staging-and-abort-b8155467-receipt.json) [Linux ARM64 专项](https://github.com/bingocatlion/agent-task/actions/runs/51954870366)
   - 2082c939 将领单前取消的 Run 回迁加入原生进程覆盖，要求核对原始取消记录、断开源库后的 MySQL 快照以及 SQL055 历史与 SQL056 Worker 回读。本地真实双库验收通过，写入闸门失效或迁移日志写入遭拒时均未留下部分数据，重放回执与独立回查一致，夹具已清理。三条路径合计补充 32 条本地映射命中，其中本场景占 9 条。历史报表暂存与中止已通过 b8155467 的 Linux ARM64 专项对应步骤。 [取消回迁验收回执](mantis-scylla-cancelled-return-2082c939-receipt.json)

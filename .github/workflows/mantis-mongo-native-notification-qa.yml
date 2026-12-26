@@ -1,0 +1,64 @@
+name: MongoDB native execution notification coverage QA
+on:
+  push:
+    branches: [codex/mantis-mongo-native-notification-bccd3687-qa]
+permissions:
+  contents: read
+jobs:
+  native-notification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CANDIDATE: bccd3687fafe5c8fa575b23a74a1a86eeddcbd3b
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            mantis/go.sum
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build frontend assets and the native execution test binaries
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          go build -mod=readonly -trimpath -p=2 -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+          go -C mantis build -mod=readonly -trimpath -p=2 -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
+          for binary in mantis-runner mantis-hub; do
+            go version -m "$RUNNER_TEMP/$binary" | grep -F "vcs.revision=$CANDIDATE"
+          done
+      - name: Verify Stream binding, Runner delivery, approvals and Hub writeback
+        run: |
+          export MANTIS_RUNNER_BIN="$RUNNER_TEMP/mantis-runner"
+          export MANTIS_HUB_BIN="$RUNNER_TEMP/mantis-hub"
+          evidence="$RUNNER_TEMP/mongo-http-notifications"
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" http-notifications
+          grep -Fx "$CANDIDATE" "$evidence/provenance.txt"
+          grep -Fx 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
+          jq -e '.suite == "http-notifications" and .fixed_http.passed and
+            .fixed_http.test_results == {"TestMongoFixedExecutionBindsDingTalkAndDeliversWorkflow":"pass"} and
+            .fixed_http.files_without_hits == []' "$evidence/test-summary.json"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mongodb-http-notifications-verdict
+          path: |
+            ${{ runner.temp }}/mongo-http-notifications/provenance.txt
+            ${{ runner.temp }}/mongo-http-notifications/test-summary.json
+            ${{ runner.temp }}/mongo-http-notifications/status.txt
+            ${{ runner.temp }}/mongo-http-notifications/coverage.out
+          if-no-files-found: warn

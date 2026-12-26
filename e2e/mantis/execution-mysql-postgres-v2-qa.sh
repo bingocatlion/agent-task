@@ -5,13 +5,14 @@ set -euo pipefail
 umask 077
 
 if (( $# < 1 || $# > 2 )); then
-  printf 'usage: %s evidence-directory [stage|authorize|abort|space-artifacts|space-timeline|space-registration|insight-replay|repository-contracts]\n' "$0" >&2
+  printf 'usage: %s evidence-directory [stage|authorize|abort|forward-evidence|space-artifacts|space-timeline|space-registration|insight-replay|repository-contracts]\n' "$0" >&2
   exit 2
 fi
 mode=${2:-stage}
 relational_contract=''
 case "$mode" in
   stage) handoff_mode='' ;;
+  forward-evidence) handoff_mode='' ; relational_contract=forward-evidence ;;
   space-artifacts) handoff_mode='' ; relational_contract=space-artifact-contract ;;
   space-timeline) handoff_mode='' ; relational_contract=space-timeline-contract ;;
   space-registration) handoff_mode='' ; relational_contract=space-registration-contract ;;
@@ -230,6 +231,63 @@ grant_postgres_contract_roles() {
     -v runtime_role=fixture_runtime -v backup_role=fixture_reader \
     <deploy/execution/postgres/roles.sql >"$scratch/contract-roles.log" 2>&1
 }
+
+if [[ $mode == forward-evidence ]]; then
+  phase=forward-evidence-tests
+  selector=TestMySQLMigrationSourceEvidence
+  test_status=0
+  MANTIS_EXECUTION_TEST_MYSQL_SOURCE_EVIDENCE_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$mysql_db?parseTime=true" \
+    MANTIS_EXECUTION_TEST_MIGRATION_PLAN_MYSQL_READER_DSN="fixture_reader:$mysql_reader@tcp(127.0.0.1:$mysql_port)/$mysql_db?parseTime=true" \
+    MANTIS_EXECUTION_TEST_STAGE_POSTGRES_MIGRATOR_DSN="$(postgres_url fixture_admin "$pg_admin")" \
+    MANTIS_EXECUTION_TEST_STAGE_POSTGRES_RUNTIME_DSN="$(postgres_url fixture_runtime "$pg_runtime")" \
+    MANTIS_EXECUTION_TEST_MIGRATION_PLAN_POSTGRES_READER_DSN="$(postgres_url fixture_reader "$pg_reader")" \
+    go test -mod=readonly -p=2 -count=1 -timeout=8m -json -covermode=set -coverpkg=agentflow/internal/... \
+    -coverprofile="$scratch/coverage.out" ./cmd/agentflow -run "^$selector$" \
+    >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_status=$?
+
+  phase=forward-evidence-verification
+  python3 - "$scratch/test.jsonl" "$evidence/test-summary.json" "$selector" "$test_status" <<'PY'
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import sys
+
+events, report, root, status = sys.argv[1:]
+settled = root + "/settled_root"
+stage = settled + "/postgres_stage"
+families = stage + "/nested_run_families"
+expected = Counter([root, settled, stage, stage + "/frozen_project", families, families + "/migration_plan"])
+passed, packages = Counter(), 0
+failed, skipped, locations = set(), set(), set()
+for line in Path(events).open(encoding="utf-8"):
+    event = json.loads(line)
+    if event.get("Package") != "agentflow/cmd/agentflow":
+        continue
+    name, action = event.get("Test"), event.get("Action")
+    if name is None and action == "pass":
+        packages += 1
+    elif name and action == "pass":
+        passed[name] += 1
+    elif name and action == "fail":
+        failed.add(name)
+    elif name and action == "skip":
+        skipped.add(name)
+    elif action == "output":
+        location = re.match(r"\s*(execution_migration_\w+_test\.go:\d+):", event.get("Output", ""))
+        if location:
+            locations.add(location.group(1))
+verified = status == "0" and packages == 1 and passed == expected and not failed and not skipped
+Path(report).write_text(json.dumps({
+    "verified": verified, "test_exit": int(status), "expected": sorted(expected),
+    "passed": sorted(passed), "failed": sorted(failed), "skipped": sorted(skipped),
+    "locations": sorted(locations),
+}, indent=2) + "\n", encoding="utf-8")
+sys.exit(not verified)
+PY
+  phase=complete
+  exit 0
+fi
 
 if [[ -n $relational_contract ]]; then
   packages=(./internal/repo ./internal/httpapi)

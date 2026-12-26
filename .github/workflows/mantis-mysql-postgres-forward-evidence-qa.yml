@@ -1,0 +1,51 @@
+name: Mantis MySQL PostgreSQL forward evidence QA
+
+on:
+  push:
+    branches: [codex/mantis-mysql-postgres-forward-evidence-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  forward-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify source evidence, historical staging and independent reads
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/mysql-postgres-forward-evidence"
+          bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence" forward-evidence
+          grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq 'mode=forward-evidence' "$evidence/provenance.txt"
+          cmp -s "$evidence/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.verified and (.passed | length == 6)' "$evidence/test-summary.json" >/dev/null
+          for prefix in mysql_migration_settled_root mysql_migration_source_evidence postgres_migration_project_stage postgres_migration_stage; do
+            awk -v path="agentflow/internal/executionstorage/$prefix.go:" \
+              'index($1, path) == 1 && $2 > 0 && $3 == 1 { hit = 1 } END { exit !hit }' "$evidence/coverage.out"
+          done
+      - name: Publish forward-staging evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-postgres-forward-evidence
+          path: ${{ runner.temp }}/mysql-postgres-forward-evidence
+          if-no-files-found: error

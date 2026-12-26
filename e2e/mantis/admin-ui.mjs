@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 export async function verifyAdministration({ owner, admin, member, reader, base, project, env, go, wait, confirm, select, capture }) {
   const open = (page, key) => go(page, "#/admin/" + key + "?project=" + project);
@@ -83,14 +84,18 @@ export async function verifyAdministration({ owner, admin, member, reader, base,
   await create(owner, "skills", "Admin proof skill", "/api/skills", []);
   await button(row(owner, "Admin proof skill"), "Files").click();
   await button(owner, "Replace files").click();
-  await dialog(owner).locator('input[type="file"]').setInputFiles({
+  const replaceFiles = owner.getByRole("dialog", { name: "Replace files", exact: true });
+  await replaceFiles.locator('input[type="file"]').setInputFiles({
     name: "SKILL.md", mimeType: "text/markdown", buffer: Buffer.from("---\nname: admin-proof-skill\ndescription: Fixture\n---\nFixture.\n"),
   });
-  await button(dialog(owner), "Save").click();
-  await dialog(owner).waitFor({ state: "hidden" });
+  await button(replaceFiles, "Upload").click();
+  await replaceFiles.waitFor({ state: "hidden" });
   await button(row(owner, "Admin proof skill"), "Files").click();
-  await wait(owner.getByRole("link", { name: "Download", exact: true }));
-  assert.match(await (await owner.request.get(base + await owner.getByRole("link", { name: "Download", exact: true }).getAttribute("href"))).text(), /Fixture/);
+  const downloadEvent = owner.waitForEvent("download");
+  await button(owner, "Download").click();
+  const download = await downloadEvent;
+  assert.equal(download.suggestedFilename(), "SKILL.md");
+  assert.match(await readFile(await download.path(), "utf8"), /Fixture/);
   await button(owner, "Close").click();
 
   await open(owner, "mcp");

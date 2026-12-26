@@ -119,3 +119,66 @@ func TestSOPAssertionGenerationUsesSelectedExecutionAuthority(t *testing.T) {
 		t.Fatalf("model called %d times after reading selected and unavailable credentials", modelCalls)
 	}
 }
+
+func TestSOPPolicyModelsUseSelectedAccountAndProvider(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "")
+	env := newEvoTestEnv(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const projectID = "evo-p"
+	must(selected.PutUser(domain.User{ID: env.user.ID, StaffID: env.user.StaffID, LoginName: env.user.LoginName}))
+	_, err = env.store.UpdateUserCredentials(env.user.ID, repo.UserCredentialUpdate{CodexAPIKey: "fixture-primary-codex"})
+	must(err)
+	_, err = selected.UpdateUserCredentials(env.user.ID, repo.UserCredentialUpdate{
+		CodexAPIKey: "fixture-selected-codex", ClaudeCodeAPIKey: "fixture-selected-claude",
+	})
+	must(err)
+	must(selected.PutProject(domain.Project{ID: projectID, Name: "Selected policy project", OwnerID: env.user.ID}))
+	must(selected.PutWorkflow(env.wf))
+
+	build := func(accounts accountstore.Store) (*evolutionHandlers, *gin.Engine) {
+		d := &deps{repo: env.store}
+		ExecutionHTTPStorage{Projects: selected.ProjectsRepo, Runs: selected.RunsRepo,
+			Accounts: accounts, Workflows: selected.CatalogRepo}.configure(d)
+		handler, router := newEvolutionHandlers(d), gin.New()
+		registerEvolutionRoutes(router, handler)
+		return handler, router
+	}
+	_, router := build(selected.UsersRepo)
+	target := "/api/evolution/sops/" + env.wf.ID + "/policy?projectId=" + projectID
+	const codexModel = "codex:fixture-codex-model"
+	const claudeModel = "claude-code:fixture-claude-model"
+	for _, model := range []string{codexModel, claudeModel} {
+		response := requestJSONAuthed[domain.EvoSOPPolicy](t, router, env.user, http.MethodPut, target,
+			map[string]string{"model": model}, http.StatusOK)
+		if response.Model != model || response.UpdatedBy != env.user.ID {
+			t.Fatalf("saved model = %q, owner = %d", response.Model, response.UpdatedBy)
+		}
+	}
+	_, err = selected.UpdateUserCredentials(env.user.ID, repo.UserCredentialUpdate{CodexAPIKeyClear: true})
+	must(err)
+	requestJSONAuthed[map[string]string](t, router, env.user, http.MethodPut, target,
+		map[string]string{"model": codexModel}, http.StatusBadRequest)
+
+	// The identity projection remains available for authorization, but the store cannot provide model credentials.
+	unavailable, unavailableRouter := build(struct{ accountstore.Store }{selected.UsersRepo})
+	requestJSONAuthed[map[string]string](t, unavailableRouter, env.user, http.MethodPut, target,
+		map[string]string{"model": claudeModel}, http.StatusServiceUnavailable)
+	saved := env.store.EvoSOPPolicy(projectID, env.wf.ID)
+	if saved.Model != claudeModel || saved.UpdatedBy != env.user.ID {
+		t.Fatal("a denied update replaced the authorized policy")
+	}
+	if reason := unavailable.diagnoseSOPAutoBlockReason(projectID, env.wf, saved, domain.EvoBudgetStatus{}, nil, nil, time.Now().UTC()); !strings.Contains(reason, "账号不可用") {
+		t.Fatalf("diagnosis used a primary-account fallback: %s", reason)
+	}
+}

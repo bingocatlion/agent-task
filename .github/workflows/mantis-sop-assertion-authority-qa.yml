@@ -34,10 +34,10 @@ jobs:
           go version >> "$evidence/provenance.txt"
           go test -mod=readonly -p=2 -count=1 -timeout=2m -json -covermode=set -coverpkg=agentflow/internal/... \
             -coverprofile="$evidence/coverage.out" ./internal/httpapi \
-            -run '^(TestSOPAssertionGenerationUsesSelectedExecutionAuthority|TestSOPAssertionsGenerateSaveAndAutoReleaseGuard)$' \
+            -run '^(TestSOPAssertionGenerationUsesSelectedExecutionAuthority|TestSOPAssertionsGenerateSaveAndAutoReleaseGuard|TestSOPPolicyModelsUseSelectedAccountAndProvider)$' \
             > "$RUNNER_TEMP/sop-assertion-events.jsonl"
           jq -es '[.[] | select(.Action == "pass" and .Test != null) | .Test] | sort |
-            . == ["TestSOPAssertionGenerationUsesSelectedExecutionAuthority", "TestSOPAssertionsGenerateSaveAndAutoReleaseGuard"]' \
+            . == ["TestSOPAssertionGenerationUsesSelectedExecutionAuthority", "TestSOPAssertionsGenerateSaveAndAutoReleaseGuard", "TestSOPPolicyModelsUseSelectedAccountAndProvider"]' \
             "$RUNNER_TEMP/sop-assertion-events.jsonl" > "$evidence/verification.json"
           sha256sum "$evidence/coverage.out" | cut -d ' ' -f1 > "$evidence/coverage.sha256"
       - name: Preserve coverage and sanitized verification

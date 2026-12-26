@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -209,47 +210,24 @@ func (h *evolutionHandlers) putSOPPolicy(c *gin.Context) {
 	}
 	if req.Model != nil {
 		model := strings.TrimSpace(*req.Model)
-		if model != "" {
-			if assistantModelUnspecified(model) {
-				model = ""
-			} else {
-				norm, err := normalizeFeatureModel(model)
+		if assistantModelUnspecified(model) {
+			model = ""
+		} else {
+			model, err = normalizeFeatureModel(model)
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
+			if current, loggedIn := h.requestUser(c.Request, true); loggedIn {
+				user, found := h.readEvolutionAccount(current.ID)
+				if !found {
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": "无法读取当前执行账号的模型配置"})
+					return
+				}
+				model, err = h.resolveSOPPolicyModel(c.Request.Context(), user, model)
 				if err != nil {
 					c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 					return
-				}
-				if current, loggedIn := h.requestUser(c.Request, true); loggedIn {
-					if user, ok := h.repo.User(current.ID); ok {
-						resolved, err := resolveFeatureModel(user, norm)
-						catalog := assistantModelsForRequest(c.Request.Context(), user, norm)
-						inCatalog := func(id string) bool {
-							if assistantCatalogLists(catalog, id) {
-								return true
-							}
-							if key, found := h.repo.SharedCodeBuddyKey(); found && strings.TrimSpace(key.APIKey) != "" {
-								if m, ok := key.Model(id); ok && m != "" {
-									return true
-								}
-							}
-							return false
-						}
-						if err == nil && resolved != "" {
-							if len(catalog.Models) > 0 && !inCatalog(resolved) && !inCatalog(norm) {
-								c.JSON(http.StatusBadRequest, gin.H{"error": "所选模型不在当前可用模型列表中，请重新选择"})
-								return
-							}
-							model = resolved
-						} else if inCatalog(norm) {
-							model = norm
-						} else {
-							c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-							return
-						}
-					} else {
-						model = norm
-					}
-				} else {
-					model = norm
 				}
 			}
 		}
@@ -276,6 +254,38 @@ func (h *evolutionHandlers) putSOPPolicy(c *gin.Context) {
 		go h.checkSOPBatchAutoTrigger(saved)
 	}
 	c.JSON(http.StatusOK, saved)
+}
+
+// resolveSOPPolicyModel validates the explicit model before persisting the policy.
+// CodeBuddy has deployment and shared catalogs. Other CLIs validate a concrete
+// model with their own configured credentials and let the gateway resolve it.
+func (h *evolutionHandlers) resolveSOPPolicyModel(ctx context.Context, user domain.User, model string) (string, error) {
+	resolved, err := resolveFeatureModel(user, model)
+	engine, _ := assistantModelEngine(model)
+	if engine != assistantEngineCodeBuddy {
+		return resolved, err
+	}
+	catalog := assistantModelsForRequest(ctx, user, model)
+	listed := func(id string) bool {
+		if assistantCatalogLists(catalog, id) {
+			return true
+		}
+		if key, found := h.repo.SharedCodeBuddyKey(); found && strings.TrimSpace(key.APIKey) != "" {
+			match, ok := key.Model(id)
+			return ok && match != ""
+		}
+		return false
+	}
+	if err != nil {
+		if listed(model) {
+			return model, nil
+		}
+		return "", err
+	}
+	if len(catalog.Models) > 0 && !listed(resolved) && !listed(model) {
+		return "", errors.New("所选模型不在当前可用模型列表中，请重新选择")
+	}
+	return resolved, nil
 }
 
 // optimizeSOP initiates an optimization proposal for the SOP's highest-impact evolvable asset.
@@ -1307,11 +1317,11 @@ func (h *evolutionHandlers) diagnoseSOPAutoBlockReason(
 	if policy.UpdatedBy <= 0 {
 		return "自动进化策略未绑定执行账号，请重新保存一次策略或关闭再开启开关"
 	}
-	user, ok := h.repo.User(policy.UpdatedBy)
+	user, ok := h.readEvolutionAccount(policy.UpdatedBy)
 	if !ok {
 		return "开启自动进化的账号不可用，请重新保存一次策略"
 	}
-	isAdmin := strings.TrimSpace(user.LoginName) != "" && h.repo.IsPlatformAdmin(strings.TrimSpace(user.LoginName))
+	isAdmin := strings.TrimSpace(user.LoginName) != "" && h.currentPlatformAdmin(strings.TrimSpace(user.LoginName), user.ID)
 	if !isAdmin && !h.projectMemberWrites(projectID, user.ID) {
 		return "开启自动进化的账号已失去项目写权限，请由具备写权限的成员重新保存策略"
 	}

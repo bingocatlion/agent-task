@@ -1,0 +1,48 @@
+{
+  "status": "all-business-tests-passed-two-coverage-receipts-verified",
+  "run": 51900070489,
+  "job": 160461240190,
+  "source_commit": "ce65d6c0745a24b59052297fd46fe03ccaa8b4c8",
+  "platform_source_commit": "554ec62845f40848d6f0943128b9a0e9557edf39",
+  "platform_run": 51896549351,
+  "artifact_id": 17893368388,
+  "artifact_sha256": "412cf3acaa3f997ee4100b52242f09f2dedef861bda325dbc3182a9e66c0ff2f",
+  "scenarios": {
+    "script-chain": {
+      "test": "TestScyllaNativeChainThroughHTTPAndProductionRunner",
+      "test_passed": true,
+      "cleanup_exit": 0,
+      "coverage_admitted": true,
+      "coverage_sha256": "2f45a738024b342518b3c729cb656f6bc5738611384ed27d2a01a525d201a891",
+      "additional_statements": 5,
+      "unmatched_covered_blocks_excluded": 0
+    },
+    "gate-rework": {
+      "test": "TestScyllaNativeGateReworkThroughHTTPAndProductionRunner",
+      "test_passed": true,
+      "cleanup_exit": 0,
+      "coverage_admitted": false,
+      "coverage_reason": "The test uses fixed_execution_native.go, while the receipt incorrectly expected the generic run_gate_rejection.go handler."
+    },
+    "cleanup-recovery": {
+      "test": "TestScyllaExecutionBinaryRunnerRecoversCleanupBeforeRelease",
+      "test_passed": true,
+      "cleanup_exit": 0,
+      "coverage_admitted": true,
+      "coverage_sha256": "935ce32ef8f0cab101547f749fb7f9ae6aa8d2e29e6113990598425522751675",
+      "additional_statements": 0,
+      "unmatched_covered_blocks_excluded": 0
+    }
+  },
+  "scylla_additional_statements": 5,
+  "mongodb_browser_additional_statements_against_latest_platform": 27,
+  "combined_unique_additional_statements_against_latest_platform": 32,
+  "top_files": {
+    "agentflow/internal/runstore/mongodb/run_http_list.go": 20,
+    "agentflow/internal/httpapi/fixed_execution_server.go": 5,
+    "agentflow/internal/runstore/scylladb/run_http.go": 4,
+    "agentflow/internal/runstore/mongodb/issue_closure.go": 2,
+    "agentflow/internal/runstore/mongodb/issue_task_reconciliation.go": 1
+  },
+  "scope": "ScyllaDB native Runner script and cleanup on a single-node CI fixture, with in-process HTTP and both native executable counters. Rework verified behavior and native counters; its file admission check requires a corrected candidate. Whole-Platform and physical RF3 remain separate."
+}

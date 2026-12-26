@@ -1,0 +1,51 @@
+{
+  "source_commit": "b992dc7bbc95e2660303fe54a70364a2c0938843",
+  "prior_scylla_issue_dispatch": [
+    {
+      "source_commit": "14cbb9b1e57072732fc3b190cf4d4636928eb209",
+      "run_id": 51990597118,
+      "job_id": 160747686166,
+      "outcome": "run detail read failed during Runner-to-approval polling; the job did not retain the HTTP status"
+    },
+    {
+      "source_commit": "8e80d534b8e6f7602077a719a7a52ed8bf05baf6",
+      "run_id": 51994608214,
+      "job_id": 160760453054,
+      "outcome": "success"
+    }
+  ],
+  "verified_contract": [
+    "Run detail distinguishes a missing run from unavailable detail or access storage.",
+    "A sealed native Runner receipt supplies only the detail cursor and original Run metadata. Queries of original events still verify the task authority.",
+    "A peer can read a settled run or a waiting approval and its original artifact with the live Runner task partition unavailable.",
+    "An unreadable live Runner cursor still fails the detail read. Unauthorized callers cannot obtain the detail."
+  ],
+  "local_regression": {
+    "httpapi_passed": 12,
+    "sql_repo_passed": 4,
+    "mongodb_fixture_skipped": 1,
+    "go_test_events_sha256": "68aa12a971f3f725999c5804acd7d6c356c47b33ed17ad7756486c681bb7c9bd",
+    "scylladb": {
+      "version": "2025.1.17",
+      "profile": "single-node ARM64 isolated correctness fixture",
+      "timeline_repeats_passed": 3,
+      "waiting_approval_passed": 1,
+      "timeline_log_sha256": "cc8841b034dfc07d0157cd51861635da07637912c1d3051178c21e79dca5534d",
+      "waiting_log_sha256": "5e4e7bbbaee0121ea235615568b751fe41e3ca4c4e8953e4d8186e82ffd9b3aa",
+      "isolated_fixtures_remaining": 0
+    },
+    "failure_report": {
+      "passes_and_failures_preserved": true,
+      "retains_only_status_and_allowlisted_failure_code": true,
+      "failure_report_sha256": "08d3de0f039cea4093c7bb69b1f749fd129cb479b0c1cadcb64b217d0ed3a48d"
+    }
+  },
+  "same_commit_linux_issue_dispatch": {
+    "run_id": 51996799952,
+    "state_at_recording": "queued"
+  },
+  "pending": [
+    "Same-commit Platform coverage aggregation",
+    "Final physical RF3 and release gates"
+  ]
+}

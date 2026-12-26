@@ -214,6 +214,16 @@ func TestRunnerCheckpointRecoveryOnHost(t *testing.T) {
 	apply := func(seed, archive []byte) (domain.SignedRunnerRecovery, error) {
 		return RecoverOnHost(t.Context(), root, seed, grant, fence, bytes.NewReader(archive))
 	}
+	expiredGrant := grant
+	expiredGrant.UntilMS = time.Now().Add(-time.Minute).UnixMilli()
+	expiredFence := &localRecoveryFence{recoveryFixtureFence: recoveryFixtureFence{expiredGrant}}
+	expiredResult, err := RecoverOnHost(t.Context(), root, key.Seed(), expiredGrant, expiredFence, bytes.NewReader(body))
+	if !errors.Is(err, errBoundWorkspaceIdentity) || expiredResult != (domain.SignedRunnerRecovery{}) {
+		t.Fatalf("expired grant returned receipt %+v, err=%v", expiredResult, err)
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Fatalf("expired grant published workspace, stat err=%v", err)
+	}
 	if _, err := apply(key.Seed(), body); err == nil {
 		t.Fatal("lost publication fence accepted")
 	}
@@ -234,6 +244,24 @@ func TestRunnerCheckpointRecoveryOnHost(t *testing.T) {
 	fence.lost = true
 	if again, err := apply(key.Seed(), nil); err != nil || again != result {
 		t.Fatalf("lost response did not resolve to the same identity: %v", err)
+	}
+	unavailable := target + "-unavailable"
+	if err := os.Rename(target, unavailable); err != nil {
+		t.Fatal(err)
+	}
+	fence.lost = false
+	retry, err := apply(key.Seed(), body)
+	if !errors.Is(err, errBoundWorkspaceIdentity) || retry != (domain.SignedRunnerRecovery{}) {
+		t.Fatalf("retry with a missing published workspace returned receipt %+v, err=%v", retry, err)
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Fatalf("retry replaced the published workspace, stat err=%v", err)
+	}
+	if err := os.Rename(unavailable, target); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := apply(key.Seed(), nil); err != nil || again != result {
+		t.Fatalf("restored workspace did not resolve to the original identity: %v", err)
 	}
 	result.WorkspaceIdentity = newWorkspaceNonce()
 	if result.ValidFor(grant) {

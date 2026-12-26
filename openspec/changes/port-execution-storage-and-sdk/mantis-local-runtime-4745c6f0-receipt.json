@@ -194,5 +194,87 @@
     "failed": 0,
     "skipped": 0,
     "fixture_removed": true
+  },
+  "exact_toolchain_portal_recheck": {
+    "rust_version": "1.98.1",
+    "go_version": "1.26.12",
+    "wasm_bindgen_version": "0.2.130",
+    "platform": "darwin/arm64",
+    "acceptance": {
+      "mount": "/team/mantis/",
+      "login": "cookie",
+      "logout": "cleared",
+      "oauthReturn": "run-1798282293506145050473014660178",
+      "routeAudit": {
+        "requests": 86,
+        "operations": [
+          "approveRunNode",
+          "finishTeamPortalSignIn",
+          "getExecutionSession",
+          "getRun",
+          "getTeamPortalConfig",
+          "getTeamPortalSession",
+          "invokeTeamExecutionMcp",
+          "listProjects",
+          "listRunLogs",
+          "listRunTelemetry",
+          "listRuns",
+          "signInExecutionWithPassword",
+          "signOutExecution",
+          "startTeamPortalSignIn",
+          "streamRun",
+          "streamRunBrowser"
+        ]
+      },
+      "portalBootstrap": {
+        "path": "/team/mantis/api/mantis-portal",
+        "session": "/team/mantis/api/mantis-portal/session",
+        "noStore": true,
+        "wasm": true
+      },
+      "portalChat": {
+        "mcp": "/team/mantis/execution/mcp",
+        "mcpStatus": 200,
+        "rpcId": 22,
+        "toolError": false,
+        "stream": "/team/mantis/api/runs/run-1798282293506145050473014660178/browser/stream",
+        "browserState": true
+      },
+      "protocolPreflight": {
+        "supported": 1,
+        "rejected": [
+          "missing",
+          2
+        ],
+        "businessRequestsWhileBlocked": 0,
+        "retry": "signed-in"
+      },
+      "rejectedCallbackReplay": true,
+      "viewerWrite": 403,
+      "crossProjectWrite": 403,
+      "revokedProject": 403,
+      "revokedHubCredential": 403,
+      "rustWasmAssets": [
+        "/team/mantis/assets/mantis_execution_bg-BGpqmozh.wasm"
+      ],
+      "dispatchLinks": {
+        "task": "t_219ff49046bdb8c45c5350eb25bf2b7e8b05d042b34d0aca207eb96207acc949",
+        "runner": "runner-zyuMRntswxTwRXpn",
+        "original": "portal-receipt-original",
+        "originalRun": "run-1798282295206731214954193825628",
+        "latest": "portal-receipt-replacement",
+        "latestRun": "run-1798282295836416738961824757822",
+        "webTask": "t_9c17fe992afbc74d41c75098f2d571335d5387b37548f70c1c24c7f2f92d54ba"
+      },
+      "browserDispatch": {
+        "task": "t_9c17fe992afbc74d41c75098f2d571335d5387b37548f70c1c24c7f2f92d54ba",
+        "run": "run-1798282300863834865333913646092",
+        "request": "runner-dispatch-9efb6263527c83d62255d8c7c82256f7",
+        "originalAttempt": 1,
+        "taskStatus": "review",
+        "artifactSHA256": "9dfaf6495f4a60fb8adc3e6b9c07269ab4fd493ad7dddceaa913061343561bc5"
+      }
+    },
+    "execution_binary_sha256": "8557476b8ff2d78d9a802f6d0ac0a8ae99ccb7fcff6ad829741e14abdd9d26bc"
   }
 }

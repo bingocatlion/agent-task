@@ -2,7 +2,7 @@ name: Mantis integrated RF3 preflight capacity binaries
 
 on:
   push:
-    branches: [codex/mantis-integrated-rf3-f184a1cb-build]
+    branches: [codex/mantis-integrated-rf3-8cd7e939-build]
 
 permissions:
   contents: read
@@ -16,10 +16,11 @@ jobs:
       matrix:
         include:
           - arm: candidate
-            commit: f184a1cbbeb82fa766ffe73ef75990416eea3369
+            commit: 8cd7e939c06bc1211f243aca4413df2ac1a37b81
     env:
       SOURCE_COMMIT: ${{ matrix.commit }}
       CAPACITY_ARM: ${{ matrix.arm }}
+      SOURCE_TREE: 1fe2fc8bc18182cdb462651a3a350adb66b6e88e
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -107,6 +108,7 @@ jobs:
           CGO_ENABLED: '0'
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
           test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
           test "$(go env GOVERSION)" = go1.26.12
           git diff --exit-code -- '*.go' go.mod go.sum migrations

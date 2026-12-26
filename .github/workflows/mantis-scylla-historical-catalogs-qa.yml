@@ -1,0 +1,53 @@
+name: Mantis ScyllaDB historical catalog QA
+on:
+  push:
+    branches: [codex/mantis-scylla-historical-catalogs-qa]
+permissions:
+  contents: read
+jobs:
+  historical-catalogs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 661fadf1a2b15c594e04d1fe532fe8770f056e93
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets required by the ScyllaDB test package
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Verify seven historical migration paths on the pinned ScyllaDB image
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = 661fadf1a2b15c594e04d1fe532fe8770f056e93
+          evidence="$RUNNER_TEMP/mantis-scylla-historical-catalogs"
+          bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" historical-catalogs
+          grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
+          jq -e '.shard == "historical-catalogs" and .required_test_passed and .passed == 7 and
+            .historical_catalog_tests_not_passed == [] and .failed_tests == [] and
+            .missing_results == [] and .optional_skip_events == 0' "$evidence/test-summary.json" >/dev/null
+          sha256sum "$evidence/coverage.out" | cut -d ' ' -f 1 > "$evidence/coverage.sha256"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-scylla-historical-catalogs
+          path: |
+            ${{ runner.temp }}/mantis-scylla-historical-catalogs/provenance.txt
+            ${{ runner.temp }}/mantis-scylla-historical-catalogs/test-plan.json
+            ${{ runner.temp }}/mantis-scylla-historical-catalogs/test-summary.json
+            ${{ runner.temp }}/mantis-scylla-historical-catalogs/status.txt
+            ${{ runner.temp }}/mantis-scylla-historical-catalogs/coverage.out
+            ${{ runner.temp }}/mantis-scylla-historical-catalogs/coverage.sha256
+            ${{ runner.temp }}/mantis-scylla-historical-catalogs/image.txt
+          if-no-files-found: warn

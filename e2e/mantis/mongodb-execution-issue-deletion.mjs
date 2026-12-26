@@ -28,6 +28,7 @@ const pageErrors = [];
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const deleteLabel = "Delete requirement";
 const resumeLabel = "Continue deletion";
+let stage = "open-issue";
 
 async function openIssue(page, origin) {
   await page.goto(origin + "/execution/" + issueHash, { waitUntil: "domcontentloaded" });
@@ -93,6 +94,7 @@ try {
     newPage(env.MANTIS_TEST_EXECUTION_WRITER),
     newPage(env.MANTIS_TEST_EXECUTION_VIEWER),
   ]);
+  stage = "authorize";
   const session = await writer.request.get(api + "/api/auth/current");
   assert.equal(session.status(), 200);
   assert.equal((await session.json()).issueDeletionEnabled, true);
@@ -101,6 +103,7 @@ try {
   assert.equal(await button(viewer, resumeLabel).count(), 0);
   assert.equal((await directDelete(viewer, api, true)).status(), 403);
 
+  stage = "dispatch";
   await button(writer, "Start LOOP").click();
   const dispatch = writer.getByRole("dialog", { name: "Start LOOP", exact: true });
   await dispatch.getByRole("combobox", { name: "Runner", exact: true }).click();
@@ -120,10 +123,12 @@ try {
   const node = name => writer.locator("article").filter({ has: writer.getByRole("heading", { name, exact: true }) });
   await node("Proof").getByText(proof, { exact: true }).waitFor();
   await node("Review").getByText("Awaiting approval", { exact: true }).waitFor();
+  stage = "active-guard";
   const active = await directDelete(writer, api, true);
   assert.equal(active.status(), 409);
   assert.equal((await active.json()).code, "issue_delete_busy");
 
+  stage = "approve";
   await button(node("Review"), "Approve node").click();
   const approval = writer.getByRole("dialog", { name: "Approve node", exact: true });
   await approval.getByLabel("Notes").fill("Reviewed the original native execution before confirming deletion");
@@ -131,30 +136,36 @@ try {
   await button(approval, "Confirm").click();
   assert.equal((await approved).status(), 200);
   await node("Review").getByText("Approved by startup-reviewer", { exact: true }).waitFor();
+  stage = "settlement";
   await writer.waitForFunction(async path => {
     const response = await fetch(path);
     return response.ok && (await response.json()).issue?.status === "in_review";
   }, issuePath);
   await openIssue(writer, api);
   await writer.getByRole("table", { name: "Related runs", exact: true }).locator('a[href="' + runHash + '"]').waitFor();
+  stage = "confirmation-guard";
   const required = await directDelete(writer, api, false);
   assert.equal(required.status(), 409);
   assert.equal((await required.json()).deletionRequiresForce, true);
 
+  stage = "confirm-delete";
   const firstStatus = await confirmDeletion(writer, deleteLabel, "This requirement and its settled run history will be permanently deleted.");
   let status = firstStatus;
   if (status === 202) {
+    stage = "peer-authorization";
     await openIssue(writer, peer);
     await button(writer, resumeLabel).waitFor();
     await openIssue(viewer, peer);
     assert.equal(await button(viewer, resumeLabel).count(), 0);
     assert.equal((await directDelete(viewer, peer, true)).status(), 403);
+    stage = "continue-delete";
     const deadline = Date.now() + 22000;
     while (status === 202 && Date.now() < deadline) {
       status = await confirmDeletion(writer, resumeLabel, "Continue the previously confirmed deletion.");
       if (status === 202) await delay(750);
     }
   }
+  stage = "verify-deleted";
   assert.equal(status, 204, "The original Runner cleanup must complete before the Issue disappears");
   for (const path of [issuePath, runPath]) {
     assert.equal((await viewer.request.get(peer + path)).status(), 404);
@@ -162,9 +173,15 @@ try {
   assert.equal((await writer.request.post(peer + dispatchPath, { data: intent, headers: { Origin: peer } })).status(), 404);
   assert.equal((await directDelete(writer, peer, true)).status(), 204);
   assert.equal((await directDelete(viewer, peer, true)).status(), 403);
+  stage = "check-page-errors";
   assert.deepEqual(pageErrors, []);
   console.log(JSON.stringify({ issue, taskId: original.id, runId: original.runId, active: 409, confirmation: 409,
     firstStatus, deleted: status, viewerDelete: 403, sdkDelete: true, nativeProof: true }));
+} catch (error) {
+  const failure = error?.name === "TimeoutError" ? "timeout" :
+    error?.name === "AssertionError" ? "assertion" : "other";
+  console.error("issue_deletion_browser_stage=" + stage + ":" + failure);
+  throw error;
 } finally {
   await browser.close();
 }

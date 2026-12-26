@@ -3,7 +3,7 @@ name: Mantis MongoDB native browser workflow QA
 on:
   workflow_call:
   push:
-    branches: [codex/mantis-mongodb-native-browser-coverage]
+    branches: [codex/mantis-mongodb-native-browser-coverage, codex/mantis-native-browser-deletion-diagnostics]
 
 permissions:
   contents: read

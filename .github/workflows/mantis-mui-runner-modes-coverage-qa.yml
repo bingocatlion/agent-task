@@ -1,6 +1,7 @@
 name: Mantis MUI Runner mode coverage QA
 
 on:
+  workflow_call:
   push:
     branches: [codex/mantis-mui-runner-modes-coverage]
 

@@ -1,6 +1,7 @@
 name: Mantis PostgreSQL execution HTTP contract QA
 
 on:
+  workflow_call:
   push:
     branches: [codex/mantis-postgres-execution-run-contract]
 

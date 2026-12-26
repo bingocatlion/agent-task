@@ -2,7 +2,7 @@ name: platform
 on:
   pull_request:
   push:
-    branches: [main, master, codex/mantis-platform-native-return-gate, codex/mantis-platform-recovery-coverage-gate, codex/mantis-platform-acceptance-aggregate, codex/mantis-native-user-flow-platform, codex/mantis-selected-asset-integrated]
+    branches: [main, master, codex/mantis-platform-native-return-gate, codex/mantis-platform-recovery-coverage-gate, codex/mantis-platform-acceptance-aggregate, codex/mantis-native-user-flow-platform, codex/mantis-selected-asset-integrated, codex/mantis-execution-contract-platform]
 permissions:
   contents: read
 jobs:
@@ -631,9 +631,18 @@ jobs:
   execution-scylla-workspace-continuity-coverage:
     uses: ./.github/workflows/mantis-scylladb-workspace-continuity-qa.yml
 
+  execution-postgres-http-contract:
+    uses: ./.github/workflows/mantis-postgres-execution-run-contract-qa.yml
+
+  execution-mongodb-runner-contract:
+    uses: ./.github/workflows/mantis-mongodb-runner-daemon-contract-qa.yml
+
+  execution-mui-runner-modes:
+    uses: ./.github/workflows/mantis-mui-runner-modes-coverage-qa.yml
+
   go-coverage-required:
     name: Go statement coverage
-    needs: [core, browser, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage, execution-scylla-recovery-coverage, execution-mysql-adapter-coverage, execution-docker-workspace-coverage, execution-relational-repository-coverage, execution-postgres-runner-coverage, execution-mongodb-engine-coverage, execution-mongodb-native-browser-coverage, execution-scylla-workspace-continuity-coverage]
+    needs: [core, browser, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage, execution-scylla-recovery-coverage, execution-mysql-adapter-coverage, execution-docker-workspace-coverage, execution-relational-repository-coverage, execution-postgres-runner-coverage, execution-mongodb-engine-coverage, execution-mongodb-native-browser-coverage, execution-scylla-workspace-continuity-coverage, execution-postgres-http-contract, execution-mongodb-runner-contract, execution-mui-runner-modes]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -706,6 +715,16 @@ jobs:
         run: |
           echo 'Required native database execution workflows did not pass.' >&2
           exit 1
+      - name: Require PostgreSQL HTTP, MongoDB Runner and MUI Runner contracts
+        if: needs.execution-postgres-http-contract.result != 'success' || needs.execution-mongodb-runner-contract.result != 'success' || needs.execution-mui-runner-modes.result != 'success'
+        env:
+          POSTGRES_HTTP_RESULT: ${{ needs.execution-postgres-http-contract.result }}
+          MONGODB_RUNNER_RESULT: ${{ needs.execution-mongodb-runner-contract.result }}
+          MUI_RUNNER_RESULT: ${{ needs.execution-mui-runner-modes.result }}
+        run: |
+          printf 'Required execution contracts incomplete: Postgres HTTP=%s MongoDB Runner=%s MUI Runner=%s\n' \
+            "$POSTGRES_HTTP_RESULT" "$MONGODB_RUNNER_RESULT" "$MUI_RUNNER_RESULT" >&2
+          exit 1
       - name: Download core Go coverage inputs
         uses: actions/download-artifact@v8
         with:
@@ -776,6 +795,21 @@ jobs:
         with:
           name: mantis-scylladb-workspace-continuity
           path: ${{ runner.temp }}/scylla-workspace-continuity-coverage
+      - name: Download the postgres-http-contract coverage evidence
+        uses: actions/download-artifact@v8
+        with:
+          name: mantis-postgres-execution-run-contract
+          path: ${{ runner.temp }}/postgres-http-contract
+      - name: Download the mongodb-runner-contract coverage evidence
+        uses: actions/download-artifact@v8
+        with:
+          name: mantis-mongodb-runner-daemon-contract
+          path: ${{ runner.temp }}/mongodb-runner-contract
+      - name: Download the mui-runner-modes coverage evidence
+        uses: actions/download-artifact@v8
+        with:
+          name: mantis-mui-runner-mode-coverage
+          path: ${{ runner.temp }}/mui-runner-modes
       - name: Go statement coverage gate
         run: |
           min=$(tr -d '[:space:]' < scripts/coverage-go.min)
@@ -826,6 +860,49 @@ jobs:
           for scenario in script-chain gate-rework cleanup-recovery; do
             profiles+=(--profile "$scylla_continuity/$scenario/coverage.out")
           done
+          postgres_http="$RUNNER_TEMP/postgres-http-contract"
+          mongo_runner="$RUNNER_TEMP/mongodb-runner-contract"
+          mui_runner="$RUNNER_TEMP/mui-runner-modes"
+          test "$(head -n1 "$postgres_http/provenance.txt")" = "$GITHUB_SHA"
+          grep -Fxq "go version go$go_version linux/amd64" "$postgres_http/provenance.txt"
+          cmp -s "$postgres_http/fixtures-before.txt" "$postgres_http/fixtures-after.txt"
+          postgres_http_sha=$(sha256sum "$postgres_http/coverage.out" | cut -d ' ' -f 1)
+          jq -e --arg source "$GITHUB_SHA" --arg profile "$postgres_http_sha" '
+            .source_commit == $source and .passed == true and .test_exit == 0 and .fixture_cleaned == true and
+            .tls_cases == ["approval", "dispatch", "lease"] and .coverage_sha256 == $profile and
+            .passed_cases == ["TestPostgresConcurrentPlatformDispatch", "TestPostgresRunnerRejectsExpiredAndPriorLeaseWrites",
+              "TestPostgresWorkbenchDecisionRejectsStaleAttempt"]' "$postgres_http/receipt.json" >/dev/null
+          # Go race detection emits atomic counters. The statement gate unions boolean hits.
+          awk 'NR == 1 { if ($0 != "mode: atomic") exit 1; print "mode: set"; next }
+            { print $1, $2, ($3 > 0 ? 1 : 0) }' "$postgres_http/coverage.out" > "$postgres_http/coverage-set.out"
+          profiles+=(--profile "$postgres_http/coverage-set.out")
+
+          test "$(head -n1 "$mongo_runner/provenance.txt")" = "$GITHUB_SHA"
+          grep -Fxq "go version go$go_version linux/amd64" "$mongo_runner/provenance.txt"
+          grep -Fxq "candidate_build=hub go$go_version $GITHUB_SHA" "$mongo_runner/provenance.txt"
+          cmp -s "$mongo_runner/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          grep -Fxq 'mongod_wait_exit=0' "$mongo_runner/fixture-resources.txt"
+          sha256sum "$mongo_runner/coverage.out" | cut -d ' ' -f1 | cmp -s "$mongo_runner/coverage.sha256" -
+          jq -e '.suite == "http-runner-daemon" and (.fixed_http |
+            .passed == true and .go_test_exit == 0 and .package_result == "pass" and .files_without_hits == [] and
+            .test_results == {TestMongoRunnerDaemonTerminalAndOutput:"pass",
+              TestMongoWorkbenchActualRunnerDispatchAndApproval:"pass", TestMongoHubDispatchActualRunnerApprovalAndTasksWriteback:"pass"} and
+            .test_runs == {TestMongoRunnerDaemonTerminalAndOutput:1,
+              TestMongoWorkbenchActualRunnerDispatchAndApproval:1, TestMongoHubDispatchActualRunnerApprovalAndTasksWriteback:1})' \
+            "$mongo_runner/test-summary.json" >/dev/null
+          profiles+=(--profile "$mongo_runner/coverage.out")
+
+          cmp -s <(head -n3 "$mui_runner/provenance.txt") <(printf 'commit=%s\nrun_id=%s\ngo version go%s linux/amd64\n' \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$go_version")
+          grep -Eq '^Google Chrome [0-9]+\.' "$mui_runner/provenance.txt"
+          for mode in administration workbench rollout; do
+            mui_sha=$(sha256sum "$mui_runner/$mode/coverage.out" | cut -d ' ' -f 1)
+            jq -e --arg mode "$mode" --arg profile "$mui_sha" '
+              .mode == $mode and .test == "TestMantisExecutionUIWithRunner" and .go_test_exit == 0 and
+              .passed == true and .coverage_sha256 == $profile' "$mui_runner/$mode/summary.json" >/dev/null
+            profiles+=(--profile "$mui_runner/$mode/coverage.out")
+          done
+
           relational="$RUNNER_TEMP/relational-repository-coverage"
           grep -Fxq "commit=$GITHUB_SHA" "$relational/provenance.txt"
           grep -Fxq 'mode=execution-repository-contracts' "$relational/provenance.txt"

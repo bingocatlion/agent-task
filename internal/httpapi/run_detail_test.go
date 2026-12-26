@@ -89,3 +89,47 @@ func TestRunDetailAndPublicLiveIncludeAutoAssignFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestRunDetailDistinguishesMissingFromUnavailable(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_SESSION_SECRET", "run-detail-failure-fixture")
+	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "")
+	store := cvAStore(t)
+	owner := domain.User{ID: 8711, StaffID: 8711, LoginName: "run-detail-owner"}
+	outsider := domain.User{ID: 8712, StaffID: 8712, LoginName: "run-detail-outsider"}
+	const projectID = "run-detail-fixture"
+	const runID = "existing-run-detail"
+	for _, user := range []domain.User{owner, outsider} {
+		if err := store.PutUser(user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.PutProject(domain.Project{ID: projectID, Name: "Run detail fixture", OwnerID: owner.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutRun(domain.Run{ID: runID, Status: "succeeded", ExecutionContext: domain.TelemetryContext{
+		ProjectID: projectID, ResponsibleUserID: owner.ID,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	router := New(store, engine.New(store, runtime.NewManager(t.TempDir())), tracker.NewService(), "", "")
+	path := "/api/runs/" + runID
+	loaded := requestJSONAuthed[domain.Run](t, router, owner, http.MethodGet, path, nil, http.StatusOK)
+	if loaded.ID != runID {
+		t.Fatalf("detail selected %q", loaded.ID)
+	}
+
+	if err := store.DB.Exec("ALTER TABLE run_events RENAME TO run_events_fixture_unavailable").Error; err != nil {
+		t.Fatal(err)
+	}
+	requestJSONAuthed[map[string]string](t, router, owner, http.MethodGet, "/api/runs/missing-run-detail", nil, http.StatusNotFound)
+	requestJSONAuthed[map[string]string](t, router, outsider, http.MethodGet, path, nil, http.StatusForbidden)
+	detailFailure := requestJSONAuthed[map[string]string](t, router, owner, http.MethodGet, path, nil, http.StatusServiceUnavailable)
+	if detailFailure["code"] != "run_detail_unavailable" {
+		t.Fatalf("failed detail read returned %+v", detailFailure)
+	}
+	if err := store.DB.Exec("ALTER TABLE run_events_fixture_unavailable RENAME TO run_events").Error; err != nil {
+		t.Fatal(err)
+	}
+	requestJSONAuthed[domain.Run](t, router, owner, http.MethodGet, path, nil, http.StatusOK)
+}

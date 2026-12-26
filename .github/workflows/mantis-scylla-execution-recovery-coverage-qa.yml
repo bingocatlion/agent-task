@@ -3,7 +3,9 @@ name: ScyllaDB native execution recovery coverage QA
 on:
   workflow_call:
   push:
-    branches: [codex/mantis-scylla-execution-recovery-coverage-qa]
+    branches:
+      - codex/mantis-scylla-execution-recovery-coverage-qa
+      - codex/mantis-scylla-execution-recovery-coverage-qa-issue-dispatch
 
 permissions:
   contents: read
@@ -16,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [rework, worker-recovery, issue-dispatch, issue-calendar, issue-deletion]
+        scenario: ${{ fromJSON(github.event_name == 'push' && github.ref_name == 'codex/mantis-scylla-execution-recovery-coverage-qa-issue-dispatch' && '["issue-dispatch"]' || '["rework","worker-recovery","issue-dispatch","issue-calendar","issue-deletion"]') }}
     env:
       RECOVERY_SCENARIO: ${{ matrix.scenario }}
     steps:

@@ -27,6 +27,12 @@ type RunDetailsReader interface {
 	RunView(id string) (domain.Run, bool)
 }
 
+// ContextRunDetailsReader distinguishes confirmed absence from a failed
+// detail read and allows the HTTP request to cancel the storage work.
+type ContextRunDetailsReader interface {
+	RunViewContext(ctx context.Context, id string) (domain.Run, bool, error)
+}
+
 // RunSnapshotReader loads the durable state, events, and artifacts used by
 // replay validation. An absent run has an empty ID and no error.
 type RunSnapshotReader interface {

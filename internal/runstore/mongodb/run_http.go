@@ -36,8 +36,19 @@ func (r *RunsRepo) RunWorkflowProjectID(id string) (string, error) {
 
 // RunView returns the run detail without loading artifact bodies or log tails.
 func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
-	run, err := transaction(context.Background(), r.db.Client(), func(ctx context.Context) (domain.Run, error) {
+	run, found, err := r.RunViewContext(context.Background(), id)
+	return run, found && err == nil
+}
+
+func (r *RunsRepo) RunViewContext(ctx context.Context, id string) (domain.Run, bool, error) {
+	run, err := transaction(ctx, r.db.Client(), func(ctx context.Context) (domain.Run, error) {
 		return r.readRunWithSelectedEvents(ctx, id)
 	})
-	return run, err == nil
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return domain.Run{}, false, nil
+	}
+	if err != nil {
+		return domain.Run{}, false, err
+	}
+	return run, true, nil
 }

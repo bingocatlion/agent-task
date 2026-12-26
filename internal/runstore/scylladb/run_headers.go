@@ -202,18 +202,26 @@ func (r *RunsRepo) RunWithNodes(id string) (domain.Run, error) {
 }
 
 func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	run, found, err := r.RunViewContext(context.Background(), id)
+	return run, found && err == nil
+}
+
+func (r *RunsRepo) RunViewContext(ctx context.Context, id string) (domain.Run, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	run, err := r.loadRun(ctx, id)
+	if errors.Is(err, runstore.ErrRunDispatchNotFound) || errors.Is(err, runstore.ErrRunDispatchDeleted) {
+		return domain.Run{}, false, nil
+	}
 	if err != nil {
-		return domain.Run{}, false
+		return domain.Run{}, false, err
 	}
 	run.ArtifactCount = max(run.ArtifactCount, len(run.Artifacts))
 	run.Logs, run.Telemetry = nil, nil
 	timing := domain.ComputeRunTiming(run, run.Events, time.Now().UTC())
 	run.Timing = &timing
 	run.Events = runViewEvents(run)
-	return run, true
+	return run, true, nil
 }
 
 func runViewEvents(run domain.Run) []domain.RunEvent {

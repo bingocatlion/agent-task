@@ -162,6 +162,7 @@ git_continuations = []
 git_scenario = mode in {"git-checkout", "git-checkout-chain"}
 worker_read_errors = set()
 http_status_mismatches = set()
+run_detail_failures = set()
 http_status = re.compile(r"\breturned (?:HTTP )?([1-5][0-9]{2}), want ([1-5][0-9]{2}):")
 pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_(?:worker|chain|gate_rework|cleanup_recovery)_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test|scylladb_git_checkout_binary_test|scylladb_insights_binary_test|scylladb_execution_approval_binary_test|scylladb_issue_(?:dispatch|calendar|deletion)_binary_test)\.go:(\d+):")
 checkout_proof = re.compile(r": verified private HTTPS checkout commit=[0-9a-f]+ branch=\S+ authorized_uploads=[1-9][0-9]*\s*$")
@@ -184,6 +185,10 @@ with Path(source).open() as stream:
                 locations.add(location)
                 if mode in {"insight-boundary", "issue-dispatch"} and (statuses := http_status.search(message)):
                     http_status_mismatches.add((location, int(statuses[1]), int(statuses[2])))
+                    if mode == "issue-dispatch":
+                        for code in ("run_access_unavailable", "run_detail_unavailable"):
+                            if re.search(r'"code"\s*:\s*"' + code + '"', message):
+                                run_detail_failures.add((location, code))
             if git_scenario and checkout_proof.search(message):
                 authenticated_checkouts += 1
             if mode == "git-checkout-chain" and (match := checkout_continuation.search(message)):
@@ -232,6 +237,9 @@ if mode == "insight-boundary":
     report["catalog_cases"] = {key.removeprefix(selector + "/"): dict(events)
                                for key, events in cases.items() if key != selector}
 if mode == "issue-dispatch":
+    report["run_read_failure_codes"] = [
+        {"location": location, "code": code} for location, code in sorted(run_detail_failures)
+    ] if not passed else []
     report["concurrent_api_cases"] = {key.removeprefix(selector + "/"): dict(events)
                                      for key, events in cases.items() if key != selector}
 if mode == "hub-approval":

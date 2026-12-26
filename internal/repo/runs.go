@@ -528,27 +528,42 @@ func (r *RunsRepo) readRunState(id string, withArtifactContents bool) (domain.Ru
 
 // RunView returns header/nodes/artifacts for the UI without hydrating logs.
 func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
-	row, ok := takeRun(r.DB, id)
-	if !ok {
-		return domain.Run{}, false
+	run, found, err := r.RunViewContext(context.Background(), id)
+	return run, found && err == nil
+}
+
+func (r *RunsRepo) RunViewContext(ctx context.Context, id string) (domain.Run, bool, error) {
+	reader := *r
+	reader.deps = &deps{DB: r.DB.WithContext(ctx)}
+	return reader.readRunView(id)
+}
+
+func (r *RunsRepo) readRunView(id string) (domain.Run, bool, error) {
+	var row runRow
+	err := r.DB.Where("id = ?", id).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.Run{}, false, nil
+	}
+	if err != nil {
+		return domain.Run{}, false, err
 	}
 	run := runFromRow(row)
 	if err := r.loadRunNodesFrom(r.runViewNodesQuery(), &run); err != nil {
-		return domain.Run{}, false
+		return domain.Run{}, false, err
 	}
 	if err := r.loadArtifactMeta(&run); err != nil {
-		return domain.Run{}, false
+		return domain.Run{}, false, err
 	}
 	events, err := runTimingEvents(r.DB, []string{run.ID})
 	if err != nil {
-		return domain.Run{}, false
+		return domain.Run{}, false, err
 	}
 	timing := domain.ComputeRunTiming(run, events[run.ID], time.Now().UTC())
 	run.Timing = &timing
 	if run.WorkflowSnapshot.CollaborationMode == "group" {
 		var rows []runEventRow
 		if err := r.DB.Where("run_id = ?", id).Order("seq DESC").Limit(80).Find(&rows).Error; err != nil {
-			return domain.Run{}, false
+			return domain.Run{}, false, err
 		}
 		for i := len(rows) - 1; i >= 0; i-- {
 			var event domain.RunEvent
@@ -559,16 +574,16 @@ func (r *RunsRepo) RunView(id string) (domain.Run, bool) {
 	} else {
 		if run.WorkflowSnapshot.AutoSelectSandbox {
 			if err := r.loadRunViewEvent(&run, domain.RunEventSandboxSelected, "seq"); err != nil {
-				return domain.Run{}, false
+				return domain.Run{}, false, err
 			}
 		}
 		if run.FailedBeforeAutoAssignment() {
 			if err := r.loadRunViewEvent(&run, domain.RunEventFailed, "seq DESC"); err != nil {
-				return domain.Run{}, false
+				return domain.Run{}, false, err
 			}
 		}
 	}
-	return run, true
+	return run, true, nil
 }
 
 func (r *RunsRepo) loadRunViewEvent(run *domain.Run, kind, order string) error {

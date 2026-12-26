@@ -80,6 +80,16 @@ func TestScyllaExecutionRunHTTPProjectsOriginalRunnerTimeline(t *testing.T) {
 		observed.Events[0].RunID != task.RunID || !httpStore.TelemetryEventExists(task.RunID, observed.Events[0].ID) {
 		t.Fatalf("scoped telemetry did not follow the durable attempt: %+v %v", observed, err)
 	}
+	// Only this reader points at an unavailable Runner authority. The
+	// workflow command and the independent peer keep their real data.
+	offline := *httpStore
+	offline.tasks = &RunnerTasksRepo{session: f.peerTasks.session, authority: f.peerTasks.authority + "_unavailable"}
+	if _, found, err := offline.RunViewContext(f.ctx, task.RunID); found || err == nil {
+		t.Fatalf("unreadable live Runner cursor was reported as absent or readable: found=%t err=%v", found, err)
+	}
+	if _, found, err := httpStore.RunViewContext(f.ctx, "missing-timeline-run"); found || err != nil {
+		t.Fatalf("absent run was reported as an outage: found=%t err=%v", found, err)
+	}
 	tools, err := httpStore.SOPDetectionTools(task.RunID, 3)
 	if err != nil || len(tools) != 1 || tools[0].ID != observed.Events[0].ID {
 		t.Fatalf("tool detection emitted a different observation: %+v %v", tools, err)
@@ -100,6 +110,14 @@ func TestScyllaExecutionRunHTTPProjectsOriginalRunnerTimeline(t *testing.T) {
 	if err != nil || finished.Status != "succeeded" {
 		t.Fatalf("project terminal attempt: %q %v", finished.Status, err)
 	}
+	detail, found, err := offline.RunViewContext(f.ctx, task.RunID)
+	if err != nil || !found || detail.Status != finished.Status || detail.Revision != finished.Revision ||
+		detail.LogSequence != 4 || detail.TelemetrySequence != 4 || len(detail.Artifacts) != 1 {
+		t.Fatalf("settled detail did not use the sealed Runner cursor: %+v found=%t err=%v", detail, found, err)
+	}
+	if _, err := offline.QueryRunLogs(task.RunID, task.NodeID, 0, 0, false, false, 2); err == nil {
+		t.Fatal("log query accepted an unreadable original Runner partition")
+	}
 	view, ok := httpStore.RunStreamView(task.RunID)
 	if !ok || view.Revision != finished.Revision || view.LogSequence != 4 || len(view.Logs) != 3 ||
 		len(view.Telemetry) != 1 || len(view.Artifacts) != 1 {
@@ -117,6 +135,26 @@ func TestScyllaExecutionRunHTTPProjectsOriginalRunnerTimeline(t *testing.T) {
 	dump, err := httpStore.DumpRunLogs(task.RunID, task.NodeID)
 	if err != nil || len(dump) != 3 || !slices.EqualFunc(dump, view.Logs, func(a, b domain.LogRecord) bool { return a.ID == b.ID }) {
 		t.Fatalf("log dump identity diverged from streaming: %+v %v", dump, err)
+	}
+}
+
+func TestScyllaExecutionRunDetailReadsWaitingGateFromSealedReceipt(t *testing.T) {
+	const approvalID = "detail-review"
+	f := testFixedNativeWorkflow(t, "native-detail-waiting", nil, approvalID)
+	waiting, blob, _ := finishApprovalScript(t, f)
+	httpStore, err := OpenExecutionRunHTTPRepo(f.peer.runs, f.peerBlobs, f.peerTasks)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate loss of the live task read after the Worker has sealed its
+	// result. The API still needs the original approval and artifact metadata.
+	httpStore.tasks = &RunnerTasksRepo{session: f.peerTasks.session, authority: f.peerTasks.authority + "_unavailable"}
+	run, found, err := httpStore.RunViewContext(f.ctx, waiting.ID)
+	if err != nil || !found || run.Status != "waiting" || run.Revision != waiting.Revision ||
+		run.Nodes[approvalID] == nil || run.Nodes[approvalID].Status != "waiting_approval" ||
+		run.Nodes[approvalID].Attempt != 1 || len(run.Artifacts) != 1 || run.Artifacts[0].SHA256 != blob.SHA256 {
+		t.Fatalf("waiting detail lost its sealed approval or artifact: %+v found=%t err=%v", run, found, err)
 	}
 }
 

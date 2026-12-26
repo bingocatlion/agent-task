@@ -228,6 +228,10 @@ func (d deps) runWriteGuard() gin.HandlerFunc {
 		}
 		run, found, err := d.runAccessStore().RunAccess(id)
 		if err != nil {
+			if c.Request.Method == http.MethodGet && path == "/api/runs/:id" {
+				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "运行详情暂不可用", "code": "run_access_unavailable"})
+				return
+			}
 			respond(c, err)
 			c.Abort()
 			return

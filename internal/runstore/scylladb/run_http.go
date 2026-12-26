@@ -67,9 +67,17 @@ type nativeRunTimelineSpan struct {
 	cursor  int64
 }
 
-func (r *ExecutionRunHTTPRepo) readNativeTimeline(ctx context.Context, id string, graph bool) (nativeRunTimeline, error) {
+type nativeTimelineView uint8
+
+const (
+	nativeTimelineHeader nativeTimelineView = iota
+	nativeTimelineGraph
+	nativeTimelineDetail
+)
+
+func (r *ExecutionRunHTTPRepo) readNativeTimeline(ctx context.Context, id string, view nativeTimelineView) (nativeRunTimeline, error) {
 	projection := "run_header"
-	if graph {
+	if view != nativeTimelineHeader {
 		projection = "run_payload"
 	}
 	command, err := r.readPublicRunCommand(ctx, id, projection, true)
@@ -90,16 +98,16 @@ func (r *ExecutionRunHTTPRepo) readNativeTimeline(ctx context.Context, id string
 		return timeline, nil
 	}
 	for _, prior := range script.Prior {
-		if err := r.appendNativeTimelineSpan(ctx, &timeline, prior, 1); err != nil {
+		if err := r.appendNativeTimelineSpan(ctx, &timeline, prior, 1, view); err != nil {
 			return nativeRunTimeline{}, err
 		}
 	}
 	for index, prior := range script.Reworks {
-		if err := r.appendNativeTimelineSpan(ctx, &timeline, prior.Script, index+1); err != nil {
+		if err := r.appendNativeTimelineSpan(ctx, &timeline, prior.Script, index+1, view); err != nil {
 			return nativeRunTimeline{}, err
 		}
 	}
-	if err := r.appendNativeTimelineSpan(ctx, &timeline, *script, script.nodeAttempt()); err != nil {
+	if err := r.appendNativeTimelineSpan(ctx, &timeline, *script, script.nodeAttempt(), view); err != nil {
 		return nativeRunTimeline{}, err
 	}
 	timeline.run.LogSequence, timeline.run.TelemetrySequence = timeline.cursor, timeline.cursor
@@ -107,8 +115,14 @@ func (r *ExecutionRunHTTPRepo) readNativeTimeline(ctx context.Context, id string
 }
 
 func (r *ExecutionRunHTTPRepo) appendNativeTimelineSpan(ctx context.Context, timeline *nativeRunTimeline,
-	script fixedNativeScriptEvidence, nodeAttempt int,
+	script fixedNativeScriptEvidence, nodeAttempt int, view nativeTimelineView,
 ) error {
+	// Details need the cursor, not the Runner partition. A completed
+	// attempt carries the exact cursor sealed while its Worker held the
+	// lease. Page readers still verify the source before reading events.
+	if view == nativeTimelineDetail && script.Result != nil {
+		return timeline.appendSpan(script.TaskID, script.NodeID, nodeAttempt, script.Result.EventCursor)
+	}
 	row, err := r.tasks.readTask(ctx, script.TaskID, false)
 	if err != nil {
 		return err
@@ -117,7 +131,7 @@ func (r *ExecutionRunHTTPRepo) appendNativeTimelineSpan(ctx context.Context, tim
 		return nil
 	}
 	if row.version == 0 || row.run != timeline.run.ID || row.node != script.NodeID || row.runner != script.RunnerID ||
-		row.maxAttempts != fixedNativeScriptAttempt || row.attempt < script.StartedAttempt || row.eventCursor > math.MaxInt64-timeline.cursor {
+		row.maxAttempts != fixedNativeScriptAttempt || row.attempt < script.StartedAttempt {
 		return ErrFixedNativeScriptConflict
 	}
 	if result := script.Result; result != nil {
@@ -126,9 +140,16 @@ func (r *ExecutionRunHTTPRepo) appendNativeTimelineSpan(ctx context.Context, tim
 			return ErrFixedNativeScriptConflict
 		}
 	}
-	timeline.spans = append(timeline.spans, nativeRunTimelineSpan{taskID: script.TaskID, nodeID: script.NodeID,
-		attempt: nodeAttempt, offset: timeline.cursor, cursor: row.eventCursor})
-	timeline.cursor += row.eventCursor
+	return timeline.appendSpan(script.TaskID, script.NodeID, nodeAttempt, row.eventCursor)
+}
+
+func (timeline *nativeRunTimeline) appendSpan(taskID, nodeID string, nodeAttempt int, cursor int64) error {
+	if cursor < 0 || cursor > math.MaxInt64-timeline.cursor {
+		return ErrFixedNativeScriptConflict
+	}
+	timeline.spans = append(timeline.spans, nativeRunTimelineSpan{taskID: taskID, nodeID: nodeID,
+		attempt: nodeAttempt, offset: timeline.cursor, cursor: cursor})
+	timeline.cursor += cursor
 	return nil
 }
 
@@ -145,7 +166,7 @@ func (r *ExecutionRunHTTPRepo) RunRevision(id string) (int, bool) {
 func (r *ExecutionRunHTTPRepo) ReadRunStreamPosition(ctx context.Context, runID string) (runstore.StreamPosition, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	timeline, err := r.readNativeTimeline(ctx, runID, false)
+	timeline, err := r.readNativeTimeline(ctx, runID, nativeTimelineHeader)
 	if errors.Is(err, runstore.ErrRunDispatchNotFound) || errors.Is(err, runstore.ErrRunDispatchDeleted) {
 		return runstore.StreamPosition{}, false, nil
 	}
@@ -159,19 +180,27 @@ func (r *ExecutionRunHTTPRepo) ReadRunStreamPosition(ctx context.Context, runID 
 }
 
 func (r *ExecutionRunHTTPRepo) RunView(id string) (domain.Run, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	run, found, err := r.RunViewContext(context.Background(), id)
+	return run, found && err == nil
+}
+
+func (r *ExecutionRunHTTPRepo) RunViewContext(ctx context.Context, id string) (domain.Run, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	timeline, err := r.readNativeTimeline(ctx, id, true)
-	if err != nil {
-		return domain.Run{}, false
+	timeline, err := r.readNativeTimeline(ctx, id, nativeTimelineDetail)
+	if errors.Is(err, runstore.ErrRunDispatchNotFound) || errors.Is(err, runstore.ErrRunDispatchDeleted) {
+		return domain.Run{}, false, nil
 	}
-	return nativeRunView(timeline.run), true
+	if err != nil {
+		return domain.Run{}, false, err
+	}
+	return nativeRunView(timeline.run), true, nil
 }
 
 func (r *ExecutionRunHTTPRepo) RunStreamView(id string) (domain.Run, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	timeline, err := r.readNativeTimeline(ctx, id, true)
+	timeline, err := r.readNativeTimeline(ctx, id, nativeTimelineGraph)
 	if err != nil {
 		return domain.Run{}, false
 	}
@@ -322,7 +351,7 @@ func nativeRunnerObservation(timeline nativeRunTimeline, event domain.RunnerTask
 func (r *ExecutionRunHTTPRepo) QueryRunLogs(runID, nodeID string, after, before int64, afterSet, beforeSet bool, limit int) (runstore.LogPage, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	timeline, err := r.readNativeTimeline(ctx, runID, false)
+	timeline, err := r.readNativeTimeline(ctx, runID, nativeTimelineHeader)
 	if err != nil {
 		return runstore.LogPage{}, err
 	}
@@ -338,7 +367,7 @@ func (r *ExecutionRunHTTPRepo) QueryRunLogs(runID, nodeID string, after, before 
 func (r *ExecutionRunHTTPRepo) QueryRunTelemetry(runID, nodeID, adapter string, after, before int64, afterSet, beforeSet bool, limit int) (runstore.TelemetryPage, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	timeline, err := r.readNativeTimeline(ctx, runID, false)
+	timeline, err := r.readNativeTimeline(ctx, runID, nativeTimelineHeader)
 	if err != nil {
 		return runstore.TelemetryPage{}, err
 	}
@@ -354,7 +383,7 @@ func (r *ExecutionRunHTTPRepo) QueryRunTelemetry(runID, nodeID, adapter string, 
 func (r *ExecutionRunHTTPRepo) DumpRunLogs(runID, nodeID string) ([]domain.LogRecord, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	timeline, err := r.readNativeTimeline(ctx, runID, false)
+	timeline, err := r.readNativeTimeline(ctx, runID, nativeTimelineHeader)
 	if err != nil {
 		return nil, err
 	}
@@ -365,7 +394,7 @@ func (r *ExecutionRunHTTPRepo) DumpRunLogs(runID, nodeID string) ([]domain.LogRe
 func (r *ExecutionRunHTTPRepo) TelemetryEventExists(runID, eventID string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	timeline, err := r.readNativeTimeline(ctx, runID, false)
+	timeline, err := r.readNativeTimeline(ctx, runID, nativeTimelineHeader)
 	if err != nil {
 		return false
 	}
@@ -404,7 +433,7 @@ func (r *ExecutionRunHTTPRepo) SOPDetectionTools(runID string, limit int) ([]dom
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	timeline, err := r.readNativeTimeline(ctx, runID, false)
+	timeline, err := r.readNativeTimeline(ctx, runID, nativeTimelineHeader)
 	if err != nil {
 		return nil, err
 	}

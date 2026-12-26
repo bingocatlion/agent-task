@@ -516,8 +516,20 @@ func (h *runsHandlers) run(c *gin.Context) {
 	switch c.FullPath() {
 	case "/api/runs/:id":
 		if c.Request.Method == http.MethodGet {
-			v, ok := h.runDetailsReader().RunView(id)
-			if !ok {
+			reader := h.runDetailsReader()
+			var v domain.Run
+			var found bool
+			if selected, ok := reader.(runstore.ContextRunDetailsReader); ok {
+				var err error
+				v, found, err = selected.RunViewContext(c.Request.Context(), id)
+				if err != nil {
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": "运行详情暂不可用", "code": "run_detail_unavailable"})
+					return
+				}
+			} else {
+				v, found = reader.RunView(id)
+			}
+			if !found {
 				c.JSON(404, map[string]string{"error": "run not found"})
 				return
 			}

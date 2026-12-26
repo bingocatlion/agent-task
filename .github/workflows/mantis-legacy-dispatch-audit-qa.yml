@@ -1,0 +1,48 @@
+name: Mantis legacy dispatch migration QA
+
+on:
+  push:
+    branches: [codex/mantis-legacy-dispatch-audit-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  legacy-dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Verify the pre-ledger batch, source audit and MySQL ledger upgrade
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/legacy-dispatch-evidence"
+          bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence" legacy-dispatch
+          grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq 'mode=legacy-dispatch' "$evidence/provenance.txt"
+          cmp -s "$evidence/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.verified and ([.suites[].passed[]] | length == 3)' "$evidence/test-summary.json" >/dev/null
+          test -s "$evidence/coverage.out"
+          test -s "$evidence/mysql-coverage.out"
+      - name: Preserve verified profiles and fixture verdicts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-legacy-dispatch-evidence
+          path: ${{ runner.temp }}/legacy-dispatch-evidence/
+          if-no-files-found: error

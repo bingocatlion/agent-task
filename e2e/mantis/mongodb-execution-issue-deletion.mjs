@@ -67,6 +67,23 @@ function directDelete(page, origin, force) {
   return page.request.delete(origin + issuePath + (force ? "?force=true" : ""), { headers: { Origin: origin } });
 }
 
+async function waitForDeletionConfirmation(page) {
+  const deadline = Date.now() + 12000;
+  let busyReplies = 0;
+  do {
+    const reply = await directDelete(page, api, false);
+    assert.equal(reply.status(), 409);
+    const body = await reply.json();
+    if (body.deletionRequiresForce === true) return busyReplies;
+    // Approval and the Issue status can be visible before the Worker has
+    // settled the exact Run and its non-cleanup Runner work.
+    assert.equal(body.code, "issue_delete_busy");
+    busyReplies++;
+    await delay(250);
+  } while (Date.now() < deadline);
+  assert.fail("The original Run was still busy before deletion confirmation");
+}
+
 async function confirmDeletion(page, label, warning) {
   await button(page, label).click();
   const dialog = page.getByRole("dialog", { name: label, exact: true });
@@ -141,12 +158,16 @@ try {
     const response = await fetch(path);
     return response.ok && (await response.json()).issue?.status === "in_review";
   }, issuePath);
+  await writer.waitForFunction(async ({ path, runID, taskID }) => {
+    const response = await fetch(path);
+    if (!response.ok) return false;
+    const run = await response.json();
+    return run.id === runID && run.status === "succeeded" && run.executionContext?.taskId === taskID;
+  }, { path: runPath, runID: original.runId, taskID: original.id });
   await openIssue(writer, api);
   await writer.getByRole("table", { name: "Related runs", exact: true }).locator('a[href="' + runHash + '"]').waitFor();
   stage = "confirmation-guard";
-  const required = await directDelete(writer, api, false);
-  assert.equal(required.status(), 409);
-  assert.equal((await required.json()).deletionRequiresForce, true);
+  const confirmationBusyReplies = await waitForDeletionConfirmation(writer);
 
   stage = "confirm-delete";
   const firstStatus = await confirmDeletion(writer, deleteLabel, "This requirement and its settled run history will be permanently deleted.");
@@ -176,7 +197,7 @@ try {
   stage = "check-page-errors";
   assert.deepEqual(pageErrors, []);
   console.log(JSON.stringify({ issue, taskId: original.id, runId: original.runId, active: 409, confirmation: 409,
-    firstStatus, deleted: status, viewerDelete: 403, sdkDelete: true, nativeProof: true }));
+    confirmationBusyReplies, firstStatus, deleted: status, viewerDelete: 403, sdkDelete: true, nativeProof: true }));
 } catch (error) {
   const failure = error?.name === "TimeoutError" ? "timeout" :
     error?.name === "AssertionError" ? "assertion" : "other";

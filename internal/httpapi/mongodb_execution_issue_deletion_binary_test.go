@@ -48,22 +48,26 @@ func verifyMongoBinaryIssueDeletion(t *testing.T, ctx context.Context, db *mongo
 	}
 	t.Log("issue_deletion_checkpoint=verify-browser-receipt")
 	var result struct {
-		Issue        string
-		TaskID       string
-		RunID        string
-		Active       int
-		Confirmation int
-		FirstStatus  int
-		Deleted      int
-		ViewerDelete int
-		SDKDelete    bool
-		NativeProof  bool
+		Issue                   string
+		TaskID                  string
+		RunID                   string
+		Active                  int
+		Confirmation            int
+		ConfirmationBusyReplies int
+		FirstStatus             int
+		Deleted                 int
+		ViewerDelete            int
+		SDKDelete               bool
+		NativeProof             bool
 	}
 	if err := json.Unmarshal([]byte(clean), &result); err != nil || result.Issue != issue.ID || result.TaskID == "" || result.RunID == "" ||
 		result.Active != http.StatusConflict || result.Confirmation != http.StatusConflict || result.Deleted != http.StatusNoContent ||
 		result.FirstStatus != http.StatusNoContent && result.FirstStatus != http.StatusAccepted ||
 		result.ViewerDelete != http.StatusForbidden || !result.SDKDelete || !result.NativeProof {
 		t.Fatalf("packaged issue deletion did not return the exact acceptance receipt: %v\n%s", err, clean)
+	}
+	if result.ConfirmationBusyReplies > 0 {
+		t.Log("issue_deletion_checkpoint=confirmation-busy-observed")
 	}
 
 	t.Log("issue_deletion_checkpoint=verify-deletion-ledger")

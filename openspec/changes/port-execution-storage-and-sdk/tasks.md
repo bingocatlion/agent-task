@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 验收分支 `8e946814` 在原整仓门禁同时输出约 887 KB 的去重覆盖率 gzip。原门禁按语句的计算、阈值及退出状态未变。15 项脚本回归通过，并用 `57b75892` 的精确基线逐块复核，覆盖明细和逐文件统计完全一致。报表动作将在下一版完整 Platform 上复验。
   - 关系库专项通过 30 项顶层用例，对 SQLite、MySQL 8.4.13 和认证 TLS PostgreSQL 16.15 逐库核对账号、权限、资产、项目、工作流、准入、运行、需求、预览及评测。每个真库合同使用独立数据库，已确认 TLS 角色、错误密码及明文拒绝，夹具已清理。相对 `57b75892` 的精确整仓基线增加 22 条覆盖语句，其中 14 条来自测试数据库初始化。与 Runner 和澄清 MCP 两个专项去重后合计增加 44 条，最终版本仍需同提交汇总。 [三库仓储回执](mantis-relational-repository-coverage-51893102232-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51893102232)
   - PostgreSQL 16.16 与 TLS 1.3 的 Runner 专项通过 15 项顶层用例与 6 项子用例。核对审核通知、取消、撤销、掉线恢复与任务回写，三个夹具均已清理。相对 `57b75892` 的整仓原始覆盖率逐位置去重，本专项增加 3 条覆盖语句，澄清 MCP 增加 19 条，两者合计增加 22 条。仍需在最终候选运行完整 Platform。 [Runner 验收回执](mantis-postgres-runner-coverage-51892067270-receipt.json) [精确覆盖索引](mantis-platform-exact-coverage-index-51893213380-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51892067270)
   - 候选 `57b75892` 的 Platform 整仓 Go 语句覆盖率为 83.6010%（137,369 / 164,315），仍差 1,971 条达到 84.8% 门禁。整仓已纳入 MySQL、真实 Docker 和 MongoDB 原生恢复的同提交覆盖率。门禁及依赖门禁的 `platform-required` 作业失败。双库三机物理复验继续开放。 [整仓覆盖回执](mantis-platform-go-coverage-51887351191-receipt.json) [门禁作业](https://github.com/bingocatlion/agent-task/actions/runs/51887351191/job/160431993291)
@@ -51,6 +52,7 @@
 ## 4. MongoDB and ScyllaDB
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
+  - MongoDB Engine 真库专项已启动，复核 Worker 等待审批时释放租约、同一 Run 保留原审批证据、工作区接力、准入 FIFO 和选定存储上的资产与凭据等 8 项场景。该专项使用本地单成员副本集夹具。 [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51894368263)
   - 候选 `5ff5022a` 用真实 MongoDB 副本集及同提交 Execution、Runner、Hub 复验进程分离、两种嵌套 LOOP、自动队列接力和对等工作区恢复。6 项测试事件全部通过，确认原生进程覆盖，测试和清理均退出 0。三机认证 TLS 的 RF3 容量验收继续开放。 [MongoDB 原生回执](mantis-mongodb-native-recovery-51885902589-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51885902589/job/160415895208)
   - 候选 `b7ae1072` 的真实 Execution、Runner、Hub 与 MongoDB 副本集通过四组原生恢复用例，含 API 与 Worker 分离、自动队列接力、自动与固定 Runner 的嵌套 LOOP，以及经对等 API 恢复原工作区。六项测试事件均通过，确认采集了原生进程覆盖，夹具清理无错误。该专项新增 19 条去重覆盖语句，已接入 Platform。 [原生恢复回执](mantis-mongodb-native-recovery-51874902155-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51874902155)
   - 候选 `8960c3af` 在 MongoDB 8.0.32 副本集夹具上通过六项需求派发恢复用例，无跳过。验证原 Runner 掉线后可重放原回执、被撤权的会话无法读取原回执、需求迁移后原项目历史不外露，以及回切导入的预约缺失或不一致时拒绝发布。两库本轮专项合计较整仓基线新增 25 条互不重复的已覆盖语句，整仓验收仍需新一次完整汇总。 [MongoDB 回执](mantis-mongodb-issue-dispatch-recovery-51872034644-receipt.json) [覆盖增量](mantis-dispatch-recovery-coverage-increment.json)

@@ -1,6 +1,7 @@
 name: Mantis ScyllaDB workspace continuity QA
 
 on:
+  workflow_call:
   push:
     branches: [codex/mantis-scylladb-workspace-continuity]
 

@@ -2,7 +2,7 @@ name: platform
 on:
   pull_request:
   push:
-    branches: [main, master, codex/mantis-platform-native-return-gate, codex/mantis-platform-recovery-coverage-gate, codex/mantis-platform-acceptance-aggregate]
+    branches: [main, master, codex/mantis-platform-native-return-gate, codex/mantis-platform-recovery-coverage-gate, codex/mantis-platform-acceptance-aggregate, codex/mantis-native-user-flow-platform]
 permissions:
   contents: read
 jobs:
@@ -624,9 +624,15 @@ jobs:
   execution-mongodb-engine-coverage:
     uses: ./.github/workflows/mantis-mongodb-engine-recovery-qa.yml
 
+  execution-mongodb-native-browser-coverage:
+    uses: ./.github/workflows/mantis-mongodb-native-browser-qa.yml
+
+  execution-scylla-workspace-continuity-coverage:
+    uses: ./.github/workflows/mantis-scylladb-workspace-continuity-qa.yml
+
   go-coverage-required:
     name: Go statement coverage
-    needs: [core, browser, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage, execution-scylla-recovery-coverage, execution-mysql-adapter-coverage, execution-docker-workspace-coverage, execution-relational-repository-coverage, execution-postgres-runner-coverage, execution-mongodb-engine-coverage]
+    needs: [core, browser, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage, execution-scylla-recovery-coverage, execution-mysql-adapter-coverage, execution-docker-workspace-coverage, execution-relational-repository-coverage, execution-postgres-runner-coverage, execution-mongodb-engine-coverage, execution-mongodb-native-browser-coverage, execution-scylla-workspace-continuity-coverage]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -694,6 +700,11 @@ jobs:
         run: |
           echo 'Required platform browser acceptance coverage is incomplete.' >&2
           exit 1
+      - name: Require MongoDB browser and ScyllaDB workspace continuity coverage
+        if: needs.execution-mongodb-native-browser-coverage.result != 'success' || needs.execution-scylla-workspace-continuity-coverage.result != 'success'
+        run: |
+          echo 'Required native database execution workflows did not pass.' >&2
+          exit 1
       - name: Download core Go coverage inputs
         uses: actions/download-artifact@v8
         with:
@@ -754,6 +765,16 @@ jobs:
         with:
           name: mantis-mongodb-engine-recovery-coverage
           path: ${{ runner.temp }}/mongodb-engine-coverage
+      - name: Download this run's MongoDB browser profile
+        uses: actions/download-artifact@v8
+        with:
+          name: mantis-mongodb-native-browser-coverage
+          path: ${{ runner.temp }}/mongodb-native-browser-coverage
+      - name: Download this run's ScyllaDB workspace continuity profiles
+        uses: actions/download-artifact@v8
+        with:
+          name: mantis-scylladb-workspace-continuity
+          path: ${{ runner.temp }}/scylla-workspace-continuity-coverage
       - name: Go statement coverage gate
         run: |
           min=$(tr -d '[:space:]' < scripts/coverage-go.min)
@@ -796,6 +817,14 @@ jobs:
             profiles+=(--profile "$evidence/coverage.out")
           done
           go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+          mongo_browser="$RUNNER_TEMP/mongodb-native-browser-coverage"
+          scylla_continuity="$RUNNER_TEMP/scylla-workspace-continuity-coverage"
+          python3 -B scripts/verify-native-workflow-coverage.py mongodb "$mongo_browser" "$GITHUB_SHA" "$go_version"
+          python3 -B scripts/verify-native-workflow-coverage.py scylladb "$scylla_continuity" "$GITHUB_SHA" "$go_version"
+          profiles+=(--profile "$mongo_browser/coverage.out")
+          for scenario in script-chain gate-rework cleanup-recovery; do
+            profiles+=(--profile "$scylla_continuity/$scenario/coverage.out")
+          done
           relational="$RUNNER_TEMP/relational-repository-coverage"
           grep -Fxq "commit=$GITHUB_SHA" "$relational/provenance.txt"
           grep -Fxq 'mode=execution-repository-contracts' "$relational/provenance.txt"

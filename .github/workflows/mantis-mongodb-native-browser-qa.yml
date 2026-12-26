@@ -1,6 +1,7 @@
 name: Mantis MongoDB native browser workflow QA
 
 on:
+  workflow_call:
   push:
     branches: [codex/mantis-mongodb-native-browser-coverage]
 

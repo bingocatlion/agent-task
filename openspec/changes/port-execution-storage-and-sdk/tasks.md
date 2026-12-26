@@ -57,6 +57,7 @@
 ## 4. MongoDB and ScyllaDB
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
+  - MongoDB 删除回归已定位到浏览器的非强制删除确认断言，发生在真正提交删除前。复验改为核对原 Run 成功和原任务标识，仅在 API 明确返回执行繁忙时短暂重查，仍要求服务端返回强制删除确认。第二次复验已启动。 [定位回执](mantis-mongodb-browser-deletion-51905118250-diagnostic-receipt.json) [专项复验](https://github.com/bingocatlion/agent-task/actions/runs/51906147276)
   - f177f81f 的同提交 MongoDB 网页验收五项通过，删除已结算需求失败。两个原生程序留下 43 份计数，MongoDB 夹具已清理。回执只定位到测试入口，这轮覆盖不可纳入整仓。已启动带脱敏阶段标记的复验。 [失败作业](https://github.com/bingocatlion/agent-task/actions/runs/51903304896/job/160471581135) [失败回执](mantis-mongodb-native-browser-51903304896-failure-receipt.json) [诊断复验](https://github.com/bingocatlion/agent-task/actions/runs/51905118250/job/160477327687)
   - 补装 Linux 原生沙箱后，MongoDB 8.0.32 副本集的 8 项 Engine 复验均通过。工作区接力核对原文件、旧 Worker 代次拦截和后继 Worker 的检查点租约；夹具已清理。相对 `57b75892` 整仓基线新增 131 条语句，四批专项去重后合计新增 175 条。已将 Engine、关系库仓储及 PostgreSQL Runner 产物接入同提交汇总，最终整仓门禁与物理 RF3 仍待验收。 [Engine 复验回执](mantis-mongodb-engine-51895452316-receipt.json) [复验 CI](https://github.com/bingocatlion/agent-task/actions/runs/51895452316)
   - 打包后的 Chrome 专项通过六项同提交用例，验证审批回写、原 Run 驳回返工、需求派发、历史任务对账、关闭重开和结算后删除。独立核对了 Execution 和 Runner 的 43 份进程计数及夹具清理。相对基线增量为 39 条，其中 29 条与前四批不重叠，五批合计新增 204 条。该专项仍需接入下一版同提交整仓汇总。 [浏览器验收回执](mantis-mongodb-native-browser-51895863928-receipt.json) [真实浏览器专项](https://github.com/bingocatlion/agent-task/actions/runs/51895863928)

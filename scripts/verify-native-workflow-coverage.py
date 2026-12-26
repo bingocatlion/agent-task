@@ -36,6 +36,14 @@ SCYLLA_CASES = {
         "TestScyllaNativeChainThroughHTTPAndProductionRunner",
         {"agentflow/internal/runstore/scylladb/fixed_native_script.go", "agentflow/internal/scyllaworker/service.go"},
     ),
+    "git-checkout-chain": (
+        "TestScyllaExecutionBinaryContinuesProtectedGitHTTPSChain",
+        {
+            "agentflow/internal/httpapi/runner_git_checkout.go",
+            "agentflow/internal/runner/verified_git_checkout.go",
+            "agentflow/internal/runstore/scylladb/fixed_native_chain.go",
+        },
+    ),
     "gate-rework": (
         "TestScyllaNativeGateReworkThroughHTTPAndProductionRunner",
         {"agentflow/internal/httpapi/fixed_execution_native.go", "agentflow/internal/runstore/scylladb/fixed_native_rework.go"},
@@ -99,12 +107,21 @@ def verify_scylla(root, source, version):
                        "phase=complete\nfixture_exit=0\ncleanup_exit=0\n")
         summary = json.loads((report / "test-summary.json").read_text(encoding="utf-8"))
         native = json.loads((report / "coverage-summary.json").read_text(encoding="utf-8"))
+        minimum_counter_files = 3 if scenario == "git-checkout-chain" else 4
         require(summary["scenario"] == scenario and summary["test"] == test and summary["passed"] is True
                 and summary["go_test_exit"] == 0 and summary["test_events"] == {"run": 1, "pass": 1}
                 and summary["package_events"] == {"pass": 1} and summary["unexpected_test_count"] == 0
                 and native["scenario"] == scenario and native["native_commands"] == ["agentflow", "agentflow-runner"]
-                and native["builds_with_counters"] >= 2 and native["counter_files"] >= 4,
+                and native["builds_with_counters"] >= 2 and native["counter_files"] >= minimum_counter_files,
                 f"ScyllaDB {scenario}: expected test and process counters are incomplete")
+        if scenario == "git-checkout-chain":
+            continuations = summary["git_continuations"]
+            require(summary["authenticated_checkouts"] == 1 and len(continuations) == 1,
+                    "ScyllaDB Git chain: missing exact checkout or continuation receipt")
+            receipt = continuations[0]
+            require(receipt["worker_generation_after"] > receipt["worker_generation_before"] >= 1
+                    and receipt["authenticated_uploads_before"] == receipt["authenticated_uploads_after"] > 0,
+                    "ScyllaDB Git chain: Worker continuity or original Git checkout was lost")
 
 
 def main():

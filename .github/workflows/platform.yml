@@ -890,7 +890,7 @@ jobs:
           python3 -B scripts/verify-native-workflow-coverage.py mongodb "$mongo_browser" "$GITHUB_SHA" "$go_version"
           python3 -B scripts/verify-native-workflow-coverage.py scylladb "$scylla_continuity" "$GITHUB_SHA" "$go_version"
           profiles+=(--profile "$mongo_browser/coverage.out")
-          for scenario in script-chain gate-rework cleanup-recovery; do
+          for scenario in script-chain git-checkout-chain gate-rework cleanup-recovery; do
             profiles+=(--profile "$scylla_continuity/$scenario/coverage.out")
           done
           postgres_http="$RUNNER_TEMP/postgres-http-contract"

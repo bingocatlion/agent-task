@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 
 if [[ $# -lt 3 || $# -gt 4 || $2 != /* || $3 != /* || ! -f $2 || ! -x $2 || ! -f $3 || ! -x $3 ]]; then
-  printf 'usage: %s evidence-directory /absolute/mantis-execution /absolute/mantis-runner [relay|rework|worker-recovery|git-checkout|insight-boundary|issue-dispatch|issue-calendar|issue-deletion|script-chain|gate-rework|cleanup-recovery]\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory /absolute/mantis-execution /absolute/mantis-runner [relay|rework|worker-recovery|git-checkout|git-checkout-chain|insight-boundary|issue-dispatch|issue-calendar|issue-deletion|script-chain|gate-rework|cleanup-recovery]\n' "${0##*/}" >&2
   exit 2
 fi
 
@@ -15,6 +15,7 @@ case "$mode" in
   rework) selector=TestScyllaExecutionBinaryReworksNativeRunnerCheckpoint ;;
   worker-recovery) selector=TestScyllaExecutionWorkerBinaryRecoversNativeRunnerAndReleasesFIFO ;;
   git-checkout) selector=TestScyllaExecutionBinaryChecksOutProtectedGitHTTPS ;;
+  git-checkout-chain) selector=TestScyllaExecutionBinaryContinuesProtectedGitHTTPSChain ;;
   insight-boundary) selector=TestScyllaExecutionBinaryAuditsInsightHTTPAndUsesFencedManagement ;;
   issue-dispatch) selector=TestScyllaExecutionBinaryDispatchesAndApprovesOriginalIssueTask ;;
   issue-calendar) selector=TestScyllaExecutionBinaryCalendarResumesOriginalScheduledIssue ;;
@@ -63,7 +64,7 @@ trap 'exit 143' TERM
 source_sha=$(git rev-parse HEAD)
 { printf '%s\n' "$source_sha"; go version; printf '%s\n' "$SCYLLA_IMAGE"; } >"$evidence/provenance.txt"
 http_coverage=()
-if [[ $mode == script-chain || $mode == gate-rework || $mode == cleanup-recovery ]]; then
+if [[ $mode == script-chain || $mode == gate-rework || $mode == cleanup-recovery || $mode == git-checkout-chain ]]; then
   http_coverage=(-covermode=set -coverpkg=agentflow/internal/... -coverprofile="$scratch/http.out")
 fi
 if [[ $mode == git-checkout || $mode == insight-boundary || $mode == issue-* || ${#http_coverage[@]} -gt 0 ]]; then
@@ -109,7 +110,7 @@ export GOCOVERDIR="$scratch/process-coverage"
 if (( ${#http_coverage[@]} > 0 )); then
   export MANTIS_TEST_PROCESS_COVERAGE_DIR="$GOCOVERDIR"
 fi
-if [[ $mode == git-checkout ]]; then
+if [[ $mode == git-checkout* ]]; then
   export MANTIS_TEST_SCYLLADB_GIT_HTTPS=1
 fi
 mkdir -- "$GOCOVERDIR"
@@ -136,11 +137,17 @@ if mode == "issue-dispatch":
         "concurrent_same_key", "concurrent_same_key/source", "concurrent_same_key/peer",
     )})
 authenticated_checkouts = 0
+git_continuations = []
+git_scenario = mode in {"git-checkout", "git-checkout-chain"}
 worker_read_errors = set()
 insight_status_mismatches = set()
 insight_status = re.compile(r"\breturned (?:HTTP )?([1-5][0-9]{2}), want ([1-5][0-9]{2}):")
 pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_(?:worker|chain|gate_rework|cleanup_recovery)_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test|scylladb_git_checkout_binary_test|scylladb_insights_binary_test|scylladb_issue_(?:dispatch|calendar|deletion)_binary_test)\.go:(\d+):")
 checkout_proof = re.compile(r": verified private HTTPS checkout commit=[0-9a-f]+ branch=\S+ authorized_uploads=[1-9][0-9]*\s*$")
+checkout_continuation = re.compile(
+    r": protected checkout continued after origin revocation, generation (\d+) to (\d+), "
+    r"authenticated uploads (\d+) to (\d+), original artifacts and cleanup verified\s*$"
+)
 read_error = re.compile(r"^\s*runner_scylladb_worker_binary_test\.go:[0-9]+: worker recovery lease read kind="
                         r"(cql-request code=[0-9]{1,6}|timeout|context-canceled|cql-client|command-validation)\s*$")
 with Path(source).open() as stream:
@@ -156,8 +163,15 @@ with Path(source).open() as stream:
                 locations.add(location)
                 if mode == "insight-boundary" and (statuses := insight_status.search(message)):
                     insight_status_mismatches.add((location, int(statuses[1]), int(statuses[2])))
-            if mode == "git-checkout" and checkout_proof.search(message):
+            if git_scenario and checkout_proof.search(message):
                 authenticated_checkouts += 1
+            if mode == "git-checkout-chain" and (match := checkout_continuation.search(message)):
+                before, after, uploads_before, uploads_after = map(int, match.groups())
+                if after > before >= 1 and uploads_before == uploads_after > 0:
+                    git_continuations.append({
+                        "worker_generation_before": before, "worker_generation_after": after,
+                        "authenticated_uploads_before": uploads_before, "authenticated_uploads_after": uploads_after,
+                    })
             if mode == "worker-recovery" and (match := read_error.match(message)):
                 worker_read_errors.add(match[1])
         if action not in {"run", "pass", "skip", "fail"}:
@@ -170,12 +184,15 @@ with Path(source).open() as stream:
             unexpected.add(test)
 passed = (status == "0" and all(events == Counter({"run": 1, "pass": 1}) for events in cases.values())
           and package_actions == Counter({"pass": 1}) and not unexpected
-          and (mode != "git-checkout" or authenticated_checkouts == 1))
+          and (not git_scenario or authenticated_checkouts == 1)
+          and (mode != "git-checkout-chain" or len(git_continuations) == 1))
 report = {"scenario": mode, "test": selector, "go_test_exit": int(status), "test_events": dict(actions),
           "package_events": dict(package_actions), "unexpected_test_count": len(unexpected),
           "failure_locations": [] if passed else sorted(locations), "passed": passed}
-if mode == "git-checkout":
+if git_scenario:
     report["authenticated_checkouts"] = authenticated_checkouts
+if mode == "git-checkout-chain":
+    report["git_continuations"] = git_continuations
 if mode == "worker-recovery":
     report["lease_read_error_categories"] = sorted(worker_read_errors)
 if mode == "insight-boundary":
@@ -224,6 +241,11 @@ files = {
         "agentflow/internal/runner/verified_git_checkout.go",
         "agentflow/internal/runstore/scylladb/fixed_native_git_checkout.go",
     },
+    "git-checkout-chain": {
+        "agentflow/internal/httpapi/runner_git_checkout.go",
+        "agentflow/internal/runner/verified_git_checkout.go",
+        "agentflow/internal/runstore/scylladb/fixed_native_chain.go",
+    },
     "insight-boundary": {
         "agentflow/internal/httpapi/fixed_execution_server.go",
         "agentflow/internal/runstore/scylladb/catalog.go",
@@ -261,7 +283,7 @@ native_commands = set()
 profile_paths = [profile]
 if http_profile.is_file():
     profile_paths.append(http_profile)
-    minimum_counter_files = 2
+    minimum_counter_files = 3 if mode == "git-checkout-chain" else 2
 for path in profile_paths:
     with path.open() as stream:
         if next(stream, "").strip() != "mode: set":

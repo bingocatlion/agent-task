@@ -3,7 +3,7 @@ name: Mantis ScyllaDB workspace continuity QA
 on:
   workflow_call:
   push:
-    branches: [codex/mantis-scylladb-workspace-continuity]
+    branches: [codex/mantis-scylladb-workspace-continuity, codex/mantis-scylla-git-chain-qa]
 
 permissions:
   contents: read
@@ -38,14 +38,14 @@ jobs:
             -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
           go build -mod=readonly -buildvcs=true -p=2 -cover -covermode=set \
             -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
-      - name: Verify script continuity, review rework and cleanup before release
+      - name: Verify script continuity, Git checkout continuation, rework and cleanup
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           go test -mod=readonly -p=2 -count=1 ./internal/httpapi -run '^TestExecutionBinaryCoverageDirectory$'
           evidence="$RUNNER_TEMP/workspace-continuity"
           mkdir "$evidence"
           result=0
-          for scenario in script-chain gate-rework cleanup-recovery; do
+          for scenario in script-chain git-checkout-chain gate-rework cleanup-recovery; do
             report="$evidence/$scenario"
             if ! bash e2e/mantis/execution-scylladb-workspace-coverage-ci.sh "$report" \
                 "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/mantis-runner" "$scenario"; then
@@ -60,7 +60,9 @@ jobs:
               .native_commands == ["agentflow", "agentflow-runner"]' "$report/coverage-summary.json" >/dev/null
             sha256sum "$report/coverage.out" | cut -d' ' -f1 > "$report/coverage.sha256"
           done
-          exit "$result"
+          test "$result" = 0
+          go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+          python3 -B scripts/verify-native-workflow-coverage.py scylladb "$evidence" "$GITHUB_SHA" "$go_version"
       - name: Preserve scenario test evidence and counters
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7

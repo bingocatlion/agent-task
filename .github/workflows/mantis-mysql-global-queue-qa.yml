@@ -1,0 +1,205 @@
+name: Mantis live MySQL execution adapter coverage
+on:
+  push:
+    branches: [codex/mantis-mysql-global-queue-1cea9fbe-qa]
+permissions:
+  contents: read
+jobs:
+  mysql-adapter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CANDIDATE: 1cea9fbe15ffa7aa188b813f3d0e35f46af6535d
+      MYSQL_IMAGE: mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+      TEST_PLAN: |
+        TestMySQLReadsObserveExternalChangesWithoutReload
+        TestMySQLMCPFilesRoundTrip
+        TestMySQLGitSSHCredentialLifecycle
+        TestMySQLPlatformRunAdmissionConcurrentAcrossStores
+        TestMySQLProjectRunAdmissionStartedOutcomesAndFIFO
+        TestMySQLAdmissionBucketsDoNotBlockEachOther
+        TestMySQLConversationWorkspacesDoNotHoldSOPSlots
+        TestMySQLAutoAssignAdmissionConcurrentAcrossTargets
+        TestMySQLRunnerTaskCompletionScrubsCredentials
+        TestMySQLRunnerTaskWithLargeSkillFileIsListedAndClaimed
+        TestMySQLRunnerTaskClaimWithLargePayload
+        TestMySQLRunnerSharingPreservesGrantsAndClearsRevokedDefaults
+        TestMySQLSharedConversationSerialClaimAndReceiptCAS
+        TestMySQLNativeApprovalsShareGenerationControlState
+        TestMySQLAssistantParticipantProjectionReadOnly
+        TestMySQLHeartbeatAgeIsMeasuredOnTheDatabaseClock
+        TestMySQLConcurrentSOPsCannotClaimSameConversationWorkspace
+        TestMySQLConversationSandboxSelectionSerializesWithGeneration
+        TestMySQLConversationWorkspaceMigrationIsScopedAndIdempotent
+        TestMySQLWorkspaceCheckpointChunks
+        TestMySQLWorkspaceCheckpointSharedBackoff
+        TestMySQLWorkspaceCheckpointPublishCommitError
+        TestMySQLAbandonedLeaseAgeIsMeasuredOnTheDatabaseClock
+        TestMySQLLeaseJustTakenByAHolderWithASlowClockIsKept
+        TestMySQLConcurrentWorkflowPublish
+        TestMySQLNotificationConcurrentClaims
+        TestMySQLNotificationRetryReceiptSerializes
+        TestMySQLHubNoticeReplayReadsCommittedReceiptWhileBotConfigIsLocked
+        TestMySQLBotRetentionPurge
+        TestMySQLScheduledAINotificationTransaction
+        TestMySQLPushTrialReservation
+        TestMySQLPushTrialSettlement
+        TestMySQLWeComTrialReceipt
+        TestMySQLReservedSandboxIDUsesCatalogCollation
+        TestAnalyticsPublicPricesMySQL
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify live MySQL execution contracts and instrument adapter coverage
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          output="$RUNNER_TEMP/mantis-mysql-adapter"
+          mkdir -m 700 "$output"
+          fixture="mantis-execution-mysql-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cleanup() {
+            result=$?
+            if docker container inspect "$fixture" >/dev/null 2>&1; then
+              docker container rm -f -v "$fixture" >/dev/null || exit 1
+            fi
+            if docker container inspect "$fixture" >/dev/null 2>&1; then
+              exit 1
+            fi
+            printf '%s\n' 'isolated MySQL fixture removed' > "$output/fixture-cleanup.txt"
+            exit "$result"
+          }
+          trap cleanup EXIT
+          docker run --detach --name "$fixture" -p 127.0.0.1::3306 \
+            -e MYSQL_ROOT_PASSWORD=fixture-root-only -e MYSQL_DATABASE=mantis_test_execution_adapter \
+            -e MYSQL_USER=mantis_fixture -e MYSQL_PASSWORD=fixture-password-only "$MYSQL_IMAGE" >/dev/null
+          for _ in $(seq 1 45); do
+            if docker exec -e MYSQL_PWD=fixture-password-only "$fixture" \
+                mysql --protocol=TCP -h 127.0.0.1 -u mantis_fixture -N -e 'SELECT VERSION()' mantis_test_execution_adapter \
+                >"$output/mysql-version.txt" 2>/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          grep -Fx '8.4.13' "$output/mysql-version.txt"
+          docker inspect --format '{{.Image}}' "$fixture" >"$output/mysql-content-id.txt"
+          port=$(docker port "$fixture" 3306/tcp | cut -d: -f2)
+          set_fixture_dsn() {
+            AGENTFLOW_TEST_MYSQL_DSN="mantis_fixture:fixture-password-only@tcp(127.0.0.1:$port)/$1?parseTime=true"
+            export AGENTFLOW_TEST_MYSQL_DSN
+            export AGENTFLOW_BUSINESS_DELIVERY_TEST_MYSQL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          }
+          set_fixture_dsn mantis_test_execution_adapter
+          init_dir=$(mktemp -d .mantis-mysql-bootstrap.XXXXXXXX)
+          cat >"$init_dir/main.go" <<'GO'
+          package main
+
+          import (
+              "log"
+              "os"
+              "agentflow/internal/repo"
+          )
+
+          func main() {
+              storage, err := repo.Open(os.Getenv("AGENTFLOW_TEST_MYSQL_DSN"))
+              if err != nil {
+                  log.Fatal("failed to initialize disposable MySQL schema")
+              }
+              storage.Close()
+          }
+          GO
+          go run -mod=readonly -p=2 "./$init_dir"
+          rm -f "$init_dir/main.go"
+          rmdir "$init_dir"
+          docker exec -i -e MYSQL_PWD=fixture-password-only "$fixture" \
+            mysql --protocol=TCP -h 127.0.0.1 -u mantis_fixture mantis_test_execution_adapter \
+            < migrations/001_run_obs_generated_columns.sql
+          sha256sum migrations/001_run_obs_generated_columns.sql | cut -d' ' -f1 > "$output/mysql-schema-sha256.txt"
+
+          # Admission counts and notification claims read queues across projects.
+          global_queue='^TestMySQL(PlatformRunAdmissionConcurrentAcrossStores|ProjectRunAdmissionStartedOutcomesAndFIFO|AdmissionBucketsDoNotBlockEachOther|ConversationWorkspacesDoNotHoldSOPSlots|AutoAssignAdmissionConcurrentAcrossTargets|NotificationConcurrentClaims)$'
+          status=0
+          run_contracts() {
+            local shard=$1 pattern=$2
+            go test -mod=readonly -p=2 ./internal/repo -count=1 -timeout=8m -json -parallel=1 \
+              -run "$pattern" -covermode=set -coverpkg=agentflow/internal/... \
+              -coverprofile="$output/$shard.cover" >"$output/$shard.jsonl" || status=$?
+          }
+          main_pattern=$(printf '%s' "$TEST_PLAN" | grep -Ev "$global_queue" | paste -sd '|')
+          run_contracts shared "^($main_pattern)$"
+          shard=0
+          while read -r test_name; do
+            shard=$((shard + 1))
+            schema="mantis_test_global_queue_$shard"
+            printf 'CREATE DATABASE `%s`; GRANT ALL ON `%s`.* TO mantis_fixture@\047%%\047;\n' "$schema" "$schema" |
+              docker exec -i -e MYSQL_PWD=fixture-root-only "$fixture" mysql -u root
+            set_fixture_dsn "$schema"
+            run_contracts "queue-$shard" "^$test_name$"
+          done < <(printf '%s' "$TEST_PLAN" | grep -E "$global_queue")
+          test "$shard" = 6
+          python3 -B - "$output" "$status" <<'PYTHON'
+          from collections import Counter
+          from hashlib import sha256
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          root = Path(sys.argv[1])
+          expected = set(os.environ["TEST_PLAN"].split())
+          actions = {case: Counter() for case in expected}
+          package = Counter()
+          skipped = set()
+          from itertools import chain
+          event_files = sorted(root.glob("*.jsonl"))
+          assert len(event_files) == 7
+          for raw in chain.from_iterable(path.read_text().splitlines() for path in event_files):
+              event = json.loads(raw)
+              if event.get("Package") != "agentflow/internal/repo":
+                  continue
+              case, action = event.get("Test"), event["Action"]
+              if case is None and action in ("pass", "fail", "skip"):
+                  package[action] += 1
+              if case in actions and action in ("run", "pass", "fail", "skip"):
+                  actions[case][action] += 1
+              if case and action == "skip":
+                  skipped.add(case)
+          bad = {case: result for case, result in actions.items() if result != {"run": 1, "pass": 1}}
+          print(json.dumps({"passed": len(expected) - len(bad), "unverified": bad, "skipped": sorted(skipped)}))
+          assert sys.argv[2] == "0" and package == {"pass": 7} and not bad and not skipped
+          profile = root / "mysql-adapter.cover"
+          profile_inputs = sorted(root.glob("*.cover"))
+          assert len(profile_inputs) == 7
+          statements = {}
+          counters = {}
+          for shard in profile_inputs:
+              with shard.open() as lines:
+                  assert next(lines).strip() == "mode: set"
+                  for line in lines:
+                      position, size, hit = line.split()
+                      assert statements.setdefault(position, size) == size
+                      counters[position] = max(counters.get(position, 0), int(hit))
+          with profile.open("w") as combined:
+              combined.write("mode: set\n")
+              for position in sorted(statements):
+                  combined.write(f"{position} {statements[position]} {counters[position]}\n")
+          proof = {
+              "status": "passed", "source_commit": os.environ["CANDIDATE"],
+              "mysql_image": os.environ["MYSQL_IMAGE"], "mysql_version": (root / "mysql-version.txt").read_text().strip(),
+              "mysql_content_id": (root / "mysql-content-id.txt").read_text().strip(),
+              "cases": sorted(expected), "independent_admission_schemas": 5,
+              "isolated_notification_claim_schema": True,
+              "schema_migration_sha256": (root / "mysql-schema-sha256.txt").read_text().strip(), "coverage_sha256": sha256(profile.read_bytes()).hexdigest(),
+          }
+          (root / "mysql-adapter-proof.json").write_text(json.dumps(proof, indent=2) + "\n")
+          PYTHON
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mysql-execution-adapter-coverage
+          path: ${{ runner.temp }}/mantis-mysql-adapter/
+          if-no-files-found: warn

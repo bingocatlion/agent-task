@@ -1,0 +1,63 @@
+{
+  "sop_source_commit": "6a04f053dd40e69425cd6181e483b1b3a677371a",
+  "fixture_source_commit": "dc8f9991ba138e8ff1a023d5b185597b0e92270e",
+  "verified_sop_contract": [
+    "Project playbooks and ordinary issue writes resolve new explicit workflow and assignee references in the selected catalogs.",
+    "Primary-only references and selected foreign private workflows are rejected. Selected shared workflows are accepted.",
+    "A catalog read error returns service unavailable. The Issue SOP patch preserves a concurrent title edit and rejects a request authorized before the issue moved."
+  ],
+  "local_regression": {
+    "httpapi": {
+      "passed": 2339,
+      "skipped": 124,
+      "failed": 0
+    },
+    "repo": {
+      "passed": 750,
+      "skipped": 132,
+      "failed": 0
+    },
+    "events_sha256": "d829d7be579927bb5270b7236f7386a4663957b76598da1c480956571a77a794",
+    "mysql": {
+      "version": "8.4.13",
+      "test_log_sha256": "f694583ba73877eb9332eb4a7849e785aacf98eae8a4397c5221c7ed3cbbb74f",
+      "owned_containers_remaining": 0
+    },
+    "postgres": {
+      "version": "16.15",
+      "transport": "TLS verify-full, separate runtime role",
+      "test_log_sha256": "4a7fbaf782cba9867f702bb3394e50f87bb8e8edf26883c145fe183fc667dbe7",
+      "fixture_running_after_cleanup": 0
+    }
+  },
+  "baseline_native_ci": {
+    "run_id": 51990597118,
+    "postgres_job": {
+      "id": 160747686533,
+      "conclusion": "success"
+    },
+    "scylla_issue_dispatch_job": {
+      "id": 160747686166,
+      "failure_location": "scylladb_issue_dispatch_binary_test.go:201"
+    },
+    "mongo_native_browser_job": {
+      "id": 160747686411,
+      "failure": "database-drop deadline after authenticated private Git checkout",
+      "summary_sha256": "601a70dc6c67c171a7ceb644f12e18020081e36a6e92fe056a0d42fa87c0670a"
+    }
+  },
+  "fixture_regression": {
+    "mongo_local_version": "7.0.34",
+    "mongo_8_0_32_local_startup": "The pinned image refused this Docker Linux kernel (6.19 or later).",
+    "mongo_test_log_sha256": "5f167737ca36bdb52b57c260e07858e7b3d08cdea38fd5b308608ee1e36c99b0",
+    "mongo_fixture_exit": 0,
+    "mongo_cleanup_exit": 0,
+    "scylla_http_diagnostics": "Synthetic validation verified a strict failure and report containing only source location and status codes. Native failure cause remains under investigation."
+  },
+  "pending": [
+    "Same-commit Platform coverage aggregation",
+    "MongoDB 8.0.32 native browser retest",
+    "ScyllaDB native issue-dispatch retest",
+    "Physical RF3 and release gates"
+  ]
+}

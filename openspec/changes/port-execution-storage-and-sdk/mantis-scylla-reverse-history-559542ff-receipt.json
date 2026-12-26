@@ -1,0 +1,59 @@
+{
+  "workflow_commit": "559542fff3595c7fa41445e86a4c0e0cb33f3b7b",
+  "local_binary_source_commit": "b1ffbf5bdcb4b51f13da7c49ac5a92de605e782f",
+  "local_build_toolchain": "go version go1.26.12 darwin/arm64",
+  "execution_binary_sha256": "099a4120df66d60ab62c8e64bd93e4d3737019fce30a735b6e770cca54c6d555",
+  "test_binary_sha256": "683b26e2f8177ae005b10deb9d422468bdb0740c4a599a160cc0ac0ab4bdf298",
+  "environment": "Established, isolated fixture with MySQL 8.4.13 and hostname-verified TLS ScyllaDB 2026.2.12",
+  "test": "TestMySQLScyllaProjectReverseRows",
+  "verified": {
+    "settled": {
+      "assertion": "Retain original IDs, exact native timestamp evidence, sparse cursors and binary artifacts. Replay and independent MySQL readback reproduce the exact stage receipt.",
+      "elapsed_seconds": 31.39,
+      "test_log_sha256": "6a6bec812e94dd55f35ff3c8e17b8e73a202bd55aec1d2ecd3e83f9d8ac33eff",
+      "cleanup_log_sha256": "d4cccffbd8feaa30f63c74c05775eb787e389d4830bd60f82e036095b6d04794"
+    },
+    "unsettled": {
+      "assertion": "Refuse native history before any plan is returned when Runner task work and indexes are not fully settled.",
+      "elapsed_seconds": 6.36,
+      "test_log_sha256": "6144471eb4e8906306ec61cec156e528178096e128a9887873ec1e2bae2cf8f4",
+      "cleanup_log_sha256": "10dfef63ffa85be824c64d5843f2b525b79ed663035991313229d9dd20ecf2e4"
+    },
+    "wrong-index": {
+      "assertion": "Refuse a mismatched native recovery index row without returning a plan.",
+      "elapsed_seconds": 8.84,
+      "test_log_sha256": "4bdd16b905b6a6259a05de8251532abf80ceb91fb5e1e18745083c8403e5b2e3",
+      "cleanup_log_sha256": "cb53f8d771344e9639a0ab6dd4462ed1b0c40f342095ac72e350987648cdcc3f"
+    },
+    "changed-prior-task": {
+      "assertion": "Refuse a change to the preserved Runner task version from the previous attempt without returning a plan.",
+      "elapsed_seconds": 8.90,
+      "test_log_sha256": "58d3e75713c7ea13610539981483eef2e5238d315cfc56e96cb1977ac318eb34",
+      "cleanup_log_sha256": "0e7c8f593201d87e36e377d96c2e8f02822c253a147d11604c9786c738cde219"
+    }
+  },
+  "cleanup": {
+    "all_fixture_exits": 0,
+    "all_test_exits": 0,
+    "all_cleanup_exits": 0,
+    "remaining_owned_mysql_containers": 0,
+    "remaining_owned_mysql_networks": 0,
+    "all_scylladb_cleanup_exits": 0
+  },
+  "checkpoint_rework_compatibility": {
+    "elapsed_seconds": 80.21,
+    "test_exit": 0,
+    "harness_exit": 0,
+    "cleanup_exit": 0,
+    "test_log_sha256": "81fdb8bc9d7cec486893e616fc8296a3080da8cfe3c5e4cd9582d09524b614b9",
+    "cleanup_log_sha256": "190ad3734d412caac046efd3df68e2b7de2419891b0923d9d47950c693878c48"
+  },
+  "local_coverage_preflight": {
+    "reference_platform_commit": "7d0ea11964396fe3cfd5f078c855bd0eee08916b",
+    "reference_platform_run": 51944772791,
+    "measured_initial_local_process_profile_sha256": "214ffa8a8750996082959c2426df8d1b17a9fdbcc90ba4f1a461842e443678e0",
+    "additional_matched_statements_after_deduplicating_prior_local_evidence": 18,
+    "tested_evidence_gate_refusals": ["wrong scenario identity", "missing independent readback marker", "skipped execution"]
+  },
+  "qualification": "The four scenario timings and logs are from the local CI step reproduction. The local process comparison is a diagnostic, and physical RF3 and final source coverage remain open."
+}

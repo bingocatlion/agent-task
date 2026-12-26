@@ -1,0 +1,50 @@
+{
+  "status": "same-commit-ci-three-container-tls-rf3-verified",
+  "source_commit": "8cd7e939c06bc1211f243aca4413df2ac1a37b81",
+  "run": 51915610241,
+  "job": 160510707569,
+  "artifact_id": 17899717462,
+  "artifact_sha256": "91c67b2b62acb3a51013abaf0b45ee316a62a442db75f1bfefffa9fbda9588a6",
+  "hub_startup": [
+    {
+      "hub": 1,
+      "schema_mode": "auto",
+      "status": "ready",
+      "elapsed_ms": 8609,
+      "timeout_ms": 60000,
+      "migration_stage": "audit-passed"
+    },
+    {
+      "hub": 2,
+      "schema_mode": "audit",
+      "status": "ready",
+      "elapsed_ms": 78,
+      "timeout_ms": 15000,
+      "migration_stage": "audit-passed"
+    }
+  ],
+  "passed_cases": [
+    "same-task contention and lease-generation fencing",
+    "authoritative dependency and stable queue order",
+    "commit survives response disconnect, stable key rejects different input",
+    "read-only and cross-project authorization",
+    "versioned document receipt survives peers and fences stale leases",
+    "memory receipt recovers the original version and respects deletion",
+    "project-scoped cursor and rejected mutations publish no partial effects"
+  ],
+  "quorum": {
+    "active_members": [
+      3,
+      2,
+      1,
+      3
+    ],
+    "minority_http_status": 503,
+    "minority_code": "STORAGE_UNAVAILABLE",
+    "minority_elapsed_ms": 3,
+    "minority_task_count_before_retry": 0,
+    "original_receipts_replayed": 2,
+    "created_events": 3
+  },
+  "scope": "This commit passed the hosted single-host three-container ScyllaDB Hub storage and recovery contract. Physical three-host Execution and Runner acceptance is still open."
+}

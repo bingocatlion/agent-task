@@ -1,0 +1,19 @@
+{
+  "status": "threshold-failed-compact-report-verified",
+  "source_commit": "1dcfe38877dd9e8f3eaec2ea5d679f8dc6aa3816",
+  "run": 51919531187,
+  "coverage_job": 160535274687,
+  "artifact_id": 17902032897,
+  "artifact_sha256": "52ac92fe6ae13ad61195e45f59b37f1572fa10d288be8b17a9543dcb95e2f6e5",
+  "upstream_successes": 98,
+  "statement_threshold_percent": 84.8,
+  "statement_percent": 83.8402,
+  "statements_covered": 137798,
+  "statements_total": 164358,
+  "statements_to_threshold": 1578,
+  "diagnostic_previous_commit": "8cd7e939c06bc1211f243aca4413df2ac1a37b81",
+  "diagnostic_unchanged_source_statements_gained": 25,
+  "diagnostic_unchanged_source_statements_lost": 43,
+  "diagnostic_changed_source_statements_gained_net": 14,
+  "scope": "The official profile hash, statement block totals and every per-file row were independently checked. The unchanged-file comparison only records which statements executed."
+}

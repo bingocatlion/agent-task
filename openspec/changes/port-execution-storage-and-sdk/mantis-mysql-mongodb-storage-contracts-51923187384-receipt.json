@@ -1,0 +1,56 @@
+{
+  "status": "passed-targeted-mysql-and-mongodb-regressions",
+  "diagnostic_baseline": "8cd7e939c06bc1211f243aca4413df2ac1a37b81",
+  "additional_unique_statements_on_unchanged_files": 40,
+  "database_profiles": {
+    "mysql": {
+      "revision": "5f61ead4629402ee258abef80740f8c6b48bff2c",
+      "run": 51922635607,
+      "job": 160533275743,
+      "artifact_id": 17902073790,
+      "digest": "b434191916b07264553183e7f80522571bb31efe85dad78043836b0e33c0b163",
+      "cases": [
+        "TestMySQLArtifactBlobInterruptedUpload",
+        "TestMySQLNodeArtifactCommit"
+      ],
+      "database_version": "8.4.13",
+      "fixture_removed": true,
+      "coverage_profile_sha256": "7f18296c2354c86eaeb1e1bb6e9bf09dd359d372df2bafaaafc82a7a601a2ec7",
+      "target_file_statements_hit": 101,
+      "extra_statements_over_unchanged_baseline": 2,
+      "extra_statement_files": {
+        "agentflow/internal/engine/node_execute.go": 2
+      }
+    },
+    "mongodb": {
+      "revision": "c33662cb997224eb8f62c302a58a6e16663f1c03",
+      "run": 51923187384,
+      "job": 160535081265,
+      "artifact_id": 17901768328,
+      "digest": "2c9b3a6e861d7256f9325679c0d111d0bd6316886600ec0997f7bf2d7e9cc0ff",
+      "cases": [
+        "TestMongoWorkspaceEditorChecksTheCurrentRun",
+        "TestMongoWorkspaceEditorDoesNotRepeatCallbacksAfterAnAbort"
+      ],
+      "database_version": "8.0.32",
+      "fixture_removed": true,
+      "coverage_profile_sha256": "afb869d5e58d1ea12f322b4fe92c7ca09c9833dc77bf91c4b8dead044a1bd4ac",
+      "target_file_statements_hit": 38,
+      "extra_statements_over_unchanged_baseline": 38,
+      "extra_statement_files": {
+        "agentflow/internal/runstore/mongodb/workspace_editors.go": 38
+      }
+    }
+  },
+  "next_release_diagnostic": {
+    "official_baseline": "1dcfe38877dd9e8f3eaec2ea5d679f8dc6aa3816",
+    "baseline_run": 51919531187,
+    "additional_unique_statements": 40,
+    "artifact_run_hits": {
+      "mysql": 0,
+      "mongodb": 38,
+      "runner_checkpoint": 2
+    },
+    "runner_checkpoint_run": 51921252969
+  }
+}

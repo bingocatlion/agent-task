@@ -35,15 +35,7 @@ func runnerWorkspaceRunID(run domain.Run) string {
 }
 
 func (h *runsHandlers) workspaceRunState(id string) (domain.Run, bool) {
-	if h.runStateReader != nil {
-		run, found := h.runStateReader.RunState(id)
-		return run, found && run.ID == id
-	}
-	if h.runHTTP != nil {
-		run, err := h.runHTTP.RunWithNodes(id)
-		return run, err == nil && run.ID == id
-	}
-	return h.repo.RunState(id)
+	return h.executionRunState(id)
 }
 
 // workspaceOwner resolves the checkout lifecycle separately from the run whose

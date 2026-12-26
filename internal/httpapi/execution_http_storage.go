@@ -123,6 +123,21 @@ func (d *deps) runHTTPStorage() runstore.HTTPStore {
 	return d.repo.RunsRepo
 }
 
+func (d *deps) executionRunState(id string) (domain.Run, bool) {
+	if d.runStateReader != nil {
+		run, found := d.runStateReader.RunState(id)
+		return run, found && run.ID == id
+	}
+	if d.runHTTP != nil {
+		run, err := d.runHTTP.RunWithNodes(id)
+		return run, err == nil && run.ID == id
+	}
+	if d.repo != nil {
+		return d.repo.RunState(id)
+	}
+	return domain.Run{}, false
+}
+
 func (d deps) scheduleStorage() schedulestore.Store {
 	if d.scheduleStore != nil {
 		return d.scheduleStore

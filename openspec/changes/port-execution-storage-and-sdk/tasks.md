@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 候选 `a03853b8` 的固定版本 Codex 与 Claude Code 通过本地协议验收，无跳过。实际执行了需求澄清、审批、报告、评估和机器人用例，去重后新增 99 条已覆盖语句，已纳入 Platform 整仓汇总。使用回环提供方夹具，未调用计费模型服务。 [CLI 回执](mantis-native-cli-coverage-51876358677-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51876358677)
   - 候选 `bccd3687` 在真实 MongoDB 副本集、候选 Runner 和 Hub 上通过钉钉 Stream 通知闭环，覆盖绑定、审批、送达状态确认和原 Hub 任务回写。该专项较整仓基线新增 51 条已覆盖语句，已接入 Platform 的同提交验收。钉钉提供方在本专项使用回环夹具。 [通知回执](mantis-mongodb-native-notifications-51873446657-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51873446657)
   - 候选 `1f3b78d3` 的整仓 Go 语句覆盖率为 83.3661%（136,913 / 164,231）。正式汇总已经纳入同提交的 ScyllaDB ARM64 回迁制品，增加了 3,817 条可匹配的覆盖语句，仍差 2,355 条达到 84.8% 门禁。 [覆盖回执](mantis-platform-go-coverage-51865827847-receipt.json) [门禁作业](https://github.com/bingocatlion/agent-task/actions/runs/51865827847/job/160361523803)
   - 定时助理从选定的执行存储读取需求、仓库和运行引用。同一条记录用于核对项目并生成提示上下文。双 SQLite 隔离测试及既有授权回归共 5 项通过，覆盖同 ID 冲突、选定库缺失和项目转移。 [引用存储回归](https://github.com/bingocatlion/agent-task/actions/runs/51211523277)

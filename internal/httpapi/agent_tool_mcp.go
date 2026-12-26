@@ -594,13 +594,14 @@ func (h *agentToolGateway) buildSessionUsageCaller(session *AgentToolSession) do
 		caller.Kind = domain.KnowledgeCallerChat
 	}
 
-	if h != nil && h.repo != nil {
-		if caller.SessionID != "" {
+	if h != nil && h.deps != nil {
+		if history := h.historyStorage(); caller.SessionID != "" && history != nil {
 			ownerID := session.ChatOwnerID
 			if ownerID == 0 {
 				ownerID = session.UserID
 			}
-			if sess, ok := h.repo.AssistantSession(ownerID, caller.SessionID); ok {
+			if sess, ok := history.AssistantSession(ownerID, caller.SessionID); ok &&
+				(caller.ProjectID == "" || sess.ProjectID == "" || sess.ProjectID == caller.ProjectID) {
 				caller.SessionTitle = strings.TrimSpace(sess.Title)
 				if caller.Kind == domain.KnowledgeCallerChat && strings.EqualFold(strings.TrimSpace(sess.Source), "scheduled") {
 					caller.Kind = domain.KnowledgeCallerScheduled
@@ -613,8 +614,9 @@ func (h *agentToolGateway) buildSessionUsageCaller(session *AgentToolSession) do
 				}
 			}
 		}
-		if caller.SpaceID != "" {
-			if space, ok := h.repo.Space(caller.SpaceID); ok {
+		if caller.SpaceID != "" && !h.fixedExecution && h.repo != nil {
+			if space, ok := h.repo.Space(caller.SpaceID); ok &&
+				(caller.ProjectID == "" || space.ProjectID == caller.ProjectID) {
 				caller.SpaceTitle = strings.TrimSpace(space.Summary)
 				if caller.IssueID == "" {
 					caller.IssueID = strings.TrimSpace(space.IssueID)
@@ -624,8 +626,9 @@ func (h *agentToolGateway) buildSessionUsageCaller(session *AgentToolSession) do
 				}
 			}
 		}
-		if caller.IssueID != "" {
-			if issue, ok := h.repo.Issue(caller.IssueID); ok {
+		if caller.IssueID != "" && (h.issueStore != nil || h.repo != nil) {
+			if issue, ok := h.issueStorage().Issue(caller.IssueID); ok &&
+				(caller.ProjectID == "" || issue.ProjectID == caller.ProjectID) {
 				caller.IssueTitle = strings.TrimSpace(issue.Title)
 				if caller.SpaceTitle == "" && caller.SpaceID != "" {
 					caller.SpaceTitle = caller.IssueTitle

@@ -1,0 +1,55 @@
+{
+  "status": "passed",
+  "source_commit": "a03853b8c39bf6605008c982bce53ff904f184b3",
+  "run": 51876358677,
+  "job": 160385116509,
+  "artifact": {
+    "id": 17884536189,
+    "size_in_bytes": 1182653,
+    "digest": "sha256:f6cf5ee81b3b43ed209e5f4bda3c3f7d7f4af5a33069dd6b0d97dd34cf88ab35"
+  },
+  "verified_cases": {
+    "agentflow/internal/httpapi": [
+      "TestAssistantNativeProviderGateway",
+      "TestAssistantNativeProviderGateway/claude",
+      "TestAssistantNativeProviderGateway/codex",
+      "TestFeatureModelsWithoutCodeBuddy",
+      "TestFeatureModelsWithoutCodeBuddy/approval",
+      "TestFeatureModelsWithoutCodeBuddy/bot",
+      "TestFeatureModelsWithoutCodeBuddy/clarification",
+      "TestFeatureModelsWithoutCodeBuddy/eval",
+      "TestFeatureModelsWithoutCodeBuddy/report"
+    ],
+    "agentflow/internal/runtime": [
+      "TestNativeProviderCustomGateway",
+      "TestNativeProviderCustomGateway/claude-code",
+      "TestNativeProviderCustomGateway/codex"
+    ]
+  },
+  "skipped": 0,
+  "proof_files": [
+    "agentflow/internal/httpapi/assistant_engine_cli.go",
+    "agentflow/internal/httpapi/clarify_source.go",
+    "agentflow/internal/runtime/provider_claude.go",
+    "agentflow/internal/runtime/provider_codex.go"
+  ],
+  "profile_sha256": "11e2936bfc3748482268524291ad5aa3b8daf4d1686b48288edae20e985a776f",
+  "new_statements_after_deduplication_against_prior_focused_work": 99,
+  "compatible_focused_delta_total": 269,
+  "new_coverage_by_file": {
+    "agentflow/internal/httpapi/clarify_source.go": 60,
+    "agentflow/internal/httpapi/bot_interactions.go": 12,
+    "agentflow/internal/httpapi/stream.go": 8,
+    "agentflow/internal/httpapi/assistant_approval_http.go": 5,
+    "agentflow/internal/httpapi/assistant_notification_report.go": 3,
+    "agentflow/internal/mcpserver/tool_response.go": 3,
+    "agentflow/internal/httpapi/assistant_engine_codex.go": 2,
+    "agentflow/internal/httpapi/agent_tool_mcp.go": 1,
+    "agentflow/internal/httpapi/assistant_engines.go": 1,
+    "agentflow/internal/httpapi/agent_tool_catalog.go": 1,
+    "agentflow/internal/httpapi/assistant_cli_usage.go": 1,
+    "agentflow/internal/httpapi/assistant_engine_cli.go": 1,
+    "agentflow/internal/httpapi/assistant_approval_review.go": 1
+  },
+  "scope": "Pinned installed Codex and Claude Code against loopback providers; the exact evidence was admitted independently. Full Platform and physical RF3 remain separate."
+}

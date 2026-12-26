@@ -70,7 +70,7 @@ func (h *knowledgeHandlers) proxyMCP(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "节点执行身份已失效"})
 		return
 	}
-	run, ok := h.repo.RunState(claims.RunID)
+	run, ok := h.executionRunState(claims.RunID)
 	nr := run.Nodes[claims.NodeID]
 	if !ok || nr == nil || nr.Status != "running" || nr.Attempt != claims.Attempt || run.ExecutionContext.ProjectID != claims.ProjectID || run.ExecutionContext.ResponsibleUserID != claims.UserID {
 		c.JSON(http.StatusForbidden, gin.H{"error": "节点执行身份已失效"})
@@ -88,7 +88,7 @@ func (h *knowledgeHandlers) proxyMCP(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, agentToolRPCResponse{JSONRPC: "2.0", Error: &agentToolRPCError{Code: -32700, Message: "parse error", Data: err.Error()}})
 		return
 	}
-	response := h.handleProxyRPC(c.Request.Context(), claims, request)
+	response := h.handleProxyRPC(c.Request.Context(), claims, run, request)
 	if response == nil {
 		c.Status(http.StatusAccepted)
 		return
@@ -96,7 +96,7 @@ func (h *knowledgeHandlers) proxyMCP(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-func (h *knowledgeHandlers) handleProxyRPC(ctx context.Context, claims knowledge.ProxyClaims, request agentToolRPCRequest) *agentToolRPCResponse {
+func (h *knowledgeHandlers) handleProxyRPC(ctx context.Context, claims knowledge.ProxyClaims, run domain.Run, request agentToolRPCRequest) *agentToolRPCResponse {
 	if strings.HasPrefix(request.Method, "notifications/") {
 		return nil
 	}
@@ -169,7 +169,7 @@ func (h *knowledgeHandlers) handleProxyRPC(ctx context.Context, claims knowledge
 		if claims.RunID != "" && claims.NodeID != "" && h.engine != nil {
 			priorReads = h.engine.NodeKnowledgeReads(claims.RunID, claims.NodeID, claims.Attempt)
 		}
-		caller := h.buildSOPUsageCaller(claims)
+		caller := h.buildSOPUsageCaller(claims, run)
 		read, text, err := exec.ExecuteReferenceToolWithHistory(knowledge.WithUsageCaller(ctx, caller), claims.UserID, *claims.Ref, name, params.Arguments, domain.KnowledgeCallOriginModelTool, priorReads)
 		read.Query = knowledge.KnowledgeCallQuerySummary(params.Arguments)
 		read.Attempt = claims.Attempt
@@ -220,7 +220,7 @@ func (h *knowledgeHandlers) handleProxyRPC(ctx context.Context, claims knowledge
 	}
 }
 
-func (h *knowledgeHandlers) buildSOPUsageCaller(claims knowledge.ProxyClaims) domain.KnowledgeUsageCaller {
+func (h *knowledgeHandlers) buildSOPUsageCaller(claims knowledge.ProxyClaims, run domain.Run) domain.KnowledgeUsageCaller {
 	caller := domain.KnowledgeUsageCaller{
 		Kind:      domain.KnowledgeCallerSOP,
 		RunID:     strings.TrimSpace(claims.RunID),
@@ -228,31 +228,35 @@ func (h *knowledgeHandlers) buildSOPUsageCaller(claims knowledge.ProxyClaims) do
 		AgentID:   strings.TrimSpace(claims.AgentID),
 		ProjectID: strings.TrimSpace(claims.ProjectID),
 	}
-	if h == nil || h.repo == nil {
+	if caller.RunID == "" || run.ID != caller.RunID {
 		return caller
 	}
-	if caller.RunID != "" {
-		if run, ok := h.repo.RunState(caller.RunID); ok {
-			caller.WorkflowID = strings.TrimSpace(run.WorkflowID)
-			caller.WorkflowName = strings.TrimSpace(run.WorkflowSnapshot.Name)
-			if caller.ProjectID == "" {
-				caller.ProjectID = strings.TrimSpace(run.ExecutionContext.ProjectID)
+	caller.WorkflowID = strings.TrimSpace(run.WorkflowID)
+	caller.WorkflowName = strings.TrimSpace(run.WorkflowSnapshot.Name)
+	if caller.ProjectID == "" {
+		caller.ProjectID = strings.TrimSpace(run.ExecutionContext.ProjectID)
+	}
+	for _, node := range run.WorkflowSnapshot.Nodes {
+		if node.ID == caller.NodeID {
+			caller.NodeName = strings.TrimSpace(node.Name)
+			if caller.AgentID == "" {
+				caller.AgentID = strings.TrimSpace(node.AgentID)
 			}
-			for _, node := range run.WorkflowSnapshot.Nodes {
-				if node.ID == caller.NodeID {
-					caller.NodeName = strings.TrimSpace(node.Name)
-					if caller.AgentID == "" {
-						caller.AgentID = strings.TrimSpace(node.AgentID)
-					}
-					break
-				}
-			}
+			break
 		}
 	}
-	if caller.AgentID != "" {
-		if agent, ok := h.repo.Agent(caller.AgentID); ok {
-			caller.AgentName = strings.TrimSpace(agent.Name)
-		}
+	if caller.AgentID == "" || h == nil || h.deps == nil {
+		return caller
+	}
+	var agent domain.AgentDefinition
+	var found bool
+	if h.assetCatalog != nil {
+		agent, found = h.assetCatalog.Agent(caller.AgentID)
+	} else if h.repo != nil {
+		agent, found = h.repo.Agent(caller.AgentID)
+	}
+	if found && (agent.ProjectID == "" || agent.ProjectID == caller.ProjectID) {
+		caller.AgentName = strings.TrimSpace(agent.Name)
 	}
 	return caller
 }

@@ -154,12 +154,12 @@ func TestKnowledgeProxyRPCHandleInitializeAndToolsList(t *testing.T) {
 	kh := &knowledgeHandlers{deps: d, svc: svc, exec: exec}
 	claims := knowledge.ProxyClaims{ProjectID: "default", UserID: 1, Ref: &domain.KnowledgeRef{ConnectorID: conn.ID, Mode: "all"}}
 
-	initResp := kh.handleProxyRPC(context.Background(), claims, agentToolRPCRequest{ID: 1, Method: "initialize"})
+	initResp := kh.handleProxyRPC(context.Background(), claims, domain.Run{}, agentToolRPCRequest{ID: 1, Method: "initialize"})
 	initRaw, _ := json.Marshal(initResp.Result)
 	if !strings.Contains(string(initRaw), "Engineering KB") {
 		t.Fatalf("unexpected initialize result: %s", initRaw)
 	}
-	listResp := kh.handleProxyRPC(context.Background(), claims, agentToolRPCRequest{ID: 2, Method: "tools/list"})
+	listResp := kh.handleProxyRPC(context.Background(), claims, domain.Run{}, agentToolRPCRequest{ID: 2, Method: "tools/list"})
 	listRaw, _ := json.Marshal(listResp.Result)
 	for _, want := range []string{"[个人知识库：Engineering KB (mcp)]", "优先调用", `"readOnlyHint":true`} {
 		if !strings.Contains(string(listRaw), want) {

@@ -6,7 +6,7 @@ umask 077
 
 scylla_smoke=0
 cancelled_unclaimed=0
-checkpoint_rework=0
+reverse_rows=''
 report_history=0
 workload_test=''
 runner=''
@@ -14,8 +14,14 @@ if [[ ${1:-} == --cancelled-unclaimed ]]; then
   cancelled_unclaimed=1
   shift
 elif [[ ${1:-} == --checkpoint-rework ]]; then
-  checkpoint_rework=1
+  reverse_rows=checkpoint-rework
   shift
+elif [[ ${1:-} == --reverse-rows ]]; then
+  case ${2:-} in
+    settled|unsettled|wrong-index|changed-prior-task) reverse_rows=$2 ;;
+    *) echo 'Choose settled, unsettled, wrong-index or changed-prior-task for --reverse-rows.' >&2; exit 2 ;;
+  esac
+  shift 2
 elif [[ ${1:-} == --report-history ]]; then
   report_history=1
   shift
@@ -26,10 +32,10 @@ elif [[ ${1:-} == --report-history-authorize ]]; then
   report_history=3
   shift
 fi
-if [[ $cancelled_unclaimed == 0 && $checkpoint_rework == 0 && $report_history == 0 && $# == 2 && $1 == --scylla-smoke && $2 == /* ]]; then
+if [[ $cancelled_unclaimed == 0 && -z $reverse_rows && $report_history == 0 && $# == 2 && $1 == --scylla-smoke && $2 == /* ]]; then
   scylla_smoke=1
   evidence=$2
-elif [[ $# -ge 3 && $# -le 5 && ($# == 3 || $cancelled_unclaimed == 0 && $checkpoint_rework == 0 && $report_history == 0) && $1 == /* && $2 == /* && $3 == /* && -f $1 && -x $1 && -f $2 && -x $2 ]]; then
+elif [[ $# -ge 3 && $# -le 5 && ($# == 3 || $cancelled_unclaimed == 0 && -z $reverse_rows && $report_history == 0) && $1 == /* && $2 == /* && $3 == /* && -f $1 && -x $1 && -f $2 && -x $2 ]]; then
   execution=$1
   agentflow_test=$2
   evidence=$3
@@ -51,6 +57,7 @@ else
   echo "Usage: $0 /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory [/absolute/workload.test [/absolute/mantis-runner]]" >&2
   echo "       $0 --scylla-smoke /absolute/evidence-directory" >&2
   echo "       $0 --checkpoint-rework /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
+  echo "       $0 --reverse-rows {settled|unsettled|wrong-index|changed-prior-task} /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
   echo "       $0 --cancelled-unclaimed /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
   echo "       $0 --report-history /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
   echo "       $0 --report-history-v2 /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
@@ -389,10 +396,10 @@ export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_CLI="$execution"
 if (( cancelled_unclaimed )); then
   test_name=TestMySQLScyllaProjectReverseCancelledUnclaimed
   export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_CANCELLED_UNCLAIMED=1
-elif (( checkpoint_rework )); then
+elif [[ -n $reverse_rows ]]; then
   test_name=TestMySQLScyllaProjectReverseRows
-  export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_ROWS=checkpoint-rework
-  if [[ ${MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RUNTIME_RESTORE_COMMIT:-} == 1 ]]; then
+  export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_ROWS="$reverse_rows"
+  if [[ $reverse_rows == checkpoint-rework && ${MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RUNTIME_RESTORE_COMMIT:-} == 1 ]]; then
     export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_CONTROL="$controller"
   fi
 elif (( report_history )); then
@@ -479,7 +486,7 @@ if (( report_history )); then
   fi
   exit 0
 fi
-if (( checkpoint_rework )); then
+if [[ $reverse_rows == checkpoint-rework ]]; then
   if grep -Fq -- '--- SKIP:' "$scratch/test.raw" ||
      ! grep -Fq -- "--- PASS: $test_name (" "$scratch/test.raw" ||
      ! grep -Fq 'CHECKPOINT_REWORK restored approved SQL 060 archive into an isolated workspace using the independent reader' "$scratch/test.raw" ||
@@ -492,6 +499,16 @@ if (( checkpoint_rework )); then
     printf 'Missing verified SQL 065 historical restore publication evidence\n' >> "$scratch/test.raw"
     exit 1
   fi
+  exit 0
+fi
+if [[ -n $reverse_rows ]]; then
+  if grep -Fq -- '--- SKIP:' "$scratch/test.raw" ||
+     ! grep -Fxq -- "=== RUN   $test_name" "$scratch/test.raw" ||
+     ! grep -Fq -- "--- PASS: $test_name (" "$scratch/test.raw"; then
+    printf 'Missing verified reverse rows result for %s\n' "$reverse_rows" >> "$scratch/test.raw"
+    exit 1
+  fi
+  printf 'REVERSE_ROWS verified scenario=%s\n' "$reverse_rows" >> "$scratch/test.raw"
   exit 0
 fi
 if (( cancelled_unclaimed )); then

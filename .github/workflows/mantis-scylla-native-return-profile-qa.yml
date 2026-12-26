@@ -117,6 +117,27 @@ jobs:
             "$work/evidence/cancelled-unclaimed-test.log"
           grep -Fq 'REVERSE_CANCELLED_UNCLAIMED verified SQL 055 history and guarded 056 Worker readback' \
             "$work/evidence/cancelled-unclaimed-test.log"
+      - name: Verify settled native history and refusals before reverse staging
+        run: |
+          work="$RUNNER_TEMP/scylla-native-return"
+          for mode in settled unsettled wrong-index changed-prior-task; do
+            name="reverse-rows-$mode"
+            fixture="$work/$name-fixture"
+            status=0
+            bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --reverse-rows "$mode" \
+              "$work/mantis-execution" "$work/agentflow-restore.test" "$fixture" \
+              > "$work/$name-fixture.log" 2>&1 || status=$?
+            for log in test cleanup; do
+              if [[ -f "$fixture/$log.log" ]]; then
+                cp "$fixture/$log.log" "$work/evidence/$name-$log.log"
+              fi
+            done
+            test "$status" = 0
+            grep -Fxq "REVERSE_ROWS verified scenario=$mode" "$fixture/test.log"
+            grep -Fxq 'test_exit=0 harness_exit=0 cleanup_exit=0' "$fixture/cleanup.log"
+          done
+          grep -Fq 'SCYLLA_RECONCILIATION replay and independent readback reproduced the exact stage receipt' \
+            "$work/evidence/reverse-rows-settled-test.log"
       - name: Verify native return, recommission and ordinary runtime restart
         run: |
           work="$RUNNER_TEMP/scylla-native-return"
@@ -224,6 +245,9 @@ jobs:
               "agentflow/internal/runstore/scylladb/mysql_project_stage.go",
               "agentflow/internal/runstore/scylladb/mysql_project_handoff.go",
               "agentflow/internal/runstore/scylladb/mysql_project_reverse_reconciliation.go",
+              "agentflow/internal/runstore/scylladb/mysql_project_reverse_runs.go",
+              "agentflow/internal/runstore/scylladb/mysql_project_reverse_indexes.go",
+              "agentflow/internal/runstore/scylladb/mysql_project_reverse_tasks.go",
               "agentflow/internal/runstore/scylladb/mysql_project_restore.go",
               "agentflow/internal/runstore/scylladb/mysql_project_cutover_runtime.go",
               "agentflow/internal/runstore/scylladb/catalog_cutover_business_domains.go",
@@ -285,6 +309,7 @@ jobs:
             ${{ runner.temp }}/scylla-native-return/evidence/report-history-v2-cleanup.log
             ${{ runner.temp }}/scylla-native-return/evidence/cancelled-unclaimed-test.log
             ${{ runner.temp }}/scylla-native-return/evidence/cancelled-unclaimed-cleanup.log
+            ${{ runner.temp }}/scylla-native-return/evidence/reverse-rows-*.log
             ${{ runner.temp }}/scylla-native-return/evidence/profile-summary.json
             ${{ runner.temp }}/scylla-native-return/evidence/binaries.sha256
           if-no-files-found: error

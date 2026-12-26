@@ -1347,7 +1347,9 @@ jobs:
           awk '/^agentflow\/internal\/httpapi\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' \
             "$browser_evidence/browser-process.cover"
           profiles+=(--profile "$browser_evidence/browser-process.cover")
-          bash scripts/coverage-go.sh "${profiles[@]}" --min "$min" --file-report "$RUNNER_TEMP/go-file-coverage.tsv"
+          bash scripts/coverage-go.sh "${profiles[@]}" --min "$min" \
+            --file-report "$RUNNER_TEMP/go-file-coverage.tsv" \
+            --merged-profile "$RUNNER_TEMP/go-merged.cover.gz"
       - name: Preserve ARM64 coverage admission
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -1378,12 +1380,14 @@ jobs:
             ${{ runner.temp }}/go-sql065-history-arm64.cover
           if-no-files-found: ignore
           overwrite: true
-      - name: Preserve per-file Go coverage
+      - name: Preserve per-file Go coverage and compact merged profile
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: platform-go-file-coverage
-          path: ${{ runner.temp }}/go-file-coverage.tsv
+          path: |
+            ${{ runner.temp }}/go-file-coverage.tsv
+            ${{ runner.temp }}/go-merged.cover.gz
           if-no-files-found: ignore
           overwrite: true
       - name: Preserve Go coverage profiles

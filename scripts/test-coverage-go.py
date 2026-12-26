@@ -1,3 +1,4 @@
+import gzip
 import json
 import os
 from pathlib import Path
@@ -23,12 +24,14 @@ class CoverageGateTests(unittest.TestCase):
         profile.write_text('mode: set\n' + blocks)
         return profile
 
-    def gate(self, *profiles, minimum='86.0', report=None):
+    def gate(self, *profiles, minimum='86.0', report=None, merged=None):
         args = ['bash', str(SCRIPT), '--min', minimum]
         for profile in profiles:
             args.extend(['--profile', str(profile)])
         if report is not None:
             args.extend(['--file-report', str(report)])
+        if merged is not None:
+            args.extend(['--merged-profile', str(merged)])
         return subprocess.run(args, capture_output=True, text=True, timeout=10)
 
     def test_combines_hits_across_profiles_without_counting_blocks_twice(self):
@@ -46,9 +49,11 @@ class CoverageGateTests(unittest.TestCase):
         ))
         self.assertEqual(self.gate(core).returncode, 1)
         report = self.root / 'reports' / 'by-file.tsv'
+        merged = self.root / 'reports' / 'merged.cover.gz'
+        first_archive = None
         for profiles in ((core, browser), (browser, core), (core, browser, core)):
             with self.subTest(profiles=profiles):
-                result = self.gate(*profiles, report=report)
+                result = self.gate(*profiles, report=report, merged=merged)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertRegex(result.stdout, r'total\s+10\s+9\s+1\s+90\.0000%')
                 self.assertEqual(report.read_text(), (
@@ -56,6 +61,16 @@ class CoverageGateTests(unittest.TestCase):
                     'agentflow/internal/runtime/browser.go\t9\t9\t0\n'
                     'agentflow/internal/runtime/sandbox.go\t1\t0\t1\n'
                 ))
+                archive = merged.read_bytes()
+                self.assertEqual(gzip.decompress(archive).decode(), (
+                    'mode: set\n'
+                    'agentflow/internal/runtime/browser.go:1.1,2.2 6 1\n'
+                    'agentflow/internal/runtime/browser.go:3.1,4.2 3 1\n'
+                    'agentflow/internal/runtime/sandbox.go:5.1,6.2 1 0\n'
+                ))
+                if first_archive is None:
+                    first_archive = archive
+                self.assertEqual(archive, first_archive)
 
     def test_rejects_ci_measurement_below_threshold_despite_rounding(self):
         profile = self.profile('ci.out', (
@@ -63,14 +78,16 @@ class CoverageGateTests(unittest.TestCase):
             'agentflow/internal/engine/run.go:3.1,4.2 7834 0\n'
         ))
         report = self.root / 'by-file.tsv'
+        merged = self.root / 'merged.cover.gz'
         report.write_text('previous report\n')
-        result = self.gate(profile, report=report)
+        result = self.gate(profile, report=report, merged=merged)
         self.assertEqual(result.returncode, 1)
         self.assertIn('85.9819% (48051/55885 statements)', result.stderr)
         self.assertEqual(report.read_text(), (
             'file\ttotal\tcovered\tmissed\n'
             'agentflow/internal/engine/run.go\t55885\t48051\t7834\n'
         ))
+        self.assertEqual(gzip.decompress(merged.read_bytes()), profile.read_bytes())
 
     def test_accepts_exact_threshold(self):
         profile = self.profile('exact.out', (
@@ -109,14 +126,36 @@ class CoverageGateTests(unittest.TestCase):
         first = self.profile('base.out', f'{location} 6 1\n')
         second = self.profile('fixture.out', f'{location} 4 1\n')
         report = self.root / 'by-file.tsv'
+        merged = self.root / 'merged.cover.gz'
         report.write_text('previous report\n')
+        merged.write_bytes(b'previous merged profile\n')
         for profiles in ((first, second), (second, first)):
             with self.subTest(profiles=profiles):
-                result = self.gate(*profiles, report=report)
+                result = self.gate(*profiles, report=report, merged=merged)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f'profiles disagree on the statement count for {location}', result.stderr)
                 self.assertNotIn('100.0000%', result.stdout)
                 self.assertEqual(report.read_text(), 'previous report\n')
+                self.assertEqual(merged.read_bytes(), b'previous merged profile\n')
+
+    def test_rejects_merged_profile_aliases_and_keeps_the_filtered_input(self):
+        core = self.profile('go.out', 'agentflow/internal/engine/run.go:1.1,2.2 1 1\n')
+        report = self.root / 'report.tsv'
+        hard_alias = self.root / 'hard.cover.gz'
+        os.link(core, hard_alias)
+        for merged, message in ((core, 'a coverage profile'), (hard_alias, 'a coverage profile'),
+                                (report, 'the file report')):
+            with self.subTest(merged=merged):
+                result = self.gate(core, report=report, merged=merged)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(f'merged profile aliases {message}:', result.stderr)
+                self.assertFalse(report.exists())
+        merged = self.root / 'go.filtered.out'
+        result = self.gate(core, report=report, merged=merged)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(gzip.decompress(merged.read_bytes()), core.read_bytes())
+        self.assertEqual((self.root / 'go.filtered.filtered.out').read_bytes(), core.read_bytes())
+        self.assertTrue(hard_alias.samefile(core))
 
     def test_rejects_file_report_aliases_to_any_input(self):
         core = self.profile('core.out', 'agentflow/internal/auth/auth.go:1.1,2.2 1 1\n')

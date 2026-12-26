@@ -51,5 +51,16 @@
     }
   },
   "hosted_arm64_workflow": "https://github.com/bingocatlion/agent-task/actions/runs/51977648274",
-  "release_gate_scope": "Offline MySQL staging, readback and reconciliation of settled Shell chains. Full Platform Go coverage, physical RF3 capacity and the final integrated cutover are separate gates."
+  "release_gate_scope": "Offline MySQL staging, readback and reconciliation of settled Shell chains. Full Platform Go coverage, physical RF3 capacity and the final integrated cutover are separate gates.",
+  "hosted_arm64_reverse_rows_step": {
+    "job": 160706589197,
+    "name": "Verify settled native history and refusals before reverse staging",
+    "conclusion": "success"
+  },
+  "local_sqlite_startup_smoke": {
+    "database_initialization": "passed",
+    "database_status": "passed",
+    "api_health_http_status": 200
+  },
+  "local_instrumented_chain_validator_statements_reached": 40
 }

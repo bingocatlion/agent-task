@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -242,7 +243,7 @@ func (h *roomsHandlers) dispatchRoomIssue(c *gin.Context, room domain.ChatRoom, 
 	}
 	workflowNames := make([]string, len(workflowIDs))
 	for i, id := range workflowIDs {
-		wf, found := h.repo.Workflow(id)
+		wf, found := h.workflowCatalog().Workflow(id)
 		if !found || (!wf.Generic && !catalogVisible(wf.ProjectID, wf.Shared, room.ProjectID)) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "LOOP 不存在或不属于当前项目"})
 			return roomIssueResult{}, false
@@ -251,7 +252,7 @@ func (h *roomsHandlers) dispatchRoomIssue(c *gin.Context, room domain.ChatRoom, 
 	}
 	userID, author := h.roomActor(c)
 	if id := strings.TrimSpace(req.IssueID); id != "" {
-		existing, found := h.repo.Issue(id)
+		existing, found := h.issueStorage().Issue(id)
 		if !found || existing.ProjectID != room.ProjectID {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "需求不存在或不属于当前项目"})
 			return roomIssueResult{}, false
@@ -277,11 +278,11 @@ func (h *roomsHandlers) dispatchRoomIssue(c *gin.Context, room domain.ChatRoom, 
 		Actor: author, ActorUserID: userID, Action: "create",
 		Detail: "从协作群「" + room.Name + "」建单，派给" + targetName,
 	})
-	if err := h.repo.PutIssue(issue); err != nil {
+	if err := h.issueStorage().PutIssue(issue); err != nil {
 		respond(c, err)
 		return roomIssueResult{}, false
 	}
-	stored, _ := h.repo.Issue(issue.ID)
+	stored, _ := h.issueStorage().Issue(issue.ID)
 	return h.dispatchToIssue(c, room, stored, req.Description, workflowIDs, workflowNames, userID, author)
 }
 
@@ -307,7 +308,7 @@ func (h *roomsHandlers) dispatchToIssue(c *gin.Context, room domain.ChatRoom, st
 		if i == 0 {
 			msg.Body = description
 		}
-		task, err := dispatchIssue(h.deps, dispatchRequest{IssueID: stored.ID, WorkflowID: wfID, TriggerUserID: userID})
+		task, err := dispatchIssue(h.deps, dispatchRequest{IssueID: stored.ID, WorkflowID: wfID, TriggerUserID: userID, ExpectedProjectID: &stored.ProjectID})
 		if err != nil {
 			msg.DispatchError = err.Error()
 			errs = append(errs, "「"+fallbackName(workflowNames[i], wfID)+"」"+err.Error())
@@ -316,7 +317,10 @@ func (h *roomsHandlers) dispatchToIssue(c *gin.Context, room domain.ChatRoom, st
 			msg.RunID = task.RunID
 			result.Tasks = append(result.Tasks, publicTask(task))
 			name := workflowNames[i]
-			_, _ = h.repo.PatchIssue(stored.ID, func(iss *domain.Issue) error {
+			_, _ = h.issueStorage().PatchIssue(stored.ID, func(iss *domain.Issue) error {
+				if iss.ProjectID != stored.ProjectID {
+					return issuestore.ErrIssueScopeChanged
+				}
 				iss.AppendOperation(domain.IssueOperation{Actor: author, ActorUserID: userID, Action: "dispatch", Detail: "协作群派发 LOOP「" + name + "」"})
 				return nil
 			})

@@ -440,7 +440,8 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 	}
 	req := dispatchRequest{
 		IssueID: issue.ID, WorkflowID: request.WorkflowID, Rerun: request.Rerun, TriggerUserID: triggerUserID,
-		WorkspaceRunID: dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
+		ExpectedProjectID: &issue.ProjectID,
+		WorkspaceRunID:    dispatchConversationWorkspace(h.deps, c.Request, triggerUserID, issue.ProjectID),
 	}
 	if origin, ok := botStartOriginFrom(c.Request.Context()); ok {
 		req.ChatOrigin = &origin
@@ -455,7 +456,13 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 	if request.Rerun {
 		detail = "重新运行 LOOP"
 	}
-	_, _ = h.appendStoredOperation(c, issue.ID, "dispatch", detail)
+	_, _ = h.issueStorage().PatchIssue(issue.ID, func(current *domain.Issue) error {
+		if current.ProjectID != issue.ProjectID {
+			return issuestore.ErrIssueScopeChanged
+		}
+		h.recordIssueOperation(c, current, "dispatch", detail)
+		return nil
+	})
 	c.JSON(201, publicTask(task))
 }
 

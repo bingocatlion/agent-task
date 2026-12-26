@@ -14,14 +14,13 @@ import (
 )
 
 func selectedSQLIssueDispatchReservationRecovery(d *deps) issuestore.DispatchReservationRecovery {
-	if d.fixedExecution || d.repo == nil || d.repo.TasksRepo == nil || d.engine == nil ||
-		d.engine.FixedRunnerRuntime() || d.issueDispatch != nil {
+	if d.fixedExecution || d.engine == nil || d.issueDispatch != nil {
 		return nil
 	}
 	projects, _ := d.projectAccessStore().(*repo.ProjectsRepo)
 	issues, _ := d.issueStorage().(*repo.IssuesRepo)
-	runs, _ := d.runHTTPStorage().(*repo.RunsRepo)
-	if !d.engine.UsesRelationalRunLifecycle(runs) || issues == nil || issues.DB != d.repo.TasksRepo.DB {
+	_, runs := d.selectedSQLTaskStores()
+	if !d.engine.UsesRelationalIssueDispatch(runs) {
 		return nil
 	}
 	recovery, _ := repo.NewSQLIssueDispatchReservationRecovery(projects, issues, runs)
@@ -90,7 +89,8 @@ func (h issuesHandlers) issueDispatchReservationRequest(c *gin.Context) (issuest
 		return issuestore.DispatchReservationRecoveryRequest{}, false
 	}
 	accounts, _ := h.accountStorage().(*repo.UsersRepo)
-	if h.issueDispatchRecovery == nil || accounts == nil || accounts.DB != h.repo.TasksRepo.DB {
+	records, _ := h.selectedSQLTaskStores()
+	if h.issueDispatchRecovery == nil || accounts == nil || records == nil || accounts.DB != records.DB {
 		c.JSON(http.StatusNotImplemented, gin.H{"error": "当前执行存储尚未接入需求派发补联"})
 		return issuestore.DispatchReservationRecoveryRequest{}, false
 	}

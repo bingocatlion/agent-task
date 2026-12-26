@@ -8,8 +8,16 @@ import (
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/issuestore"
+	"agentflow/internal/repo"
 	"agentflow/internal/runstore"
 )
+
+// UsesRelationalIssueDispatch checks both sides of the SQL admission boundary.
+// Admission and lifecycle must consume the same Task reservation.
+func (e *Engine) UsesRelationalIssueDispatch(runs *repo.RunsRepo) bool {
+	return e.UsesRelationalRunLifecycle(runs) && !e.FixedRunnerRuntime() &&
+		(e.admissionStore != nil || e.repo != nil) && e.admission() == runs
+}
 
 func (e *Engine) IssueDispatches() issuestore.Dispatches {
 	if e == nil || !e.FixedRunnerRuntime() {
@@ -40,12 +48,15 @@ func (e *Engine) IssueDeletion() issuestore.ExecutionDeletion {
 func (e *Engine) StartReservedIssueRun(ctx context.Context, workflowID, input string, repositories []domain.RepositoryContext,
 	target domain.TelemetryContext, generation int64,
 ) (domain.Run, error) {
-	if e == nil || e.repo == nil || e.FixedRunnerRuntime() ||
-		!e.UsesRelationalRunLifecycle(e.repo.RunsRepo) || e.admission() != e.repo.RunsRepo {
+	if e == nil {
+		return domain.Run{}, apperr.New(apperr.Unavailable, "当前执行存储不支持同库派发提交")
+	}
+	runs, _ := e.runLifecycle.(*repo.RunsRepo)
+	if !e.UsesRelationalIssueDispatch(runs) {
 		return domain.Run{}, apperr.New(apperr.Unavailable, "当前执行存储不支持同库派发提交")
 	}
 	reservation := domain.Run{WorkflowID: workflowID, ExecutionContext: target, IssueDispatchGeneration: generation}
-	if err := e.repo.RunsRepo.CheckIssueDispatchRunReservation(ctx, reservation); err != nil {
+	if err := runs.CheckIssueDispatchRunReservation(ctx, reservation); err != nil {
 		return domain.Run{}, err
 	}
 	return e.startWithRepositories(ctx, workflowID, input, repositories, target, nil, func(run *domain.Run) {

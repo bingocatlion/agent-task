@@ -983,6 +983,7 @@ jobs:
             .verified == true and .failed == [] and .skipped == [] and .missing_subtests == [] and
             .replay_failures == {} and .passed == [
               "TestCatalogApprovalUsesSelectedPostgres",
+              "TestIssueDispatchUsesSelectedPostgres",
               "TestIssueHistoryUsesSelectedPostgres",
               "TestMySQLExecutionReleaseLifecycle",
               "TestMySQLRunnerRejectsExpiredAndPriorLeaseWrites",
@@ -1123,6 +1124,7 @@ jobs:
           jq -e '.required_tests_passed | index("TestMySQLRetainedRunEvidenceLive") != null and
               index("TestWorkbenchReferencesAndAssetsUseSelectedMySQL") != null and
               index("TestIssueHistoryUsesSelectedMySQL") != null and
+              index("TestIssueDispatchUsesSelectedMySQL") != null and
               index("TestCatalogApprovalUsesSelectedMySQL") != null and
               index("TestSOPSelectionUsesSelectedMySQL") != null and
               index("TestTAPDUsesSelectedMySQL") != null and

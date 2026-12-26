@@ -396,11 +396,14 @@ func (e *Engine) includeManagedSandboxIDs(ids []string) []string {
 // that had grown to gigabytes. The workspace is left in place so the previous
 // attempt can still be inspected; only the container is reclaimable.
 func (e *Engine) SupersedeIssueRuns(issueID, keepRunID string) {
-	if e.repo == nil || !e.executes() {
+	runs, ok := e.runLifecycle.(interface {
+		SupersededIssueRunIDs(issueID, keepRunID string) []string
+	})
+	if !ok || !e.executes() {
 		return
 	}
 	kept, keptFound := e.runLifecycle.RunState(keepRunID)
-	for _, runID := range e.repo.SupersededIssueRunIDs(issueID, keepRunID) {
+	for _, runID := range runs.SupersededIssueRunIDs(issueID, keepRunID) {
 		run, ok := e.runLifecycle.RunState(runID)
 		if !ok || e.foreignWorkspaceBind(run) {
 			continue

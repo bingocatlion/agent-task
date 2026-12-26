@@ -21,6 +21,7 @@ type dispatchRequest struct {
 	WorkspaceRunID                                    string
 	Rerun                                             bool
 	TriggerUserID                                     int64
+	ExpectedProjectID                                 *string
 	// ChatOrigin is the IM conversation the start was requested in; the
 	// run's progress goes back there.
 	ChatOrigin *domain.BotChatOrigin
@@ -48,8 +49,16 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	if !ok {
 		return domain.Task{}, HTTPError{http.StatusNotFound, "issue not found"}
 	}
+	if req.ExpectedProjectID != nil && issue.ProjectID != *req.ExpectedProjectID {
+		return domain.Task{}, HTTPError{http.StatusConflict, issuestore.ErrIssueScopeChanged.Error()}
+	}
 	if reason := issue.ExecutionBlockedReason(); reason != "" {
 		return domain.Task{}, HTTPError{http.StatusConflict, reason}
+	}
+	records, runs := d.selectedSQLTaskStores()
+	projects, _ := d.projectAccessStore().(*repo.ProjectsRepo)
+	if records == nil || projects == nil || projects.DB != records.DB || !d.engine.UsesRelationalIssueDispatch(runs) {
+		return domain.Task{}, HTTPError{http.StatusServiceUnavailable, "需求派发需要同一套任务与运行仓储"}
 	}
 	responsible, err := d.issueStorage().ResponsibleUser(issue)
 	if err != nil {
@@ -57,6 +66,9 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	}
 	if issue.AssigneeUserID == 0 {
 		issue, err = d.issueStorage().PatchIssue(issue.ID, func(current *domain.Issue) error {
+			if current.ProjectID != issue.ProjectID {
+				return issuestore.ErrIssueScopeChanged
+			}
 			if current.AssigneeUserID == 0 {
 				current.AssigneeUserID = responsible.ID
 			}
@@ -66,14 +78,15 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 			if errors.Is(err, issuestore.ErrIssueNotFound) {
 				return domain.Task{}, HTTPError{http.StatusNotFound, err.Error()}
 			}
+			if errors.Is(err, issuestore.ErrIssueScopeChanged) {
+				return domain.Task{}, HTTPError{http.StatusConflict, err.Error()}
+			}
 			return domain.Task{}, err
 		}
 	}
-	runUserID := responsible.ID
-	if req.TriggerUserID > 0 {
-		if user, ok := d.repo.User(req.TriggerUserID); ok && user.ID > 0 {
-			runUserID = user.ID
-		}
+	runUserID, err := d.dispatchAccountID(req.TriggerUserID, responsible.ID)
+	if err != nil {
+		return domain.Task{}, err
 	}
 	scheduled := strings.TrimSpace(req.ScheduleJobID) != ""
 	if issue.WithoutSOP() {
@@ -91,8 +104,9 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	}
 	if issue.SOPBindings != nil {
 		if binding, ok := domain.ResolveSOPBinding(issue, project, workflowID); ok && binding.AssigneeUserID > 0 {
-			if user, found := d.repo.User(binding.AssigneeUserID); found && user.ID > 0 {
-				runUserID = user.ID
+			runUserID, err = d.dispatchAccountID(binding.AssigneeUserID, runUserID)
+			if err != nil {
+				return domain.Task{}, err
 			}
 		}
 	}
@@ -215,7 +229,7 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		issue.Status = "in_progress"
 		if err := d.issueStorage().PutIssue(issue); err != nil {
 			task.Status = "failed"
-			_ = d.repo.PutTask(task)
+			_ = records.PutTask(task)
 			return domain.Task{}, err
 		}
 	}
@@ -253,7 +267,7 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 			return domain.Task{}, err
 		}
 		if req.WorkspaceRunID != "" {
-			if releaseErr := d.repo.ReleaseTaskReservation(task.ID); releaseErr != nil {
+			if releaseErr := records.ReleaseTaskReservation(task.ID); releaseErr != nil {
 				return domain.Task{}, errors.Join(err, releaseErr)
 			}
 			if errors.Is(err, runstore.ErrWorkspaceInUse) {
@@ -262,7 +276,7 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 			return domain.Task{}, err
 		}
 		task.Status = "failed"
-		_ = d.repo.PutTask(task)
+		_ = records.PutTask(task)
 		issue.Status = "blocked"
 		_ = d.issueStorage().PutIssue(issue)
 		return domain.Task{}, err
@@ -275,8 +289,8 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	}
 	if managed {
 		d.engine.SupersedeIssueRuns(issue.ID, run.ID)
-		bound, ok := d.repo.Task(stored.ID)
-		if !ok || bound.RunID != run.ID {
+		bound, ok := records.Task(stored.ID)
+		if !ok || bound.RunID != run.ID || bound.IssueID != issue.ID || bound.DispatchGeneration != stored.DispatchGeneration {
 			return domain.Task{}, HTTPError{http.StatusConflict, "无法确认需求派发的原始任务"}
 		}
 		return bound, nil
@@ -310,11 +324,29 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	if linker, ok := d.issueDispatchRecovery.(issuestore.DispatchReservationLinker); ok {
 		return linker.LinkIssueDispatchReservation(ctx, task, issue.ProjectID)
 	}
-	if err := d.repo.PutTask(task); err != nil {
+	if err := records.PutTask(task); err != nil {
 		return domain.Task{}, err
 	}
-	stored, _ = d.repo.Task(task.ID)
+	stored, _ = records.Task(task.ID)
 	return stored, nil
+}
+
+func (d deps) dispatchAccountID(candidateID, fallbackID int64) (int64, error) {
+	if candidateID <= 0 {
+		return fallbackID, nil
+	}
+	accounts := d.accountStorage()
+	if accounts == nil {
+		return 0, HTTPError{http.StatusServiceUnavailable, "需求派发账号仓储暂不可用"}
+	}
+	user, found, err := accounts.Identity(candidateID)
+	if err != nil {
+		return 0, HTTPError{http.StatusServiceUnavailable, "需求派发账号仓储暂不可用"}
+	}
+	if found && user.ID == candidateID {
+		return user.ID, nil
+	}
+	return fallbackID, nil
 }
 
 func (d deps) issueDispatchWorkflow(issue domain.Issue, project domain.Project, workflowID string) string {

@@ -1,0 +1,114 @@
+name: Mantis real Docker workspace acceptance
+on:
+  push:
+    branches: [codex/mantis-docker-workspace-af8c981c-qa]
+permissions:
+  contents: read
+jobs:
+  workspace-docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      CANDIDATE: af8c981c86b58d7aed4821c85083c3e35c8e455f
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Exercise real workspace recovery with Docker and the Runner
+        env:
+          AGENTFLOW_TEST_DOCKER: '1'
+          AGENTFLOW_TEST_GIT_HELPERS_DOCKER: '1'
+          AGENTFLOW_TEST_TERMINAL_DOCKER: '1'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          output="$RUNNER_TEMP/mantis-workspace-docker"
+          mkdir -m 700 "$output"
+          export AGENTFLOW_TEST_GIT_HELPERS_ROOT="$RUNNER_TEMP"
+          export AGENTFLOW_DOCKER_TEST_ROOT="$RUNNER_TEMP"
+          docker ps -a --no-trunc --format '{{.ID}}' | sort > "$output/containers-before.txt"
+          cleanup() {
+            original=$?
+            docker ps -a --no-trunc --format '{{.ID}} {{.Names}}' | sort > "$output/containers-after.txt"
+            failures=0
+            while read -r id container; do
+              if [[ "$container" == agentflow-* || "$container" == run-terminal-bash-* ]]; then
+                docker rm -f -v "$id" >/dev/null || failures=1
+              else
+                failures=1
+              fi
+            done < <(join -v 2 "$output/containers-before.txt" "$output/containers-after.txt")
+            docker ps -a --no-trunc --format '{{.ID}}' | sort > "$output/containers-clean.txt"
+            if ((failures != 0)) || ! cmp -s "$output/containers-before.txt" "$output/containers-clean.txt"; then
+              exit 1
+            fi
+            printf '%s\n' 'workspace fixture containers removed' > "$output/cleanup.txt"
+            exit "$original"
+          }
+          trap cleanup EXIT
+          for image in golang:1.26.12-bookworm node:22-bookworm-slim alpine:3.20; do
+            docker pull "$image"
+            docker image inspect --format '{{json .RepoDigests}}' "$image" >> "$output/image-digests.jsonl"
+          done
+          status=0
+          go test -mod=readonly -p=1 ./internal/engine ./internal/runner ./internal/runtime -count=1 -timeout=4m -json \
+            -run '^(TestSOPReusesConversationCheckoutInDocker|TestWorkspacePreparationRefreshesIdleLegacyDocker|TestSOPReusesRunnerConversationCheckoutInDocker|TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount|TestWorkspaceTerminalDockerBashPromptAndTabCompletion|TestWorkspaceTerminalDockerRealPTY)$' \
+            -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$output/docker-workspace.cover" >"$output/tests.jsonl" || status=$?
+          python3 -B - "$output" "$status" <<'PYTHON'
+          from collections import Counter
+          from hashlib import sha256
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          root = Path(sys.argv[1])
+          spec = {
+              "agentflow/internal/engine": {"TestSOPReusesConversationCheckoutInDocker", "TestWorkspacePreparationRefreshesIdleLegacyDocker"},
+              "agentflow/internal/runner": {"TestSOPReusesRunnerConversationCheckoutInDocker", "TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount"},
+              "agentflow/internal/runtime": {"TestWorkspaceTerminalDockerBashPromptAndTabCompletion", "TestWorkspaceTerminalDockerRealPTY"},
+          }
+          cases = {case: Counter() for group in spec.values() for case in group}
+          packages = {pkg: Counter() for pkg in spec}
+          skips = []
+          for line in (root / "tests.jsonl").open():
+              event = json.loads(line)
+              pkg = event.get("Package")
+              case, action = event.get("Test"), event["Action"]
+              if pkg not in spec:
+                  continue
+              if case in spec[pkg] and action in ("run", "pass", "fail", "skip"):
+                  cases[case][action] += 1
+              if case is None and action in ("pass", "fail", "skip"):
+                  packages[pkg][action] += 1
+              if case and action == "skip":
+                  skips.append(case)
+          print(json.dumps({"cases": cases, "skips": skips}))
+          assert sys.argv[2] == "0" and not skips
+          assert all(count == {"run": 1, "pass": 1} for count in cases.values())
+          assert all(count == {"pass": 1} for count in packages.values())
+          profile = root / "docker-workspace.cover"
+          proof = {"source_commit": os.environ["CANDIDATE"], "cases": sorted(cases),
+                   "coverage_sha256": sha256(profile.read_bytes()).hexdigest(), "status": "passed"}
+          (root / "docker-workspace-proof.json").write_text(json.dumps(proof, indent=2) + "\n")
+          PYTHON
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-docker-workspace-coverage
+          path: ${{ runner.temp }}/mantis-workspace-docker/
+          if-no-files-found: warn

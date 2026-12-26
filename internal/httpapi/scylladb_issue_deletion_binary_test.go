@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -37,7 +38,11 @@ func TestScyllaExecutionBinaryDeletesOnlyVerifiedOriginalIssueHistory(t *testing
 	root := t.TempDir()
 	env := scyllaBinaryEnv(keyspace, "AGENTFLOW_AUTH_REQUIRED=true", "AGENTFLOW_ALLOW_SIGNUP=true")
 	call := mongoExecutionHTTPCall(t, ctx)
-	schema := "schema_version=19 keyspace=" + keyspace
+	catalog, err := scylladb.AuditCatalog(ctx, writer, keyspace)
+	if err != nil || catalog.Version != catalog.TargetVersion || len(catalog.History) < 19 || catalog.History[18].Version != 19 {
+		t.Fatalf("fixture does not include the applied Issue deletion catalog: %+v %v", catalog, err)
+	}
+	schema := fmt.Sprintf("schema_version=%d keyspace=%s", catalog.Version, keyspace)
 	startAPI := func(name string) string {
 		t.Helper()
 		api := startMongoFixtureProcess(t, root, name, executionBin, env,
@@ -46,7 +51,7 @@ func TestScyllaExecutionBinaryDeletesOnlyVerifiedOriginalIssueHistory(t *testing
 		var health struct{ Role string }
 		call(base, http.MethodGet, "/api/health", nil, nil, http.StatusOK, &health)
 		if health.Role != "api" || !strings.Contains(api.logs(), "ScyllaDB execution API ready "+schema) {
-			t.Fatalf("%s did not become ready as a v19 API-only process:\n%s", name, api.logs())
+			t.Fatalf("%s did not become ready with the current schema as an API-only process:\n%s", name, api.logs())
 		}
 		return base
 	}
@@ -54,7 +59,7 @@ func TestScyllaExecutionBinaryDeletesOnlyVerifiedOriginalIssueHistory(t *testing
 		t.Helper()
 		worker := startMongoFixtureProcess(t, root, name, executionBin, env,
 			"-db-driver=scylladb", "-role=worker", "-worker-concurrency=1", "-addr=127.0.0.1:0")
-		awaitMongoWorkbench(t, ctx, name+" v19 readiness", func() bool {
+		awaitMongoWorkbench(t, ctx, name+" readiness with the current schema", func() bool {
 			worker.requireRunning(t)
 			logs := worker.logs()
 			return strings.Contains(logs, "ScyllaDB execution Worker ready") && strings.Contains(logs, schema)
@@ -90,7 +95,7 @@ func TestScyllaExecutionBinaryDeletesOnlyVerifiedOriginalIssueHistory(t *testing
 		}
 		call(api, http.MethodGet, "/api/auth/current", nil, member, http.StatusOK, &capabilities)
 		if !capabilities.IssueDispatchEnabled || !capabilities.IssueClosureEnabled || !capabilities.IssueDeletionEnabled {
-			t.Fatalf("v19 API %s returned unexpected Issue capabilities: %+v", api, capabilities)
+			t.Fatalf("API %s returned unexpected Issue capabilities: %+v", api, capabilities)
 		}
 	}
 	call(primary, http.MethodPut, "/api/sandboxes", domain.SandboxProfile{ID: sandboxID, Name: "Deletion native sandbox",
@@ -380,8 +385,8 @@ func TestScyllaExecutionBinaryDeletesOnlyVerifiedOriginalIssueHistory(t *testing
 	if after := scyllaBinaryIssueRunnerTasks(t, runnerTasks, original.RunID); !reflect.DeepEqual(after, snapshot) {
 		t.Fatalf("deletion changed the original script or cleanup attempt records: before=%d after=%d", len(snapshot), len(after))
 	}
-	t.Logf("v19 API/Worker/native Runner verified Issue %s Task %s Run %s: original script %s, cleanup %s, queue sequence %d epoch %d version %d release %s; peer force replay preserved the evidence and unrelated Run %s",
-		issueID, original.ID, original.RunID, script.ID, cleanup.ID, released.Sequence, released.Epoch, released.Version, released.OperationID, other.RunID)
+	t.Logf("API/Worker/native Runner at catalog v%d verified Issue %s Task %s Run %s: original script %s, cleanup %s, queue sequence %d epoch %d version %d release %s; peer force replay preserved the evidence and unrelated Run %s",
+		catalog.Version, issueID, original.ID, original.RunID, script.ID, cleanup.ID, released.Sequence, released.Epoch, released.Version, released.OperationID, other.RunID)
 }
 
 func readScyllaBinaryIssueDispatchReceipt(t *testing.T, ctx context.Context, session *gocql.Session, keyspace, issueID, key string) ([]byte, gocql.UUID) {

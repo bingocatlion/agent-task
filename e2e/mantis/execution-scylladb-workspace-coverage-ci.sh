@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 
 if [[ $# -lt 3 || $# -gt 4 || $2 != /* || $3 != /* || ! -f $2 || ! -x $2 || ! -f $3 || ! -x $3 ]]; then
-  printf 'usage: %s evidence-directory /absolute/mantis-execution /absolute/mantis-runner [relay|rework|worker-recovery|git-checkout|insight-boundary]\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory /absolute/mantis-execution /absolute/mantis-runner [relay|rework|worker-recovery|git-checkout|insight-boundary|issue-dispatch|issue-calendar|issue-deletion]\n' "${0##*/}" >&2
   exit 2
 fi
 
@@ -16,6 +16,9 @@ case "$mode" in
   worker-recovery) selector=TestScyllaExecutionWorkerBinaryRecoversNativeRunnerAndReleasesFIFO ;;
   git-checkout) selector=TestScyllaExecutionBinaryChecksOutProtectedGitHTTPS ;;
   insight-boundary) selector=TestScyllaExecutionBinaryAuditsInsightHTTPAndUsesFencedManagement ;;
+  issue-dispatch) selector=TestScyllaExecutionBinaryDispatchesAndApprovesOriginalIssueTask ;;
+  issue-calendar) selector=TestScyllaExecutionBinaryCalendarResumesOriginalScheduledIssue ;;
+  issue-deletion) selector=TestScyllaExecutionBinaryDeletesOnlyVerifiedOriginalIssueHistory ;;
   *) printf 'Unknown ScyllaDB coverage scenario: %s\n' "$mode" >&2; exit 2 ;;
 esac
 
@@ -56,7 +59,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 source_sha=$(git rev-parse HEAD)
 { printf '%s\n' "$source_sha"; go version; printf '%s\n' "$SCYLLA_IMAGE"; } >"$evidence/provenance.txt"
-if [[ $mode == git-checkout || $mode == insight-boundary ]]; then
+if [[ $mode == git-checkout || $mode == insight-boundary || $mode == issue-* ]]; then
   go_version=$(go env GOVERSION)
   for program in "agentflow/cmd/agentflow:$2" "agentflow/cmd/agentflow-runner:$3"; do
     package=${program%%:*}
@@ -118,11 +121,15 @@ if mode == "insight-boundary":
     cases.update({selector + "/" + suffix: Counter() for suffix in (
         "ordinary", "with_project_history", "with_management", "with_native_mr_observations", "with_native_mr_discovery",
     )})
+if mode == "issue-dispatch":
+    cases.update({selector + "/" + suffix: Counter() for suffix in (
+        "concurrent_same_key", "concurrent_same_key/source", "concurrent_same_key/peer",
+    )})
 authenticated_checkouts = 0
 worker_read_errors = set()
 insight_status_mismatches = set()
 insight_status = re.compile(r"\breturned (?:HTTP )?([1-5][0-9]{2}), want ([1-5][0-9]{2}):")
-pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_worker_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test|scylladb_git_checkout_binary_test|scylladb_insights_binary_test)\.go:(\d+):")
+pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_worker_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test|scylladb_git_checkout_binary_test|scylladb_insights_binary_test|scylladb_issue_(?:dispatch|calendar|deletion)_binary_test)\.go:(\d+):")
 checkout_proof = re.compile(r": verified private HTTPS checkout commit=[0-9a-f]+ branch=\S+ authorized_uploads=[1-9][0-9]*\s*$")
 read_error = re.compile(r"^\s*runner_scylladb_worker_binary_test\.go:[0-9]+: worker recovery lease read kind="
                         r"(cql-request code=[0-9]{1,6}|timeout|context-canceled|cql-client|command-validation)\s*$")
@@ -168,6 +175,9 @@ if mode == "insight-boundary":
     ] if not passed else []
     report["catalog_cases"] = {key.removeprefix(selector + "/"): dict(events)
                                for key, events in cases.items() if key != selector}
+if mode == "issue-dispatch":
+    report["concurrent_api_cases"] = {key.removeprefix(selector + "/"): dict(events)
+                                     for key, events in cases.items() if key != selector}
 Path(output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report))
 sys.exit(0 if passed else 1)
@@ -204,6 +214,18 @@ files = {
     "insight-boundary": {
         "agentflow/internal/httpapi/fixed_execution_server.go",
         "agentflow/internal/runstore/scylladb/catalog.go",
+    },
+    "issue-dispatch": {
+        "agentflow/internal/httpapi/issue_fixed_dispatch.go",
+        "agentflow/internal/runstore/scylladb/issue_dispatch.go",
+    },
+    "issue-calendar": {
+        "agentflow/internal/httpapi/fixed_issue_calendar.go",
+        "agentflow/internal/runstore/scylladb/issue_calendar_dispatch.go",
+    },
+    "issue-deletion": {
+        "agentflow/internal/httpapi/issue_fixed_deletion.go",
+        "agentflow/internal/runstore/scylladb/issue_deletion_service.go",
     },
 }[mode]
 minimum_builds = 1 if mode == "insight-boundary" else 2

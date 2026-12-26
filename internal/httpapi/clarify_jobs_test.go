@@ -16,7 +16,64 @@ import (
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
+
+	"github.com/gin-gonic/gin"
 )
+
+func TestClarifyStreamUsesStoredOutcomeWhenJobClosesWithoutTerminalEvent(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		jobError string
+		revoked  bool
+		terminal string
+	}{
+		{name: "success", terminal: "done"},
+		{name: "canceled", jobError: "clarification canceled", terminal: "error"},
+		{name: "permission revoked", revoked: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			job := &clarifyJob{done: make(chan struct{}), subs: make(map[chan clarifyJobEvent]struct{})}
+			job.publish("thought", map[string]string{"text": "progress before completion"})
+			allowed := func() bool {
+				if job.finished() {
+					return !test.revoked
+				}
+				if len(job.subs) != 1 {
+					t.Fatal("job must complete after a subscriber attaches")
+				}
+				if test.jobError != "" {
+					job.fail(test.jobError)
+				} else {
+					job.result = map[string]any{"result": "stored clarification"}
+				}
+				close(job.done)
+				return true
+			}
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			ctx.Request = httptest.NewRequest(http.MethodGet, "/clarify?after=0", nil)
+			(&streamHandlers{}).streamClarifyJob(ctx, job, allowed)
+
+			body := recorder.Body.String()
+			if !strings.Contains(body, "progress before completion") || len(job.subs) != 0 {
+				t.Fatalf("subscriber did not replay progress and detach: %q", body)
+			}
+			if test.terminal == "" {
+				if strings.Contains(body, "event: done") || strings.Contains(body, "event: error") {
+					t.Fatalf("revoked subscriber received a terminal event: %q", body)
+				}
+				return
+			}
+			payload := test.jobError
+			if payload == "" {
+				payload = "stored clarification"
+			}
+			if strings.Count(body, "event: "+test.terminal+"\n") != 1 || !strings.Contains(body, payload) {
+				t.Fatalf("unexpected terminal stream: %q", body)
+			}
+		})
+	}
+}
 
 func TestIssueClarifyContinuesAfterClientDisconnect(t *testing.T) {
 	started := make(chan struct{})

@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - PostgreSQL 16.16 与 TLS 1.3 的 Runner 专项通过 15 项顶层用例与 6 项子用例。核对审核通知、取消、撤销、掉线恢复与任务回写，三个夹具均已清理。相对 `57b75892` 的整仓原始覆盖率逐位置去重，本专项增加 3 条覆盖语句，澄清 MCP 增加 19 条，两者合计增加 22 条。仍需在最终候选运行完整 Platform。 [Runner 验收回执](mantis-postgres-runner-coverage-51892067270-receipt.json) [精确覆盖索引](mantis-platform-exact-coverage-index-51893213380-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51892067270)
   - 候选 `57b75892` 的 Platform 整仓 Go 语句覆盖率为 83.6010%（137,369 / 164,315），仍差 1,971 条达到 84.8% 门禁。整仓已纳入 MySQL、真实 Docker 和 MongoDB 原生恢复的同提交覆盖率。门禁及依赖门禁的 `platform-required` 作业失败。双库三机物理复验继续开放。 [整仓覆盖回执](mantis-platform-go-coverage-51887351191-receipt.json) [门禁作业](https://github.com/bingocatlion/agent-task/actions/runs/51887351191/job/160431993291)
   - 候选 `5ff5022a` 的共享 LOOP 会话专项 4 项通过。双 SQLite 核对会话打开、历史列表、需求筛选和详情的所选库权限；需求迁出后隐藏原关联，运行项目变化后拒绝会话读取。平台原有成员权限和只读视图回归通过。 [共享会话回执](mantis-shared-conversations-51885902589-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51885902589/job/160415894894)
   - 候选 `af8c981c` 的代理执行工作区、Runner 接力、终端会话与 Bash 补全均用真实容器复验，共 6 项通过，无跳过，夹具已清理。累计专项去重覆盖增量增至 318 条，其中此专项新增 24 条未变更源文件语句。Platform 将在同提交重新测量该专项。 [Docker 回执](mantis-docker-workspace-51883497213-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51883497213)

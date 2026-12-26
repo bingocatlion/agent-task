@@ -1,0 +1,67 @@
+{
+  "status": "scoped-coverage-verified",
+  "scope": "Unchanged production Go sources relative to the exact Platform baseline. The database proof uses a loopback PostgreSQL TLS fixture with real Runner and Hub tests. Whole-Platform coverage, physical RF3 and release readiness require separate evidence.",
+  "source_commit": "aad16019dd459619de73619caabb8a17e183e8c4",
+  "platform_source_commit": "57b758926321285ff5721343fa2a6be7394f4a57",
+  "platform_run": 51887351191,
+  "baseline_index_run": 51893213380,
+  "run": 51892067270,
+  "job": 160435578338,
+  "artifact_id": 17890472654,
+  "artifact_sha256": "d9c6880942a1ac0064ce41fe73e69f12fb42ce5aa843a18f971ebde7540fe74c",
+  "fixture_cleanup_verified": true,
+  "suites": {
+    "notification": {
+      "cases": [
+        "TestMantisHubDispatchSendsReviewNotice",
+        "TestMantisPostgresDispatchSendsReviewNotice"
+      ],
+      "passed_test_events": 2,
+      "postgres_tls": "16.16 (Ubuntu 16.16-1.pgdg24.04+1)|TLSv1.3",
+      "additional_statements_before_deduplication": 3,
+      "unmatched_covered_blocks_excluded": 0,
+      "coverage_sha256": "004355c9f1e860b56f31f595f73ca163464e7fdb9a5fb183e78c7fa5459d40d1"
+    },
+    "control": {
+      "cases": [
+        "TestMantisHubDispatchBlocksAfterRunnerConfirmsCancellation",
+        "TestMantisPostgresDispatchFencesResultAfterAgentRevocation",
+        "TestMantisPostgresDispatchRecoversCancellationAfterRestart",
+        "TestMantisPostgresDispatchSealsCancellationBeforeCreation"
+      ],
+      "passed_test_events": 4,
+      "postgres_tls": "16.16 (Ubuntu 16.16-1.pgdg24.04+1)|TLSv1.3",
+      "additional_statements_before_deduplication": 2,
+      "unmatched_covered_blocks_excluded": 0,
+      "coverage_sha256": "43627b34d8cfd561429245be28a3f263fa1b1cd79512f314455d8cc36400f224"
+    },
+    "recovery": {
+      "cases": [
+        "TestMantisHubAutomaticDispatchRecoversAfterRestart",
+        "TestMantisHubDispatchBlocksAfterRunnerFailure",
+        "TestMantisHubDispatchRecordsLateRunnerResultAfterLeaseExpiry",
+        "TestMantisHubDispatchRecoversRunnerAfterLostReceipt",
+        "TestMantisHubDispatchRecoversRunnerInSameRequestAfterGatewayError",
+        "TestMantisPostgresDispatchAutomaticRecoversAcrossWorkers",
+        "TestMantisPostgresDispatchBlocksAfterRunnerFailure",
+        "TestMantisPostgresDispatchRecoversRunnerAfterLostReceipt",
+        "TestMantisPostgresDispatchRecoversRunnerInSameRequestAfterGatewayError"
+      ],
+      "passed_test_events": 15,
+      "postgres_tls": "16.16 (Ubuntu 16.16-1.pgdg24.04+1)|TLSv1.3",
+      "additional_statements_before_deduplication": 2,
+      "unmatched_covered_blocks_excluded": 0,
+      "coverage_sha256": "d1bc579af54cbb1c7eaf8fc437f4e8b532f021a9ade415c593a98b4ade677050"
+    }
+  },
+  "test_count": 15,
+  "runner_additional_statements": 3,
+  "clarification_additional_statements": 19,
+  "combined_additional_statements": 22,
+  "top_combined_files": {
+    "agentflow/internal/httpapi/clarify_source.go": 18,
+    "agentflow/internal/httpapi/runs.go": 2,
+    "agentflow/internal/httpapi/run_workspace.go": 1,
+    "agentflow/internal/httpapi/hub_notifications.go": 1
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "source_commit": "57b758926321285ff5721343fa2a6be7394f4a57",
+  "platform_run": 51887351191,
+  "profile_artifact_id": 17889647599,
+  "summary_artifact_id": 17889733118,
+  "statements": 164315,
+  "covered_statements": 137369,
+  "files": 1332,
+  "blocks": 113543,
+  "index_sha256": "a1cd606f83ef17178f018e5a18608dfd4b40d903324fa6bb8f88fe873942472e",
+  "index_run": 51893213380,
+  "index_artifact_id": 17890467484,
+  "index_artifact_sha256": "3967d6336187131de41a4915413b184d032a138765507c224c87402fca997dd9",
+  "status": "verified-against-every-file"
+}

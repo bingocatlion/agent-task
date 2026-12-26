@@ -7,7 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
-  - f7090e57 让助手的工作区目录和浏览器工具通过选定执行存储读取 Run。两个独立 SQLite 仓储的回归核对选定库独有的 Run、同 ID 的项目归属变化和仅存于旧库的 Run。Main Bot、助手平台和执行存储定向回归共 21 项通过。完整 HTTP 包测试发现两项稀疏工作树夹具缺失，补齐 `skills` 后两项通过。同一 macOS 环境下，剩余五组进化回放相关测试在本候选和变更前基线均失败。
+  - f7090e57 让助手的工作区目录和浏览器工具通过选定执行存储读取 Run。两个独立 SQLite 仓储的回归核对选定库独有的 Run、同 ID 的项目归属变化和仅存于旧库的 Run。Main Bot、助手平台和执行存储定向回归共 21 项通过。稀疏工作树补齐 `skills` 和 `cmd/agentflow-gate-mcp` 后，原先失败的两项技能回归及五组进化回放全部通过。使用候选源码构建的 macOS arm64 Gate MCP 辅助程序重跑 `internal/httpapi`，含子用例共 2,326 项通过，117 项跳过，零失败。
   - b57592de 将真实 Docker Runner 的资源约束纳入同提交 Platform 验收。本地 cgroup v2 连跑三次均通过，读回 250 毫核、64 MiB 和 32 个进程上限。相同配置重用容器，调整配置后重建容器并保留工作区。当前 Docker 驱动拒绝磁盘配额配置，回归验证工作区仍可写。夹具已清理，较整仓基线新增 6 条本地语句命中。 [Runner 沙箱回执](mantis-docker-runner-limits-b57592de-receipt.json)
   - 2124c4ea 用真实 MySQL 8.4.13 验证 SQL 001 第一段 DDL 已提交后的报错与安装中断。启动审计拒绝未结迁移，显式升级保留两条原尝试记录和旧日志，并补齐生成列。账本摘要或物理索引偏移时启动均被拒绝，恢复后完整审核与启动成功。原派发审计和旧 Run 回归两项均通过，夹具已清理。相对 7d0ea119 的正式明细去重后新增 13 条本地命中。 [双库回执](mantis-startup-and-runner-storage-dc5ba6b2-receipt.json)
   - 7d0ea119 的正式 Go 语句覆盖率为 84.1352%（138,283 / 164,358）。99 项上游作业通过，覆盖率和最终放行检查仍失败。与 50eda556 的逐语句明细对齐后，新命中 87 条、少命中 31 条，净增 56 条，距 84.8% 还差 1,093 条。 [整仓回执](mantis-platform-go-coverage-51944772791-receipt.json) [正式汇总](https://github.com/bingocatlion/agent-task/actions/runs/51944772791/job/160616887790)

@@ -43,5 +43,45 @@
     "mysql-mongodb-mysql-v3-final-focused.log": "2c66bae3b0763a83af16bd3ac11829db0c5a122f92cfe87b8c26e416b088db9f",
     "mysql-mongodb-mysql-v3-final-spec.log": "673839206d6fe5384589b4e3710f8393b5788d46fb0406a2bb78b7c40c8e6c8e",
     "mysql-mongodb-mysql-v3-dry-run-spec.log": "524c7974734d7d60f800e103d6b71e9dfc4638e83d1ca2ccdc58cf31e5e40cc5"
+  },
+  "platform_native_issue_authorize": {
+    "run_id": 52064181975,
+    "candidate_sha": "dd481d4264963373b1b6c02bea16668b10211e03",
+    "stage": "native-issue-dispatch",
+    "handoff_mode": "authorize",
+    "test": "TestMySQLMongoReverseCandidateCLI",
+    "test_events": {
+      "run": 1,
+      "pass": 1
+    },
+    "guarded_worker_witnesses": 1,
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "cli_coverage_sha256": "1b4c079085e5b0a5c85ba944eb0b0ad4ab32c977cb133b19d8257a50e0372ec2",
+    "artifacts": [
+      {
+        "id": 17958022371,
+        "sha256": "cf0e3f7668067607bc67e56c7ba62832c46ffeaf244789777a4fa028c607e780"
+      },
+      {
+        "id": 17957758190,
+        "sha256": "7d04ce9832e51aa065e5acd0815acc42ede37c01737020f8797e8feddbc45513"
+      }
+    ],
+    "cli_files": {
+      "agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_handoff.go": {
+        "covered": 130,
+        "statements": 193
+      },
+      "agentflow/internal/executionstorage/mysql_migration_reverse_runtime.go": {
+        "covered": 57,
+        "statements": 116
+      },
+      "agentflow/internal/runstore/mongodb/mysql_migration_reverse_handoff.go": {
+        "covered": 45,
+        "statements": 56
+      }
+    },
+    "job_id": 160983879995
   }
 }

@@ -29,5 +29,39 @@
       "test.jsonl": "0decd29dd60921a7f75683064b81f51697c7c1c9d30505703ae9e9767cb69afe",
       "workspace.cover": "174cd168d29043da3ac9cf17d27c794430faf64879cc4301cd3ba0275c2d6193"
     }
+  },
+  "platform": {
+    "mysql": {
+      "run_id": 52064181975,
+      "job_id": 160983879675,
+      "artifact_id": 17957962028,
+      "candidate_sha": "dd481d4264963373b1b6c02bea16668b10211e03",
+      "artifact_sha256": "c8d97db8b04c0f7abe7f5d3daa54965948f5aaa8b98912ee39f7e039d03f6b77",
+      "mysql_version": "8.4.13",
+      "required_test": "TestConversationWorkspaceUsesSelectedMySQL",
+      "manifest_confirmed": true,
+      "job_log_pass_confirmed": true,
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "workspace_open_covered_blocks": 76,
+      "coverage_sha256": "baa28476a3e0ca8efb6a062ebb51235aecc9d722e1ab0e0ddb000f186e3acea4",
+      "job_log_sha256": "b18fc3f3c99db1a99ce8dca2f2de911ce1a0df8f3e450133e479486f34eb4b6d"
+    },
+    "postgres": {
+      "run_id": 52064181975,
+      "job_id": 160983879800,
+      "artifact_id": 17957054883,
+      "candidate_sha": "dd481d4264963373b1b6c02bea16668b10211e03",
+      "artifact_sha256": "7cf0035dfdac27529dfe6d90d5d3637eb1880c0d2843849b1e8b6e3bb188ded9",
+      "postgres_version": "16.15",
+      "tls": "verify-full",
+      "verified_roles": 5,
+      "cleartext_and_bad_password_denied": true,
+      "required_test": "TestConversationWorkspaceUsesSelectedPostgres",
+      "suite_pass_count": 15,
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "coverage_sha256": "ffb35a5de31473c3a794a57a1416a95d526548fc2d09fbea59049546c69b2b3b"
+    }
   }
 }

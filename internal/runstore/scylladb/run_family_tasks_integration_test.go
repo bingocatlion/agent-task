@@ -5,6 +5,7 @@ package scylladb
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,6 +46,11 @@ func TestScyllaExecutionRunFamilyRunnerIntentAndClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	held, grant, _ := prepareFamilyHandoffFixture(t, ctx, session, keyspace, worker, queue)
+	artifacts, err := OpenArtifactsRepo(ctx, session, keyspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coordinator := &FixedAdmissionCoordinator{runs: runner, queue: queue}
 	fence := FixedWorkerLeaseFence{FirstClaim: grant.Guard, WorkerID: grant.WorkerID, Generation: grant.Generation}
 	handle, err := worker.BeginRunFamilyHandoff(ctx, fence, newFixedRunTestOp(t))
 	if err != nil {
@@ -132,7 +138,7 @@ func TestScyllaExecutionRunFamilyRunnerIntentAndClaim(t *testing.T) {
 	}
 
 	access := runFamilyTaskAccess{Candidate: candidate, Runner: held.RunnerID, Claim: receipt.Claim}
-	outcome := verifyFamilyRunnerLifecycle(t, ctx, coords, claims, access, task)
+	outcome := verifyFamilyRunnerLifecycle(t, ctx, coords, claims, access, task, artifacts)
 
 	preparingNode := runFamilyTaskNode{RunID: child.ID, NodeID: "prepare", Attempt: 1}
 	preparing, err := coords.stageFamilyTask(ctx, root.ID, preparingNode, root.OwnerInstanceID, root.Generation)
@@ -149,10 +155,52 @@ func TestScyllaExecutionRunFamilyRunnerIntentAndClaim(t *testing.T) {
 		t.Fatalf("Runner could not report a workspace preparation failure: %v", err)
 	}
 
+	if _, _, err := coordinator.applyFixedAdmissionTicketInScope(ctx, held, promoteNative); err != nil {
+		t.Fatalf("recovery could not acknowledge the original Held projection: %v", err)
+	}
+	if pending, err := queue.Pending(ctx, held.RunnerID, fixedAdmissionRecoveryLimit); err != nil || len(pending) != 0 {
+		t.Fatalf("the original Held projection is still pending: %v, %v", pending, err)
+	}
+
+	const successor = "next-family-worker"
+	if err := coordinator.ReconcileHeldRunFamily(ctx, held, successor, time.Minute, artifacts); err != nil {
+		t.Fatal(err)
+	}
+	if receipt, _, err := claims.readFamilyTask(ctx, candidate); err != nil || receipt.AppliedRevision != 0 {
+		t.Fatalf("a foreign Worker projected the result under the original live lease: %+v, %v", receipt, err)
+	}
 	expireScyllaFamilyFixtureLease(t, ctx, coords, root.ID)
-	next, err := claims.takeOver(ctx, root.ID, "next-family-worker", root.Generation, time.Minute)
+	if err := coordinator.ReconcileHeldRunFamily(ctx, held, successor, time.Minute, artifacts); err != nil {
+		t.Fatalf("the production recovery coordinator could not apply the original result: %v", err)
+	}
+	head, err := claims.readHead(ctx, root.ID)
+	if err != nil || head.lease.Owner != successor || head.lease.Generation != root.Generation+1 {
+		t.Fatalf("the production recovery coordinator failed to take over the original lease: %+v, %v", head.lease, err)
+	}
+	next := head.lease
+	settled, err := claims.readGraph(ctx, head, child.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	projected, _, err := coords.readFamilyTask(ctx, candidate)
+	if err != nil || projected.AppliedRevision != settled.Revision || settled.Status != "running" ||
+		settled.Nodes["work"].Status != "succeeded" || settled.Nodes["work"].Output != outcome.Result ||
+		len(settled.Events) != 1 || settled.Events[0].ID != "node.succeeded:"+candidate.TaskID ||
+		len(settled.Artifacts) != 1 || settled.Artifacts[0].BlobID != outcome.Outputs.FileBlobs["result.txt"].ID ||
+		settled.Artifacts[0].SHA256 != outcome.Outputs.FileBlobs["result.txt"].SHA256 {
+		t.Fatalf("exact result, artifact, or consumption receipt missing from the original node: %+v, %v", settled, err)
+	}
+	if _, found, err := coordinator.queue.ReadTicket(ctx, held.RunnerID, root.ID); !found || err != nil {
+		t.Fatalf("result projection released the original Runner slot: %t, %v", found, err)
+	}
+	public, err := runner.ReadRunSnapshot(root.ID)
+	if err != nil || public.ID != root.ID || public.Nodes["call-child"].ChildRunID != child.ID ||
+		public.OwnerInstanceID != "" || !public.LeaseUntil.IsZero() {
+		t.Fatalf("public root did not use the transferred graph: %q, %v", public.ID, err)
+	}
+	load, err := queue.Load(ctx, held.RunnerID)
+	if err != nil || load.OccupiedRuns != 1 {
+		t.Fatalf("projection changed held capacity: %+v, %v", load, err)
 	}
 	if _, err := coords.claimFamilyTask(ctx, pending, held.RunnerID, newFixedRunTestOp(t), time.Minute); !errors.Is(err, runstore.ErrRunLeaseLost) {
 		t.Fatalf("an old queued candidate was claimable after takeover: %v", err)
@@ -174,9 +222,9 @@ func TestScyllaExecutionRunFamilyRunnerIntentAndClaim(t *testing.T) {
 	if err := coords.finishFamilyTask(ctx, access, outcome); err != nil {
 		t.Fatalf("lost completion response could not recover the exact report: %v", err)
 	}
-	if done, found, err := claims.readFamilyTaskResult(ctx, root.ID, work, next.Owner, next.Generation); err != nil ||
-		!found || done.Result != outcome.Result || done.Outputs.WorkspaceIdentity != outcome.Outputs.WorkspaceIdentity {
-		t.Fatalf("successor did not recover the committed result from the root partition: %t %q %v", found, done.Result, err)
+	if done, found, err := claims.readFamilyTaskResult(ctx, root.ID, preparingNode, next.Owner, next.Generation); err != nil ||
+		!found || done.Error != prepareFailed.Error {
+		t.Fatalf("successor did not recover the pending preparation failure: %t %q %v", found, done.Error, err)
 	}
 	if _, _, err := coords.readFamilyTaskResult(ctx, root.ID, work, root.OwnerInstanceID, root.Generation); !errors.Is(err, runstore.ErrRunLeaseLost) {
 		t.Fatalf("old Worker read a current settlement grant: %v", err)
@@ -207,7 +255,20 @@ func TestScyllaExecutionRunFamilyRunnerIntentAndClaim(t *testing.T) {
 		t.Fatalf("replaying an expired Runner claim reopened its lease: %v", err)
 	}
 
-	head, err := claims.readHead(ctx, root.ID)
+	if err := coordinator.ReconcileHeldRunFamily(ctx, held, successor, 4*time.Minute, artifacts); err != nil {
+		t.Fatal(err)
+	}
+	head, err = claims.readHead(ctx, root.ID)
+	if err != nil || !head.lease.Until.After(next.Until) || head.lease.Generation != next.Generation {
+		t.Fatalf("Worker did not renew the same generation while applying the next result: %+v, %v", head.lease, err)
+	}
+	settled, err = claims.readGraph(ctx, head, child.ID)
+	if err != nil || settled.Nodes["prepare"].Status != "failed" || settled.Nodes["prepare"].Error != prepareFailed.Error ||
+		len(settled.Events) != 2 || len(settled.Artifacts) != 1 {
+		t.Fatalf("reconcile replay duplicated the first result or failed to project the second: %+v, %v", settled, err)
+	}
+	verifyFamilyReplacementRejected(t, ctx, coordinator, coords, held, root.ID, child.ID, head.lease, artifacts)
+	head, err = claims.readHead(ctx, root.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +289,7 @@ func TestScyllaExecutionRunFamilyRunnerIntentAndClaim(t *testing.T) {
 }
 
 func verifyFamilyRunnerLifecycle(t *testing.T, ctx context.Context, first, second runFamilyAuthority,
-	access runFamilyTaskAccess, claimed domain.RunnerTask,
+	access runFamilyTaskAccess, claimed domain.RunnerTask, artifacts *ArtifactsRepo,
 ) domain.RunnerTask {
 	t.Helper()
 	if claimed.Status != domain.RunnerTaskLeased || claimed.Attempt != 1 || claimed.LeaseUntil == nil ||
@@ -239,6 +300,12 @@ func verifyFamilyRunnerLifecycle(t *testing.T, ctx context.Context, first, secon
 	outcome := claimed
 	outcome.Status, outcome.ExitCode, outcome.Result = domain.RunnerTaskSuccess, &exit, "family output"
 	outcome.Outputs = &domain.RunnerTaskOutputs{WorkspaceIdentity: artifactDigest([]byte("family workspace"))}
+	blobID := domain.RunnerOutputBlobID(claimed.ID, "result.txt", claimed.Attempt)
+	blob, err := artifacts.SaveArtifactBlob(ctx, claimed.RunID, blobID, strings.NewReader("family artifact"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome.Outputs.FileBlobs = map[string]domain.ArtifactBlob{"result.txt": blob}
 	if err := first.finishFamilyTask(ctx, access, outcome); !errors.Is(err, runnertaskstore.ErrLeaseLost) {
 		t.Fatalf("Runner completed without committing start: %v", err)
 	}
@@ -313,9 +380,11 @@ func prepareFamilyRunnerScriptChild(t *testing.T, ctx context.Context, worker *R
 	definition := saveScyllaWorkflow(t, workflows, domain.WorkflowDefinition{ID: draft.WorkflowID, Name: "Family scripts",
 		ProjectID: draft.ExecutionContext.ProjectID, AutoSelectSandbox: true,
 		Nodes: []domain.WorkflowNode{
-			{ID: "work", Type: "script", ScriptLanguage: "shell", Script: "printf family-work"},
+			{ID: "work", Type: "script", ScriptLanguage: "shell", Script: "printf family-work",
+				ArtifactOutputs: []domain.ArtifactContract{{Name: "Result", Path: "result.txt", Required: true}}},
 			{ID: "verify", Type: "script", ScriptLanguage: "shell", Script: "printf family-verify"},
 			{ID: "prepare", Type: "script", ScriptLanguage: "shell", Script: "printf family-prepare"},
+			{ID: "replace", Type: "script", ScriptLanguage: "shell", Script: "printf replacement"},
 		},
 	})
 	definition, err = workflows.PublishWorkflow(definition.ID)
@@ -327,6 +396,7 @@ func prepareFamilyRunnerScriptChild(t *testing.T, ctx context.Context, worker *R
 	draft.WorkflowSnapshot = definition
 	draft.Nodes["verify"] = &domain.NodeRun{NodeID: "verify", Status: "pending"}
 	draft.Nodes["prepare"] = &domain.NodeRun{NodeID: "prepare", Status: "pending"}
+	draft.Nodes["replace"] = &domain.NodeRun{NodeID: "replace", Status: "pending"}
 	child, created, err := worker.families.attach(ctx, root.ID, draft, root.OwnerInstanceID, root.Generation, 1)
 	if err != nil || !created {
 		t.Fatalf("attach script child to the transferred root: %t, %v", created, err)
@@ -338,4 +408,39 @@ func prepareFamilyRunnerScriptChild(t *testing.T, ctx context.Context, worker *R
 		t.Fatal(err)
 	}
 	return child
+}
+
+func verifyFamilyReplacementRejected(t *testing.T, ctx context.Context, coordinator *FixedAdmissionCoordinator,
+	authority runFamilyAuthority, held FixedAdmissionTicket, root, child string, lease runstore.Lease, artifacts *ArtifactsRepo,
+) {
+	t.Helper()
+	node := runFamilyTaskNode{RunID: child, NodeID: "replace", Attempt: 1}
+	candidate, err := authority.stageFamilyTask(ctx, root, node, lease.Owner, lease.Generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	access := runFamilyTaskAccess{Candidate: candidate, Runner: held.RunnerID, Claim: newFixedRunTestOp(t)}
+	task, err := authority.claimFamilyTask(ctx, candidate, access.Runner, access.Claim, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := authority.startFamilyTask(ctx, access); err != nil {
+		t.Fatal(err)
+	}
+	task.Status, task.ExitCode = domain.RunnerTaskSuccess, new(int)
+	task.Outputs = &domain.RunnerTaskOutputs{WorkspaceIdentity: artifactDigest([]byte("replacement workspace"))}
+	if err := authority.finishFamilyTask(ctx, access, task); err != nil {
+		t.Fatal(err)
+	}
+	if err := coordinator.ReconcileHeldRunFamily(ctx, held, lease.Owner, time.Minute, artifacts); !errors.Is(err, ErrFixedAdmissionCleanupRequired) {
+		t.Fatalf("result from a replacement workspace advanced the family: %v", err)
+	}
+	head, err := authority.readHead(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := authority.readGraph(ctx, head, child)
+	if err != nil || run.Nodes["replace"].Status != "running" || len(run.Events) != 2 {
+		t.Fatalf("replacement workspace left visible graph evidence: %q, %v", run.Status, err)
+	}
 }

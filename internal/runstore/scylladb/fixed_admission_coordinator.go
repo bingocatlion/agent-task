@@ -459,6 +459,20 @@ func (c *FixedAdmissionCoordinator) applyFixedAdmissionTicketInScope(ctx context
 		return domain.Run{}, FixedAdmissionTicket{}, err
 	}
 	current, found, err := c.runs.readFixedRunCommand(ctx, actual.RunID)
+	if errors.Is(err, ErrRunFamilyOwnsExecution) && scope != promoteBoundedNative && actual.State == FixedAdmissionHeld {
+		_, receipt, err := c.runs.readRunFamilyHandoff(ctx, actual.RunID)
+		if err != nil {
+			return domain.Run{}, FixedAdmissionTicket{}, err
+		}
+		if receipt.Slot != actual {
+			return domain.Run{}, FixedAdmissionTicket{}, ErrRunFamilyHandoffConflict
+		}
+		run, err := c.runs.ResumeRunFamilyHandoff(ctx, receipt.Handle)
+		if err != nil {
+			return domain.Run{}, FixedAdmissionTicket{}, err
+		}
+		return run, FixedAdmissionTicket{}, c.queue.AckPending(ctx, actual)
+	}
 	if err != nil || !found {
 		if err == nil {
 			err = ErrFixedAdmissionConflict

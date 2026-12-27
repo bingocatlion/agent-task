@@ -37,6 +37,7 @@ type runFamilyTaskReceipt struct {
 	Claim                                       gocql.UUID
 	LeasedMS, ExpiresMS, StartedMS, CompletedMS int64
 	RenewedFromMS, RenewalTTLMS                 int64
+	AppliedRevision                             int
 	Status, Result                              string
 }
 
@@ -81,11 +82,10 @@ func (s runFamilyAuthority) familyScript(ctx context.Context, head runFamilyHead
 	if err != nil {
 		return domain.RunnerTask{}, "", err
 	}
-	coordinates, err := json.Marshal(target)
+	id, err := familyScriptTaskID(target)
 	if err != nil {
 		return domain.RunnerTask{}, "", err
 	}
-	id := domain.RunnerFamilyScriptTaskPrefix + artifactDigest(coordinates)
 	task := domain.RunnerTask{
 		ID: id, RunID: run.ID, NodeID: node.ID, RunnerID: head.runner, Provider: "terminal",
 		Status: domain.RunnerTaskQueued, MaxAttempts: fixedNativeScriptAttempt,
@@ -103,6 +103,14 @@ func (s runFamilyAuthority) familyScript(ctx context.Context, head runFamilyHead
 		return domain.RunnerTask{}, "", err
 	}
 	return task, artifactDigest(body), nil
+}
+
+func familyScriptTaskID(target runFamilyTaskNode) (string, error) {
+	coordinates, err := json.Marshal(target)
+	if err != nil {
+		return "", err
+	}
+	return domain.RunnerFamilyScriptTaskPrefix + artifactDigest(coordinates), nil
 }
 
 func familyTaskError(err error) error {

@@ -322,6 +322,9 @@ func (w Service) reconcile(ctx context.Context, ticket scylladb.FixedAdmissionTi
 		return nil
 	}
 	current, found, err := w.Runs.ReadFixedRunAdmission(ctx, ticket.RunID)
+	if errors.Is(err, scylladb.ErrRunFamilyOwnsExecution) && !w.FixedRunnerOnly {
+		return w.Admission.ReconcileHeldRunFamily(ctx, ticket, w.Instance.InstanceID, w.LeaseTTL, w.Artifacts)
+	}
 	if err != nil || !found || current.State != scylladb.FixedAdmissionHeld || current.Ticket != ticket {
 		return err
 	}

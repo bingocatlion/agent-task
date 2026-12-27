@@ -673,6 +673,18 @@ func (r *RunsRepo) ReadRunSnapshot(runID string) (domain.Run, error) {
 
 func (r *RunsRepo) loadRun(ctx context.Context, id string) (domain.Run, error) {
 	command, err := r.readPublicRunCommand(ctx, id, "run_payload", true)
+	if errors.Is(err, ErrRunFamilyOwnsExecution) {
+		_, receipt, err := r.readRunFamilyHandoff(ctx, id)
+		if err != nil {
+			return domain.Run{}, err
+		}
+		run, err := r.families.readHandoffRoot(ctx, receipt)
+		if errors.Is(err, gocql.ErrNotFound) {
+			return domain.Run{}, ErrRunCommitUnknown
+		}
+		assignLease(&run, runstore.Lease{})
+		return run, err
+	}
 	if err != nil {
 		return domain.Run{}, err
 	}
@@ -683,6 +695,10 @@ func (r *RunsRepo) ReadRunStatus(ctx context.Context, id string) (string, bool, 
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	command, err := r.readPublicRunCommand(ctx, id, "", false)
+	if errors.Is(err, ErrRunFamilyOwnsExecution) {
+		run, err := r.loadRun(ctx, id)
+		return run.Status, err == nil && run.ID != "", err
+	}
 	if errors.Is(err, runstore.ErrRunDispatchNotFound) || err == nil && command.state != commandActive {
 		return "", false, nil
 	}

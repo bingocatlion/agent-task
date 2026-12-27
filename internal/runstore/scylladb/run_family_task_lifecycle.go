@@ -27,6 +27,9 @@ func (a runFamilyTaskAccess) valid() bool {
 }
 
 func (r runFamilyTaskReceipt) validLifecycle() bool {
+	if r.AppliedRevision < 0 || r.AppliedRevision > 0 && !terminalTaskStatus(r.Status) {
+		return false
+	}
 	if r.Claim == (gocql.UUID{}) {
 		return r.Status == "" && r.LeasedMS == 0 && r.ExpiresMS == 0 && r.StartedMS == 0 &&
 			r.CompletedMS == 0 && r.Result == "" && r.RenewedFromMS == 0 && r.RenewalTTLMS == 0

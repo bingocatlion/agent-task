@@ -1,0 +1,55 @@
+{
+  "source": "2fa013aad6310a7f6899bc9473dfe1cf2487ecad",
+  "status": "scylla_handed_off_worker_recovery_and_script_result_projection_verified",
+  "fixture": {
+    "node": "Server2",
+    "transport": "WireGuard ProxyJump",
+    "scope": "isolated loopback ScyllaDB single node, production repository and recovery coordinator",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "arch": "linux/amd64",
+    "binary_sha256": "f8bdb7d2db3768cfe03f2f87955d1866d854bdccb502411f9cf7472b27e89eed",
+    "native_log_sha256": "81c67fa2d5873cfe70b2be8d49f51cf5d0fc94ce1ee7d63e26876207bac351d0",
+    "outer_log_sha256": "43cb2faa8acb7973ce00c87bd9ae9bd5c4187511adf89a03c77f9c3ec17ac541",
+    "events_by_test": {
+      "TestScyllaExecutionRunFamilyRunnerIntentAndClaim": 2
+    },
+    "pass_events": 2,
+    "failed": 0,
+    "skipped": 0,
+    "fixture_and_staging_removed": true
+  },
+  "local": {
+    "pass_events": 192,
+    "environment_skips": 234,
+    "log_sha256": "92cd660f755a004337bcc95b3317f06506813121e1e1b2a646126c19c47b0983"
+  },
+  "preliminary": [
+    {
+      "source": "513b86ab8b19276c441947a5d89e9f043e0fbdcb",
+      "binary_sha256": "9b5b3ce7af3930926443b10a39604fe32bdadfb5f7ae2d4378b7e0c1efa78b88",
+      "native_log_sha256": "bb6c3f9b2f988e4168eaf5d1262d95b0349527f1637cb7c157146831439ff7fc",
+      "failure": "earlier artifact entry point only accepted original command Run IDs",
+      "fixture_and_staging_removed": true
+    },
+    {
+      "source": "4d2fa88dcd4296b157e1820d9cc4ad2c8ff258a8",
+      "binary_sha256": "ae62d65f62235177277258e0b854eda4a14e8d52c9bb54ce7ef098d0ee9f3296",
+      "native_log_sha256": "cb80bf225c929498ab7acad526fde16f231a6ede5d3f193d013aa08da57b55e8",
+      "failure": "the shared manifest publication path still rechecked the legacy command Run lookup after staging",
+      "fixture_and_staging_removed": true
+    }
+  ],
+  "proof": [
+    "a recovered Worker can acknowledge the exact original Held ticket and never acquires another Runner slot",
+    "a foreign live lease is preserved; a successor takes over and later renews the same generation",
+    "the original child report, frozen artifact manifest and consumption revision are projected to the original node, once",
+    "declared runner output is staged under its original child and exact live claim, and undeclared output is not accepted",
+    "a replacement Runner workspace cannot advance the family after a successful result pins its identity",
+    "the public root read uses the transferred graph and does not expose the Worker lease"
+  ],
+  "remaining": [
+    "authenticated Runner queue delivery and retransmission across API/process restart",
+    "real initial admission of a nested run, browser approval, original Hub result and task file writeback",
+    "authenticated migration and rollback, final physical two-backend RF3 and exact-source Platform gate"
+  ]
+}

@@ -14,6 +14,8 @@ import (
 	"agentflow/internal/runnertaskstore"
 	"agentflow/internal/runstore"
 	"agentflow/internal/workflowstore"
+
+	"github.com/gocql/gocql"
 )
 
 func TestScyllaExecutionWorkerSchedulesOriginalFamilyThroughApproval(t *testing.T) {
@@ -164,12 +166,13 @@ func exerciseScyllaFamilyLifecycle(t *testing.T, scenario string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := admission.StartHeldRunFamily(ctx, held, lease, time.Minute, artifacts); err != nil {
-		t.Fatal(err)
-	}
 	if automatic {
-		// Replay a submission racing the handoff, before another promotion can
-		// remove the original automatic queue projection.
+		op := admissionOperation(held.RunID, held.Epoch, "run-family-handoff")
+		if _, err := runs.BeginRunFamilyHandoff(ctx, fence, op); err != nil {
+			t.Fatal(err)
+		}
+		// Replay across the interrupted handoff and retire the automatic
+		// projection while only the source command proves ownership.
 		observed, fresh, err := recovery.Submit(ctx, proposal, dispatch)
 		if err != nil || fresh || observed.ID != root.ID || !observed.QueueEnteredAt.Equal(root.QueueEnteredAt) ||
 			observed.ExecutionContext.ExecutionRunnerID != runner.ID || observed.ExecutionContext.ExecutionPool != domain.ExecutionPoolProjectAuto {
@@ -182,6 +185,12 @@ func exerciseScyllaFamilyLifecycle(t *testing.T, scenario string) {
 		if next, err := other.projectAutoHead(ctx, dispatch.ProjectID); err != nil || next.run.ID != "" {
 			t.Fatalf("project queue still projected the transferred Run: %q, %v", next.run.ID, err)
 		}
+		if _, err := other.families.readHead(ctx, root.ID); !errors.Is(err, gocql.ErrNotFound) {
+			t.Fatalf("replay unexpectedly installed the missing family head: %v", err)
+		}
+	}
+	if err := admission.StartHeldRunFamily(ctx, held, lease, time.Minute, artifacts); err != nil {
+		t.Fatal(err)
 	}
 	root, err = runs.ReadRunSnapshot(root.ID)
 	if err != nil || root.Nodes["call-child"].Status != "running" || root.Nodes["call-child"].Attempt != 1 {

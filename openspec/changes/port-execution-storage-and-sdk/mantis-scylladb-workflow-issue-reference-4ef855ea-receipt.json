@@ -1,0 +1,57 @@
+{
+  "source": "4ef855ea108f7a0d71e3f46f71e7f271930f001c",
+  "status": "scoped_issue_binding_and_original_edit_recovery_passed",
+  "fixture": {
+    "node": "Server2",
+    "transport": "WireGuard ProxyJump",
+    "scope": "isolated single-node ScyllaDB loopback",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "arch": "linux/amd64",
+    "binary_sha256": "7bae83d36f79176a938c6ae98b0a6cf0e38e77dc77d3614041ac5a916dd9584e",
+    "native_log_sha256": "c1534efa624baa1183c7207a34e13d70b745fdc718a6b97bf8d3d8d853b5edc6",
+    "outer_log_sha256": "798f3ced90c4c079625c280d60b132ec518d3b1f2d197b93583a3171e17a0d55",
+    "pass_events": 26,
+    "failed": 0,
+    "skipped": 0,
+    "events_by_test": {
+      "TestScyllaExecutionIssueContentScopesCommentsAgainstConcurrentMove": 2,
+      "TestScyllaExecutionRunDispatchReplaySealAndScope": 2,
+      "TestScyllaExecutionWorkflowReferenceFences": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/replay-retains-outcome-through-close-and-reopen": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/concurrent-close-and-reservation-have-one-order": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority/recovery-published-false": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority/recovery-published-true": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/issue-binding-recovery-seals-only-the-original-edit": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/issue-binding-recovery-seals-only-the-original-edit/binding-published-false": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/issue-binding-recovery-seals-only-the-original-edit/binding-published-true": 2,
+      "TestScyllaExecutionWorkflowConcurrentSavePublishRestoreAndRecreate": 2
+    },
+    "fixture_and_staging_removed": true
+  },
+  "local": {
+    "pass_events": 86,
+    "conditional_skips": 31,
+    "failures": 0,
+    "log_sha256": "e4a29830734bab3f27e8b1d429e71234d8dbc1c8c1101737d455d053ab5e338e"
+  },
+  "proof": [
+    "Issue save, move, and reopen share addition/scope-aware workflow reservations",
+    "an already published secondary binding blocks deletion after its pending receipt is recovered",
+    "an unpublished amendment receives a durable per-operation seal which stops a late primary write",
+    "unrelated subsequent Issue edits remain possible",
+    "implicit missing default workflow permits ordinary Issue creation, while an explicit missing workflow is rejected",
+    "reopening an Issue cannot add an active reference once the workflow is frozen"
+  ],
+  "first_attempt": {
+    "outcome": "failed",
+    "failure": "workflow not found when an implicit default LOOP was absent",
+    "log_sha256": "812fb7b1b6c876a9105a78dc219f00b2edef34de573ad8b2f2ffe09fd920e490"
+  },
+  "remaining": [
+    "Issue/calendar dispatch terminal receipts and child workflow producer integration",
+    "production catalog activation and guarded HTTP DELETE",
+    "exact integrated coverage, authenticated migrations/rollback, and dual physical RF3 acceptance"
+  ]
+}

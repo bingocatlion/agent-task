@@ -128,6 +128,54 @@ func TestMongoMySQLReverseNativeIssueEvidence(t *testing.T) {
 	}
 }
 
+func TestMongoMySQLReverseIntentRequiresMatchingAuthorizationMode(t *testing.T) {
+	digest := strings.Repeat("1", 64)
+	runtime := MongoMySQLReverseSourceProof{
+		ProjectID: "project-1", ForwardBatchID: "batch-1", MongoReplicaSetID: strings.Repeat("a", 24),
+		OriginalMySQLIdentitySHA256: digest, OriginalMySQLSHA256: digest, MongoCandidateSHA256: digest,
+		AuthorizationSHA256: digest, FenceSHA256: digest, SourceSHA256: digest,
+	}
+	archive := runtime
+	archive.Format = MongoMySQLReverseOfflineFamilyFormat
+	archive.AuthorizationSHA256, archive.FenceSHA256 = "", ""
+	archive.OfflineStageSHA256 = strings.Repeat("2", 64)
+	native := archive
+	native.Format = MongoMySQLReverseNativeFamilyFormat
+	native.FamilyLineageSHA256 = strings.Repeat("3", 64)
+	destination := MySQLReverseCandidate{
+		ServerUUID: "aabbccdd-0000-0000-0000-111111111111", Database: "mantis_candidate",
+		WriterAccount: "stage@fixture", ReaderAccount: "verify@fixture",
+	}
+	for _, proof := range []MongoMySQLReverseSourceProof{runtime, archive, native} {
+		if err := (MongoMySQLReverseCandidateIntent{Candidate: destination, Source: proof}).Validate(); err != nil {
+			t.Fatalf("valid authorization mode %d failed: %v", proof.Format, err)
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		proof   MongoMySQLReverseSourceProof
+		change  func(*MongoMySQLReverseSourceProof)
+		message string
+	}{
+		{"unknown format", archive, func(p *MongoMySQLReverseSourceProof) { p.Format = 999 }, "digest format"},
+		{"different project scope", runtime, func(p *MongoMySQLReverseSourceProof) { p.ProjectID += "\tother" }, "exact authorized project"},
+		{"lineage on legacy offline format", archive, func(p *MongoMySQLReverseSourceProof) { p.FamilyLineageSHA256 = digest }, "native family format"},
+		{"runtime grant on offline input", archive, func(p *MongoMySQLReverseSourceProof) { p.AuthorizationSHA256 = digest }, "no prior runtime authorization"},
+		{"offline evidence on authorized input", runtime, func(p *MongoMySQLReverseSourceProof) { p.OfflineStageSHA256 = digest }, "cannot consume an offline family receipt"},
+		{"absent native family lineage", native, func(p *MongoMySQLReverseSourceProof) { p.FamilyLineageSHA256 = "" }, "typed plan SHA-256"},
+		{"wrong replica identity", native, func(p *MongoMySQLReverseSourceProof) { p.MongoReplicaSetID = strings.Repeat("0", 24) }, "exact replica-set ID"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proof := tc.proof
+			tc.change(&proof)
+			err := (MongoMySQLReverseCandidateIntent{Candidate: destination, Source: proof}).Validate()
+			if err == nil || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("validate returned %v, want an error containing %q", err, tc.message)
+			}
+		})
+	}
+}
+
 func TestMongoMySQLReverseIssueDispatchStageGrant(t *testing.T) {
 	for _, tc := range []struct {
 		privileges, object string

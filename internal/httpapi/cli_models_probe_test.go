@@ -3,15 +3,20 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
 )
@@ -88,6 +93,116 @@ func TestDiscoverGeminiModelsKeepsGenerativeIDs(t *testing.T) {
 	models, err := discoverGeminiModels(context.Background(), "fixture-key", service.URL+"/v1beta")
 	if err != nil || !reflect.DeepEqual(models, []assistantDiscoveredModel{{ID: "gemini-fixture", Name: "Gemini Fixture"}}) {
 		t.Fatalf("models=%+v error=%v", models, err)
+	}
+}
+
+func TestProbeCursorModelsUsesPrivateCLIAndReportsProviderOutcomes(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	handlers := &usersHandlers{deps: h.deps}
+	parentHome := t.TempDir()
+	scratch := t.TempDir()
+	t.Setenv("HOME", parentHome)
+	t.Setenv("TMPDIR", scratch)
+	t.Setenv("OPENAI_API_KEY", "unrelated-fixture-key")
+	t.Setenv("CURSOR_API_KEY", "unrelated-cursor-key")
+	binary := filepath.Join(t.TempDir(), "cursor-agent")
+	t.Setenv("AGENTFLOW_CURSOR_BIN", binary)
+	script := `#!/bin/sh
+set -eu
+[ "$#" -eq 1 ] && [ "$1" = models ]
+[ "$PWD" = "$HOME" ] && [ ! -e "$HOME/.parent-home-marker" ]
+[ "${OPENAI_API_KEY-unset}" = unset ]
+case "$CURSOR_API_KEY" in
+  fixture-access) printf '%s\n' 'gemini-4-neon-low - Gemini 4 Neon Low' 'gemini-4-neon-high - Gemini 4 Neon High' ;;
+  fixture-denied) printf '%s\n' 'Unauthorized 401' >&2; exit 23 ;;
+  fixture-empty) printf '%s\n' 'Available models' ;;
+  fixture-failed) printf '%s\n' 'could not contact fixture endpoint' >&2; exit 24 ;;
+  *) exit 25 ;;
+esac
+`
+	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(parentHome, ".parent-home-marker"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		key      string
+		modelID  string
+		errorHas string
+	}{
+		{name: "official catalog folds model variants", key: "fixture-access", modelID: "gemini-4-neon"},
+		{name: "invalid key", key: "fixture-denied", errorHas: (assistantCredentialError{engine: runtime.AgentCLICursor}).Error()},
+		{name: "no models", key: "fixture-empty", errorHas: "Cursor CLI 没有返回可用模型"},
+		{name: "process failure", key: "fixture-failed", errorHas: "cursor-agent models"},
+		{name: "missing key", errorHas: "API Key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(map[string]string{"engine": runtime.AgentCLICursor, "apiKey": tc.key})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, response := workbenchContext(owner, http.MethodPost, "/", bytes.NewBuffer(body))
+			c.Params = gin.Params{{Key: "id", Value: strconv.FormatInt(owner.ID, 10)}}
+			handlers.probeCLIModels(c)
+			var result cliModelProbeResult
+			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "private, no-store" {
+				t.Fatalf("probe returned HTTP %d with headers %v", response.Code, response.Header())
+			}
+			if tc.modelID != "" {
+				if result.Source != "official" || result.Error != "" || len(result.Models) != 1 || result.Models[0].ID != tc.modelID {
+					t.Fatalf("unexpected Cursor catalog: %+v", result)
+				}
+			} else if len(result.Models) != 0 || !strings.Contains(result.Error, tc.errorHas) {
+				t.Fatalf("unexpected Cursor response: %+v, want error containing %q", result, tc.errorHas)
+			}
+			homes, err := filepath.Glob(filepath.Join(scratch, "agentflow-cursor-models-*"))
+			if err != nil || len(homes) != 0 {
+				t.Fatalf("probe homes left behind: %v (%v)", homes, err)
+			}
+		})
+	}
+
+	canceled, stop := context.WithCancel(t.Context())
+	stop()
+	_, err := cursorAgentModels(canceled, "fixture-access")
+	if err == nil || !strings.Contains(err.Error(), "响应超时") {
+		t.Fatalf("canceled CLI result: %v", err)
+	}
+}
+
+func TestDiscoverGeminiModelsReportsEndpointErrors(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name     string
+		status   int
+		body     string
+		errorHas string
+	}{
+		{name: "authentication failure", status: http.StatusUnauthorized, errorHas: "HTTP 401"},
+		{name: "malformed response", status: http.StatusOK, body: "<html>", errorHas: "invalid character"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			t.Cleanup(server.Close)
+			result, err := discoverGeminiModelsWithClient(ctx, nil, "fixture-key", server.URL)
+			if len(result) != 0 || err == nil || !strings.Contains(err.Error(), tc.errorHas) {
+				t.Fatalf("received %v (%v), want error containing %q", result, err, tc.errorHas)
+			}
+		})
+	}
+	canceled, stop := context.WithCancel(ctx)
+	stop()
+	_, err := discoverGeminiModels(canceled, "fixture-key", "https://models.invalid")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled discovery: %v", err)
 	}
 }
 

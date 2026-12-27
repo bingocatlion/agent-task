@@ -50,7 +50,7 @@ func (c *FixedAdmissionCoordinator) ReconcileHeldRunFamily(ctx context.Context, 
 	if domain.TerminalRunStatus(root.Status) && tasks != nil {
 		return c.reconcileFamilyCleanup(ctx, ticket, tasks)
 	}
-	if root.Status != "running" || root.CancelRequested || root.PauseRequested {
+	if root.Status != "running" && !(root.Status == "waiting" && root.CancelRequested) || root.PauseRequested {
 		return nil
 	}
 	families := c.runs.families
@@ -62,7 +62,14 @@ func (c *FixedAdmissionCoordinator) ReconcileHeldRunFamily(ctx context.Context, 
 	if err != nil {
 		return familyTaskError(err)
 	}
-	if root.Status != "running" || root.CancelRequested || root.PauseRequested {
+	if root.CancelRequested {
+		_, err := families.reconcileFamilyCancellation(ctx, head, root, artifacts, 0)
+		if errors.Is(err, runstore.ErrRunDecisionStale) {
+			return nil
+		}
+		return err
+	}
+	if root.Status != "running" || root.PauseRequested {
 		return nil
 	}
 	changed, err := families.reconcileResults(ctx, head, root, artifacts, 0)
@@ -162,7 +169,7 @@ func (s runFamilyAuthority) reconcileResults(ctx context.Context, head runFamily
 				return changed, err
 			}
 		case definition.Type == "script":
-			changed, err := s.applyFamilyScriptResult(ctx, head, run, definition, state, artifacts)
+			changed, err := s.applyFamilyScriptResult(ctx, head, run, definition, state, artifacts, false)
 			if changed || err != nil {
 				return changed, err
 			}
@@ -172,7 +179,7 @@ func (s runFamilyAuthority) reconcileResults(ctx context.Context, head runFamily
 }
 
 func (s runFamilyAuthority) applyFamilyScriptResult(ctx context.Context, head runFamilyHead, run domain.Run,
-	node domain.WorkflowNode, state *domain.NodeRun, artifacts *ArtifactsRepo,
+	node domain.WorkflowNode, state *domain.NodeRun, artifacts *ArtifactsRepo, cancelling bool,
 ) (bool, error) {
 	target := runFamilyTaskNode{RunID: run.ID, NodeID: node.ID, Attempt: state.Attempt}
 	id, err := familyScriptTaskID(target)
@@ -210,6 +217,9 @@ func (s runFamilyAuthority) applyFamilyScriptResult(ctx context.Context, head ru
 		return false, runnertaskstore.ErrTaskConflict
 	}
 	status, message := fixedNativeResultStatus(task, missing)
+	if cancelling {
+		status, message = "cancelled", "已取消子流程脚本"
+	}
 	state.Status, state.Output, state.FinishedAt = status, boundedNativeResult(task.Result, 8<<10), *task.CompletedAt
 	state.Error = ""
 	if status != "succeeded" {
@@ -218,6 +228,8 @@ func (s runFamilyAuthority) applyFamilyScriptResult(ctx context.Context, head ru
 	run.Artifacts = append(run.Artifacts, reported...)
 	run.ArtifactCount = priorCount + len(reported)
 	appendFixedNativeScriptEvent(&run, fixedNativeScriptEvidence{TaskID: task.ID, NodeID: node.ID}, head.now, "node."+status, message)
+	run.Revision++
+	run.UpdatedAt = laterTime(run.UpdatedAt, head.now)
 	receipt.AppliedRevision = run.Revision
 	return s.commitFamilyResult(ctx, head, run, receipt, raw, identity)
 }

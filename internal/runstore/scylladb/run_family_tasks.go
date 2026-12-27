@@ -59,7 +59,7 @@ func (s runFamilyAuthority) familyScript(ctx context.Context, head runFamilyHead
 		source.Handle.RunID != head.root || source.Slot.RunnerID != head.runner || source.Generation > head.lease.Generation {
 		return domain.RunnerTask{}, "", runnertaskstore.ErrTaskConflict
 	}
-	branch, err := s.lineage(ctx, head, target.RunID)
+	branch, err := s.readFamilyLineage(ctx, head, target.RunID, true)
 	if err != nil {
 		return domain.RunnerTask{}, "", familyTaskError(err)
 	}
@@ -95,6 +95,9 @@ func (s runFamilyAuthority) familyScript(ctx context.Context, head runFamilyHead
 	}
 	if run.ID != head.root {
 		task.Invocation.WorkspaceRunID = head.root
+	}
+	if branch[len(branch)-1].CancelRequested {
+		task.DesiredState = domain.RunnerTaskDesiredCancel
 	}
 	body, err := encodeTaskSnapshot(scyllaTaskInput{
 		Command: task.Command, Workspace: task.Workspace, Sandbox: sandbox, Invocation: task.Invocation,
@@ -159,7 +162,13 @@ func (s runFamilyAuthority) writeFamilyTask(ctx context.Context, head runFamilyH
 		return false, err
 	}
 	batch := s.batch(ctx)
-	s.guard(batch, head, op)
+	if terminalTaskStatus(receipt.Status) && condition == noLeaseCondition {
+		// A cancellation stop proof is bound to the original authenticated
+		// claim and the cancelled family version, independent of Worker expiry.
+		s.guardFamilyVersion(batch, head, op)
+	} else {
+		s.guard(batch, head, op)
+	}
 	if previous == nil {
 		s.insertPayload(batch, head.root, runFamilyTaskKind, receipt.TaskID, body)
 	} else {
@@ -204,6 +213,9 @@ func (s runFamilyAuthority) stageFamilyTask(ctx context.Context, root string, ta
 		task, digest, err := s.familyScript(ctx, head, target)
 		if err != nil {
 			return runFamilyTaskCandidate{}, err
+		}
+		if task.DesiredState == domain.RunnerTaskDesiredCancel {
+			return runFamilyTaskCandidate{}, runstore.ErrRunDecisionStale
 		}
 		candidate := runFamilyTaskCandidate{Root: root, Project: head.project, Runner: head.runner, Node: target,
 			TaskID: task.ID, Digest: digest, Generation: generation}
@@ -257,6 +269,9 @@ func (s runFamilyAuthority) claimFamilyTask(ctx context.Context, candidate runFa
 		task, err := s.familyTaskScope(ctx, head, candidate)
 		if err != nil {
 			return domain.RunnerTask{}, err
+		}
+		if task.DesiredState == domain.RunnerTaskDesiredCancel {
+			return domain.RunnerTask{}, runnertaskstore.ErrLeaseLost
 		}
 		prior, raw, err := s.readFamilyTask(ctx, candidate)
 		if err != nil {

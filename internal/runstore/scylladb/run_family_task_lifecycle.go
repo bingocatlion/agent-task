@@ -87,7 +87,8 @@ func (s runFamilyAuthority) familyTaskScope(ctx context.Context, head runFamilyH
 // mutateClaimedFamilyTask applies a lifecycle change under the existing
 // claim and attempt. A no-op confirms the original lease without extending it.
 func (s runFamilyAuthority) mutateClaimedFamilyTask(ctx context.Context, access runFamilyTaskAccess,
-	change func(runFamilyHead, runFamilyTaskReceipt) (runFamilyTaskReceipt, error),
+	cancellationReport bool,
+	change func(runFamilyHead, domain.RunnerTask, runFamilyTaskReceipt) (runFamilyTaskReceipt, error),
 ) (domain.RunnerTask, error) {
 	if !access.valid() {
 		return domain.RunnerTask{}, runnertaskstore.ErrTaskConflict
@@ -98,22 +99,31 @@ func (s runFamilyAuthority) mutateClaimedFamilyTask(ctx context.Context, access 
 		if err != nil {
 			return domain.RunnerTask{}, familyTaskError(err)
 		}
-		if err := runFamilyLive(head, head.lease.Owner, candidate.Generation); err != nil {
-			return domain.RunnerTask{}, err
-		}
 		task, err := s.familyTaskScope(ctx, head, candidate)
 		if err != nil {
+			return domain.RunnerTask{}, err
+		}
+		cancelProof := cancellationReport && task.DesiredState == domain.RunnerTaskDesiredCancel
+		condition := liveLease
+		if cancelProof {
+			// The exact claim may report that its process has stopped after
+			// expiry or Worker takeover. It cannot renew or restart work.
+			if candidate.Generation > head.lease.Generation {
+				return domain.RunnerTask{}, runnertaskstore.ErrLeaseLost
+			}
+			condition = noLeaseCondition
+		} else if err := runFamilyLive(head, head.lease.Owner, candidate.Generation); err != nil {
 			return domain.RunnerTask{}, err
 		}
 		prior, raw, err := s.readFamilyTask(ctx, candidate)
 		if err != nil {
 			return domain.RunnerTask{}, err
 		}
-		if prior.runFamilyTaskCandidate != candidate || prior.Claim != access.Claim ||
-			prior.ExpiresMS <= head.now.UnixMilli() {
+		if prior.runFamilyTaskCandidate != candidate || prior.Claim != access.Claim || terminalTaskStatus(prior.Status) ||
+			!cancelProof && prior.ExpiresMS <= head.now.UnixMilli() {
 			return domain.RunnerTask{}, runnertaskstore.ErrLeaseLost
 		}
-		next, err := change(head, prior)
+		next, err := change(head, task, prior)
 		if err != nil {
 			return domain.RunnerTask{}, err
 		}
@@ -133,7 +143,7 @@ func (s runFamilyAuthority) mutateClaimedFamilyTask(ctx context.Context, access 
 			}
 			continue
 		}
-		applied, err := s.writeFamilyTask(ctx, head, raw, next, liveLease)
+		applied, err := s.writeFamilyTask(ctx, head, raw, next, condition)
 		if err != nil {
 			return domain.RunnerTask{}, err
 		}
@@ -145,7 +155,10 @@ func (s runFamilyAuthority) mutateClaimedFamilyTask(ctx context.Context, access 
 }
 
 func (s runFamilyAuthority) startFamilyTask(ctx context.Context, access runFamilyTaskAccess) (domain.RunnerTask, error) {
-	return s.mutateClaimedFamilyTask(ctx, access, func(head runFamilyHead, receipt runFamilyTaskReceipt) (runFamilyTaskReceipt, error) {
+	return s.mutateClaimedFamilyTask(ctx, access, false, func(head runFamilyHead, task domain.RunnerTask, receipt runFamilyTaskReceipt) (runFamilyTaskReceipt, error) {
+		if task.DesiredState == domain.RunnerTaskDesiredCancel {
+			return runFamilyTaskReceipt{}, runnertaskstore.ErrLeaseLost
+		}
 		if receipt.Status == domain.RunnerTaskLeased {
 			receipt.Status, receipt.StartedMS = domain.RunnerTaskRunning, max(head.now.UnixMilli(), receipt.LeasedMS)
 		}
@@ -159,7 +172,7 @@ func (s runFamilyAuthority) renewFamilyTask(ctx context.Context, access runFamil
 	if previous.IsZero() || ttl < time.Millisecond {
 		return domain.RunnerTask{}, runnertaskstore.ErrLeaseLost
 	}
-	return s.mutateClaimedFamilyTask(ctx, access, func(head runFamilyHead, receipt runFamilyTaskReceipt) (runFamilyTaskReceipt, error) {
+	return s.mutateClaimedFamilyTask(ctx, access, false, func(head runFamilyHead, _ domain.RunnerTask, receipt runFamilyTaskReceipt) (runFamilyTaskReceipt, error) {
 		if receipt.ExpiresMS != previous.UnixMilli() {
 			if receipt.RenewedFromMS == previous.UnixMilli() && receipt.RenewalTTLMS == ttl.Milliseconds() {
 				return receipt, nil
@@ -206,7 +219,13 @@ func (s runFamilyAuthority) finishFamilyTask(ctx context.Context, access runFami
 	if matched, err := matches(); matched || err != nil {
 		return err
 	}
-	_, err = s.mutateClaimedFamilyTask(ctx, access, func(head runFamilyHead, receipt runFamilyTaskReceipt) (runFamilyTaskReceipt, error) {
+	noWorkspace := outcome.Outputs != nil && outcome.Outputs.WorkspaceNotPrepared
+	stopped := outcome.Outputs != nil && (outcome.Status == domain.RunnerTaskCanceled && noWorkspace ||
+		outcome.Status != domain.RunnerTaskSuccess && domain.ValidRunnerWorkspaceIdentity(outcome.Outputs.WorkspaceIdentity))
+	_, err = s.mutateClaimedFamilyTask(ctx, access, stopped, func(head runFamilyHead, _ domain.RunnerTask, receipt runFamilyTaskReceipt) (runFamilyTaskReceipt, error) {
+		if noWorkspace && (outcome.Status != domain.RunnerTaskCanceled || receipt.StartedMS != 0 || outcome.Outputs.WorkspaceIdentity != "") {
+			return runFamilyTaskReceipt{}, runnertaskstore.ErrTaskConflict
+		}
 		if receipt.Status != domain.RunnerTaskRunning && outcome.Status == domain.RunnerTaskSuccess {
 			return runFamilyTaskReceipt{}, runnertaskstore.ErrLeaseLost
 		}

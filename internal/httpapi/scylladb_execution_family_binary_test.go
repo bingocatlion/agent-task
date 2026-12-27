@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,15 @@ import (
 )
 
 func TestScyllaExecutionBinaryNestedLOOPKeepsWorkspaceAndHubReceipt(t *testing.T) {
+	exerciseScyllaExecutionBinaryNestedLOOP(t, false)
+}
+
+func TestScyllaExecutionBinaryNestedLOOPCancelsOriginalHubTask(t *testing.T) {
+	exerciseScyllaExecutionBinaryNestedLOOP(t, true)
+}
+
+func exerciseScyllaExecutionBinaryNestedLOOP(t *testing.T, cancelRunning bool) {
+	t.Helper()
 	executionBin, runnerBin, hubBin := os.Getenv("MANTIS_EXECUTION_BIN"), os.Getenv("MANTIS_RUNNER_BIN"), os.Getenv("MANTIS_HUB_BIN")
 	if executionBin == "" || runnerBin == "" || hubBin == "" {
 		t.Skip("provide built MANTIS_EXECUTION_BIN, MANTIS_RUNNER_BIN and MANTIS_HUB_BIN")
@@ -61,6 +71,9 @@ func TestScyllaExecutionBinaryNestedLOOPKeepsWorkspaceAndHubReceipt(t *testing.T
 			{ID: "review", Type: "approval", TaskPrompt: "Check the original child workspace"},
 		},
 		Edges: []domain.WorkflowEdge{{ID: "write-review", Source: "write", Target: "review", When: "success"}},
+	}
+	if cancelRunning {
+		child.Nodes[0].Script = "printf started > running.txt; /bin/sleep 180; printf unexpected-completion"
 	}
 	parent := domain.WorkflowDefinition{ID: parentID, Name: "Parent LOOP", ProjectID: projectID, SandboxProfileID: sandboxID,
 		Nodes: []domain.WorkflowNode{
@@ -120,6 +133,12 @@ func TestScyllaExecutionBinaryNestedLOOPKeepsWorkspaceAndHubReceipt(t *testing.T
 		}
 		return receipt.RunID != "" && receipt.Key != "" && receipt.TaskID == hub.taskID
 	})
+
+	if cancelRunning {
+		verifyScyllaBinaryFamilyCancellation(t, ctx, base, executionBin, dir, env, runnerWorkspace, runnerID, projectID,
+			receipt, hub, worker, runner, reviewer, viewer)
+		return
+	}
 
 	parentPath := "/api/runs/" + receipt.RunID
 	var root, waiting domain.Run
@@ -189,6 +208,92 @@ func TestScyllaExecutionBinaryNestedLOOPKeepsWorkspaceAndHubReceipt(t *testing.T
 		waiting.Nodes["review"].Approval == nil || waiting.Nodes["review"].Approval.UserID != reviewerID {
 		t.Fatalf("settled family did not preserve its original Run, workspace and reviewer: %q, %q", root.Status, root.Nodes["verify"].Output)
 	}
+	assertScyllaFamilyCleanupWitness(t, runnerWorkspace, root.ID, runnerID)
+	hub.verifyReviewedChecklist(receipt.RunID, receipt.Key)
+	t.Logf("real Scylla API, Worker and native Runner approved run %s for original Hub task %s", receipt.RunID, receipt.TaskID)
+}
+
+func verifyScyllaBinaryFamilyCancellation(t *testing.T, ctx context.Context, base, executionBin, dir string,
+	env []string, workspace, runnerID, projectID string, receipt mongoWorkbenchHubDispatch, hub *mongoWorkbenchHub,
+	worker, runner mongoFixtureProcess, reviewer, viewer *http.Cookie,
+) {
+	t.Helper()
+	call := mongoExecutionHTTPCall(t, ctx)
+	parentPath := "/api/runs/" + receipt.RunID
+	runDir := filepath.Join(workspace, "runs", receipt.RunID)
+	var root domain.Run
+	awaitMongoWorkbench(t, ctx, "real Runner starts the child shell on the original workspace", func() bool {
+		runner.requireRunning(t)
+		worker.requireRunning(t)
+		call(base, http.MethodGet, parentPath, nil, viewer, http.StatusOK, &root)
+		marker, err := os.ReadFile(filepath.Join(runDir, "workspace", "running.txt"))
+		return err == nil && string(marker) == "started" && root.Nodes["child"] != nil && root.Nodes["child"].ChildRunID != ""
+	})
+	childID := root.Nodes["child"].ChildRunID
+	peer := startMongoFixtureProcess(t, dir, "family-cancel-api", executionBin, env,
+		"-db-driver=scylladb", "-role=api", "-addr=127.0.0.1:0")
+	peerBase := executionProcessURL(t, ctx, peer)
+	var writerControls, viewerControls struct{ AllowedActions []string }
+	call(peerBase, http.MethodGet, parentPath+"/control", nil, reviewer, http.StatusOK, &writerControls)
+	call(peerBase, http.MethodGet, parentPath+"/control", nil, viewer, http.StatusOK, &viewerControls)
+	if !slices.Contains(writerControls.AllowedActions, "runs_cancel") || slices.Contains(viewerControls.AllowedActions, "runs_cancel") {
+		t.Fatalf("family cancellation action did not follow the project role: %v, %v", writerControls.AllowedActions, viewerControls.AllowedActions)
+	}
+	call(peerBase, http.MethodPost, parentPath+"/cancel", nil, viewer, http.StatusForbidden, nil)
+	worker.stop()
+	hub.command("dispatch-reconcile", "-url", hub.url, "-project", "demo",
+		"-request-id", "mongo-workbench-dispatch", "-action", "cancel", "-control-request-id", "cancel-original-nested-loop")
+	call(peerBase, http.MethodPost, parentPath+"/cancel", nil, reviewer, http.StatusOK, nil)
+	lookup := "/api/runs/by-dispatch-key/" + url.PathEscape(receipt.Key) + "?projectId=" + url.QueryEscape(projectID)
+	var dispatch struct {
+		ID, Status      string
+		CancelRequested bool `json:"cancelRequested"`
+		Settled         bool `json:"dispatchSettled"`
+	}
+	call(peerBase, http.MethodGet, lookup, nil, viewer, http.StatusOK, &dispatch)
+	if dispatch.ID != receipt.RunID || !dispatch.CancelRequested || dispatch.Settled {
+		t.Fatalf("original cancellation settled without its Worker: %+v", dispatch)
+	}
+	if _, err := os.Stat(runDir); err != nil {
+		t.Fatalf("original workspace was removed before reconciliation: %v", err)
+	}
+	nextEnv := append(append([]string{}, env...), "AGENTFLOW_INSTANCE_ID=family-cancel-successor")
+	worker = startMongoFixtureProcess(t, dir, "family-cancel-worker", executionBin, nextEnv,
+		"-db-driver=scylladb", "-role=worker", "-worker-concurrency=1", "-addr=127.0.0.1:0")
+	awaitMongoWorkbench(t, ctx, "replacement Worker settles the original nested cancellation after cleanup", func() bool {
+		worker.requireRunning(t)
+		runner.requireRunning(t)
+		call(peerBase, http.MethodGet, lookup, nil, viewer, http.StatusOK, &dispatch)
+		return dispatch.ID == receipt.RunID && dispatch.Status == "cancelled" && dispatch.Settled
+	})
+	var child domain.Run
+	call(peerBase, http.MethodGet, parentPath, nil, viewer, http.StatusOK, &root)
+	call(peerBase, http.MethodGet, "/api/runs/"+childID, nil, viewer, http.StatusOK, &child)
+	if root.Nodes["child"].ChildRunID != childID || root.Nodes["verify"].Attempt != 0 || root.WorkspaceCleanedAt.IsZero() ||
+		child.Nodes["write"].Status != "cancelled" || child.Nodes["write"].Attempt != 1 || child.Nodes["review"].Attempt != 0 ||
+		strings.Contains(child.Nodes["write"].Output, "unexpected-completion") {
+		t.Fatal("original child was not stopped or a downstream node started after cancellation")
+	}
+	assertScyllaFamilyCleanupWitness(t, workspace, root.ID, runnerID)
+	awaitMongoWorkbench(t, ctx, "settled nested cancellation blocks the original Hub task", func() bool {
+		result := hub.submit()
+		return result.Status == "cancelled" && result.RunID == receipt.RunID && result.Key == receipt.Key && result.TaskID == hub.taskID
+	})
+	var task struct{ Status string }
+	hub.request(http.MethodGet, "/projects/demo/tasks/"+hub.taskID, hub.ownerToken, nil, &task)
+	if task.Status != "blocked" {
+		t.Fatalf("Hub task status after nested cancellation = %q, want blocked", task.Status)
+	}
+	hub.command("sync", "-url", hub.url, "-project", "demo", "-change", "mongo-proof", "-file", hub.checklist)
+	if text, err := os.ReadFile(hub.checklist); err != nil || string(text) != mongoWorkbenchChecklist {
+		t.Fatalf("cancelled nested LOOP changed the original checklist: %v", err)
+	}
+	t.Logf("true Runner cancellation retained %s for Hub task %s and remained unsettled until its replacement Worker cleaned the workspace", receipt.RunID, hub.taskID)
+}
+
+func assertScyllaFamilyCleanupWitness(t *testing.T, runnerWorkspace, rootID, runnerID string) {
+	t.Helper()
+	runDir := filepath.Join(runnerWorkspace, "runs", rootID)
 	if _, err := os.Lstat(runDir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("real Runner did not remove the original workspace: %v", err)
 	}
@@ -203,13 +308,11 @@ func TestScyllaExecutionBinaryNestedLOOPKeepsWorkspaceAndHubReceipt(t *testing.T
 		}
 	}
 	data, err := os.ReadFile(filepath.Join(runnerWorkspace, ".mantis-native-cleanup", witnesses[0].Name(), "witness.json"))
-	if err != nil || json.Unmarshal(data, &witness) != nil || witness.Scope.Run != root.ID || witness.Scope.Runner != runnerID ||
-		witness.Scope.Task != witnesses[0].Name() || witness.Scope.Workspace != "runs/"+root.ID || witness.Scope.Generation <= 0 ||
+	if err != nil || json.Unmarshal(data, &witness) != nil || witness.Scope.Run != rootID || witness.Scope.Runner != runnerID ||
+		witness.Scope.Task != witnesses[0].Name() || witness.Scope.Workspace != "runs/"+rootID || witness.Scope.Generation <= 0 ||
 		!domain.ValidRunnerWorkspaceIdentity(witness.Scope.Identity) {
 		t.Fatalf("cleanup witness is missing or scoped to another Run or Runner: %v", err)
 	}
-	hub.verifyReviewedChecklist(receipt.RunID, receipt.Key)
-	t.Logf("real Scylla API, Worker and native Runner approved run %s for original Hub task %s", receipt.RunID, receipt.TaskID)
 }
 
 func installScyllaFamilyFixtureCatalog(t *testing.T, ctx context.Context, session *gocql.Session, keyspace, binary string, env []string) {

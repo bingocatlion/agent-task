@@ -602,6 +602,9 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	switch {
 	case cancelRequested || ctx.Err() != nil:
 		result = execResult{status: domain.RunnerTaskCanceled, errMsg: "runner stopped before workspace preparation"}
+		if strings.HasPrefix(task.ID, domain.RunnerFamilyScriptTaskPrefix) {
+			result.outputs = &domain.RunnerTaskOutputs{WorkspaceNotPrepared: true}
+		}
 	case (task.ExpectedWorkspaceIdentity != "" || task.WorkspaceCleanupGeneration != 0) &&
 		task.Action != domain.RunnerTaskActionCleanupRun && !task.RequiresExistingWorkspace():
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: errBoundWorkspaceIdentity.Error()}
@@ -656,7 +659,8 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	}
 
 	if err := d.uploadTaskOutputs(ctx, task, result.outputs); err != nil {
-		result, artifacts = execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}, nil
+		result = execResult{status: domain.RunnerTaskFailed, errMsg: err.Error(), workspaceIdentity: result.workspaceIdentity}
+		artifacts = nil
 	}
 	if result.workspaceIdentity != "" {
 		if result.outputs == nil {

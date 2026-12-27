@@ -18,7 +18,7 @@ import (
 func (c *FixedAdmissionCoordinator) CanCancel(ctx context.Context, runID string) (bool, error) {
 	cmd, found, err := c.runs.readFixedRunCommand(ctx, runID)
 	if errors.Is(err, ErrRunFamilyOwnsExecution) {
-		return false, nil
+		return c.canCancelRunFamily(ctx, runID)
 	}
 	if err != nil || !found {
 		return false, err
@@ -76,7 +76,7 @@ func (c *FixedAdmissionCoordinator) CancelForProject(ctx context.Context, runID,
 	}
 	cmd, found, err := c.runs.readFixedRunCommand(ctx, runID)
 	if errors.Is(err, ErrRunFamilyOwnsExecution) {
-		return ErrFixedRunAdmissionConflict
+		return c.cancelRunFamilyForProject(ctx, runID, projectID)
 	}
 	if err != nil {
 		return err
@@ -118,6 +118,9 @@ func (c *FixedAdmissionCoordinator) CancelForProject(ctx context.Context, runID,
 		current.run.CancelRequested = true
 		return fixedRunAdmissionEvent(current, *current.fixedAdmission, current.workerClaim.Ticket, "run.cancel_requested", "已请求取消运行"), nil
 	})
+	if errors.Is(err, ErrRunFamilyOwnsExecution) {
+		return c.cancelRunFamilyForProject(ctx, runID, projectID)
+	}
 	return err
 }
 

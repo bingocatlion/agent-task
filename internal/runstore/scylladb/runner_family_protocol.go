@@ -109,12 +109,15 @@ func (s runFamilyAuthority) findFamilyOffer(ctx context.Context, root string) (r
 		if prior.runFamilyTaskCandidate != candidate || prior.Claim != (gocql.UUID{}) {
 			continue
 		}
-		_, err = s.familyTaskScope(ctx, head, candidate)
+		task, err := s.familyTaskScope(ctx, head, candidate)
 		if errors.Is(err, runnertaskstore.ErrTaskConflict) {
 			continue
 		}
 		if err != nil {
 			return runnertaskstore.FamilyOffer{}, errors.Join(err, iter.Close())
+		}
+		if task.DesiredState == domain.RunnerTaskDesiredCancel {
+			return runnertaskstore.FamilyOffer{}, iter.Close()
 		}
 		return runnertaskstore.FamilyOffer{RootID: root, TaskID: id, Generation: candidate.Generation}, iter.Close()
 	}
@@ -203,7 +206,7 @@ func (r *RunnerTasksRepo) ControlFamilyTask(ctx context.Context, runner domain.R
 	if err != nil {
 		return domain.RunnerTask{}, err
 	}
-	return r.family.runs.families.mutateClaimedFamilyTask(ctx, access, func(_ runFamilyHead, prior runFamilyTaskReceipt) (runFamilyTaskReceipt, error) {
+	return r.family.runs.families.mutateClaimedFamilyTask(ctx, access, false, func(_ runFamilyHead, _ domain.RunnerTask, prior runFamilyTaskReceipt) (runFamilyTaskReceipt, error) {
 		return prior, nil
 	})
 }

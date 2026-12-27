@@ -119,7 +119,7 @@ func (s runFamilyAuthority) familyCleanupWorkspace(ctx context.Context, head run
 	tasks := s.session.Query(stmt, head.root, runFamilyTaskKind).WithContext(ctx).Consistency(gocql.LocalSerial).Iter()
 	var id string
 	var deadline int64
-	var everClaimed bool
+	var workspacePossible bool
 	for tasks.Scan(&id, &body, &deadline) {
 		receipt, err := decodeFamilyTaskRow(body, deadline, head.root, id)
 		if err != nil || receipt.Runner != head.runner || receipt.Project != head.project ||
@@ -127,13 +127,19 @@ func (s runFamilyAuthority) familyCleanupWorkspace(ctx context.Context, head run
 			receipt.StartedMS > 0 && (!terminalTaskStatus(receipt.Status) || receipt.AppliedRevision <= 0) {
 			return "", errors.Join(ErrFixedAdmissionCleanupRequired, err, tasks.Close())
 		}
-		everClaimed = everClaimed || receipt.Claim != (gocql.UUID{})
+		if receipt.Claim != (gocql.UUID{}) {
+			var result scyllaTaskResult
+			neverPrepared := receipt.Status == domain.RunnerTaskCanceled && receipt.StartedMS == 0 &&
+				json.Unmarshal([]byte(receipt.Result), &result) == nil && result.Outputs != nil &&
+				result.Outputs.WorkspaceNotPrepared && result.Outputs.WorkspaceIdentity == ""
+			workspacePossible = workspacePossible || !neverPrepared
+		}
 	}
 	if err := tasks.Close(); err != nil {
 		return "", err
 	}
 	identity, err := s.payload(ctx, head.root, runFamilyWorkspaceKind, runFamilyWorkspaceKey)
-	if errors.Is(err, gocql.ErrNotFound) && !everClaimed {
+	if errors.Is(err, gocql.ErrNotFound) && !workspacePossible {
 		return "", nil
 	}
 	if err != nil || !domain.ValidRunnerWorkspaceIdentity(string(identity)) {

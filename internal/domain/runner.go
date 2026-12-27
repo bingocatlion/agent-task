@@ -935,6 +935,8 @@ type RunnerInputFile struct {
 // RunnerTaskOutputs is what a runner reports about the task workspace after
 // an invocation or script.
 type RunnerTaskOutputs struct {
+	// WorkspaceNotPrepared attests that this bound task stopped before opening its workspace.
+	WorkspaceNotPrepared    bool   `json:"workspaceNotPrepared,omitempty"`
 	WorkspaceIdentity       string `json:"workspaceIdentity,omitempty"`
 	WorkspaceCleanupWitness string `json:"workspaceCleanupWitness,omitempty"`
 	// Files maps a workspace-relative OutputFiles path to its content. Missing

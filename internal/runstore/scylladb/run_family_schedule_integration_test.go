@@ -17,14 +17,22 @@ import (
 )
 
 func TestScyllaExecutionWorkerSchedulesOriginalFamilyThroughApproval(t *testing.T) {
-	exerciseScyllaFamilyGate(t, false)
+	exerciseScyllaFamilyLifecycle(t, "approve")
 }
 
 func TestScyllaExecutionWorkerSettlesRejectedFamilyGate(t *testing.T) {
-	exerciseScyllaFamilyGate(t, true)
+	exerciseScyllaFamilyLifecycle(t, "reject")
 }
 
-func exerciseScyllaFamilyGate(t *testing.T, reject bool) {
+func TestScyllaExecutionWorkerCancelsOriginalFamily(t *testing.T) {
+	for _, scenario := range []string{"cancel-active", "cancel-before-workspace", "cancel-approval"} {
+		t.Run(scenario, func(t *testing.T) {
+			exerciseScyllaFamilyLifecycle(t, scenario)
+		})
+	}
+}
+
+func exerciseScyllaFamilyLifecycle(t *testing.T, scenario string) {
 	t.Helper()
 	_, session, keyspace := testScyllaCatalog(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -192,8 +200,16 @@ func exerciseScyllaFamilyGate(t *testing.T, reject bool) {
 	if err != nil || leased.RunID != childID || leased.NodeID != "shell" || leased.Invocation.WorkspaceRunID != root.ID {
 		t.Fatalf("fresh attempt changed the root workspace or child: %+v, %v", leased, err)
 	}
+	if scenario == "cancel-before-workspace" {
+		verifyScyllaFamilyTaskCancellation(t, ctx, recovery, tasks, artifacts, held, runner, current, scope.ProjectID, dispatch, false)
+		return
+	}
 	if err := tasks.StartFamilyTask(ctx, runner, current); err != nil {
 		t.Fatal(err)
+	}
+	if scenario == "cancel-active" {
+		verifyScyllaFamilyTaskCancellation(t, ctx, recovery, tasks, artifacts, held, runner, current, scope.ProjectID, dispatch, true)
+		return
 	}
 	if err := tasks.CompleteFamilyTask(ctx, runner, current, domain.RunnerTask{
 		Status: domain.RunnerTaskSuccess, ExitCode: new(int), Result: "child",
@@ -271,6 +287,24 @@ func exerciseScyllaFamilyGate(t *testing.T, reject bool) {
 		t.Fatalf("an undeclared rework was accepted: %v", err)
 	}
 	expireScyllaFamilyFixtureLease(t, ctx, runs.families, root.ID)
+	if scenario == "cancel-approval" {
+		if err := recovery.CancelForProject(ctx, root.ID, scope.ProjectID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runs.ApproveFixedNativeRun(ctx, childID, scope.ProjectID, decision, actor, artifacts); !errors.Is(err, runstore.ErrRunDecisionStale) {
+			t.Fatalf("a child gate accepted an approval after its root was cancelled: %v", err)
+		}
+		const worker = "family-gate-cancellation-worker"
+		settleScyllaCancelledFamily(t, ctx, recovery, tasks, peerArtifacts, held, worker)
+		view, found, err := details.RunViewContext(ctx, childID)
+		if err != nil || !found || view.Status != "cancelled" || view.Nodes["review"].Status != "cancelled" ||
+			view.Nodes["review"].Approval != nil || view.Nodes["shell"].Status != "succeeded" {
+			t.Fatalf("cancellation did not close the old gate and preserve the earlier shell: %q, %t, %v", view.Status, found, err)
+		}
+		verifyScyllaFamilyCleanup(t, ctx, recovery, tasks, peerArtifacts, held, worker, dispatch, false)
+		return
+	}
+	reject := scenario == "reject"
 	if reject {
 		rejection.TargetID = ""
 		child, err = other.RejectFixedNativeRun(ctx, childID, scope.ProjectID, rejection, actor, tasks, peerArtifacts)
@@ -370,6 +404,97 @@ func exerciseScyllaFamilyGate(t *testing.T, reject bool) {
 		}
 	}
 	verifyScyllaFamilyCleanup(t, ctx, recovery, tasks, peerArtifacts, held, finalWorker, dispatch, reject)
+}
+
+func verifyScyllaFamilyTaskCancellation(t *testing.T, ctx context.Context, coordinator *FixedAdmissionCoordinator,
+	tasks *RunnerTasksRepo, artifacts *ArtifactsRepo, held FixedAdmissionTicket, runner domain.Runner,
+	claim runnertaskstore.FamilyClaim, project string, dispatch runstore.Dispatch, started bool,
+) {
+	t.Helper()
+	if allowed, err := coordinator.CanCancel(ctx, held.RunID); err != nil || !allowed {
+		t.Fatalf("an active family root must expose the cancel action: %t, %v", allowed, err)
+	}
+	if err := coordinator.CancelForProject(ctx, held.RunID, "other-project"); !errors.Is(err, runstore.ErrRunDispatchForbidden) {
+		t.Fatalf("cancellation reached a family in another project: %v", err)
+	}
+	for range 2 {
+		if err := coordinator.CancelForProject(ctx, held.RunID, project); err != nil {
+			t.Fatalf("root cancellation could not be retried: %v", err)
+		}
+	}
+	control, err := tasks.ControlFamilyTask(ctx, runner, claim)
+	if err != nil || control.DesiredState != domain.RunnerTaskDesiredCancel {
+		t.Fatalf("the original Runner did not observe cancellation: %q, %v", control.DesiredState, err)
+	}
+	if err := tasks.StartFamilyTask(ctx, runner, claim); !errors.Is(err, runnertaskstore.ErrLeaseLost) {
+		t.Fatalf("the original claim could start a shell after cancellation: %v", err)
+	}
+	if offer, _, err := tasks.OfferFamilyTask(ctx, runner, 0); err != nil || offer.TaskID != "" {
+		t.Fatalf("cancelled family offered a new task: %+v, %v", offer, err)
+	}
+	families := coordinator.runs.families
+	expireScyllaFamilyFixtureLease(t, ctx, families, held.RunID)
+	const worker = "family-task-cancellation-worker"
+	if err := coordinator.ReconcileHeldRunFamily(ctx, held, worker, time.Minute, artifacts, tasks); err != nil {
+		t.Fatal(err)
+	}
+	root, err := coordinator.runs.ReadRunSnapshot(held.RunID)
+	load, loadErr := coordinator.queue.Load(ctx, runner.ID)
+	if err != nil || loadErr != nil || !root.CancelRequested || domain.TerminalRunStatus(root.Status) || load.OccupiedRuns != 1 {
+		t.Fatalf("Worker expiry settled a potentially active Runner: %q, %+v, %v, %v", root.Status, load, err, loadErr)
+	}
+	if err := tasks.CompleteFamilyTask(ctx, runner, claim, domain.RunnerTask{
+		Status: domain.RunnerTaskSuccess, ExitCode: new(int),
+		Outputs: &domain.RunnerTaskOutputs{WorkspaceIdentity: artifactDigest([]byte("family workspace"))},
+	}); !errors.Is(err, runstore.ErrRunLeaseLost) && !errors.Is(err, runnertaskstore.ErrLeaseLost) {
+		t.Fatalf("the stale Runner could replace cancellation with success: %v", err)
+	}
+	outputs := &domain.RunnerTaskOutputs{WorkspaceNotPrepared: !started}
+	if started {
+		outputs.WorkspaceIdentity = artifactDigest([]byte("family workspace"))
+	}
+	stopped := domain.RunnerTask{Status: domain.RunnerTaskCanceled, Outputs: outputs, Error: "stopped after cancellation"}
+	for range 2 {
+		if err := tasks.CompleteFamilyTask(ctx, runner, claim, stopped); err != nil {
+			t.Fatalf("the exact stop receipt could not survive Worker takeover: %v", err)
+		}
+	}
+	settleScyllaCancelledFamily(t, ctx, coordinator, tasks, artifacts, held, worker)
+	if started {
+		verifyScyllaFamilyCleanup(t, ctx, coordinator, tasks, artifacts, held, worker, dispatch, false)
+		return
+	}
+	if err := coordinator.ReconcileHeldRunFamily(ctx, held, worker, time.Minute, artifacts, tasks); err != nil {
+		t.Fatal(err)
+	}
+	root, err = coordinator.runs.ReadRunSnapshot(held.RunID)
+	settled, settleErr := coordinator.FamilyDispatchSettled(ctx, root)
+	if err != nil || settleErr != nil || !settled || !root.WorkspaceCleanedAt.IsZero() || root.AdmissionState != FixedAdmissionReleased {
+		t.Fatalf("preparation-free stop must release without fabricating a workspace receipt: %t, %v, %v", settled, err, settleErr)
+	}
+}
+
+func settleScyllaCancelledFamily(t *testing.T, ctx context.Context, coordinator *FixedAdmissionCoordinator,
+	tasks *RunnerTasksRepo, artifacts *ArtifactsRepo, held FixedAdmissionTicket, worker string,
+) {
+	t.Helper()
+	for range 4 {
+		if err := coordinator.ReconcileHeldRunFamily(ctx, held, worker, time.Minute, artifacts, tasks); err != nil {
+			t.Fatal(err)
+		}
+		root, err := coordinator.runs.ReadRunSnapshot(held.RunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if root.Status == "cancelled" {
+			if root.Nodes["call-child"].Status != "cancelled" || root.Nodes["verify"].Status != "cancelled" ||
+				root.Nodes["verify"].Attempt != 0 || root.CancelRequested {
+				t.Fatalf("cancellation left or started a descendant: %+v", root.Nodes)
+			}
+			return
+		}
+	}
+	t.Fatal("the cancellation receipt did not settle the family graph")
 }
 
 func verifyScyllaFamilyCleanup(t *testing.T, ctx context.Context, coordinator *FixedAdmissionCoordinator, tasks *RunnerTasksRepo,

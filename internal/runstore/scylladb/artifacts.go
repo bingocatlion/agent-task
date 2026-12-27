@@ -116,7 +116,7 @@ func (r *ArtifactsRepo) saveFamilyTaskArtifact(ctx context.Context, access runFa
 	}
 	authority := r.runs.families
 	authorize := func() error {
-		task, err := authority.mutateClaimedFamilyTask(ctx, access, func(_ runFamilyHead, receipt runFamilyTaskReceipt) (runFamilyTaskReceipt, error) {
+		task, err := authority.mutateClaimedFamilyTask(ctx, access, false, func(_ runFamilyHead, _ domain.RunnerTask, receipt runFamilyTaskReceipt) (runFamilyTaskReceipt, error) {
 			if receipt.Status != domain.RunnerTaskRunning {
 				return runFamilyTaskReceipt{}, runnertaskstore.ErrLeaseLost
 			}

@@ -439,6 +439,15 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **THEN** the Runner is eligible only while its share is active and both users retain project write access
 - **AND** removing the share invalidates defaults that reference it without modifying an in-flight task's lease owner or attempt
 
+#### Scenario: Cancel a ScyllaDB LOOP with attached child runs
+
+- **WHEN** an authorized project writer cancels the original LOOP while its child is running or awaits approval
+- **THEN** one versioned cancellation request in the original root partition prevents new child attachments, Runner claims, starts and approval decisions
+- **AND** the exact Runner claim can acknowledge that its process has stopped after Worker takeover or lease expiry without granting a new lease or replacing the outcome with success
+- **AND** a replacement Worker closes the child before the parent, preserves prior completion and approval evidence, and waits for authenticated workspace cleanup before releasing the original admission slot
+- **AND** an original claim that attests it never prepared the workspace can settle without inventing a cleanup witness
+- **AND** the original Hub dispatch remains unsettled until slot release, then blocks its original task without checking the original checklist entry
+
 #### Scenario: Reclaim a queued ScyllaDB Runner task
 
 - **WHEN** a Runner registers, heartbeats, and claims a fixed-target task through the execution machine API

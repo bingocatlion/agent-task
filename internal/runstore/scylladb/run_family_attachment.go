@@ -74,6 +74,10 @@ func (s runFamilyAuthority) readFamilyChild(ctx context.Context, head runFamilyH
 // partition. Its reader must check the family version again before relying on
 // the result, or use the version in the conditional batch for a mutation.
 func (s runFamilyAuthority) lineage(ctx context.Context, head runFamilyHead, id string) ([]domain.Run, error) {
+	return s.readFamilyLineage(ctx, head, id, false)
+}
+
+func (s runFamilyAuthority) readFamilyLineage(ctx context.Context, head runFamilyHead, id string, allowCancellingRoot bool) ([]domain.Run, error) {
 	reversed := make([]domain.Run, 0, runstore.NativeRunnerChildMaxLineage)
 	seen := make(map[string]bool, runstore.NativeRunnerChildMaxLineage)
 	for currentID := id; currentID != ""; {
@@ -85,7 +89,8 @@ func (s runFamilyAuthority) lineage(ctx context.Context, head runFamilyHead, id 
 		if err != nil {
 			return nil, err
 		}
-		if !activeRunStatus(current.Status) || current.CancelRequested || current.PauseRequested {
+		if !activeRunStatus(current.Status) || current.PauseRequested ||
+			current.CancelRequested && !(allowCancellingRoot && current.ID == head.root) {
 			return nil, runstore.ErrRunChildConflict
 		}
 		if n := len(reversed); n > 0 {

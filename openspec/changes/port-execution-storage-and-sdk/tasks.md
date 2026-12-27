@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 候选 f9ef5062 已推到验收分支并启动 Platform。前一轮 MongoDB HTTP 依赖的 17 项均通过，新增的 LOOP 删除子用例也通过。清单漏登记导致作业拒绝，现已补入并用原制品核对 18 项均恰好执行并通过一次。整仓结果和 84.8% 门槛仍待本候选。 [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52085173558) [复验回执](mantis-workflow-reference-retests-f9ef5062-receipt.json)
   - 816c4f84 将进化回放的样本筛选和节点选择接到执行引擎的选定资产目录。旧版忽略了只在选定库生效的规则。修复后用当前 LOOP 找到受影响节点，复用其余符合条件的原节点，保存当次节点范围供审批和对照使用。候选资产已解绑时，回放记录为阻断。HTTP 和引擎回归三轮共 324 个通过事件、6 个条件跳过，独立 PostgreSQL 16.15 TLS 专项通过并清理。三种关系库的同提交连续性门禁已加入该专项，MySQL 结果待 CI。相对正式汇总新增 9 条可独立核对的本地语句命中。 [回执](mantis-evolution-rule-replay-816c4f84-receipt.json)
   - 2614414f 修复固定会话在个人默认 Runner 清空或更换后无法保存和续跑的问题。保存、凭据选择和执行均使用仍获项目授权的原机器。原机器离线时保持会话并等待恢复，撤销授权后仅在可用的受权目标上创建新会话。选定库的云端固定会话也继续在原执行池运行。本地 SQLite 和 Runner 协议夹具下，旧版回归复现，修复后连续三轮共 366 个通过事件、6 个环境条件跳过。与 dd481d42 对照，新增 1 条可确认的本地语句命中，待同提交 Platform 汇总。 [回执](mantis-fixed-scheduled-runner-2614414f-receipt.json)
   - e1b31013 将 AI 定时任务保存、账号、默认 Runner、固定会话及结果读取统一到选定仓储。结果须匹配原生成 ID，去除通知段落时校验会话版本。会话保留和删除使用同一会话目录，工作区按所属项目与选定运行生命周期清理，需求删除事务复核原会话、派发与交付状态。旧版无法在选定库项目保存任务或使用选定账号续跑。HTTP 定向回归三轮共 363 个通过、6 个环境条件跳过。SQLite 与 PostgreSQL 16.15 TLS 仓储合同通过，已清理独立 PostgreSQL 夹具。 [回执](mantis-selected-schedule-cleanup-e1b31013-receipt.json)
@@ -116,6 +117,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
 ## 4. MongoDB and ScyllaDB
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
+  - MongoDB 8.0.32 真库复现两项定时接力失败，测试快照缺少所属项目。修正后，错误项目的调用被拒绝且未留下 Run，原派发继续按原任务和 Run 重放。三轮仓储回归共 102 项通过，真实 HTTP 删除专项另有三轮通过，夹具已清理。共享 LOOP 的外部项目依赖仍阻止删除，网页和助手预检仅显示本项目需求编号。 [复验回执](mantis-workflow-reference-retests-f9ef5062-receipt.json)
   - 1924332a 接入 MongoDB 普通 LOOP 的删除入口。删除事务复核已授权版本、活跃与排队 Run，以及未关闭需求的主绑定和附加绑定。固定派发、项目自动派发与新需求绑定参与同一项目或共享 LOOP 的并发校验。完成的 Run 保留原快照，原派发键仍可重放。MongoDB 8.0.32 本机副本集的 HTTP 和仓储验收三轮共 39 个通过事件，无跳过，夹具已清理。目录兼容回归通过 33 项，2 项条件跳过。ScyllaDB 删除与最终物理容量仍待验收。 [回执](mantis-mongodb-workflow-deletion-1924332a-receipt.json)
   - 9569e0b5 将 MongoDB 的 LOOP 历史列表、版本读取、发布及恢复绑定到 HTTP 已授权的项目和版本。发布与恢复在 MongoDB 事务内复核所选定义。验证项目迁出后旧请求无法读取目标版本、发布或恢复，目标项目也无法读取原项目的私有历史。同名通用模板与普通 LOOP 保持隔离。本地原生 MongoDB 8.0.32 副本集三轮通过 18 项，HTTP 目录回归通过 33 项、2 项环境条件跳过。ScyllaDB 共用相同快照比较逻辑并通过编译。相对正式基线新增 4 条可匹配本地语句命中。 [回执](mantis-mongodb-workflow-snapshot-9569e0b5-receipt.json)
   - 7b3c7901 的 MongoDB Runner 同提交复跑通过终端输出及产物、执行台派发与审批、Hub 原任务与 `tasks.md` 回写三项。已核对测试、夹具清理和覆盖文件摘要。首次失败发生在删除测试数据库时，该次外层夹具清理成功。 [真库专项](https://github.com/bingocatlion/agent-task/actions/runs/52044839236/job/160936459234) [复跑回执](mantis-mongodb-runner-daemon-contract-52044839236-attempt-2-receipt.json)
@@ -146,6 +148,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 7c4e3ebf 新增可选的 v2 冻结 Issue 证据，涵盖原项目全部需求，包括没有 Run 和 MR 的历史需求。导出保留原身份、归属、生命周期、完成与澄清事实、操作和可核对 MR 引用。原 v1 回执仍可复验。v2 原生 CLI、冻结源重放及目标只读验证已在候选 83062412 的认证双库通过。完整历史报表继续等待 Insight 去重证明与交付归因。 [认证双库证据](platform-83062412-authenticated-recovery-receipt.json) [Platform 双库复验](https://github.com/bingocatlion/agent-task/actions/runs/51242972723)
   - 已新增可选的冻结 Insight v2 离线导出。它沿用独立批准的冻结归档，校验原范围和两个原始标识，并提供逐条可复算的业务数据摘要。v1 维持原校验。跨来源统计仍需独立的别名授权。有数据的归档在 MySQL 与 MongoDB 双库通过，并核对真实 CLI 执行 v2 导出和摘要生成。空归档也通过同候选双库复验，附带两项参数与审批校验回执。 [空归档复验](https://github.com/bingocatlion/agent-task/actions/runs/51250117133) [专项回执](platform-1196f5ff-domain-and-replay-receipt.json)
 - [ ] 4.2 Implement ScyllaDB conditional writes and partitioned projections.
+  - 75f5d9d8 在 Server2 的隔离 ScyllaDB 2025.4 真库三轮共 9 项通过，核对排队与旧运行引用、跨项目需求的次级绑定、普通运行列表。已核对专用容器与暂存目录清理。该复验只读引用路径，删除条件写入、最终 Linux 制品和物理 RF3 继续开放。 [复验回执](mantis-workflow-reference-retests-f9ef5062-receipt.json)
   - 4387f625 增加 ScyllaDB LOOP 引用查询，遍历全部已登记的恢复索引月份和分片，重读运行权威头并包含排队状态。需求查询覆盖主绑定及次级绑定，排除已关闭需求。本地目录回归 33 项通过，6 项依赖真库条件而跳过。本批已推到验收分支，触发候选同提交 Platform。删除写入继续按跨分区门闩方案推进。 [回执](mantis-scylladb-workflow-references-4387f625-receipt.json) [Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/52081959458)
   - b704272d 将 ScyllaDB 到 Hub 原任务的审批回写纳入 Platform 门禁。本地真库与独立 API、可接替的 Worker、真实 Runner 和 Hub 共通过 4 组、含子用例共 15 项。末节点、中间节点和多个关卡均验证同一 Run 的通过、驳回与取消。四项批准核对 `tasks.md` 回写，非成功分支保持原清单，运行中取消等接替 Worker 清理后结算。夹具已清理，较旧整仓及新 Git 专项去重后新增 27 条本地进程语句。 [本地回执](mantis-scylla-hub-gates-b704272d-receipt.json) [Linux 复验](https://github.com/bingocatlion/agent-task/actions/runs/51965152176)
   - b704272d 的 Linux amd64 ScyllaDB 专项五组均通过。Hub 审批组包含 15 项，核对四条原任务回写、一条运行中取消记录及 59 份原生进程计数文件。下载制品后复核摘要、签入的验收脚本、提交和清理状态。审批组较 7d0ea119 整仓明细另命中 33 条匹配语句，正式覆盖率由最终同提交 Platform 汇总。 [验收回执](mantis-scylla-hub-gates-b704272d-receipt.json) [Linux 作业](https://github.com/bingocatlion/agent-task/actions/runs/51965152176/job/160667085294)

@@ -1,0 +1,96 @@
+{
+  "commit": "f9ef50621af421d88d2ab643b19a3cd71162669c",
+  "acceptance_status": "scoped_real_database_and_http_checks_passed_integrated_gate_pending",
+  "scylladb": {
+    "test_source": "75f5d9d8a74c2aad96f8dba76687180352ecfa62",
+    "host": "Server2",
+    "link": "WireGuard ProxyJump",
+    "fixture": "isolated loopback, one CQL node, RF1",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "binary_sha256": "c9c628cf63a95b38295d1c1333a28f69a7bd7ac2c96ddd4cabaf1496dcb84ff2",
+    "passed": 9,
+    "failed": 0,
+    "skipped": 0,
+    "test_passes": {
+      "TestScyllaExecutionWorkflowReferencesIncludeSecondaryOpenBindings": 3,
+      "TestScyllaExecutionWorkflowReferencesIncludeQueuedAndOldRuns": 3,
+      "TestScyllaExecutionRunIndexHeadersAndProjectViews": 3
+    },
+    "test_log_sha256": "e3543c888e69897114d198830b9e0f52ca639d5ff6cc34bd81fa5ebe794b1c8a",
+    "fixture_cleanup_log_sha256": "36996049c0e8c2e5d89d009e2374771e9c19c9a3acbad4a92704522898bba1f6",
+    "container_and_staging_directory_removed": true,
+    "first_attempt": "Fixture advertised a non-loopback RPC address. Retry advertised 127.0.0.1, matching the repository CI fixture.",
+    "scope": "Run and Issue reference reads only; conditionally guarded workflow deletion remains open."
+  },
+  "mongodb": {
+    "binary_version": "8.0.32",
+    "fixture": "macOS arm64 native loopback singleton replica set",
+    "package_sha256": "f81cb258434d548dca7244d599c82eb339043d8dedd0b1b807870c9d263117f2",
+    "baseline": {
+      "package_result": "fail",
+      "passed": 0,
+      "failed": 2,
+      "skipped": 0,
+      "log_sha256": "e1cbf30abe6467af1e316abbd3205077221a82cab90be940e36c47a8546c7fed"
+    },
+    "schedule_and_reference_regression": {
+      "package_result": "pass",
+      "passed": 102,
+      "failed": 0,
+      "skipped": 0,
+      "log_sha256": "8ac568f81d05bb5e03b3a99ae818feaa2e123a6977dc7596bef9e1a55d3a86c0"
+    },
+    "selected_http_workflow_deletion": {
+      "package_result": "pass",
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "log_sha256": "0996d039fabb90395e3d59f7ad2f2e545a4071d96ef4f52e49f35238893aa097"
+    },
+    "fixture_cleanup_log_sha256": "8e937c3f1bf357f40cf131066bbbad2bc51a6a6f4c545e93ddaf8ec22c00025c",
+    "fixture_stopped_and_removed": true,
+    "scope": "Seeded the authorized private workflow project in test snapshots; added a mismatched-project refusal before replay and publication. No production fence was relaxed."
+  },
+  "http_project_scope": {
+    "source": "98985088b9ea9757b643778b2be1c9ce4f8886a3",
+    "targeted": {
+      "package_result": "pass",
+      "passed": 87,
+      "failed": 0,
+      "skipped": 6,
+      "log_sha256": "bd783b5b99882abcf1a0b6187c71e287d77f9e60f26a785044f8741c99b948b5"
+    },
+    "broader": {
+      "package_result": "pass",
+      "passed": 36,
+      "failed": 0,
+      "skipped": 2,
+      "log_sha256": "beea925d1499c17cc563303935e07abcc0735650b58c80b8223d72883c7bdfb8"
+    }
+  },
+  "previous_platform": {
+    "commit": "4387f625c8d8e8fa3a3f2805cc77aefadf084a55",
+    "run": 52081959458,
+    "failed_mongodb_store_job": 161040609111,
+    "store_evidence_artifact": 17965792143,
+    "store_evidence_sha256": "c47936f2932c225611abdafd642e64dbc9ead5e19d2e138888fb64759e635803",
+    "failed_mongodb_http_job": 161040609233,
+    "http_evidence_artifact": 17965448593,
+    "http_evidence_sha256": "e17d2f331bc208383fc82ab3b08261eedf68a83163033b8be5392f1b1fad3aaf",
+    "http_gate_manifest_replay": {
+      "required_and_passed_once": 18,
+      "unexpected": 0
+    }
+  },
+  "remaining": [
+    "guarded ScyllaDB deletion writes",
+    "exact integrated Platform and at least 84.8% Go statement coverage",
+    "authenticated integrated migration and rollback",
+    "release Linux amd64 archives and physical RF3 capacity/recovery"
+  ],
+  "integrated_platform": {
+    "run": 52085173558,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/52085173558",
+    "observed_status": "queued"
+  }
+}

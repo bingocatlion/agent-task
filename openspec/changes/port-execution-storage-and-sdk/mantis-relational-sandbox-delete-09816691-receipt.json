@@ -1,0 +1,30 @@
+{
+  "source_commit": "098166910c05a9a78b4f5b93bed7c7e6de055562",
+  "sqlite": {
+    "status": "passed",
+    "test": "TestCatalogSandboxDeleteProtectsSelectedRevision",
+    "repetitions": 3
+  },
+  "postgres": {
+    "status": "passed",
+    "version": "16.15",
+    "tls": "verify-full",
+    "runtime_role_separate": true,
+    "test": "TestCatalogApprovalUsesSelectedPostgres",
+    "test_log_sha256": "dd8cb7061270a6b024b444756bfaeb51b5f2877f62fa4cb2a7bb424d03e71a3e",
+    "isolated_server_stopped": true
+  },
+  "mysql": {
+    "status": "waiting_for_integration_ci",
+    "test": "TestCatalogApprovalUsesSelectedMySQL"
+  },
+  "checks": [
+    "selected store only",
+    "read-only collaborator rejected",
+    "referenced sandbox protected",
+    "concurrent payload update rejected",
+    "authorized retry removed the selected sandbox",
+    "legacy primary profile preserved"
+  ],
+  "schema_migration_required": false
+}

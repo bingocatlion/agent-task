@@ -1,0 +1,293 @@
+{
+  "scope": "physical capacity preflight for the frozen candidate",
+  "status": "candidate_physical_scylladb_capacity_and_recovery_passed",
+  "job": "mantis-rf3-int-1798339807",
+  "database": "ScyllaDB 2025.1.17",
+  "replication": 3,
+  "authenticated_cql_tls": true,
+  "scylla_shards": 4,
+  "scylla_memory_gib_per_host": 6,
+  "placement": {
+    "method": "ssh-linux-boot-and-nodetool",
+    "data_center": "mantis_dc",
+    "hub_placement": "two-processes-one-host",
+    "members": [
+      {
+        "node_fingerprint": "01dafa88336b55a5c780b77a8d3765545d1129be41ac7432fb141dc4caff573b",
+        "host_fingerprint": "3aa9b94cd5dba70a44f92ba78d6546d4f08104e8089f880a421051f39888a1e9",
+        "rack": "rack2"
+      },
+      {
+        "node_fingerprint": "7c8ec7edf0bffec7fc028a5f5b6e21fb4b2251c5959f84e140703efdbb95d360",
+        "host_fingerprint": "162eddaa67cc70d7f2e7305dfbdeffc4d1c5746a873dfdb67bd303f581c8ba58",
+        "rack": "rack3"
+      },
+      {
+        "node_fingerprint": "618e9e8dd30504518b861ffc4f6d850fcbbc47901cf5a8edcee52e44c2686d84",
+        "host_fingerprint": "1d4508067662ba74748c675e749a9eacdcc95257365ce11c7bfa59e9cc9ad526",
+        "rack": "rack4"
+      }
+    ]
+  },
+  "control": {
+    "status": "linux-preflight-binaries-verified",
+    "source_commit": "aacca503c99c6b5989d72fb8a25cfa25252158af",
+    "source_tree": "bf9b0dab70f0e4790680918596597e68cefebe3e",
+    "workflow_run": 51887332482,
+    "artifact_id": 17888242912,
+    "artifact_sha256": "571d1d94d336623093695325a8c52f264bd4db705dc124ad6d9e6b86f70cecc8",
+    "inner_archive_sha256": "fedaf4f8b1272a4bc341927c4685533dc53013a10d9c923113cdabdcf7cff5e6",
+    "execution_sha256": "f6210e65e003215c227bb7e1615a4189564733bc3843c097c0a9b933a080c1fc",
+    "runner_sha256": "86a5aafd037b73963c2fa79b7b1693e56b93c532d6d242d973e3ef87b69367dc"
+  },
+  "candidate": {
+    "status": "linux-preflight-binaries-verified",
+    "source_commit": "7b3c7901ca632e114165b0b054787baf82e458db",
+    "source_tree": "64947ad66f8914eb10bbcb20a6ffcf0379cf6004",
+    "workflow_run": 52044892647,
+    "artifact_id": 17950845863,
+    "artifact_sha256": "ab55a82114b2c592f384268eece3a0da2fb7d8f147fd5d9edae0ba3e2e1b57b4",
+    "inner_archive_sha256": "8ffe30dcda74e004685b55a67f9a1cd43e6391b79a26d97f76e48729128eecd8",
+    "execution_sha256": "42609e20532ae9baf4b9ded6441b7e84354dbb5f61f0050a53ace87e1585d0e8",
+    "runner_sha256": "4571d31245ece4a9c1a9a68e513b0d343b3c644e275e50ad4a5279d3a99d4af4"
+  },
+  "server_write_limits_ms": {
+    "p95_strictly_below": 150,
+    "p99_strictly_below": 200
+  },
+  "round_runs": 100,
+  "concurrency": 20,
+  "original_runs_settled": 400,
+  "warmup_original_runs_settled": 24,
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "A",
+      "original_runs_settled": 100,
+      "dispatch_create": {
+        "server": {
+          "samples": 100,
+          "p95_ms": 130.125,
+          "p99_ms": 148.077
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p95_ms": 135.350146,
+          "p99_ms": 151.87106500000004
+        }
+      },
+      "dispatch_replay": {
+        "server": {
+          "samples": 100,
+          "p95_ms": 25.375,
+          "p99_ms": 27.785
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p95_ms": 29.866258000000016,
+          "p99_ms": 34.23283700000002
+        }
+      }
+    },
+    {
+      "round": 2,
+      "arm": "B",
+      "original_runs_settled": 100,
+      "dispatch_create": {
+        "server": {
+          "samples": 100,
+          "p95_ms": 140.728,
+          "p99_ms": 149.418
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p95_ms": 144.868385,
+          "p99_ms": 152.3228939999999
+        }
+      },
+      "dispatch_replay": {
+        "server": {
+          "samples": 100,
+          "p95_ms": 26.261,
+          "p99_ms": 29.211
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p95_ms": 32.492886,
+          "p99_ms": 34.6637189999999
+        }
+      }
+    },
+    {
+      "round": 3,
+      "arm": "B",
+      "original_runs_settled": 100,
+      "dispatch_create": {
+        "server": {
+          "samples": 100,
+          "p95_ms": 113.416,
+          "p99_ms": 117.34
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p95_ms": 117.08120099999996,
+          "p99_ms": 121.968074
+        }
+      },
+      "dispatch_replay": {
+        "server": {
+          "samples": 100,
+          "p95_ms": 20.645,
+          "p99_ms": 21.509
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p95_ms": 24.264030000000048,
+          "p99_ms": 25.126651999999922
+        }
+      }
+    },
+    {
+      "round": 4,
+      "arm": "A",
+      "original_runs_settled": 100,
+      "dispatch_create": {
+        "server": {
+          "samples": 100,
+          "p95_ms": 138.784,
+          "p99_ms": 145.495
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p95_ms": 141.238244,
+          "p99_ms": 147.80357300000003
+        }
+      },
+      "dispatch_replay": {
+        "server": {
+          "samples": 100,
+          "p95_ms": 19.484,
+          "p99_ms": 24.595
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p95_ms": 25.369522999999845,
+          "p99_ms": 27.650542000000087
+        }
+      }
+    }
+  ],
+  "same_runner_state_verified": true,
+  "majority_failure_recovery_verified": true,
+  "cleanup_verified": true,
+  "same_recovery_writer_verified": true,
+  "original_replica_identity_verified": true,
+  "recovery": {
+    "degraded": {
+      "source_receipt_sha256": "20567f655a9413fb26a1951568747e8ca4f7bd6a34cb9dec938802325a4ae44a",
+      "operations": {
+        "read_run": {
+          "attempted": 400,
+          "verified": 400
+        },
+        "read_dispatch_key": {
+          "attempted": 400,
+          "verified": 400
+        },
+        "probe_absence": {
+          "attempted": 1,
+          "verified": 1
+        }
+      }
+    },
+    "quorum-lost": {
+      "source_receipt_sha256": "8d61adf36561eba982bc6431afda0bc4defa1a1fb8e7ae77f8f10ac11fa97a6d",
+      "operations": {
+        "prior_lookup": {
+          "attempted": 1,
+          "verified": 1
+        },
+        "probe_lookup": {
+          "attempted": 1,
+          "verified": 1
+        },
+        "prior_replay": {
+          "attempted": 1,
+          "verified": 1
+        },
+        "probe_dispatch": {
+          "attempted": 1,
+          "verified": 1
+        }
+      },
+      "http_status_by_operation": {
+        "prior_lookup": 503,
+        "probe_lookup": 503,
+        "prior_replay": 503,
+        "probe_dispatch": 503
+      }
+    },
+    "recovered": {
+      "source_receipt_sha256": "ddd9d7f60682123f958ca15b4e9bcbd6ff639e76fc3f50d0e398a8a6d35a2745",
+      "operations": {
+        "read_run": {
+          "attempted": 400,
+          "verified": 400
+        },
+        "read_dispatch_key": {
+          "attempted": 400,
+          "verified": 400
+        },
+        "probe_absence": {
+          "attempted": 1,
+          "verified": 1
+        },
+        "prior_replay": {
+          "attempted": 1,
+          "verified": 1
+        },
+        "probe_dispatch": {
+          "attempted": 1,
+          "verified": 1
+        },
+        "probe_replay": {
+          "attempted": 1,
+          "verified": 1
+        },
+        "probe_read_run": {
+          "attempted": 1,
+          "verified": 1
+        },
+        "probe_read_dispatch_key": {
+          "attempted": 1,
+          "verified": 1
+        },
+        "native_settlement": {
+          "attempted": 401,
+          "verified": 401
+        }
+      }
+    }
+  },
+  "native_runner_credential_revoked": true,
+  "cleanup": {
+    "Server2": {
+      "receipt_sha256": "68430e59cf1671fa958ce5d93ec79a5776b4a76293f7b3c847c1a2c7606f90ac",
+      "owned_fixture_removed": true,
+      "owned_firewall_removed": true,
+      "aio_slots_available": 117574
+    },
+    "Server3": {
+      "receipt_sha256": "6c33740832f522f595ec2a6e6b9aa7206737a9879ce0d1208cbd247dab15f832",
+      "owned_fixture_removed": true,
+      "owned_firewall_removed": true,
+      "aio_slots_available": 117574
+    },
+    "Server4": {
+      "receipt_sha256": "e20c307a5e5693fe4dc89ec06474904857bee44c2af0af40f4e6160ea5eeead6",
+      "owned_fixture_removed": true,
+      "owned_firewall_removed": true,
+      "aio_slots_available": 168600
+    }
+  }
+}

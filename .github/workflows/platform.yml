@@ -183,7 +183,7 @@ jobs:
           evidence="$RUNNER_TEMP/execution-storage-coverage"
           bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence" "$RELATIONAL_CONTRACT"
           printf 'run_id=%s\n' "$GITHUB_RUN_ID" >> "$evidence/provenance.txt"
-      - name: Verify MongoDB Runner completion through a real election
+      - name: Verify MongoDB dispatch, decisions and Runner completion through elections
         if: matrix.profile == 'mongodb-runner-election'
         run: |
           go mod download
@@ -193,7 +193,7 @@ jobs:
           curl --fail --silent --show-error --location --retry 2 --max-time 120 --output "$package" "$url"
           printf '%s  %s\n' "$sha" "$package" | sha256sum --check
           bash e2e/mantis/execution-mongodb-failover-ci.sh \
-            "$RUNNER_TEMP/execution-storage-coverage" "$package" --runner-only
+            "$RUNNER_TEMP/execution-storage-coverage" "$package"
       - name: Verify the native ScyllaDB scenario
         if: matrix.native_scenario
         env:

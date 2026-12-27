@@ -1,0 +1,46 @@
+{
+  "source": "58699abe7cb68e2cbb4af2760955f09b5e558b42",
+  "status": "scoped_run_family_handoff_and_legacy_lease_fence_verified",
+  "fixture": {
+    "node": "Server2",
+    "transport": "WireGuard ProxyJump",
+    "scope": "isolated loopback ScyllaDB single node",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "arch": "linux/amd64",
+    "binary_sha256": "2bdf5f8122cd49a136c03460547272fabe09fbc9146152cf8d39a8f93e0fa4c7",
+    "native_log_sha256": "24d7628fdb7e4d68c3e11a5a37d102faf72ef1e7f655afc6ed6f8a7a12765c44",
+    "outer_log_sha256": "95351a1f18a343526b4f34d03a212851e6be302bcba530d69e9978e58511b089",
+    "pass_events": 10,
+    "failed": 0,
+    "skipped": 0,
+    "events_by_test": {
+      "TestScyllaExecutionFixedWorkerLeaseRenewAndSurrender": 2,
+      "TestScyllaExecutionRunFamilyHandoffFreezesOriginalLease": 2,
+      "TestScyllaExecutionRunFamilyLookupAndWorkflowDeletion": 2,
+      "TestScyllaExecutionRunFamilyLookupAndWorkflowDeletion/published": 2,
+      "TestScyllaExecutionRunFamilyLookupAndWorkflowDeletion/unpublished": 2
+    },
+    "fixture_and_staging_removed": true
+  },
+  "local": {
+    "pass_events": 184,
+    "conditional_skips": 233,
+    "failures": 0,
+    "log_sha256": "391aa25ab9a2b306c22b16e6a246ed93b9bfb35c8d14d0160064c0159f270299"
+  },
+  "proof": [
+    "audit the handoff column migration and its immutable predecessor ledger",
+    "freeze only an authorized nested-run command under its actual held Runner slot and current lease",
+    "deny the old Worker path and a stale in-flight version write before a destination root exists",
+    "use one recovered handoff receipt to initialize both racing recovery callers against the original root and deadline",
+    "on replay after takeover keep the successor lease, original public dispatch identity, and exact occupied Runner slot",
+    "reject a missing authoritative graph after a completed handoff instead of using the old graph or reinitializing"
+  ],
+  "remaining": [
+    "production Worker scheduling and recovery across API and process boundaries",
+    "real Runner task intent and claim, result and approval routing into the family partition",
+    "final authenticated migration/rollback, physical dual RF3 gate and exact source Platform coverage"
+  ],
+  "first_attempt_sha256": "8437759f5f8c7d2f9464cbf5d2e9671f080005ea2fbed1f50468a1093a945ddb",
+  "first_attempt_failure": "the test fixture lacked the audited project and owner before dispatch"
+}

@@ -216,6 +216,8 @@ v29 普通运行沿用回切目录和裁决表。现有业务域读取器要求�
 
 普通部署在 v42 已安装家族执行目录。MySQL 切换路径的 v42 以 MR Tracker 为末条迁移。操作员在已核对 v42 报表回执的环境下，可运行 `mantis-execution -db-driver=scylladb -db-action=plan-scylladb-cutover-run-family`。命令沿用切换后 API 的独立审计账号、运行账号、裁决摘要、报表回执及两套 MySQL 只读连接。返回完整的已应用目录和 v43 至 v46 四条待执行迁移，覆盖工作流引用、Run 家族、子 Run 索引与根 Run 权威交接。预检核对完整版本、文件名和 CQL 摘要，保留原批次记录。操作范围为读取审计和生成迁移清单。
 
+离线安装使用 `-db-action=install-scylladb-cutover-run-family`。安装前停用对应 API 和 Worker，保持两套 MySQL 冻结，提交原裁决及独立验证的 v42 报表回执。安装使用独立的离线管理员凭据。执行 `-db-action=verify-scylladb-cutover-run-family` 时只使用审计凭据，核对迁移批次、原目录和新增表身份，再将独立读回的 v46 回执摘要用于恢复 API 和 Worker。两类运行账号只获得各自需要的表权限，v43 至 v45 的中间状态拒绝启动。真实嵌套执行与原 Runner 清理需通过认证真库验收，离线回切还需校验家族谱系并完成隔离 MySQL 暂存和回滚。
+
 使用 `mantis-execution -db-driver=scylladb -db-action=plan-scylladb-cutover-business-report` 预检 v29 实例。该命令复用 v29 API 启动的独立审核账号、API 账号、裁决摘要和两套 MySQL 只读连接。在两库停写和实际 ScyllaDB 目录通过验证后，返回已应用的 29 条记录以及 v30 至 v42 的 13 条待执行迁移及各自的 CQL 摘要。命令仅生成清单，无数据库写入或心跳。候选 `b64629ca` 在两套真实 MySQL 和认证 TLS ScyllaDB RF1 上通过，错误的裁决摘要在启动前被拒绝，MongoDB 历史 Insight 兼容同提交通过。 [目录预检回执](scylladb-cutover-business-report-catalog-51839928558-receipt.json)
 
 v30 目录使用 `install-scylladb-cutover-business-domains` 显式安装。保持两套 MySQL 停写，先关闭 API 和 Worker、锁定这两个 CQL 登录并排空会话，再由数据库管理员安装。每一步核对既有裁决、原表身份、数据库角色与持久停写，并用迁移账本保留相同批次的恢复点。安装后关闭管理员登录，使用独立审计账号执行 `verify-scylladb-cutover-business-domains` 读回同一回执。重新启用原 API 与 Worker 时，通过 `MANTIS_EXECUTION_SCYLLADB_CUTOVER_RUNTIME_BUSINESS_DOMAIN_CATALOG_SHA256` 提供独立复核的回执正文（含末尾换行）的 SHA-256。候选 `cedebf78` 在两套真实 MySQL 和认证 TLS ScyllaDB RF1 上通过安装重放、独立复核和普通运行重启。缺少摘要或摘要错误时拒绝启动。 [v30 安装回执](scylladb-cutover-v30-report-directory-51843498847-receipt.json)

@@ -570,14 +570,24 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 		}
 	}
 	defer releaseGate()
-	d.registerTaskControl(task.ID)
+	control := d.registerTaskControl(task.ID)
 	defer d.unregisterTaskControl(task.ID)
+	// A queued attempt may have lost its lease or received a cancel while
+	// waiting for the workspace. Preparation itself can write files.
+	var cancelRequested bool
+	select {
+	case desired := <-control:
+		cancelRequested = strings.EqualFold(desired, domain.RunnerTaskDesiredCancel)
+	default:
+	}
 	log.Printf("task %s claimed (provider=%s attempt=%d)", task.ID, task.Provider, task.Attempt)
 
 	var result execResult
 	var artifacts map[string]string
 	managed := d.managedTaskState(task.ID)
 	switch {
+	case cancelRequested || ctx.Err() != nil:
+		result = execResult{status: domain.RunnerTaskCanceled, errMsg: "runner stopped before workspace preparation"}
 	case (task.ExpectedWorkspaceIdentity != "" || task.WorkspaceCleanupGeneration != 0) &&
 		task.Action != domain.RunnerTaskActionCleanupRun && !task.RequiresExistingWorkspace():
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: errBoundWorkspaceIdentity.Error()}

@@ -22,6 +22,10 @@ func taskLeaseManaged(ctx context.Context) bool {
 // goroutine is not delayed by output uploads or sandbox setup.
 func (d *Daemon) keepTaskLease(parent context.Context, task domain.RunnerTask, interval time.Duration) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(context.WithValue(withRunnerTaskAttempt(parent, task.Attempt), taskLeaseContextKey{}, true))
+	if task.LeaseUntil != nil && !time.Now().Before(*task.LeaseUntil) {
+		cancel()
+		return ctx, cancel
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

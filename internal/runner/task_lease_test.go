@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -119,5 +120,97 @@ func TestTaskLeaseStopsAtLastAcknowledgedExpiry(t *testing.T) {
 	case <-ctx.Done():
 	case <-time.After(time.Second):
 		t.Fatal("preparation outlived its acknowledged lease after losing network")
+	}
+}
+
+func TestCanceledTaskWaitingForWorkspaceDoesNotPrepareIt(t *testing.T) {
+	for _, cancellation := range []string{"runner shutdown", "already expired", "platform cancellation while queued"} {
+		t.Run(cancellation, func(t *testing.T) {
+			root := t.TempDir()
+			renewing := make(chan struct{}, 1)
+			completions := make(chan CompleteRequest, 1)
+			var renewals atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.Header.Get(domain.RunnerTaskAttemptHeader); got != "2" {
+					t.Errorf("%s used attempt %q, want 2", r.URL.Path, got)
+				}
+				switch filepath.Base(r.URL.Path) {
+				case "renew":
+					renewals.Add(1)
+					select {
+					case renewing <- struct{}{}:
+					default:
+					}
+					_ = json.NewEncoder(w).Encode(RenewResponse{LeaseUntil: time.Now().Add(time.Minute)})
+				case "complete":
+					var completion CompleteRequest
+					if err := json.NewDecoder(r.Body).Decode(&completion); err != nil {
+						t.Errorf("decode completion: %v", err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					completions <- completion
+				default:
+					t.Errorf("canceled task called %s", r.URL.Path)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			t.Cleanup(server.Close)
+			d, err := New(Config{ServerURL: server.URL, BootstrapToken: "fixture", DefaultWorkspaceRoot: root,
+				StatePath: filepath.Join(root, "runner.json")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			gate := d.workspaceGate("run-queued")
+			gate.Lock()
+			unlock := sync.OnceFunc(gate.Unlock)
+			defer unlock()
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			until := time.Now().Add(time.Minute)
+			if cancellation == "already expired" {
+				until = time.Now().Add(-time.Minute)
+			}
+			task := domain.RunnerTask{ID: "task-queued", RunID: "run-queued", Provider: "terminal", Command: "printf ran > started",
+				Workspace: "runs/run-queued/workspace", Attempt: 2, LeaseUntil: &until}
+			done := make(chan struct{})
+			d.running = 1
+			go func() {
+				defer close(done)
+				d.executeTask(ctx, task)
+			}()
+			if cancellation != "already expired" {
+				select {
+				case <-renewing:
+				case <-time.After(2 * time.Second):
+					t.Fatal("queued task did not renew its lease")
+				}
+				if cancellation == "runner shutdown" {
+					stop()
+				} else {
+					d.signalTaskControl(task.ID, domain.RunnerTaskDesiredCancel)
+				}
+			}
+			unlock()
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("canceled task did not finish")
+			}
+			select {
+			case completion := <-completions:
+				if completion.Status != domain.RunnerTaskCanceled || completion.ExitCode != nil || completion.Outputs != nil {
+					t.Errorf("expected canceled attempt without output, got %+v", completion)
+				}
+			default:
+				t.Error("missing terminal receipt")
+			}
+			if _, err := os.Stat(filepath.Join(root, "runs", "run-queued")); !os.IsNotExist(err) {
+				t.Errorf("canceled attempt prepared its workspace: %v", err)
+			}
+			if cancellation == "already expired" && renewals.Load() != 0 {
+				t.Error("Runner renewed an already expired claim")
+			}
+		})
 	}
 }

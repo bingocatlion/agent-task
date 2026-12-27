@@ -232,6 +232,11 @@ func TestScyllaExecutionFixedAdmissionSubmitClosesAgainAfterRunnerChange(t *test
 		t.Fatal(err)
 	}
 	nextClose.ready <- struct{}{}
+	lastMembership := waitForFixedTargetCohort(t, f.ctx, membership, coordinatorProject, 1)
+	if lastMembership == nextMembership {
+		t.Fatal("the new Runner revision reused a completed project membership read")
+	}
+	lastMembership.ready <- struct{}{}
 	if err := waitForClosedReadSignal(t, done); !errors.Is(err, runstore.ErrRunTargetDenied) {
 		t.Fatalf("share revoked after the first retry still authorized dispatch: %v", err)
 	}

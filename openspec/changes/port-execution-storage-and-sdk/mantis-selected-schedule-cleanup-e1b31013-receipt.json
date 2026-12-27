@@ -1,0 +1,43 @@
+{
+  "source": "e1b310133c1725cdc039d86a65ece4b977d276b1",
+  "baseline_http_failures": [
+    "TestScheduledTurnUsesSelectedAccountAndConversation/resume_pinned_job_and_settle_selected_reply",
+    "TestScheduledTurnUsesSelectedAccountAndConversation/save_task_in_selected_project"
+  ],
+  "local_http": {
+    "consecutive_runs": 3,
+    "pass_events": 363,
+    "failed": 0,
+    "skip_events": 6,
+    "conditional_cases": [
+      "TestDeletingConversationRemovesItsWorkspace",
+      "TestScheduleUIDemoServer"
+    ],
+    "cover_profile_sha256": "e487d9cd90488e4a69c5549bb2ca4c4cacd350c001ffe3263854871537b40153"
+  },
+  "real_sql": {
+    "pass_events": 22,
+    "failed": 0,
+    "skipped": 0,
+    "postgres_fixture": {
+      "test_exit": 0,
+      "cleanup_exit": 0,
+      "postgres_version": "16.15 (Homebrew)",
+      "tls_protocol": "TLSv1.3",
+      "tls_mode": "verify-full",
+      "auth": "scram-sha-256",
+      "runtime_read_only_ledger": true,
+      "fixture_removed": true
+    },
+    "passed_contracts": [
+      "TestSQLiteIssueStoreContract",
+      "TestPostgresIssueStoreContract"
+    ]
+  },
+  "tested_behaviors": [
+    "schedule save and pinned execution use selected project, account, and transcript",
+    "reply requires the original generation and notification cleanup compares the transcript",
+    "session retention uses the same selected history as deletion",
+    "workspace and issue cleanup preserve other projects, delivered issues, linked executions and old-store same IDs"
+  ]
+}

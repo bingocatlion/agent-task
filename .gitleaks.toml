@@ -261,3 +261,9 @@ regexes = [
   "^\\s*\"cmd/agentflow/execution_scylla_api\\.go\": \"729e6caf07f7b6448512c102611eeb49b50f8eb5c99e9459beba4c8a9acdd2cf\",\\s*$",
   "^\\s*\"internal/runstore/scylladb/git_https_credentials\\.go\": \"92d90247985d9594abf0bfe47c6aead189346203d3b1899ca16810fd1d86b472\",\\s*$",
 ]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port\\-execution\\-storage\\-and\\-sdk/mantis\\-scylla\\-family\\-binary\\-342a4c4e\\-receipt\\.json$"]
+regexes = ["^\\s*\"httpapi\\.test\": \"a61a02fd4d3400b60449883706482763313c436f78af8dd24a568d7752aa278b\"\\s*$"]

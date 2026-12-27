@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -182,7 +183,7 @@ func TestScyllaExecutionBinaryNestedLOOPKeepsWorkspaceAndHubReceipt(t *testing.T
 	})
 	call(peerBase, http.MethodGet, parentPath, nil, viewer, http.StatusOK, &root)
 	call(peerBase, http.MethodGet, childPath, nil, viewer, http.StatusOK, &waiting)
-	if root.Status != "succeeded" || root.Nodes["verify"].Output != "original-workspace-resumed" ||
+	if root.Status != "succeeded" || root.Nodes["verify"].Status != "succeeded" || !strings.Contains(root.Nodes["verify"].Output, "original-workspace-resumed") ||
 		root.Nodes["child"].ChildRunID != waiting.ID || root.WorkspaceCleanedAt.IsZero() ||
 		scyllaFamilyFixtureRunnerID(t, runnerDir) != runnerID || waiting.Nodes["write"].Attempt != 1 ||
 		waiting.Nodes["review"].Approval == nil || waiting.Nodes["review"].Approval.UserID != reviewerID {
@@ -208,6 +209,7 @@ func TestScyllaExecutionBinaryNestedLOOPKeepsWorkspaceAndHubReceipt(t *testing.T
 		t.Fatalf("cleanup witness is missing or scoped to another Run or Runner: %v", err)
 	}
 	hub.verifyReviewedChecklist(receipt.RunID, receipt.Key)
+	t.Logf("real Scylla API, Worker and native Runner approved run %s for original Hub task %s", receipt.RunID, receipt.TaskID)
 }
 
 func installScyllaFamilyFixtureCatalog(t *testing.T, ctx context.Context, session *gocql.Session, keyspace, binary string, env []string) {
@@ -249,7 +251,7 @@ func scyllaFamilyRunnerStarter(t *testing.T, binary, base, dir, workspace string
 	if runtime.GOOS == "darwin" {
 		sandbox = "sandbox-exec"
 	}
-	for _, name := range []string{"sh", sandbox} {
+	for _, name := range []string{"sh", "id", "dirname", sandbox} {
 		path, err := exec.LookPath(name)
 		if err != nil {
 			t.Fatal(err)

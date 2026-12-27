@@ -61,11 +61,15 @@ SCYLLA_CASES = {
             "agentflow/internal/httpapi/fixed_execution_native.go",
             "agentflow/internal/runstore/scylladb/fixed_native_approval.go",
             "agentflow/internal/runstore/scylladb/fixed_native_cleanup.go",
+            "agentflow/internal/runstore/scylladb/run_family_approval.go",
+            "agentflow/internal/runstore/scylladb/run_family_cleanup.go",
+            "agentflow/internal/runstore/scylladb/run_family_schedule.go",
             "agentflow/internal/runner/daemon.go",
         },
     ),
 }
 SCYLLA_HUB_DIRECT = "TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask"
+SCYLLA_HUB_NESTED = "TestScyllaExecutionBinaryNestedLOOPKeepsWorkspaceAndHubReceipt"
 SCYLLA_HUB_CHAINS = {
     "TestScyllaExecutionBinaryChainTerminalGateOriginalHubTask",
     "TestScyllaExecutionBinaryChainIntermediateGateOriginalHubTask",
@@ -133,9 +137,9 @@ def verify_scylla(root, source, version):
                 f"ScyllaDB {scenario}: expected test and process counters are incomplete")
         if scenario == "hub-approval":
             active_cancel = SCYLLA_HUB_DIRECT + "/active_cancellation"
-            hub_cases = {SCYLLA_HUB_DIRECT, SCYLLA_HUB_DIRECT + "/issue_closure", active_cancel} | SCYLLA_HUB_CHAINS
+            hub_cases = {SCYLLA_HUB_DIRECT, SCYLLA_HUB_DIRECT + "/issue_closure", active_cancel, SCYLLA_HUB_NESTED} | SCYLLA_HUB_CHAINS
             hub_cases.update(f"{name}/{action}" for name in SCYLLA_HUB_CHAINS for action in ("approve", "reject", "cancel"))
-            approved = {SCYLLA_HUB_DIRECT} | {name + "/approve" for name in SCYLLA_HUB_CHAINS}
+            approved = {SCYLLA_HUB_DIRECT, SCYLLA_HUB_NESTED} | {name + "/approve" for name in SCYLLA_HUB_CHAINS}
             require(summary["hub_cases"] == dict.fromkeys(hub_cases, {"run": 1, "pass": 1})
                     and summary["hub_approval_receipts"] == dict.fromkeys(approved, 1)
                     and summary["hub_active_cancellation_receipts"] == {active_cancel: 1},

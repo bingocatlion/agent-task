@@ -24,7 +24,7 @@ case "$mode" in
   gate-rework) selector=TestScyllaNativeGateReworkThroughHTTPAndProductionRunner ;;
   cleanup-recovery) selector=TestScyllaExecutionBinaryRunnerRecoversCleanupBeforeRelease ;;
   hub-approval)
-    selector='TestScyllaExecutionBinary(SeparateAPIAndWorkerApproveOriginalHubTask|ChainTerminalGateOriginalHubTask|ChainIntermediateGateOriginalHubTask|ChainMultipleGatesOriginalHubTask)'
+    selector='TestScyllaExecutionBinary(SeparateAPIAndWorkerApproveOriginalHubTask|ChainTerminalGateOriginalHubTask|ChainIntermediateGateOriginalHubTask|ChainMultipleGatesOriginalHubTask|NestedLOOPKeepsWorkspaceAndHubReceipt)'
     if [[ ${MANTIS_HUB_BIN:-} != /* || ! -f $MANTIS_HUB_BIN || ! -x $MANTIS_HUB_BIN ]]; then
       printf 'Provide an absolute path to the candidate Hub binary in MANTIS_HUB_BIN.\n' >&2
       exit 2
@@ -126,7 +126,9 @@ if [[ $mode == git-checkout* ]]; then
 fi
 mkdir -- "$GOCOVERDIR"
 test_exit=0
-go test -mod=readonly -p=1 -count=1 -timeout=6m -json "${http_coverage[@]}" ./internal/httpapi -run "^${selector}$" \
+test_timeout=6m
+if [[ $mode == hub-approval ]]; then test_timeout=8m; fi
+go test -mod=readonly -p=1 -count=1 -timeout="$test_timeout" -json "${http_coverage[@]}" ./internal/httpapi -run "^${selector}$" \
   >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_exit=$?
 python3 - "$scratch/test.jsonl" "$evidence/test-summary.json" "$selector" "$test_exit" "$mode" <<'PY'
 from collections import Counter
@@ -149,13 +151,14 @@ if mode == "issue-dispatch":
     )})
 if mode == "hub-approval":
     direct = "TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask"
+    nested = "TestScyllaExecutionBinaryNestedLOOPKeepsWorkspaceAndHubReceipt"
     chains = ("TestScyllaExecutionBinaryChainTerminalGateOriginalHubTask",
               "TestScyllaExecutionBinaryChainIntermediateGateOriginalHubTask",
               "TestScyllaExecutionBinaryChainMultipleGatesOriginalHubTask")
-    hub_cases = {direct, direct + "/issue_closure", direct + "/active_cancellation", *chains}
+    hub_cases = {direct, direct + "/issue_closure", direct + "/active_cancellation", nested, *chains}
     hub_cases.update(f"{test}/{action}" for test in chains for action in ("approve", "reject", "cancel"))
     cases = {name: Counter() for name in sorted(hub_cases)}
-    expected_approved = {direct, *(test + "/approve" for test in chains)}
+    expected_approved = {direct, nested, *(test + "/approve" for test in chains)}
     approvals, active_cancellations = Counter(), Counter()
 authenticated_checkouts = 0
 git_continuations = []
@@ -164,7 +167,7 @@ worker_read_errors = set()
 http_status_mismatches = set()
 run_detail_failures = set()
 http_status = re.compile(r"\breturned (?:HTTP )?([1-5][0-9]{2}), want ([1-5][0-9]{2}):")
-pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_(?:worker|chain|gate_rework|cleanup_recovery)_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test|scylladb_git_checkout_binary_test|scylladb_insights_binary_test|scylladb_execution_approval_binary_test|scylladb_issue_(?:dispatch|calendar|deletion)_binary_test)\.go:(\d+):")
+pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_(?:worker|chain|gate_rework|cleanup_recovery)_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test|scylladb_git_checkout_binary_test|scylladb_insights_binary_test|scylladb_execution_(?:approval|family)_binary_test|scylladb_issue_(?:dispatch|calendar|deletion)_binary_test)\.go:(\d+):")
 checkout_proof = re.compile(r": verified private HTTPS checkout commit=[0-9a-f]+ branch=\S+ authorized_uploads=[1-9][0-9]*\s*$")
 checkout_continuation = re.compile(
     r": protected checkout continued after origin revocation, generation (\d+) to (\d+), "
@@ -319,6 +322,9 @@ files = {
         "agentflow/internal/httpapi/fixed_execution_native.go",
         "agentflow/internal/runstore/scylladb/fixed_native_approval.go",
         "agentflow/internal/runstore/scylladb/fixed_native_cleanup.go",
+        "agentflow/internal/runstore/scylladb/run_family_approval.go",
+        "agentflow/internal/runstore/scylladb/run_family_cleanup.go",
+        "agentflow/internal/runstore/scylladb/run_family_schedule.go",
         "agentflow/internal/runner/daemon.go",
     },
 }[mode]

@@ -1,0 +1,47 @@
+{
+  "source_commit": "b344ab223691cedfa98df7618d2572c720e4c405",
+  "base_commit": "28e93ec436f085714a2aaa11c3455ec73cac93d8",
+  "source_patch_digest": "sha256:f1e90befb8083e270b2e6a4cd2d361c2671100c838c4424527b6b37ffb2f7392",
+  "scope": "Server2, isolated single-node ScyllaDB 2025.4, independent Execution API, Worker, Hub and two real Linux Runner processes for automatic placement",
+  "fixture_cleanup_verified": true,
+  "toolchain": "go1.26.12 linux/amd64",
+  "cases_seconds": {
+    "TestScyllaExecutionWorkerAutomaticallyPlacesOriginalFamily": 34.0,
+    "TestScyllaExecutionProjectAutoFIFOReplayAndConcurrentSelection": 12.37,
+    "TestScyllaExecutionProjectAutoRetiresOldPlacementBeforeFirstLease": 14.24,
+    "TestScyllaExecutionProjectAutoCancellationArbitratesFirstLease": 14.19,
+    "TestScyllaExecutionBinaryNestedLOOPAutomaticallyPlacesOriginalHubTask": 68.19,
+    "TestScyllaExecutionBinaryNestedLOOPKeepsWorkspaceAndHubReceipt": 69.08,
+    "TestScyllaExecutionBinaryNestedLOOPCancelsOriginalHubTask": 60.77
+  },
+  "programs": [
+    {
+      "binary": "mantis-execution",
+      "digest": "sha256:4ecc8bdb97e6a665764e88fc26c48f754c471144c2caccea13c54b5c47d3db9d"
+    },
+    {
+      "binary": "mantis-runner",
+      "digest": "sha256:c65feeea039d95e5422d3508306b50fbfd7c539588b35116d07a5a839f6f22c8"
+    },
+    {
+      "binary": "mantis-hub",
+      "digest": "sha256:4da85f957652ce28fa0abaeb6d20ae563d79347364de49739f8c79b6d96df853"
+    },
+    {
+      "binary": "httpapi.test",
+      "digest": "sha256:165328f7c0ad1e59ad69b284933ce11dca5ec348ffb5ae2780f1fe3d18cf1eab"
+    }
+  ],
+  "source_archive_digest": "sha256:14a8bb2ae7af2caa95dbb80487224b256a8c08627f01d6b8fa0d7c9249669cfa",
+  "fixture_log_digests": [
+    {
+      "file": "store-test.log",
+      "digest": "sha256:af3c2adb4b4794cac758c0bdf45205540cfa3dad94d522f8c30028a97e8cef54"
+    },
+    {
+      "file": "test.log",
+      "digest": "sha256:898cb61e6a7ed5d1e6dcf535af725c73d2cde40a800c4ccecafab55a2ae36484"
+    }
+  ],
+  "combined_log_digest": "sha256:f866cd177d375bfaba4a61c5315f9633c6523cb3a7197c9759d950d14403790d"
+}

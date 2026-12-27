@@ -258,5 +258,5 @@ func insightAliasApprovalFixtureOutcome(raw []byte, err error) string {
 			return item.outcome
 		}
 	}
-	return "other"
+	return mysqlMongoInsightSharedFixtureOutcome(err)
 }

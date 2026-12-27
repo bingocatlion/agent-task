@@ -125,6 +125,64 @@ func insightProvisionFixtureApproval(t *testing.T, value executionmongo.MySQLMon
 	return []string{"-" + mongoInsightProvisionApprovalFlag + "=" + path, "-" + mongoInsightProvisionApprovalSHAFlag + "=" + digest}
 }
 
+// Match fixed application diagnostics. The child process error may contain
+// connection details and must never be written to the retained fixture report.
+func mysqlMongoInsightSharedFixtureOutcome(err error) string {
+	message := err.Error()
+	for _, item := range []struct{ marker, outcome string }{
+		{"dedicated MySQL source session", "source_session"},
+		{"could not identify the pinned MySQL source", "source_session"},
+		{"MySQL export source identity changed", "source_session"},
+		{"verify the MySQL source maintenance settings", "source_fence"},
+		{"verify the MySQL replication applier state", "source_fence"},
+		{"verify durable MySQL maintenance and replication settings", "source_fence"},
+		{"outside its read-only scope", "source_account"},
+		{"dedicated MySQL source reader", "source_account"},
+		{"handoff source account", "source_account"},
+		{"dedicated MySQL source instance", "source_account"},
+		{"MySQL source binding", "source_binding"},
+		{"bounded MongoDB handoff source scope", "source_inventory"},
+		{"handoff source is missing a covered relation", "source_inventory"},
+		{"contains data outside the one-project MongoDB handoff", "source_inventory"},
+		{"handoff differs from its independently approved source roster", "source_inventory"},
+		{"original MySQL request failed (error ", "source_request"},
+		{"candidate requires explicitly enabled authentication", "candidate_inventory"},
+		{"candidate accounts", "candidate_inventory"},
+		{"candidate database inventory", "candidate_inventory"},
+		{"only the declared migration accounts", "candidate_inventory"},
+		{"invalid handoff record", "candidate_witness"},
+		{"exact preinstalled execution runtime fence", "candidate_witness"},
+		{"exact committed project stage", "candidate_witness"},
+		{"stage differs from the independently verified receipt", "candidate_witness"},
+	} {
+		if strings.Contains(message, item.marker) {
+			return item.outcome
+		}
+	}
+	return "other"
+}
+
+func TestMySQLMongoInsightConcurrentDiagnostics(t *testing.T) {
+	const secret = "mongodb://fixture:disposable@fixture:27017"
+	for _, item := range []struct{ failure, outcome string }{
+		{"migration-stage could not open its dedicated MySQL source session", "source_session"},
+		{"migration cutover could not verify durable MySQL maintenance and replication settings", "source_fence"},
+		{"MongoDB handoff source account has privileges outside its read-only scope", "source_account"},
+		{"MySQL source binding differs from the exact MongoDB handoff intent", "source_binding"},
+		{"could not inspect the bounded MongoDB handoff source scope", "source_inventory"},
+		{"db-action original MySQL request failed (error 1205)", "source_request"},
+		{"could not verify the MongoDB migration candidate database inventory", "candidate_inventory"},
+		{"MongoDB migration candidate has an invalid handoff record", "candidate_witness"},
+		{"unrecognized child diagnostic", "other"},
+	} {
+		err := fmt.Errorf("%s: %s", item.failure, secret)
+		provision, alias := insightProvisionConcurrentOutcome(nil, err), insightAliasApprovalFixtureOutcome(nil, err)
+		if provision != item.outcome || alias != item.outcome {
+			t.Errorf("%s: provision = %s, alias = %s", item.outcome, provision, alias)
+		}
+	}
+}
+
 func insightProvisionConcurrentOutcome(raw []byte, err error) string {
 	if err == nil && len(raw) != 0 {
 		return "receipt"
@@ -159,7 +217,7 @@ func insightProvisionConcurrentOutcome(raw []byte, err error) string {
 			return diagnostic.outcome
 		}
 	}
-	return "other"
+	return mysqlMongoInsightSharedFixtureOutcome(err)
 }
 
 func TestMySQLMongoInsightSourceProvision(t *testing.T) {

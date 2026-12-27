@@ -623,9 +623,12 @@ family_lineage_phase = re.compile(r"[ \t]*execution_migration_mysql_mongodb_sett
 approved_insight_witnesses = legacy_insight_witnesses = provision_witnesses = insight_alias_witnesses = 0
 insight_reconciliation_witnesses = insight_alias_approval_witnesses = 0
 provision_concurrent_results = []
+insight_shared_failure_outcomes = (
+    r"source_session|source_account|source_binding|source_inventory|source_request|candidate_inventory|candidate_witness"
+)
 provision_worker_outcome = (
     r"(receipt|source_lock|source_fence|source_proof|candidate_lease|candidate_account|candidate_owner|candidate_source|"
-    r"native_insert|database_request|deadline|process_killed|output_refused|other)"
+    rf"native_insert|database_request|deadline|process_killed|output_refused|{insight_shared_failure_outcomes}|other)"
 )
 provision_concurrent = re.compile(
     r"\s*execution_migration_mongodb_insight_provision_test\.go:\d+: mongo_insight_provision_concurrent "
@@ -634,7 +637,7 @@ provision_concurrent = re.compile(
 alias_approval_concurrent_results = []
 alias_approval_worker_outcome = (
     r"(receipt|output|frozen_stage|approval_metadata|approval_scope|qualification|source_lock|source_fence|"
-    r"candidate_fence|candidate_account|journal_write|database_request|timeout|other)"
+    rf"candidate_fence|candidate_account|journal_write|database_request|timeout|{insight_shared_failure_outcomes}|other)"
 )
 alias_approval_concurrent = re.compile(
     r"\s*execution_migration_mongodb_insight_alias_approval_test\.go:\d+: mongo_insight_alias_approval_concurrent "

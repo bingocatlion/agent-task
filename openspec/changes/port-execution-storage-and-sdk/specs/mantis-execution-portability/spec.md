@@ -900,6 +900,14 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** if the ScyllaDB placement becomes invalid before the first execution lease, a replacement worker fences the old offer and reconciles its slot before choosing another Runner
 - **AND** the original dispatch receipt and queue position survive the reassignment, and a retired offer cannot grant an execution lease
 
+#### Scenario: Automatically place a ScyllaDB LOOP with attached child runs
+
+- **WHEN** a project writer dispatches a published, supported nested LOOP through project automatic assignment
+- **THEN** the same original Run and FIFO position remain unassigned until a shared Runner supporting family tasks and recoverable workspace cleanup has a free slot
+- **AND** the first authorized Worker pins that Runner, and the parent and child run on the same slot and workspace through approval and Worker recovery
+- **AND** the automatic queue can retire its projection after the original command transfers its grant, without requiring the family head to exist or releasing the Runner slot
+- **AND** the Hub dispatch key resolves the same Run during replay and writes back only the reviewed task after Runner cleanup and slot settlement
+
 #### Scenario: Settle a ScyllaDB project-auto cancellation before the first execution lease
 
 - **WHEN** the coordinator cancels an automatic placement before its first execution lease

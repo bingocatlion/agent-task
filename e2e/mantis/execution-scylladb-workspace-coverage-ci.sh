@@ -24,7 +24,7 @@ case "$mode" in
   gate-rework) selector=TestScyllaNativeGateReworkThroughHTTPAndProductionRunner ;;
   cleanup-recovery) selector=TestScyllaExecutionBinaryRunnerRecoversCleanupBeforeRelease ;;
   hub-approval)
-    selector='TestScyllaExecutionBinary(SeparateAPIAndWorkerApproveOriginalHubTask|ChainTerminalGateOriginalHubTask|ChainIntermediateGateOriginalHubTask|ChainMultipleGatesOriginalHubTask|NestedLOOPKeepsWorkspaceAndHubReceipt|NestedLOOPCancelsOriginalHubTask)'
+    selector='TestScyllaExecutionBinary(SeparateAPIAndWorkerApproveOriginalHubTask|ChainTerminalGateOriginalHubTask|ChainIntermediateGateOriginalHubTask|ChainMultipleGatesOriginalHubTask|NestedLOOPKeepsWorkspaceAndHubReceipt|NestedLOOPCancelsOriginalHubTask|NestedLOOPAutomaticallyPlacesOriginalHubTask)'
     if [[ ${MANTIS_HUB_BIN:-} != /* || ! -f $MANTIS_HUB_BIN || ! -x $MANTIS_HUB_BIN ]]; then
       printf 'Provide an absolute path to the candidate Hub binary in MANTIS_HUB_BIN.\n' >&2
       exit 2
@@ -127,7 +127,7 @@ fi
 mkdir -- "$GOCOVERDIR"
 test_exit=0
 test_timeout=6m
-if [[ $mode == hub-approval ]]; then test_timeout=9m; fi
+if [[ $mode == hub-approval ]]; then test_timeout=10m; fi
 go test -mod=readonly -p=1 -count=1 -timeout="$test_timeout" -json "${http_coverage[@]}" ./internal/httpapi -run "^${selector}$" \
   >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_exit=$?
 python3 - "$scratch/test.jsonl" "$evidence/test-summary.json" "$selector" "$test_exit" "$mode" <<'PY'
@@ -153,14 +153,15 @@ if mode == "hub-approval":
     direct = "TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask"
     nested = "TestScyllaExecutionBinaryNestedLOOPKeepsWorkspaceAndHubReceipt"
     nested_cancel = "TestScyllaExecutionBinaryNestedLOOPCancelsOriginalHubTask"
+    nested_auto = "TestScyllaExecutionBinaryNestedLOOPAutomaticallyPlacesOriginalHubTask"
     chains = ("TestScyllaExecutionBinaryChainTerminalGateOriginalHubTask",
               "TestScyllaExecutionBinaryChainIntermediateGateOriginalHubTask",
               "TestScyllaExecutionBinaryChainMultipleGatesOriginalHubTask")
-    hub_cases = {direct, direct + "/issue_closure", direct + "/active_cancellation", nested, nested_cancel, *chains}
+    hub_cases = {direct, direct + "/issue_closure", direct + "/active_cancellation", nested, nested_cancel, nested_auto, *chains}
     hub_cases.update(f"{test}/{action}" for test in chains for action in ("approve", "reject", "cancel"))
     cases = {name: Counter() for name in sorted(hub_cases)}
-    expected_approved = {direct, nested, *(test + "/approve" for test in chains)}
-    approvals, active_cancellations = Counter(), Counter()
+    expected_approved = {direct, nested, nested_auto, *(test + "/approve" for test in chains)}
+    approvals, active_cancellations, automatic_placements = Counter(), Counter(), Counter()
 authenticated_checkouts = 0
 git_continuations = []
 git_scenario = mode in {"git-checkout", "git-checkout-chain"}
@@ -209,6 +210,8 @@ with Path(source).open() as stream:
                     approvals[test] += 1
                 if "true Runner cancellation retained " in message and " remained unsettled until its replacement Worker cleaned the workspace" in message:
                     active_cancellations[test] += 1
+                if "real Scylla automatic placement used the second Runner for run " in message and " preserved the first Runner slot" in message:
+                    automatic_placements[test] += 1
         if action not in {"run", "pass", "skip", "fail"}:
             continue
         if test in cases:
@@ -223,7 +226,9 @@ passed = (status == "0" and all(events == Counter({"run": 1, "pass": 1}) for eve
           and (mode != "git-checkout-chain" or len(git_continuations) == 1))
 if mode == "hub-approval":
     expected_cancellations = {direct + "/active_cancellation", nested_cancel}
-    passed = passed and approvals == Counter(dict.fromkeys(expected_approved, 1)) and active_cancellations == Counter(dict.fromkeys(expected_cancellations, 1))
+    passed = (passed and approvals == Counter(dict.fromkeys(expected_approved, 1))
+              and active_cancellations == Counter(dict.fromkeys(expected_cancellations, 1))
+              and automatic_placements == Counter({nested_auto: 1}))
 report = {"scenario": mode, "test": selector, "go_test_exit": int(status), "test_events": dict(actions),
           "package_events": dict(package_actions), "unexpected_test_count": len(unexpected),
           "failure_locations": [] if passed else sorted(locations), "passed": passed}
@@ -251,6 +256,7 @@ if mode == "hub-approval":
     report["hub_cases"] = {name: dict(events) for name, events in cases.items()}
     report["hub_approval_receipts"] = dict(approvals)
     report["hub_active_cancellation_receipts"] = dict(active_cancellations)
+    report["hub_automatic_placement_receipts"] = dict(automatic_placements)
 Path(output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report))
 sys.exit(0 if passed else 1)
@@ -324,6 +330,7 @@ files = {
         "agentflow/internal/httpapi/fixed_execution_native.go",
         "agentflow/internal/runstore/scylladb/fixed_native_approval.go",
         "agentflow/internal/runstore/scylladb/fixed_native_cleanup.go",
+        "agentflow/internal/runstore/scylladb/project_auto_queue.go",
         "agentflow/internal/runstore/scylladb/run_family_approval.go",
         "agentflow/internal/runstore/scylladb/run_family_cancel.go",
         "agentflow/internal/runstore/scylladb/run_family_cleanup.go",

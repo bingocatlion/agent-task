@@ -44,6 +44,11 @@ func (r *RunsRepo) ValidateNativeSubmission(ctx context.Context, run domain.Run)
 	if !hasFamilySOP(run) {
 		return ValidateFixedNativeWorkflow(run)
 	}
+	// An automatic proposal has no machine until placement. Use the same
+	// nonpersisted scope as native script validation to check the graph.
+	if unplacedProjectAutoRun(run) {
+		run = withProjectAutoRunner(run, "project-auto-validation")
+	}
 	if !r.familyHandoff || !validFamilyRunScope(run) || run.WorkflowSnapshot.Status != "published" {
 		return ErrFixedNativeScriptUnsupported
 	}
@@ -51,9 +56,6 @@ func (r *RunsRepo) ValidateNativeSubmission(ctx context.Context, run domain.Run)
 }
 
 func (r *RunsRepo) validateRunFamily(ctx context.Context, run domain.Run) error {
-	if run.ExecutionContext.ExecutionPool != "" {
-		return ErrFixedNativeScriptUnsupported
-	}
 	left := maxFamilyWorkflowNodes
 	return r.families.validateFamilyTree(ctx, run, make(map[string]bool), &left)
 }

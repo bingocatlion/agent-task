@@ -203,6 +203,7 @@ func validFamilyRunScope(run domain.Run) bool {
 		run.WorkflowSnapshot.ID == run.WorkflowID && ec.RunID == run.ID && ec.TraceID != "" && ec.ResponsibleUserID > 0 &&
 		validProjectID(ec.ProjectID) && validProjectID(ec.ExecutionRunnerID) && ec.ExecutionMode == domain.ExecutionModeRunner &&
 		ec.ExecutionPinned && ec.RunnerWorkspaceLayout == domain.RunnerWorkspaceLayoutShared &&
+		(ec.ExecutionPool == "" || ec.ExecutionPool == domain.ExecutionPoolProjectAuto) &&
 		ec.ParentRunID == "" && ec.ParentNodeID == "" && ec.WorkspaceRunID == ""
 }
 

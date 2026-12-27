@@ -27,7 +27,13 @@ func (c *FixedAdmissionCoordinator) submitProjectAuto(ctx context.Context, run d
 		return domain.Run{}, false, runstore.ErrRunDispatchRequired
 	}
 	run.ID = id
-	if err := ValidateFixedNativeWorkflow(run); err != nil {
+	if run.ExecutionContext.RunID == "" {
+		run.ExecutionContext.RunID = id
+	}
+	if run.ExecutionContext.TraceID == "" {
+		run.ExecutionContext.TraceID = id
+	}
+	if err := c.runs.ValidateNativeSubmission(ctx, run); err != nil {
 		return domain.Run{}, false, err
 	}
 	if err := c.projectAutoWriter(ctx, run); err != nil {

@@ -20,6 +20,10 @@ func TestScyllaExecutionWorkerSchedulesOriginalFamilyThroughApproval(t *testing.
 	exerciseScyllaFamilyLifecycle(t, "approve")
 }
 
+func TestScyllaExecutionWorkerAutomaticallyPlacesOriginalFamily(t *testing.T) {
+	exerciseScyllaFamilyLifecycle(t, "automatic")
+}
+
 func TestScyllaExecutionWorkerSettlesRejectedFamilyGate(t *testing.T) {
 	exerciseScyllaFamilyLifecycle(t, "reject")
 }
@@ -68,6 +72,11 @@ func exerciseScyllaFamilyLifecycle(t *testing.T, scenario string) {
 		{ID: "verify-package", Source: "verify", Target: "package", When: "success"},
 	})
 	scope := proposal.ExecutionContext
+	automatic := scenario == "automatic"
+	if automatic {
+		proposal = clearProjectAutoRunner(proposal)
+		proposal.ExecutionContext.ExecutionPool = domain.ExecutionPoolProjectAuto
+	}
 	registry := openTestRunners(t, ctx, session, keyspace)
 	otherRegistry := openTestRunners(t, ctx, peer, keyspace)
 	now := time.Now().UTC()
@@ -107,17 +116,30 @@ func exerciseScyllaFamilyLifecycle(t *testing.T, scenario string) {
 	}
 	root, created, err := admission.Submit(ctx, proposal, dispatch)
 	if err != nil || !created {
-		t.Fatalf("ordinary fixed admission could not submit the family: %q, %t, %v", root.ID, created, err)
+		t.Fatalf("admission could not submit the family: %q, %t, %v", root.ID, created, err)
 	}
 	if changes, err := admission.PromoteNativeRunner(ctx, runner.ID); err != nil || len(changes.Promoted) != 0 {
 		t.Fatalf("a Runner without family capability admitted the Run: %+v, %v", changes, err)
 	}
+	if automatic {
+		queued, err := runs.ReadRunSnapshot(root.ID)
+		if err != nil || queued.Status != "queued" || queued.ExecutionContext.ExecutionRunnerID != "" {
+			t.Fatalf("a legacy Runner took the automatic family: %q, %v", queued.ExecutionContext.ExecutionRunnerID, err)
+		}
+		runner.ID = "family-auto-capable-runner"
+	}
 	runner.SupportsFamilyTasks = true
 	runner.SessionTokenHash = strings.Repeat("b", 64)
-	if err := registry.RegisterRunner(runner, true); err != nil {
+	if err := registry.RegisterRunner(runner, !automatic); err != nil {
 		t.Fatal(err)
 	}
-	if changes, err := recovery.PromoteNativeRunner(ctx, runner.ID); err != nil || len(changes.Promoted) != 1 || changes.Promoted[0] != root.ID {
+	if automatic {
+		if err := registry.SetRunnerSharedProjects(runner.ID, runner.OwnerUserID, []string{scope.ProjectID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if changes, err := recovery.PromoteNativeRunner(ctx, runner.ID); err != nil ||
+		!automatic && (len(changes.Promoted) != 1 || changes.Promoted[0] != root.ID) {
 		t.Fatalf("the native queue did not admit the original Run: %+v, %v", changes, err)
 	}
 	held, found, err := recovery.queue.ReadTicket(ctx, runner.ID, root.ID)
@@ -144,6 +166,22 @@ func exerciseScyllaFamilyLifecycle(t *testing.T, scenario string) {
 	}
 	if err := admission.StartHeldRunFamily(ctx, held, lease, time.Minute, artifacts); err != nil {
 		t.Fatal(err)
+	}
+	if automatic {
+		// Replay a submission racing the handoff, before another promotion can
+		// remove the original automatic queue projection.
+		observed, fresh, err := recovery.Submit(ctx, proposal, dispatch)
+		if err != nil || fresh || observed.ID != root.ID || !observed.QueueEnteredAt.Equal(root.QueueEnteredAt) ||
+			observed.ExecutionContext.ExecutionRunnerID != runner.ID || observed.ExecutionContext.ExecutionPool != domain.ExecutionPoolProjectAuto {
+			t.Fatalf("automatic replay changed the original family assignment: %q, %t, %v", observed.ID, fresh, err)
+		}
+		candidate := projectAutoCandidate{runID: root.ID, projectID: dispatch.ProjectID, dispatchKey: dispatch.DispatchKey, queuedNS: root.QueueEnteredAt.UnixNano()}
+		if _, live, err := other.readProjectAutoCandidate(ctx, candidate); err != nil || live {
+			t.Fatalf("a transferred family still blocked its automatic queue: %t, %v", live, err)
+		}
+		if next, err := other.projectAutoHead(ctx, dispatch.ProjectID); err != nil || next.run.ID != "" {
+			t.Fatalf("project queue still projected the transferred Run: %q, %v", next.run.ID, err)
+		}
 	}
 	root, err = runs.ReadRunSnapshot(root.ID)
 	if err != nil || root.Nodes["call-child"].Status != "running" || root.Nodes["call-child"].Attempt != 1 {

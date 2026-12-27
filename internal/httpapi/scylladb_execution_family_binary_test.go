@@ -25,15 +25,21 @@ import (
 )
 
 func TestScyllaExecutionBinaryNestedLOOPKeepsWorkspaceAndHubReceipt(t *testing.T) {
-	exerciseScyllaExecutionBinaryNestedLOOP(t, false)
+	exerciseScyllaExecutionBinaryNestedLOOP(t, "approved")
 }
 
 func TestScyllaExecutionBinaryNestedLOOPCancelsOriginalHubTask(t *testing.T) {
-	exerciseScyllaExecutionBinaryNestedLOOP(t, true)
+	exerciseScyllaExecutionBinaryNestedLOOP(t, "cancelled")
 }
 
-func exerciseScyllaExecutionBinaryNestedLOOP(t *testing.T, cancelRunning bool) {
+func TestScyllaExecutionBinaryNestedLOOPAutomaticallyPlacesOriginalHubTask(t *testing.T) {
+	exerciseScyllaExecutionBinaryNestedLOOP(t, "automatic")
+}
+
+func exerciseScyllaExecutionBinaryNestedLOOP(t *testing.T, scenario string) {
 	t.Helper()
+	automatic := scenario == "automatic"
+	cancelRunning := scenario == "cancelled"
 	executionBin, runnerBin, hubBin := os.Getenv("MANTIS_EXECUTION_BIN"), os.Getenv("MANTIS_RUNNER_BIN"), os.Getenv("MANTIS_HUB_BIN")
 	if executionBin == "" || runnerBin == "" || hubBin == "" {
 		t.Skip("provide built MANTIS_EXECUTION_BIN, MANTIS_RUNNER_BIN and MANTIS_HUB_BIN")
@@ -83,16 +89,17 @@ func exerciseScyllaExecutionBinaryNestedLOOP(t *testing.T, cancelRunning bool) {
 		},
 		Edges: []domain.WorkflowEdge{{ID: "child-verify", Source: "child", Target: "verify", When: "success"}},
 	}
-	for _, workflow := range []domain.WorkflowDefinition{child, parent} {
+	publish := func(workflow domain.WorkflowDefinition) {
+		t.Helper()
 		call(base, http.MethodPut, "/api/workflows", workflow, owner, http.StatusOK, nil)
 		call(base, http.MethodPost, "/api/workflows/"+workflow.ID+"/publish", nil, owner, http.StatusOK, nil)
 	}
-	var binding struct{ Code string }
-	call(base, http.MethodPost, "/api/runners/bind-codes", map[string]string{}, owner, http.StatusOK, &binding)
+	publish(child)
+	publish(parent)
 	var integration struct{ Token string }
 	call(base, http.MethodPost, "/api/auth/tokens", map[string]string{"name": "Family Hub dispatch"}, owner, http.StatusCreated, &integration)
-	if binding.Code == "" || integration.Token == "" {
-		t.Fatal("expected real Runner binding and Hub API credentials")
+	if integration.Token == "" {
+		t.Fatal("expected real Hub API credentials")
 	}
 	accounts, err := scylladb.OpenAccountsRepo(ctx, writer, keyspace)
 	if err != nil {
@@ -106,24 +113,65 @@ func exerciseScyllaExecutionBinaryNestedLOOP(t *testing.T, cancelRunning bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runnerDir := t.TempDir()
-	runnerWorkspace := filepath.Join(runnerDir, "workspace")
-	startRunner := scyllaFamilyRunnerStarter(t, runnerBin, base, runnerDir, runnerWorkspace)
-	runner := startRunner("family-runner", binding.Code)
-	var runnerID string
-	awaitMongoWorkbench(t, ctx, "real Runner binds and negotiates nested execution", func() bool {
-		runner.requireRunning(t)
-		runnerID = scyllaFamilyFixtureRunnerID(t, runnerDir)
-		if runnerID == "" {
-			return false
+	type boundRunner struct {
+		id, dir, workspace string
+		process            mongoFixtureProcess
+		start              func(string, string) mongoFixtureProcess
+	}
+	bindRunner := func(process string) boundRunner {
+		t.Helper()
+		var binding struct{ Code string }
+		call(base, http.MethodPost, "/api/runners/bind-codes", map[string]string{}, owner, http.StatusOK, &binding)
+		if binding.Code == "" {
+			t.Fatal("expected a real Runner binding")
 		}
-		registered, found := runners.Runner(runnerID)
-		return found && registered.OwnerUserID == ownerID && registered.Status == domain.RunnerStatusOnline && registered.SupportsFamilyTasks
-	})
-	call(base, http.MethodPut, "/api/runners/"+runnerID+"/shared-projects", map[string][]string{"projectIds": {projectID}}, owner, http.StatusOK, nil)
+		dir := t.TempDir()
+		workspace := filepath.Join(dir, "workspace")
+		start := scyllaFamilyRunnerStarter(t, runnerBin, base, dir, workspace)
+		target := boundRunner{dir: dir, workspace: workspace, start: start, process: start(process, binding.Code)}
+		awaitMongoWorkbench(t, ctx, "real Runner binds and negotiates nested execution", func() bool {
+			target.process.requireRunning(t)
+			target.id = scyllaFamilyFixtureRunnerID(t, dir)
+			if target.id == "" {
+				return false
+			}
+			registered, found := runners.Runner(target.id)
+			return found && registered.OwnerUserID == ownerID && registered.Status == domain.RunnerStatusOnline && registered.SupportsFamilyTasks
+		})
+		if automatic {
+			if err := runners.SetOwnedRunnerRunLimit(ctx, target.id, ownerID, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		call(base, http.MethodPut, "/api/runners/"+target.id+"/shared-projects", map[string][]string{"projectIds": {projectID}}, owner, http.StatusOK, nil)
+		return target
+	}
+	selected := bindRunner("family-runner")
 	worker := startMongoFixtureProcess(t, dir, "family-worker", executionBin, env,
 		"-db-driver=scylladb", "-role=worker", "-worker-concurrency=1", "-addr=127.0.0.1:0")
-	hub := launchMongoWorkbenchHub(t, ctx, hubBin, base, projectID, parentID, runnerID, integration.Token)
+	platformTarget := selected.id
+	var holderPath string
+	if automatic {
+		const holderID = "occupied-family-runner-slot"
+		publish(domain.WorkflowDefinition{ID: holderID, Name: "Hold the original Runner", ProjectID: projectID, SandboxProfileID: sandboxID,
+			Nodes: []domain.WorkflowNode{
+				{ID: "hold", Type: "script", ScriptLanguage: "shell", Script: "printf occupied", MaxAttempts: 1},
+				{ID: "gate", Type: "approval", TaskPrompt: "Keep the first Runner occupied"},
+			},
+			Edges: []domain.WorkflowEdge{{ID: "hold-gate", Source: "hold", Target: "gate", When: "success"}},
+		})
+		var holding domain.Run
+		call(base, http.MethodPost, "/api/runs/dispatch", map[string]string{"projectId": projectID, "workflowId": holderID,
+			"runnerId": selected.id, "dispatchKey": "occupied-family-runner"}, owner, http.StatusCreated, &holding)
+		holderPath = "/api/runs/" + holding.ID
+		awaitMongoWorkbench(t, ctx, "first real Runner holds its only execution slot", func() bool {
+			call(base, http.MethodGet, holderPath, nil, owner, http.StatusOK, &holding)
+			return holding.ExecutionContext.ExecutionRunnerID == selected.id && holding.AdmissionState == "held" &&
+				holding.Nodes["gate"] != nil && holding.Nodes["gate"].Status == "waiting_approval"
+		})
+		platformTarget = domain.ExecutionPoolProjectAuto
+	}
+	hub := launchMongoWorkbenchHub(t, ctx, hubBin, base, projectID, parentID, platformTarget, integration.Token)
 	var receipt mongoWorkbenchHubDispatch
 	awaitMongoWorkbench(t, ctx, "original Hub task dispatches the nested LOOP", func() bool {
 		worker.requireRunning(t)
@@ -134,6 +182,24 @@ func exerciseScyllaExecutionBinaryNestedLOOP(t *testing.T, cancelRunning bool) {
 		return receipt.RunID != "" && receipt.Key != "" && receipt.TaskID == hub.taskID
 	})
 
+	var queuedAt time.Time
+	var firstRunnerID string
+	if automatic {
+		firstRunnerID = selected.id
+		lookup := "/api/runs/by-dispatch-key/" + url.PathEscape(receipt.Key) + "?projectId=" + url.QueryEscape(projectID)
+		var queued domain.Run
+		call(base, http.MethodGet, lookup, nil, viewer, http.StatusOK, &queued)
+		if queued.ID != receipt.RunID || queued.Status != "queued" || queued.ExecutionContext.ExecutionRunnerID != "" ||
+			queued.ExecutionContext.ExecutionPool != domain.ExecutionPoolProjectAuto || queued.QueueEnteredAt.IsZero() {
+			t.Fatalf("automatic Hub family did not remain queued behind a full Runner: %q, %q", queued.Status, queued.ExecutionContext.ExecutionRunnerID)
+		}
+		queuedAt = queued.QueueEnteredAt
+		selected = bindRunner("family-auto-second-runner")
+		if selected.id == firstRunnerID {
+			t.Fatal("the second Runner reused the occupied Runner identity")
+		}
+	}
+	runner, runnerID, runnerDir, runnerWorkspace, startRunner := selected.process, selected.id, selected.dir, selected.workspace, selected.start
 	if cancelRunning {
 		verifyScyllaBinaryFamilyCancellation(t, ctx, base, executionBin, dir, env, runnerWorkspace, runnerID, projectID,
 			receipt, hub, worker, runner, reviewer, viewer)
@@ -159,6 +225,11 @@ func exerciseScyllaExecutionBinaryNestedLOOP(t *testing.T, cancelRunning bool) {
 	if waiting.ExecutionContext.ParentRunID != root.ID || waiting.ExecutionContext.WorkspaceRunID != root.ID ||
 		waiting.Nodes["write"].Status != "succeeded" || root.Nodes["verify"].Status != "pending" || len(waiting.Artifacts) != 1 {
 		t.Fatal("child lost its parent workspace, script result or approval fence")
+	}
+	if automatic && (root.ExecutionContext.ExecutionRunnerID != runnerID || waiting.ExecutionContext.ExecutionRunnerID != runnerID ||
+		root.ExecutionContext.ExecutionPool != domain.ExecutionPoolProjectAuto || waiting.ExecutionContext.ExecutionPool != domain.ExecutionPoolProjectAuto ||
+		!root.QueueEnteredAt.Equal(queuedAt)) {
+		t.Fatal("automatic placement changed the original queue order, scope or child Runner")
 	}
 	var artifact string
 	call(base, http.MethodGet, childPath+"/artifacts/"+url.PathEscape(waiting.Artifacts[0].ID), nil, viewer, http.StatusOK, &artifact)
@@ -210,6 +281,20 @@ func exerciseScyllaExecutionBinaryNestedLOOP(t *testing.T, cancelRunning bool) {
 	}
 	assertScyllaFamilyCleanupWitness(t, runnerWorkspace, root.ID, runnerID)
 	hub.verifyReviewedChecklist(receipt.RunID, receipt.Key)
+	if automatic {
+		var holder domain.Run
+		call(peerBase, http.MethodGet, holderPath, nil, viewer, http.StatusOK, &holder)
+		if holder.ExecutionContext.ExecutionRunnerID != firstRunnerID || holder.Nodes["gate"].Status != "waiting_approval" {
+			t.Fatal("automatic completion disturbed the occupied Runner or its waiting approval")
+		}
+		call(peerBase, http.MethodPost, holderPath+"/approve", domain.HumanDecision{NodeID: "gate",
+			Expected: &domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: holder.Nodes["gate"].Attempt}}, reviewer, http.StatusOK, nil)
+		awaitMongoWorkbench(t, ctx, "first Runner releases its independently approved slot", func() bool {
+			call(peerBase, http.MethodGet, holderPath, nil, viewer, http.StatusOK, &holder)
+			return holder.Status == "succeeded" && !holder.WorkspaceCleanedAt.IsZero()
+		})
+		t.Logf("real Scylla automatic placement used the second Runner for run %s and preserved the first Runner slot", receipt.RunID)
+	}
 	t.Logf("real Scylla API, Worker and native Runner approved run %s for original Hub task %s", receipt.RunID, receipt.TaskID)
 }
 

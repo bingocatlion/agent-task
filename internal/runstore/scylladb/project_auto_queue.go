@@ -91,6 +91,9 @@ func (r *RunsRepo) readProjectAutoCandidate(ctx context.Context, candidate proje
 	}
 	for range 4 {
 		command, err := r.readCommand(ctx, address)
+		if errors.Is(err, ErrRunFamilyOwnsExecution) {
+			return runCommand{}, false, r.removeHandedOffProjectAutoCandidate(ctx, candidate)
+		}
 		if errors.Is(err, runstore.ErrRunDispatchNotFound) || err == nil && command.state == commandAbandoned {
 			through := time.Now().Add(-projectAutoStageWindow).UnixNano()
 			if candidate.queuedNS > through && command.autoAbandonedNS < candidate.queuedNS {
@@ -121,6 +124,24 @@ func (r *RunsRepo) readProjectAutoCandidate(ctx context.Context, candidate proje
 		return command, true, nil
 	}
 	return runCommand{}, false, ErrFixedAdmissionConflict
+}
+
+// Only the queue projection is retired. The sealed original command proves
+// the Runner grant even when the family head has not been installed yet.
+func (r *RunsRepo) removeHandedOffProjectAutoCandidate(ctx context.Context, candidate projectAutoCandidate) error {
+	source, handoff, err := r.readRunFamilyHandoff(ctx, candidate.runID)
+	if err != nil {
+		return err
+	}
+	root, err := source.root(handoff)
+	if err != nil {
+		return err
+	}
+	if source.project != candidate.projectID || source.key != candidate.dispatchKey ||
+		root.ExecutionContext.ExecutionPool != domain.ExecutionPoolProjectAuto || !fixedRunEverStarted(root) {
+		return ErrFixedRunAdmissionConflict
+	}
+	return r.removeProjectAutoCandidate(ctx, candidate)
 }
 
 // The command-partition marker prevents a delayed INSERT from publishing an

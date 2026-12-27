@@ -4,6 +4,7 @@ package scylladb
 
 import (
 	"context"
+	"errors"
 	"math"
 	"strings"
 
@@ -85,6 +86,13 @@ func (r *RunsRepo) createProjectAutoRun(ctx context.Context, run domain.Run, dis
 		return domain.Run{}, false, runstore.ErrRunDispatchRequired
 	}
 	command, created, err := r.reserveCommand(ctx, dispatch, &run, &fixedRunAdmissionEvidence{Auto: &projectAutoPlacement{}})
+	if errors.Is(err, ErrRunFamilyOwnsExecution) {
+		stored, err := r.replayFamilyDispatch(ctx, dispatch, "")
+		if err == nil && stored.ExecutionContext.ExecutionPool != domain.ExecutionPoolProjectAuto {
+			err = runstore.ErrRunDispatchConflict
+		}
+		return stored, false, err
+	}
 	if err != nil {
 		return domain.Run{}, false, err
 	}

@@ -1,0 +1,47 @@
+{
+  "source": "57009a7a7f8b20e9c028aa87dc897b33b2cbe8d1",
+  "status": "scoped_issue_and_calendar_dispatch_recovery_passed",
+  "fixture": {
+    "node": "Server2",
+    "transport": "WireGuard ProxyJump",
+    "scope": "isolated single-node ScyllaDB loopback",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "arch": "linux/amd64",
+    "binary_sha256": "9a96aa3b4553a806d1463a31f3a1632811fda0f84e02f1dc7afcaf43ba656a0a",
+    "native_log_sha256": "36614dfbc1057c53f59114c35880daea344a7e7d3f29c434edb616417b03d314",
+    "outer_log_sha256": "d93305d9d8883f6c72ac5da62bf709aa68e1287c0abb4b9b6c751b07ed539ee1",
+    "pass_events": 16,
+    "failed": 0,
+    "skipped": 0,
+    "events_by_test": {
+      "TestScyllaIssueCalendarReplaysPublishedIssueAcrossLeaseTakeover": 2,
+      "TestScyllaExecutionIssueDispatchRecoversOriginalPublication": 2,
+      "TestScyllaExecutionWorkflowIssueDispatchFences": 2,
+      "TestScyllaExecutionWorkflowIssueDispatchFences/uncommitted": 2,
+      "TestScyllaExecutionWorkflowIssueDispatchFences/reserved": 2,
+      "TestScyllaExecutionWorkflowIssueDispatchFences/armed": 2,
+      "TestScyllaExecutionWorkflowIssueDispatchFences/published": 2,
+      "TestScyllaExecutionWorkflowCalendarDispatchFences": 2
+    },
+    "fixture_and_staging_removed": true
+  },
+  "local": {
+    "pass_events": 21,
+    "conditional_skips": 23,
+    "failures": 0,
+    "log_sha256": "dea8e277514d30c0031d5bc5e8a923364246c76a3e175c55f5f095af439ab52a"
+  },
+  "proof": [
+    "freeze rejects a new Issue dispatch for the targeted workflow",
+    "absence of a committed Issue reservation seals only the old operation",
+    "the original reserved-but-unarmed dispatch is denied by its Issue CAS and allocates no Run",
+    "an armed or published dispatch retains exactly its original canonical Run and Issue publication",
+    "an authorized calendar occurrence retains its original Run, and only the replacement lease can finish it",
+    "legacy native Issue publication and scheduled takeover regressions still pass"
+  ],
+  "remaining": [
+    "native ScyllaDB ChildLifecycle including atomic parent attachment and workflow deletion references",
+    "production catalog activation and guarded HTTP DELETE",
+    "exact integrated coverage, authenticated migrations and rollback, and dual physical RF3 acceptance"
+  ]
+}

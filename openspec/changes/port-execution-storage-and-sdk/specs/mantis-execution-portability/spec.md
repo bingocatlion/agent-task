@@ -454,6 +454,15 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **WHEN** two editors save changes based on the same project workflow revision
 - **THEN** the selected ScyllaDB keyspace applies one conditional write that retains the previous graph and makes the winner visible
 - **AND** a conflicting save cannot leave a phantom revision or resurrect a deleted workflow
+
+#### Scenario: Delete a ScyllaDB workflow while new references are being published
+
+- **WHEN** a project writer requests deletion using the current authorized workflow revision
+- **THEN** the backend freezes new reference reservations for that workflow generation before it checks active Runs and open Issue bindings
+- **AND** an unresolved dispatch, Issue amendment, or child attachment must be confirmed by its original authority or durably denied before deletion can complete
+- **AND** a calendar dispatch can publish its original Run only with the authorization for its recorded occurrence, and only the current lease can complete that occurrence
+- **AND** an existing active reference causes the operation to record a conflict and reopen admission under a new epoch
+- **AND** restarting the API can recover the original deletion outcome without reopening an obsolete epoch or deleting a replacement workflow with the same ID
 - **AND** publishing the same saved graph again returns the existing published revision
 - **AND** revision reads, restore and publish use the workflow scope authorized by the original request and fail when the workflow has moved to another project
 - **AND** a reserved generic workflow takes precedence while preserving its independent bundle and history

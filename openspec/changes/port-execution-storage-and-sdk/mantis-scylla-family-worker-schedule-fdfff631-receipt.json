@@ -1,0 +1,38 @@
+{
+  "source": "fdfff6317ddff2fff4ef999262393010c315a861",
+  "status": "isolated_scylladb_fixed_family_admission_and_worker_recovery_verified",
+  "fixture": {
+    "node": "Server2",
+    "transport": "WireGuard",
+    "scope": "isolated single ScyllaDB node, two independently opened store coordinators; Runner store protocol exercised directly",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "arch": "linux/amd64",
+    "binary_sha256": "c99c46b194ae2385d78eb37d3e66b7f5443c06052fbf6b1ba2f6a812268c77d2",
+    "native_log_sha256": "58b9ae942ba1a9c70c78094db2d83031f52cb8daf1cddf0707819e50504dd395",
+    "outer_log_sha256": "56a1aaaf51edc4b4f07a0f6a9c21a2717daf7f1d844ec98d721d128016c880a9",
+    "events_by_test": {
+      "TestScyllaExecutionWorkerSchedulesOriginalFamilyThroughApproval": 2,
+      "TestScyllaExecutionRunFamilyRunnerIntentAndClaim": 2
+    },
+    "pass_events": 4,
+    "failed": 0,
+    "skipped": 0,
+    "fixture_and_staging_removed": true
+  },
+  "local": {
+    "pass_events": 26,
+    "environment_skips": 31,
+    "log_sha256": "e006f2f0c7605dfa5ed0f515d849a0ebb7e48c6107c298d2fd97278797b43c4a"
+  },
+  "proof": [
+    "production fixed admission queues the keyed source once and holds it until the Runner advertises the family protocol",
+    "the initial Worker takes the original slot and source operation; replay uses the same canonical child and parent",
+    "after the root Worker lease expires a successor stages the existing child, and a lease lost before runner start opens a fresh fenced attempt",
+    "only the current attempt can start and complete; its result advances the original child to the approval node without prematurely running its parent successors"
+  ],
+  "remaining": [
+    "public HTTP submission and combined application plus real Runner process restart verification",
+    "human approval decision, parent settlement, Runner cleanup and original Hub writeback in the nested flow",
+    "same-source coverage, authenticated migration and rollback, release binaries and final physical dual RF3"
+  ]
+}

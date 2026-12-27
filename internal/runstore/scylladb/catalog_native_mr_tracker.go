@@ -29,7 +29,7 @@ func isNativeMRTrackerCatalogRelease(release executionstorage.Migration) bool {
 }
 
 func hasNativeMRTrackerCatalogRelease(release executionstorage.Migration) bool {
-	return isNativeMRTrackerCatalogRelease(release) || isWorkflowReferenceCatalogRelease(release)
+	return isNativeMRTrackerCatalogRelease(release) || hasWorkflowReferenceCatalogRelease(release)
 }
 
 func extendNativeMRTrackerCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {

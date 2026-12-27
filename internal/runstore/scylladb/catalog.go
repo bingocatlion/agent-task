@@ -288,7 +288,7 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			plan, err = extendNativeMRTrackerCatalogPlan(plan)
 		}
 	case workflowReferenceCatalogSuffix:
-		if !isWorkflowReferenceCatalogRelease(plan[len(plan)-1].Migration) {
+		if !hasWorkflowReferenceCatalogRelease(plan[len(plan)-1].Migration) {
 			state, inspectErr := db.inspect(ctx, plan)
 			if inspectErr != nil {
 				return state.audit, inspectErr
@@ -297,6 +297,17 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 				return state.audit, errors.New("ScyllaDB workflow references require a fully upgraded native MR tracker catalog")
 			}
 			plan, err = extendWorkflowReferenceCatalogPlan(plan)
+		}
+	case runFamilyCatalogSuffix:
+		if !isRunFamilyCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB run families require a fully upgraded workflow reference catalog")
+			}
+			plan, err = extendRunFamilyCatalogPlan(plan)
 		}
 	}
 	if err != nil {
@@ -365,6 +376,8 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			exclusiveUpgrade = "native MR tracker"
 		} else if isWorkflowReferenceCatalogRelease(step.Migration) {
 			exclusiveUpgrade = "workflow reference fence"
+		} else if isRunFamilyCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "run family authority"
 		}
 		if exclusiveUpgrade != "" {
 			if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
@@ -675,6 +688,12 @@ func catalogConfiguration(ctx context.Context, session *gocql.Session, keyspace 
 		filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
 		if err == nil && filename == workflowReferenceCatalogFilename(len(plan)+1) {
 			plan, err = extendWorkflowReferenceCatalogPlan(plan)
+		}
+	}
+	if err == nil && isWorkflowReferenceCatalogRelease(plan[len(plan)-1].Migration) {
+		filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+		if err == nil && filename == runFamilyCatalogFilename(len(plan)+1) {
+			plan, err = extendRunFamilyCatalogPlan(plan)
 		}
 	}
 	return db, plan, newCatalogAudit(plan), err

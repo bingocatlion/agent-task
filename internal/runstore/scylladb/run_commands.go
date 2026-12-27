@@ -55,6 +55,7 @@ type RunsRepo struct {
 	reportRuns                 *businessReportRunIndex
 	nativeMRTracker            bool
 	workflowReferences         *WorkflowsRepo
+	families                   runFamilyAuthority
 	mySQLRunAliases            string
 	mySQLRunPublications       string
 	mySQLStageRows             string
@@ -84,9 +85,12 @@ func OpenRunsRepo(ctx context.Context, session *gocql.Session, keyspace string) 
 		repo.reportRuns = newBusinessReportRunIndex(session, keyspace)
 		repo.nativeMRTracker = hasNativeMRTrackerCatalogRelease(audit.History[audit.Version-1])
 	}
-	if isWorkflowReferenceCatalogRelease(audit.History[audit.Version-1]) {
+	if hasWorkflowReferenceCatalogRelease(audit.History[audit.Version-1]) {
 		repo.workflowReferences = &WorkflowsRepo{session: session, authority: qualifiedTable(keyspace, workflowTable),
 			references: workflowReferenceFence{session: session, table: qualifiedTable(keyspace, workflowReferenceFenceTable)}}
+	}
+	if isRunFamilyCatalogRelease(audit.History[audit.Version-1]) {
+		repo.families = runFamilyAuthority{session: session, table: qualifiedTable(keyspace, runFamilyTable)}
 	}
 	return repo, nil
 }

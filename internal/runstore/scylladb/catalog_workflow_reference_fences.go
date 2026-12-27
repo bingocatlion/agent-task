@@ -28,6 +28,10 @@ func isWorkflowReferenceCatalogRelease(release executionstorage.Migration) bool 
 	return release.Filename == workflowReferenceCatalogFilename(release.Version)
 }
 
+func hasWorkflowReferenceCatalogRelease(release executionstorage.Migration) bool {
+	return isWorkflowReferenceCatalogRelease(release) || isRunFamilyCatalogRelease(release)
+}
+
 func extendWorkflowReferenceCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {
 	if len(base) == 0 || !isNativeMRTrackerCatalogRelease(base[len(base)-1].Migration) {
 		return nil, errors.New("unsupported ScyllaDB workflow reference catalog predecessor")

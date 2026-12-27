@@ -88,6 +88,10 @@ func encodeRunGraph(run domain.Run) ([]byte, error) {
 }
 
 func encodeRunGraphProjection(run domain.Run, historical bool) ([]byte, error) {
+	return encodeRunGraphPayload(run, historical, false)
+}
+
+func encodeRunGraphPayload(run domain.Run, historical, family bool) ([]byte, error) {
 	if len(run.Logs) != 0 || len(run.Telemetry) != 0 || !historical && (run.LogSequence != 0 || run.TelemetrySequence != 0) ||
 		len(run.WorkflowSnapshot.Nodes) != len(run.Nodes) {
 		return nil, ErrRunGraphUnsupported
@@ -95,7 +99,11 @@ func encodeRunGraphProjection(run domain.Run, historical bool) ([]byte, error) {
 	nodes := make(map[string]bool, len(run.Nodes))
 	for _, definition := range run.WorkflowSnapshot.Nodes {
 		node := run.Nodes[definition.ID]
-		if definition.ID == "" || nodes[definition.ID] || node == nil || node.NodeID != definition.ID || node.ChildRunID != "" {
+		if definition.ID == "" || nodes[definition.ID] || node == nil || node.NodeID != definition.ID {
+			return nil, ErrRunGraphUnsupported
+		}
+		if node.ChildRunID != "" && (!family || definition.Type != "sop" || node.Attempt <= 0 ||
+			node.ChildRunID != runstore.NativeRunnerChildRunID(run.ID, definition.ID, node.Attempt)) {
 			return nil, ErrRunGraphUnsupported
 		}
 		nodes[definition.ID] = true

@@ -77,6 +77,7 @@ func exerciseScyllaFamilyLifecycle(t *testing.T, scenario string) {
 	automatic := scenario == "automatic"
 	if automatic {
 		proposal = clearProjectAutoRunner(proposal)
+		proposal.Status = "queued"
 		proposal.ExecutionContext.ExecutionPool = domain.ExecutionPoolProjectAuto
 	}
 	registry := openTestRunners(t, ctx, session, keyspace)

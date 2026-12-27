@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -597,6 +598,72 @@ func (r *CatalogRepo) DeleteSandbox(id string) error {
 		return fmt.Errorf("sandbox not found")
 	}
 	return r.DB.Table("sandboxes").Where("id = ?", id).Delete(nil).Error
+}
+
+// SandboxForDelete captures the persisted payload used to authorize a delete.
+func (r *CatalogRepo) SandboxForDelete(ctx context.Context, id string) (assetstore.SandboxDeleteSnapshot, bool, error) {
+	reserved, err := r.IsReservedSandboxID(id)
+	if err != nil {
+		return assetstore.SandboxDeleteSnapshot{}, false, err
+	}
+	if reserved {
+		profile, found, err := r.LookupWorkflowSandbox(ctx, id)
+		return assetstore.SandboxDeleteSnapshot{Profile: profile}, found, err
+	}
+
+	var row sandboxRow
+	err = r.DB.WithContext(ctx).Select("id", "payload").Where("id = ?", id).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return assetstore.SandboxDeleteSnapshot{}, false, nil
+	}
+	if err != nil {
+		return assetstore.SandboxDeleteSnapshot{}, false, err
+	}
+	var profile domain.SandboxProfile
+	if err := json.Unmarshal(row.Payload, &profile); err != nil {
+		return assetstore.SandboxDeleteSnapshot{}, false, err
+	}
+	if profile.ID != row.ID {
+		return assetstore.SandboxDeleteSnapshot{}, false, errors.New("sandbox payload ID differs from its stored ID")
+	}
+	return assetstore.SandboxDeleteSnapshot{
+		Profile: platformSandboxProfile(profile), Revision: fmt.Sprintf("%x", sha256.Sum256(row.Payload)),
+	}, true, nil
+}
+
+// DeleteSandboxForSnapshot compares the authorized payload under the same
+// transaction that removes the row. It also works on catalogs predating a
+// separate sandbox revision column.
+func (r *CatalogRepo) DeleteSandboxForSnapshot(ctx context.Context, snapshot assetstore.SandboxDeleteSnapshot) error {
+	id := snapshot.Profile.ID
+	reserved, err := r.IsReservedSandboxID(id)
+	if err != nil {
+		return err
+	}
+	if reserved {
+		return errors.New("默认运行沙箱不能删除；可编辑配置或新建其他沙箱")
+	}
+	if id == "" || snapshot.Revision == "" {
+		return assetstore.ErrChanged
+	}
+	return r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var row sandboxRow
+		err := r.locking(tx).Select("id", "payload").Where("id = ?", id).Take(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return assetstore.ErrChanged
+		}
+		if err != nil {
+			return err
+		}
+		if row.ID != id || snapshot.Revision != fmt.Sprintf("%x", sha256.Sum256(row.Payload)) {
+			return assetstore.ErrChanged
+		}
+		result := tx.Where("id = ?", row.ID).Delete(&sandboxRow{})
+		if result.Error == nil && result.RowsAffected != 1 {
+			return assetstore.ErrChanged
+		}
+		return result.Error
+	})
 }
 
 // ---------- Workflows ----------

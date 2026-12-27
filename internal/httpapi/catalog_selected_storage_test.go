@@ -38,6 +38,7 @@ func TestCatalogApprovalUsesSelectedMySQL(t *testing.T) {
 	}
 	t.Cleanup(selected.Close)
 	testCatalogApprovalSelectedStores(t, selected)
+	testCatalogSandboxDeleteProtectsSelectedRevision(t, selected)
 }
 
 func TestCatalogApprovalUsesSelectedPostgres(t *testing.T) {
@@ -55,6 +56,7 @@ func TestCatalogApprovalUsesSelectedPostgres(t *testing.T) {
 	}
 	t.Cleanup(selected.Close)
 	testCatalogApprovalSelectedStores(t, selected)
+	testCatalogSandboxDeleteProtectsSelectedRevision(t, selected)
 }
 
 func testCatalogApprovalSelectedStores(t *testing.T, selected *repo.Store) {

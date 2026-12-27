@@ -74,9 +74,14 @@ func (h *evolutionHandlers) replayCompare(c *gin.Context) {
 	if !h.requireProjectReader(c, p.ProjectID) {
 		return
 	}
+	replays, err := h.repo.ReadEvoReplays(p.ID)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "回放记录暂不可用"})
+		return
+	}
 	var replay domain.EvoReplay
 	found := false
-	for _, r := range h.repo.EvoReplays(p.ID) {
+	for _, r := range replays {
 		if r.ID == c.Param("rid") {
 			replay, found = r, true
 			break

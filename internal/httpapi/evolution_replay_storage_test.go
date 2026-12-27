@@ -5,6 +5,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -205,5 +206,133 @@ func TestEvolutionWaitingReplayKeepsItsGateDuringSourceStorageFailure(t *testing
 		proposal.Replays[0].Outcome != "" || !proposal.Replays[0].WaitingSince.Equal(replay.WaitingSince) ||
 		!exists || stored.Status != "waiting" || stored.CancelRequested {
 		t.Fatalf("source outage changed the active gate: proposal=%+v run=%+v", proposal, stored)
+	}
+}
+
+func TestEvolutionProposalWaitsForDurableReplaySettlement(t *testing.T) {
+	env := newEvoTestEnv(t)
+	selected := cvAStore(t)
+	const projectID, proposalID = "evo-p", "evo-durable-settlement"
+	const sourceID, runID = "evo-durable-source", "evo-durable-run"
+	project, _ := env.store.Project(projectID)
+	if err := selected.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	source := env.seedRun(t, sourceID, "failed", "failed", "")
+	if err := selected.PutRun(source); err != nil {
+		t.Fatal(err)
+	}
+	env.seedValidatingProposal(t, proposalID)
+	env.seedReplay(t, proposalID, sourceID, domain.Run{
+		ID: runID, WorkflowID: env.wf.ID, WorkflowSnapshot: env.wf, Status: "succeeded",
+	})
+	run, _ := env.store.Run(runID)
+	if err := selected.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	replay := env.store.EvoReplays(proposalID)[0]
+	replay.SourceStatus, replay.SourceScore = source.Status, 0
+	if err := env.store.PutEvoReplay(replay); err != nil {
+		t.Fatal(err)
+	}
+	ExecutionHTTPStorage{Runs: selected.RunsRepo}.configure(env.h.deps)
+	proposal, _ := env.store.EvoProposal(proposalID)
+	if err := env.store.DB.Exec(`CREATE TRIGGER fail_replay_settlement BEFORE UPDATE ON evo_replays
+		BEGIN SELECT RAISE(ABORT, 'test replay settlement failure'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	pending := env.h.sweepProposal(proposal, time.Now().UTC())
+	durable, _ := env.store.EvoProposal(proposalID)
+	if pending.Status != domain.EvoProposalValidating || durable.Status != domain.EvoProposalValidating ||
+		durable.Summary.Finished != 0 || len(durable.Replays) != 1 || durable.Replays[0].Outcome != "" {
+		t.Fatalf("proposal completed without a durable replay: %+v", durable)
+	}
+	if err := env.store.DB.Exec("DROP TRIGGER fail_replay_settlement").Error; err != nil {
+		t.Fatal(err)
+	}
+	settled := env.h.sweepProposal(durable, time.Now().UTC())
+	if settled.Status != domain.EvoProposalPending || settled.Summary.Finished != 1 ||
+		len(settled.Replays) != 1 || settled.Replays[0].RunID != runID || settled.Replays[0].Outcome != domain.EvoOutcomeFixed {
+		t.Fatalf("replay was not reconciled after writes recovered: %+v", settled)
+	}
+}
+
+func TestEvolutionProposalKeepsUnreadableReplayLedgerPending(t *testing.T) {
+	env := newEvoTestEnv(t)
+	const proposalID, sourceID, runID = "evo-unreadable-ledger", "evo-ledger-source", "evo-ledger-replay"
+	env.seedRun(t, sourceID, "succeeded", "succeeded", "")
+	env.seedValidatingProposal(t, proposalID)
+	env.seedReplay(t, proposalID, sourceID, domain.Run{ID: runID, WorkflowID: env.wf.ID, Status: "succeeded"})
+	replay := env.store.EvoReplays(proposalID)[0]
+	proposal, _ := env.store.EvoProposal(proposalID)
+	if err := env.store.DB.Exec("UPDATE evo_replays SET payload = ? WHERE id = ?", `{"id":"different","proposalId":"evo-unreadable-ledger"}`, replay.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC().Add(3 * time.Hour)
+	if result := env.h.sweepProposal(proposal, now); result.Status != domain.EvoProposalValidating || result.Summary.Finished != 0 {
+		t.Fatalf("unreadable ledger changed the proposal: %+v", result)
+	}
+	path := "/api/evolution/proposals/" + proposalID + "/replays/" + replay.ID + "/compare"
+	requestJSONAuthed[map[string]any](t, env.router, env.user, http.MethodGet, path, nil, http.StatusServiceUnavailable)
+	if err := env.store.PutEvoReplay(replay); err != nil {
+		t.Fatal(err)
+	}
+	if result := env.h.sweepProposal(proposal, now); result.Status != domain.EvoProposalPending || result.Summary.Finished != 1 {
+		t.Fatalf("proposal did not resume after replay records were restored: %+v", result)
+	}
+}
+
+func TestEvolutionReplaySettlementUsesSelectedRunLineage(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(source, replay *domain.Run)
+		want string
+	}{
+		{"deleted replay", func(_, replay *domain.Run) { replay.ID = "" }, "回放运行已被删除"},
+		{"replay moved to another project", func(_, replay *domain.Run) { replay.ExecutionContext.ProjectID = "another-project" }, "回放运行不属于提案项目"},
+		{"different replay receipt", func(_, replay *domain.Run) { replay.ExecutionContext.EvolutionReplayID = "different-replay" }, "运行与当前回放记录不匹配"},
+		{"cancelled replay", func(_, replay *domain.Run) { replay.Status = "cancelled" }, "回放运行被取消"},
+		{"source moved to another project", func(source, _ *domain.Run) { source.ExecutionContext.ProjectID = "another-project" }, "原运行与提案项目或回放样本不匹配"},
+		{"source is itself a replay", func(source, _ *domain.Run) { source.ExecutionContext.Purpose = domain.RunPurposeEvolutionReplay }, "原运行与提案项目或回放样本不匹配"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newEvoTestEnv(t)
+			selected := cvAStore(t)
+			const projectID, proposalID = "evo-p", "evo-selected-replay-lineage"
+			const sourceID, runID = "selected-lineage-source", "selected-lineage-run"
+			project, _ := env.store.Project(projectID)
+			if err := selected.PutProject(project); err != nil {
+				t.Fatal(err)
+			}
+			source := env.seedRun(t, sourceID, "succeeded", "succeeded", "")
+			env.seedValidatingProposal(t, proposalID)
+			env.seedReplay(t, proposalID, sourceID, domain.Run{
+				ID: runID, WorkflowID: env.wf.ID, WorkflowSnapshot: env.wf, Status: "succeeded",
+			})
+			run, _ := env.store.Run(runID)
+			tc.edit(&source, &run)
+			if err := selected.PutRun(source); err != nil {
+				t.Fatal(err)
+			}
+			if run.ID != "" {
+				if err := selected.PutRun(run); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ExecutionHTTPStorage{Runs: selected.RunsRepo}.configure(env.h.deps)
+			proposal, _ := env.store.EvoProposal(proposalID)
+			env.h.sweepProposal(proposal, time.Now().UTC())
+			stored, _ := env.store.EvoProposal(proposalID)
+			if stored.Status != domain.EvoProposalFailed || len(stored.Replays) != 1 ||
+				stored.Replays[0].Outcome != domain.EvoOutcomeBlocked || stored.Replays[0].Error != tc.want ||
+				stored.Replays[0].RunID != runID || stored.Replays[0].SourceRunID != sourceID {
+				t.Fatalf("proposal used an unverified replay: %+v", stored)
+			}
+			control, ok := env.store.Run(runID)
+			if !ok || control.Status != "succeeded" {
+				t.Fatalf("settlement touched the control run: %+v", control)
+			}
+		})
 	}
 }

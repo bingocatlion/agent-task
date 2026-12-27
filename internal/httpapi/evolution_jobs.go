@@ -857,7 +857,11 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 	asset, assetOK := h.loadAsset(p.AssetKind, p.AssetID)
 	sopAssertions := h.proposalSOPAssertions(p)
 	sopBaseline := h.proposalSOPBaseline(p)
-	replays := h.repo.EvoReplays(p.ID)
+	replays, err := h.repo.ReadEvoReplays(p.ID)
+	if err != nil {
+		log.Printf("evolution proposal %s read replays: %v", p.ID, err)
+		return p
+	}
 	if len(replays) < p.ExpectedReplays {
 		if now.Sub(p.UpdatedAt) > timeout {
 			p.Status = domain.EvoProposalFailed
@@ -1004,6 +1008,7 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 		if before.Status != r.Status || before.Outcome != r.Outcome || !before.WaitingSince.Equal(r.WaitingSince) {
 			if err := h.repo.PutEvoReplay(*r); err != nil {
 				log.Printf("evolution replay %s persist: %v", r.ID, err)
+				*r = before
 			}
 		}
 	}

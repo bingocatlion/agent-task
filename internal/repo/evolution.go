@@ -747,19 +747,45 @@ func (r *EvolutionRepo) PutEvoReplay(v domain.EvoReplay) error {
 	})
 }
 
-func (r *EvolutionRepo) EvoReplays(proposalID string) []domain.EvoReplay {
+func (r *EvolutionRepo) replayRows(proposalID string) ([]evoReplayRow, error) {
 	var rows []evoReplayRow
-	if err := r.DB.Where("proposal_id = ?", proposalID).Order("created_at ASC, id ASC").Find(&rows).Error; err != nil {
+	err := r.DB.Where("proposal_id = ?", proposalID).Order("created_at ASC, id ASC").Find(&rows).Error
+	return rows, err
+}
+
+func (r *EvolutionRepo) EvoReplays(proposalID string) []domain.EvoReplay {
+	rows, err := r.replayRows(proposalID)
+	if err != nil {
 		return nil
 	}
 	out := make([]domain.EvoReplay, 0, len(rows))
 	for _, row := range rows {
-		var v domain.EvoReplay
-		if json.Unmarshal(row.Payload, &v) == nil {
-			out = append(out, v)
+		var replay domain.EvoReplay
+		if json.Unmarshal(row.Payload, &replay) == nil {
+			out = append(out, replay)
 		}
 	}
 	return out
+}
+
+// ReadEvoReplays returns the complete durable replay set or a read error.
+func (r *EvolutionRepo) ReadEvoReplays(proposalID string) ([]domain.EvoReplay, error) {
+	rows, err := r.replayRows(proposalID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.EvoReplay, 0, len(rows))
+	for _, row := range rows {
+		var replay domain.EvoReplay
+		if err := json.Unmarshal(row.Payload, &replay); err != nil {
+			return nil, fmt.Errorf("decode replay %q: %w", row.ID, err)
+		}
+		if replay.ID != row.ID || replay.ProposalID != proposalID || replay.RunID != row.RunID || replay.Status != row.Status {
+			return nil, fmt.Errorf("replay %q metadata differs from its record", row.ID)
+		}
+		out = append(out, replay)
+	}
+	return out, nil
 }
 
 func (r *EvolutionRepo) EvoReplay(id string) (domain.EvoReplay, bool) {

@@ -116,6 +116,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
 ## 4. MongoDB and ScyllaDB
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
+  - 9569e0b5 将 MongoDB 的 LOOP 历史列表、版本读取、发布及恢复绑定到 HTTP 已授权的项目和版本。发布与恢复在 MongoDB 事务内复核所选定义。验证项目迁出后旧请求无法读取目标版本、发布或恢复，目标项目也无法读取原项目的私有历史。同名通用模板与普通 LOOP 保持隔离。本地原生 MongoDB 8.0.32 副本集三轮通过 18 项，HTTP 目录回归通过 33 项、2 项环境条件跳过。ScyllaDB 共用相同快照比较逻辑并通过编译。相对正式基线新增 4 条可匹配本地语句命中。 [回执](mantis-mongodb-workflow-snapshot-9569e0b5-receipt.json)
   - 7b3c7901 的 MongoDB Runner 同提交复跑通过终端输出及产物、执行台派发与审批、Hub 原任务与 `tasks.md` 回写三项。已核对测试、夹具清理和覆盖文件摘要。首次失败发生在删除测试数据库时，该次外层夹具清理成功。 [真库专项](https://github.com/bingocatlion/agent-task/actions/runs/52044839236/job/160936459234) [复跑回执](mantis-mongodb-runner-daemon-contract-52044839236-attempt-2-receipt.json)
   - c66cfbd4 的 MongoDB 8.0.32 Linux 专项通过全部八项，已核验制品摘要、两项私有 Git 的授权 pack 凭据、两份原生构建和 56 份进程计数。相对上次整仓覆盖明细新增 27 条 Linux 匹配语句。 [回执](mantis-storage-checkout-and-settled-precision-5163c8ff-receipt.json) [Linux 专项](https://github.com/bingocatlion/agent-task/actions/runs/51960528886)
   - c66cfbd4 将私有 Git HTTPS 检出纳入原生浏览器覆盖率流程。组合进程经 Chrome 审批，独立 API/Worker 经 HTTP 审批，两项均通过本地 MongoDB 7.0.34 副本集与真实 Runner，核对私有仓库原提交、工作分支、产物及 Hub 原任务回写。两项各取得两次授权 Git pack 请求，新增 30 条匹配的本地语句命中。8.0.32 镜像在本机 Docker 内核启动被拒，发布线 8.0.32 已发起 Linux 复验。 [验收回执](mantis-storage-checkout-and-settled-precision-5163c8ff-receipt.json) [Linux 复验](https://github.com/bingocatlion/agent-task/actions/runs/51960528886)

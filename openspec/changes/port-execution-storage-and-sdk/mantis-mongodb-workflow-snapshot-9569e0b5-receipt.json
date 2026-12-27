@@ -1,0 +1,41 @@
+{
+  "source": "9569e0b5091c5a78fb29aaa737255164598fa4c3",
+  "isolated_mongodb": {
+    "native_mongodb": "db version v8.0.32",
+    "replica_members": 1,
+    "bind_address": "127.0.0.1",
+    "fixture_capabilities": "replica-set transactions",
+    "test_exit": 0,
+    "cleanup_exit": 0,
+    "fixture_removed": true,
+    "distribution": "vendor macOS ARM64 package, verified against the vendor-published SHA-256",
+    "distribution_sha256": "f81cb258434d548dca7244d599c82eb339043d8dedd0b1b807870c9d263117f2",
+    "rounds": 3,
+    "pass_events": 18,
+    "failed": 0,
+    "skipped": 0,
+    "log_sha256": "baf47641783bd58608f1ab3509a204e96b910339cc35194389583774e0aa4c13",
+    "coverage_profile_sha256": "15f14d6b1dfb77196d7c47742573290d0e08f6d8e9732561bde40d1ffb640cfe"
+  },
+  "http_catalog_regressions": {
+    "passed": 33,
+    "failed": 0,
+    "conditional_skips": [
+      "TestCatalogApprovalUsesSelectedMySQL",
+      "TestCatalogApprovalUsesSelectedPostgres"
+    ],
+    "log_sha256": "638b674ab3c97558501977de57acb5cdf543be123c6a1b2b118c631a760d593d"
+  },
+  "cases": [
+    "a project move fences a previously authorized history list, a single revision, publication and restore",
+    "the destination workflow cannot read or restore a revision belonging to the former project",
+    "rejected actions do not create history entries or publish a destination draft",
+    "the current revision publishes and restores normally and a stale editor is rejected",
+    "a regular snapshot cannot publish the generic template that later occupies its name; the correct generic snapshot can publish"
+  ],
+  "scylla": "store package compiles with the same authorization-snapshot comparison; no Scylla live fixture in this turn",
+  "coverage_comparison": {
+    "formal_source": "dd481d4264963373b1b6c02bea16668b10211e03",
+    "new_locally_matched_previously_uncovered_statements": 4
+  }
+}

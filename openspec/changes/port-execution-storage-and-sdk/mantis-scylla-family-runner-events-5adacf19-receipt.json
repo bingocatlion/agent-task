@@ -1,0 +1,43 @@
+{
+  "source": "5adacf19020319387e71e681fd130e459bb2945b",
+  "status": "runner_shell_http_continuity_and_scylla_family_task_events_verified",
+  "fixture": {
+    "node": "Server2",
+    "transport": "WireGuard ProxyJump",
+    "scope": "isolated loopback ScyllaDB single node, two Runner repositories and production admission coordinator",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "arch": "linux/amd64",
+    "binary_sha256": "8fcbc49c3a96019043f40e1ea3b4dfb5d912c59a7e5f58645e0d5de6ddb0a1c9",
+    "native_log_sha256": "14f1b39292abce7a2f2f1c717ba119126b9cb1bae635cdf0979b92de7533ea82",
+    "outer_log_sha256": "8b0ff8edd4dd9a3e3581ed3fb8f1a53869e30bd1aefa5b3372b686f5df545aff",
+    "events_by_test": {
+      "TestScyllaExecutionRunFamilyRunnerIntentAndClaim": 2
+    },
+    "pass_events": 2,
+    "failed": 0,
+    "skipped": 0,
+    "fixture_and_staging_removed": true
+  },
+  "local": {
+    "storage_pass_events": 192,
+    "storage_environment_skips": 234,
+    "storage_log_sha256": "b454dcdfd9a639f0b8385a952a2a0c4464f5a405708aa34de42da4eb28869721",
+    "http_pass_events": 8,
+    "http_log_sha256": "6960fcfd4610af7b3a60d50a916fcdb565338533e7712723b5e4c8bc146c1c8b",
+    "runner_pass_events": 24,
+    "runner_log_sha256": "b300ac9db7d63237c4d42f536564115266a8f18afddba0fd9e446c7dd1739a08",
+    "runner_scope": "the actual Runner polling/worker code and native shell through fixed HTTP and an isolated storage probe"
+  },
+  "proof": [
+    "preflight only announces an available family task and an old Runner continues through the ordinary queue",
+    "same Runner process retains its exact operation when all claim responses for one poll are lost and the next poll resumes it",
+    "real shell runs once in the original root workspace, renews its task lease and streams stdout before returning a declared output and the workspace identity",
+    "lost event and completion acknowledgements replay the original payload",
+    "ScyllaDB stores exact event sequences once, denies changed or expired events and reads the original events in order across API repositories"
+  ],
+  "remaining": [
+    "fresh nested run admission and automatic Worker staging, final combined real ScyllaDB HTTP plus Runner process across restarts",
+    "approval, release and original Hub writeback",
+    "authenticated migration and rollback, physical dual RF3, exact-source Platform gate and main publication"
+  ]
+}

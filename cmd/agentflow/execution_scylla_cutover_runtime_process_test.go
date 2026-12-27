@@ -767,23 +767,23 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			t.Fatalf("close the independent v42 returned MySQL reader: %v", err)
 		}
 		actor := projectstore.BusinessReportActor{UserID: identity.User.ID, LoginName: cutoverFixtureLogin, AllowlistedAdmin: true}
-		proof, err := authorizedCensus.ReadBusinessReportRunCatalog(ctx, domainID, actor, project)
-		if err != nil || !slices.ContainsFunc(proof.Runs, func(rev scylladb.BusinessReportRunRevision) bool {
+		liveCensus, err := authorizedCensus.ReadBusinessReportRunCatalog(ctx, domainID, actor, project)
+		if err != nil || !slices.ContainsFunc(liveCensus.Runs, func(rev scylladb.BusinessReportRunRevision) bool {
 			return rev.RunID == newRun.ID && rev.Status == "succeeded"
 		}) {
 			t.Fatalf("v42 scoped census omitted the live Runner result: %v", err)
 		}
-		proof, err = authorizedCensus.ReadBusinessReportRunCatalog(ctx, "unclassified", actor, myScyllaFixtureProject)
-		if err != nil || slices.ContainsFunc(proof.Runs, func(rev scylladb.BusinessReportRunRevision) bool {
+		liveCensus, err = authorizedCensus.ReadBusinessReportRunCatalog(ctx, "unclassified", actor, myScyllaFixtureProject)
+		if err != nil || slices.ContainsFunc(liveCensus.Runs, func(rev scylladb.BusinessReportRunRevision) bool {
 			return rev.RunID == myScyllaFixtureRun || rev.RunID == "run-sc-"+originalAddress
 		}) {
 			t.Fatalf("v42 scoped census did not isolate the historical Run: %v", err)
 		}
-		if !slices.ContainsFunc(proof.Runs, func(rev scylladb.BusinessReportRunRevision) bool {
+		if !slices.ContainsFunc(liveCensus.Runs, func(rev scylladb.BusinessReportRunRevision) bool {
 			return rev.RunID == historicalRunID && rev.Status == "succeeded"
-		}) || len(proof.ArchivedRuns) != 2 || !slices.ContainsFunc(proof.ArchivedRuns, func(rev scylladb.BusinessReportRunRevision) bool {
+		}) || len(liveCensus.ArchivedRuns) != 2 || !slices.ContainsFunc(liveCensus.ArchivedRuns, func(rev scylladb.BusinessReportRunRevision) bool {
 			return rev.RunID == myScyllaFixtureRun && rev.Status == "succeeded"
-		}) || slices.ContainsFunc(proof.ArchivedRuns, func(rev scylladb.BusinessReportRunRevision) bool {
+		}) || slices.ContainsFunc(liveCensus.ArchivedRuns, func(rev scylladb.BusinessReportRunRevision) bool {
 			return rev.RunID == "run-sc-"+originalAddress || rev.RunID == historicalRunID
 		}) {
 			t.Fatal("v42 did not keep the original Run and the same-project native Run in their verified cohorts")
@@ -895,6 +895,12 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		env[len(env)-1] = scyllaCutoverBusinessDigest + "=" + scyllaReverseReceiptDigest(familyReceiptRaw)
 		api, base = startAPI(strings.TrimPrefix(base, "http://"))
 		worker = startWorker()
+		session = viewerCookies[viewerCookie]
+		familyCatalogReport := assertReport()
+		if familyCatalogReport.Summary.TotalRuns != afterRestart.Summary.TotalRuns || familyCatalogReport.Summary.TotalTokens != afterRestart.Summary.TotalTokens {
+			t.Fatal("v46 report lost the verified v42 execution and Insight aggregates")
+		}
+		call(http.MethodGet, "/api/business-domain-report?businessDomainId="+domainID, nil, nil, http.StatusForbidden)
 		session = adminSession
 		if !strings.Contains(worker.runningLog(t), "schema_version=46") || read(myScyllaFixtureRun).ID != myScyllaFixtureRun {
 			t.Fatal("v46 runtime did not preserve the original MySQL Run")

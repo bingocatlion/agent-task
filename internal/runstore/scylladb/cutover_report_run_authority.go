@@ -17,7 +17,7 @@ type cutoverReportRunAuthorityKey struct{}
 
 func cutoverReportAuthority(ctx context.Context, session *gocql.Session, keyspace string) (*cutoverReportRunAuthority, error) {
 	audit, ok := cutoverRuntimeAudit(ctx, session, keyspace)
-	if !ok || audit.Version != scyllaCutoverNativeReportVersion {
+	if !ok || !supportsCutoverReportRuns(audit.Version) {
 		return nil, nil
 	}
 	authority, ok := ctx.Value(cutoverReportRunAuthorityKey{}).(*cutoverReportRunAuthority)
@@ -25,6 +25,10 @@ func cutoverReportAuthority(ctx context.Context, session *gocql.Session, keyspac
 		return nil, errBusinessReportRunCatalog
 	}
 	return authority, nil
+}
+
+func supportsCutoverReportRuns(version int) bool {
+	return version == scyllaCutoverNativeReportVersion || version == scyllaCutoverRunFamilyVersion
 }
 
 // Constructed by the API admission callback after both frozen SQL stores,
@@ -49,8 +53,7 @@ func newCutoverReportRunAuthority(session *gocql.Session, candidate MySQLScyllaC
 ) (*cutoverReportRunAuthority, error) {
 	index := slices.IndexFunc(extension.tables, func(table MySQLScyllaCutoverTable) bool { return table.Name == businessReportRunTable })
 	version := extension.appliedVersion()
-	if session == nil || imports == nil || len(evidence.raw) == 0 ||
-		(version != scyllaCutoverNativeReportVersion && version != scyllaCutoverRunFamilyVersion) ||
+	if session == nil || imports == nil || len(evidence.raw) == 0 || !supportsCutoverReportRuns(version) ||
 		index < 0 || extension.tables[index].ID == (gocql.UUID{}) {
 		return nil, errBusinessReportRunCatalog
 	}

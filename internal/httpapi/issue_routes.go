@@ -121,6 +121,16 @@ type clarificationSubmission struct {
 	Retry     bool                           `json:"retry"`
 }
 
+type clarificationWriteBackCatalog struct{ *deps }
+
+func (c clarificationWriteBackCatalog) Project(id string) (domain.Project, bool) {
+	return c.executionProject(id)
+}
+
+func (c clarificationWriteBackCatalog) Repository(id string) (domain.Repository, bool) {
+	return c.repositoryStorage().Repository(id)
+}
+
 func (h issuesHandlers) submitIssueClarification(c *gin.Context, issue domain.Issue) {
 	var request clarificationSubmission
 	if !decode(c, &request) {
@@ -141,7 +151,7 @@ func (h issuesHandlers) submitIssueClarification(c *gin.Context, issue domain.Is
 			assessment.WriteBackStatus = "skipped"
 		} else {
 			body := clarificationComment(issue, assessment.Summary)
-			if err := h.sync.WriteBackClarification(h.repo, issue, body); err != nil {
+			if err := h.sync.WriteBackClarification(clarificationWriteBackCatalog{h.deps}, issue, body); err != nil {
 				assessment.WriteBackStatus = "failed"
 				assessment.WriteBackError = err.Error()
 			} else {

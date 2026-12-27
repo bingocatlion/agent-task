@@ -659,7 +659,12 @@ func saveCreatedTrackerIssue(store IssueStoreAdapter, issue domain.Issue, previo
 // WriteBackClarification appends a clarification summary to the linked external
 // work item. It intentionally uses comments rather than replacing the original
 // description, so subsequent pulls cannot erase the clarification.
-func (s *Service) WriteBackClarification(store IssueStoreAdapter, issue domain.Issue, body string) error {
+type ClarificationWriteBackCatalog interface {
+	Project(id string) (domain.Project, bool)
+	Repository(id string) (domain.Repository, bool)
+}
+
+func (s *Service) WriteBackClarification(store ClarificationWriteBackCatalog, issue domain.Issue, body string) error {
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return fmt.Errorf("clarification summary is empty")

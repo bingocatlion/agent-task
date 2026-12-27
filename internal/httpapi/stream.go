@@ -150,7 +150,7 @@ func (h *streamHandlers) chatClarify(c *gin.Context) {
 		c.JSON(400, map[string]string{"error": "projectId is required"})
 		return
 	}
-	if _, ok := h.repo.Project(request.ProjectID); !ok {
+	if _, ok := h.executionProject(request.ProjectID); !ok {
 		c.JSON(400, map[string]string{"error": "project not found"})
 		return
 	}
@@ -179,13 +179,13 @@ func (h *streamHandlers) chatClarify(c *gin.Context) {
 	if issue.BaseBranch != "" || issue.RepositoryBranches != nil {
 		ids := issue.EffectiveRepositoryIDs()
 		if len(ids) == 0 {
-			if project, ok := h.repo.Project(issue.ProjectID); ok && project.DefaultRepositoryID != "" {
+			if project, ok := h.executionProject(issue.ProjectID); ok && project.DefaultRepositoryID != "" {
 				ids = []string{project.DefaultRepositoryID}
 			}
 		}
 		var repositories []domain.Repository
 		for _, id := range ids {
-			repository, ok := h.repo.Repository(id)
+			repository, ok := h.repositoryStorage().Repository(id)
 			if !ok || repository.ProjectID != issue.ProjectID {
 				c.JSON(400, map[string]string{"error": "repository must belong to issue project"})
 				return
@@ -438,7 +438,7 @@ func clarifyAssistantRounds(history []struct {
 // clarifyUser is the account a clarification analysis runs as.
 func (h *streamHandlers) clarifyUser(issue domain.Issue, request chatClarifyRequest) (domain.User, error) {
 	if request.ActorUserID == 0 {
-		return h.repo.ResponsibleUser(issue)
+		return h.issueStorage().ResponsibleUser(issue)
 	}
 	user, ok := h.repo.User(request.ActorUserID)
 	if !ok || user.ID == 0 {
@@ -544,7 +544,7 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 		repoIDs = []string{issue.RepositoryID}
 	}
 	if len(repoIDs) == 0 {
-		if project, ok := h.repo.Project(issue.ProjectID); ok && strings.TrimSpace(project.DefaultRepositoryID) != "" {
+		if project, ok := h.executionProject(issue.ProjectID); ok && strings.TrimSpace(project.DefaultRepositoryID) != "" {
 			repoIDs = []string{project.DefaultRepositoryID}
 		}
 	}
@@ -558,7 +558,7 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 	var analyses []repoAnalysis
 	var codeBaselines []string
 	for _, id := range repoIDs {
-		repo, ok := h.repo.Repository(id)
+		repo, ok := h.repositoryStorage().Repository(id)
 		if !ok {
 			analyses = append(analyses, repoAnalysis{id: id, reason: "仓库不存在"})
 			continue
@@ -827,7 +827,7 @@ func (h *streamHandlers) rememberClarifySession(issueID, sessionID string, userI
 	if issueID == "" || sessionID == "" {
 		return
 	}
-	_, _ = h.repo.PatchIssue(issueID, func(issue *domain.Issue) error {
+	_, _ = h.issueStorage().PatchIssue(issueID, func(issue *domain.Issue) error {
 		issue.Clarification.SessionID = sessionID
 		issue.Clarification.SessionUserID = userID
 		return nil

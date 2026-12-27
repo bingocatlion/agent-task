@@ -132,7 +132,7 @@ func (h *assistantHandlers) botIssueLabel(issue domain.Issue) string {
 		return issue.ExternalRef.ExternalID
 	}
 	key := "ISS"
-	if project, ok := h.repo.Project(issue.ProjectID); ok && strings.TrimSpace(project.Key) != "" {
+	if project, ok := h.executionProject(issue.ProjectID); ok && strings.TrimSpace(project.Key) != "" {
 		key = strings.TrimSpace(project.Key)
 	}
 	return key + "-" + strconv.Itoa(issue.Number)
@@ -177,21 +177,21 @@ func (h *assistantHandlers) findBotClarifyIssue(bot domain.NotificationBot, conv
 		if !ok {
 			return domain.Issue{}, "请带上需求编号，例如：澄清 LOOP-7。"
 		}
-		issue, found := h.repo.Issue(id)
+		issue, found := h.issueStorage().Issue(id)
 		if !found || issue.ProjectID != bot.ProjectID {
 			return domain.Issue{}, "没有找到这个会话里最近的需求，请带上需求编号，例如：澄清 LOOP-7。"
 		}
 		return issue, ""
 	}
-	if issue, ok := h.repo.Issue(ref); ok && issue.ProjectID == bot.ProjectID {
+	if issue, ok := h.issueStorage().Issue(ref); ok && issue.ProjectID == bot.ProjectID {
 		return issue, ""
 	}
-	project, _ := h.repo.Project(bot.ProjectID)
+	project, _ := h.executionProject(bot.ProjectID)
 	// The displayed key is authoritative: a platform requirement LOOP-1 and a
 	// synced GitHub issue #1 share issue.Number, and either key names exactly
 	// one of them. Looser number or title matches apply only when no key does.
 	var exact, matches []domain.Issue
-	for _, issue := range h.repo.Issues() {
+	for _, issue := range h.issueStorage().Issues() {
 		if issue.ProjectID != bot.ProjectID {
 			continue
 		}
@@ -277,8 +277,8 @@ func (h *assistantHandlers) runBotClarifyRound(bot domain.NotificationBot, sess 
 	if h.clarify == nil || h.clarify.jobs == nil {
 		return errors.New("澄清服务未就绪")
 	}
-	issue, ok := h.repo.Issue(sess.IssueID)
-	if !ok {
+	issue, ok := h.issueStorage().Issue(sess.IssueID)
+	if !ok || issue.ProjectID != bot.ProjectID {
 		return errors.New("需求不存在")
 	}
 	starter, err := h.botExecutionUser(bot, sess.StarterSender)
@@ -352,7 +352,7 @@ func (h *assistantHandlers) postBotClarify(bot domain.NotificationBot, sess doma
 }
 
 func (h *assistantHandlers) botClarifyIssueTitle(sess domain.BotClarifySession) string {
-	if issue, ok := h.repo.Issue(sess.IssueID); ok {
+	if issue, ok := h.issueStorage().Issue(sess.IssueID); ok && issue.ProjectID == sess.ProjectID {
 		return h.botIssueTitle(issue)
 	}
 	return "需求"
@@ -787,11 +787,11 @@ func (h *assistantHandlers) botClarifyStatus(sess domain.BotClarifySession) stri
 
 // botClarifySaver re-checks the save permission with current data.
 func (h *assistantHandlers) botClarifySaver(bot domain.NotificationBot, sess domain.BotClarifySession, user domain.User) bool {
-	project, ok := h.repo.Project(bot.ProjectID)
+	project, ok := h.executionProject(bot.ProjectID)
 	if !ok {
 		return false
 	}
-	issue, _ := h.repo.Issue(sess.IssueID)
+	issue, _ := h.issueStorage().Issue(sess.IssueID)
 	return domain.ClarifySaveAllowed(project, issue, sess, user.ID)
 }
 
@@ -866,7 +866,7 @@ func (h *assistantHandlers) botClarifySave(ctx context.Context, bot domain.Notif
 		})
 		return "澄清结果没有保存：" + reason
 	}
-	issue, ok := h.repo.Issue(claimed.IssueID)
+	issue, ok := h.issueStorage().Issue(claimed.IssueID)
 	if !ok || issue.ProjectID != bot.ProjectID {
 		return restore("需求不存在")
 	}
@@ -874,7 +874,7 @@ func (h *assistantHandlers) botClarifySave(ctx context.Context, bot domain.Notif
 	if err != nil {
 		return restore(err.Error())
 	}
-	if err := h.repo.PutIssue(saved); err != nil {
+	if err := h.issueStorage().PutIssue(saved); err != nil {
 		return restore(err.Error())
 	}
 	saved, writeBack := h.writeBackBotClarification(saved)
@@ -914,7 +914,7 @@ func (h *assistantHandlers) writeBackBotClarification(issue domain.Issue) (domai
 		assessment.WriteBackStatus, assessment.WriteBackError = "failed", "未配置外部需求同步"
 		note = "写回原单失败：未配置外部需求同步，可以在平台的需求详情里重试。"
 	default:
-		if err := h.sync.WriteBackClarification(h.repo, issue, clarificationComment(issue, assessment.Summary)); err != nil {
+		if err := h.sync.WriteBackClarification(clarificationWriteBackCatalog{h.deps}, issue, clarificationComment(issue, assessment.Summary)); err != nil {
 			assessment.WriteBackStatus, assessment.WriteBackError = "failed", err.Error()
 			note = "写回原单失败：" + truncateRunes(err.Error(), 200) + "。可以在平台的需求详情里重试。"
 		} else {
@@ -923,7 +923,7 @@ func (h *assistantHandlers) writeBackBotClarification(issue domain.Issue) (domai
 		}
 	}
 	issue.Clarification = assessment
-	if err := h.repo.PutIssue(issue); err != nil {
+	if err := h.issueStorage().PutIssue(issue); err != nil {
 		log.Printf("bot clarification write-back state not saved issue=%s: %v", issue.ID, err)
 	}
 	return issue, note

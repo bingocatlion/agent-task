@@ -13,6 +13,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/notification"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
@@ -72,6 +73,70 @@ func TestClarifyStreamUsesStoredOutcomeWhenJobClosesWithoutTerminalEvent(t *test
 				t.Fatalf("unexpected terminal stream: %q", body)
 			}
 		})
+	}
+}
+
+func TestIssueClarifyUsesSelectedExecutionStorage(t *testing.T) {
+	testIssueClarifySelectedStorage(t, cvAStore(t))
+}
+
+func TestIssueClarifyUsesSelectedMySQL(t *testing.T) {
+	testIssueClarifySelectedStorage(t, openSelectedMySQLFixture(t))
+}
+
+func TestIssueClarifyUsesSelectedPostgres(t *testing.T) {
+	testIssueClarifySelectedStorage(t, openSelectedPostgresFixture(t))
+}
+
+func testIssueClarifySelectedStorage(t *testing.T, selected *repo.Store) {
+	t.Helper()
+	control := cvAStore(t)
+	project := domain.Project{ID: "clarification-selection", Name: "Clarification workspace"}
+	for _, store := range []*repo.Store{control, selected} {
+		if err := store.PutProject(project); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shadow := domain.Issue{ID: "clarify-selected", ProjectID: project.ID, Title: "Control copy", Status: "backlog"}
+	if err := control.PutIssue(shadow); err != nil {
+		t.Fatal(err)
+	}
+	requirement := shadow
+	requirement.Title = "Selected requirement"
+	if err := selected.PutIssue(requirement); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	execution := engine.New(control, runtime.NewManager(t.TempDir()))
+	stores := ExecutionHTTPStorage{Issues: selected.IssuesRepo, Projects: selected.ProjectsRepo}
+	handler, background := NewWithNotificationsAndBackground(ctx, control, execution, tracker.NewService(),
+		"", "", notification.New(control), BackgroundOptions{ExecutionStorage: stores})
+	defer background.Stop()
+
+	request := httptest.NewRequest(http.MethodPost, "/api/issues/clarify-selected/chat-clarify",
+		strings.NewReader(`{"message":"Verify this requirement"}`))
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("clarification status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	var result struct{ Issue domain.Issue }
+	if err := json.Unmarshal(recorder.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := selected.Issue(requirement.ID)
+	if !ok || result.Issue.Title != requirement.Title || got.Title != requirement.Title ||
+		got.Clarification.Status != domain.ClarificationInProgress || got.Clarification.StartedAt.IsZero() ||
+		len(got.Clarification.Questions) == 0 || len(got.Clarification.History) != 2 {
+		t.Fatalf("clarification did not persist the selected requirement: %+v", got)
+	}
+	if original, ok := control.Issue(shadow.ID); !ok || original.Title != shadow.Title ||
+		!original.Clarification.StartedAt.IsZero() || len(original.Clarification.History) != 0 {
+		t.Fatalf("control requirement was written: %+v", original)
 	}
 }
 

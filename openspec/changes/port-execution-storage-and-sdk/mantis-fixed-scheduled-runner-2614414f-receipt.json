@@ -1,0 +1,35 @@
+{
+  "source": "2614414fcff826e5386742c62b67d21a569c4dfa",
+  "regression_baseline": {
+    "source": "94c8c23fe230fc023c0e6e0c331af29c27a7e099",
+    "exit_code": 1,
+    "failed_cases": [
+      "TestScheduledTurnUsesSelectedAccountAndConversation/resume_pinned_job_and_settle_selected_reply",
+      "TestScheduleJobUsesSaversDefaultRunnerLogin/claude-code",
+      "TestScheduleJobUsesSaversDefaultRunnerLogin/agy"
+    ],
+    "log_sha256": "e09dcad3b62ed2f6af907681db0ccbed0aee1905a4eaabdcbe130df0c12052c0"
+  },
+  "local_http": {
+    "consecutive_runs": 3,
+    "pass_events": 366,
+    "failed": 0,
+    "skip_events": 6,
+    "conditional_cases": [
+      "TestDeletingConversationRemovesItsWorkspace",
+      "TestScheduleUIDemoServer"
+    ],
+    "log_sha256": "04b983167d0ccd576546683e1283956b6a75d3e361859cb55d59e132564ff912",
+    "cover_profile_sha256": "ea09e34eba19ee1f0401ce5eed43a6a6da8d63fdef70a00a49288523af37744a",
+    "previously_uncovered_statements_in_unchanged_blocks": 1,
+    "comparison_source": "dd481d4264963373b1b6c02bea16668b10211e03"
+  },
+  "fixture": "SQLite project, account, runner and conversation stores with in-process Runner protocol responses",
+  "tested_behaviors": [
+    "saving uses the persisted fixed session after clearing the default Runner",
+    "changing the default Runner continues the same conversation on its authorized original Runner",
+    "an offline pinned Runner rejects execution before adding a turn even with a personal API key or another default",
+    "revocation leaves the prior conversation in place and starts a fresh authorized fallback when available",
+    "a pinned cloud session uses selected account credentials and keeps its execution pool when a personal Runner is available"
+  ]
+}

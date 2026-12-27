@@ -116,6 +116,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
 ## 4. MongoDB and ScyllaDB
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
+  - 1924332a 接入 MongoDB 普通 LOOP 的删除入口。删除事务复核已授权版本、活跃与排队 Run，以及未关闭需求的主绑定和附加绑定。固定派发、项目自动派发与新需求绑定参与同一项目或共享 LOOP 的并发校验。完成的 Run 保留原快照，原派发键仍可重放。MongoDB 8.0.32 本机副本集的 HTTP 和仓储验收三轮共 39 个通过事件，无跳过，夹具已清理。目录兼容回归通过 33 项，2 项条件跳过。ScyllaDB 删除与最终物理容量仍待验收。 [回执](mantis-mongodb-workflow-deletion-1924332a-receipt.json)
   - 9569e0b5 将 MongoDB 的 LOOP 历史列表、版本读取、发布及恢复绑定到 HTTP 已授权的项目和版本。发布与恢复在 MongoDB 事务内复核所选定义。验证项目迁出后旧请求无法读取目标版本、发布或恢复，目标项目也无法读取原项目的私有历史。同名通用模板与普通 LOOP 保持隔离。本地原生 MongoDB 8.0.32 副本集三轮通过 18 项，HTTP 目录回归通过 33 项、2 项环境条件跳过。ScyllaDB 共用相同快照比较逻辑并通过编译。相对正式基线新增 4 条可匹配本地语句命中。 [回执](mantis-mongodb-workflow-snapshot-9569e0b5-receipt.json)
   - 7b3c7901 的 MongoDB Runner 同提交复跑通过终端输出及产物、执行台派发与审批、Hub 原任务与 `tasks.md` 回写三项。已核对测试、夹具清理和覆盖文件摘要。首次失败发生在删除测试数据库时，该次外层夹具清理成功。 [真库专项](https://github.com/bingocatlion/agent-task/actions/runs/52044839236/job/160936459234) [复跑回执](mantis-mongodb-runner-daemon-contract-52044839236-attempt-2-receipt.json)
   - c66cfbd4 的 MongoDB 8.0.32 Linux 专项通过全部八项，已核验制品摘要、两项私有 Git 的授权 pack 凭据、两份原生构建和 56 份进程计数。相对上次整仓覆盖明细新增 27 条 Linux 匹配语句。 [回执](mantis-storage-checkout-and-settled-precision-5163c8ff-receipt.json) [Linux 专项](https://github.com/bingocatlion/agent-task/actions/runs/51960528886)

@@ -1,0 +1,35 @@
+{
+  "source": "1924332a6ba0585bb678dc134f4769feb1ecf61e",
+  "native_fixture": {
+    "native_mongodb": "db version v8.0.32",
+    "replica_members": 1,
+    "bind_address": "127.0.0.1",
+    "fixture_capabilities": "replica-set transactions",
+    "test_exit": 0,
+    "cleanup_exit": 0,
+    "fixture_removed": true,
+    "vendor_package_sha256": "f81cb258434d548dca7244d599c82eb339043d8dedd0b1b807870c9d263117f2",
+    "repetitions": 3,
+    "http_pass_events": 18,
+    "storage_pass_events": 21,
+    "failed": 0,
+    "skipped": 0,
+    "log_sha256": "845f8b6128e1b031966f31697e3a825ae0ad484f35e46d1164b86647ec903a00",
+    "coverage_profile_sha256": "f3c07c4d565b79506b743f7b9eeefbcc18ed38fe22a88b4819971a6b1791d3f1"
+  },
+  "catalog_regression": {
+    "passed": 33,
+    "failed": 0,
+    "conditional_skips": 2,
+    "log_sha256": "f11e10e79d5cbf77559c02c002d067f432685fbbf324b8436b18ff8742796936"
+  },
+  "verified": [
+    "the regular authenticated HTTP route rejects viewer deletion and blocks an open Issue before allowing deletion",
+    "the MongoDB transaction checks active Runs, queued work, primary Issue bindings and alternate SOP bindings",
+    "fixed-target admission and project automatic scheduling contend with removal for the same workflow reference",
+    "new private and shared Issue bindings are serialized against deletion",
+    "completed historical Runs keep their workflow snapshots and original dispatch keys still replay",
+    "a closed Issue cannot reopen against a deleted workflow"
+  ],
+  "scope": "MongoDB local single-member replica-set transaction and HTTP acceptance. ScyllaDB conditional deletion, release capacity and exact final Platform gates remain open."
+}

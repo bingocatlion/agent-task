@@ -254,6 +254,12 @@ func (r *RunsRepo) replayFamilyDispatch(ctx context.Context, dispatch runstore.D
 	if runner != "" && record.Slot.RunnerID != runner {
 		return domain.Run{}, ErrFixedRunAdmissionConflict
 	}
+	return r.readPublicFamilyRoot(ctx, source, record)
+}
+
+// A sealed source stays readable until the Worker publishes the family head.
+// readHandoffRoot reports an integrity error if an existing head loses its graph.
+func (r *RunsRepo) readPublicFamilyRoot(ctx context.Context, source runFamilySource, record runFamilyHandoffRecord) (domain.Run, error) {
 	root, err := r.families.readHandoffRoot(ctx, record)
 	if errors.Is(err, gocql.ErrNotFound) {
 		root, err = source.root(record)

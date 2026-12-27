@@ -680,16 +680,11 @@ func (r *RunsRepo) loadRun(ctx context.Context, id string) (domain.Run, error) {
 	}
 	command, err := r.readPublicRunCommand(ctx, id, "run_payload", true)
 	if errors.Is(err, ErrRunFamilyOwnsExecution) {
-		_, receipt, err := r.readRunFamilyHandoff(ctx, id)
+		source, receipt, err := r.readRunFamilyHandoff(ctx, id)
 		if err != nil {
 			return domain.Run{}, err
 		}
-		run, err := r.families.readHandoffRoot(ctx, receipt)
-		if errors.Is(err, gocql.ErrNotFound) {
-			return domain.Run{}, ErrRunCommitUnknown
-		}
-		assignLease(&run, runstore.Lease{})
-		return run, err
+		return r.readPublicFamilyRoot(ctx, source, receipt)
 	}
 	if err != nil {
 		return domain.Run{}, err

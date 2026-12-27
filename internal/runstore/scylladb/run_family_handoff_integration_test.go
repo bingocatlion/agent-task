@@ -93,6 +93,14 @@ func TestScyllaExecutionRunFamilyHandoffFreezesOriginalLease(t *testing.T) {
 	if err != nil || replayed.ID != held.RunID || replayed.OwnerInstanceID != "" || !replayed.LeaseUntil.IsZero() {
 		t.Fatalf("dispatch replay during handoff lost its identity or exposed a Worker lease: %q, %v", replayed.ID, err)
 	}
+	detail, err := peer.ReadRunSnapshot(held.RunID)
+	if err != nil || detail.ID != replayed.ID || detail.Revision != replayed.Revision || detail.OwnerInstanceID != "" ||
+		!detail.LeaseUntil.IsZero() || detail.Nodes["call-child"] == nil || detail.Nodes["call-child"].Status != "pending" {
+		t.Fatalf("direct Run read during handoff differed from dispatch replay: %q, %v", detail.ID, err)
+	}
+	if _, err := peer.families.readHead(ctx, held.RunID); !errors.Is(err, gocql.ErrNotFound) {
+		t.Fatalf("a public Run read published the family head: %v", err)
+	}
 	if _, err := peer.RunForDispatch(dispatch.ProjectID, dispatch.DispatchKey, "wrong"); !errors.Is(err, runstore.ErrRunDispatchConflict) {
 		t.Fatalf("a conflicting dispatch key resolved during the handoff: %v", err)
 	}

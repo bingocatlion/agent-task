@@ -11,7 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"agentflow/internal/accountstore"
+	"agentflow/internal/apperr"
+	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
+	"agentflow/internal/runstore"
+	"agentflow/internal/workflowstore"
 
 	"github.com/gocql/gocql"
 )
@@ -156,6 +161,144 @@ func TestScyllaExecutionWorkflowReferenceFences(t *testing.T) {
 			}
 		}
 	})
+	t.Run("workflow-authority-recovers-blockers-and-retains-original-deletion", func(t *testing.T) {
+		testWorkflowDeletionCoordinator(t, ctx, session, peer, keyspace, runs)
+	})
+}
+
+func testWorkflowDeletionCoordinator(t *testing.T, ctx context.Context, session, peer *gocql.Session,
+	keyspace string, runs *RunsRepo,
+) {
+	t.Helper()
+	first, err := OpenWorkflowsRepo(ctx, session, keyspace, workflowstore.Lookups{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := OpenWorkflowsRepo(ctx, peer, keyspace, workflowstore.Lookups{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := OpenAccountsRepo(ctx, session, keyspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects, err := OpenProjectsRepo(ctx, session, keyspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issues, err := OpenIssuesRepo(ctx, session, keyspace, projects, accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, _, err := accounts.RegisterLocalAccount("workflow-delete-owner", "fixture-local-deletion-password", accountstore.SignupPolicy{AllowBootstrap: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := domain.Project{ID: "delete-coordinator-project", Name: "Delete coordinator", OwnerID: owner.ID}
+	if err := projects.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	definition := saveScyllaWorkflow(t, first, domain.WorkflowDefinition{ID: "delete-coordinator-loop",
+		Name: "Delete coordinator", ProjectID: project.ID, AutoSelectSandbox: true})
+	proposal := scyllaRunFixture(project.ID)
+	proposal.WorkflowID, proposal.WorkflowSnapshot.ID = definition.ID, definition.ID
+	dispatch := runstore.Dispatch{ProjectID: project.ID, DispatchKey: "delete-blocking-run", Fingerprint: strings.Repeat("b", 64)}
+	active, created, err := runs.CreateDispatchedRunContext(ctx, proposal, dispatch)
+	if err != nil || !created {
+		t.Fatalf("could not publish the real Run reference: %v", err)
+	}
+	initial, err := first.beginWorkflowDeletion(ctx, definition)
+	if err != nil || initial.phase != workflowDeleteFrozen {
+		t.Fatalf("could not persist the workflow freeze: %+v %v", initial, err)
+	}
+	if replay, err := second.beginWorkflowDeletion(ctx, definition); err != nil || replay != initial {
+		t.Fatalf("a second API did not adopt the original workflow freeze: %+v %v", replay, err)
+	}
+	edit := definition
+	edit.Description = "must wait for the deletion attempt"
+	_, err = second.SaveWorkflow(edit)
+	requireScyllaWorkflowError(t, err, apperr.Conflict)
+	if err := second.PutGenericTemplate(workflowstore.GenericTemplate{Workflow: definition}); err == nil {
+		t.Fatal("a concurrent generic import shadowed the frozen definition")
+	}
+	if err := second.DeleteWorkflow(definition.ID); err == nil {
+		t.Fatal("legacy deletion bypassed the fenced coordinator")
+	}
+	part := workflowReferencePartition{workflow: definition.ID, generation: initial.generation, shard: 0}
+	command := referenceFenceCommand("coordinator-pending", 0)
+	if err := first.references.initialize(ctx, part); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.references.reserve(ctx, part, 0, command); err != nil {
+		t.Fatal(err)
+	}
+	if record, err := second.resumeWorkflowDeletion(ctx, initial.workflowDeletionTicket, runs, issues); !errors.Is(err, errWorkflowDeletePending) || record != initial {
+		t.Fatalf("pending work did not preserve the original freeze: %+v %v", record, err)
+	}
+	if err := second.references.settleConfirmed(ctx, part, command); err != nil {
+		t.Fatal(err)
+	}
+	if record, err := second.resumeWorkflowDeletion(ctx, initial.workflowDeletionTicket, runs, issues); err != nil || record.phase != workflowDeleteAborted {
+		t.Fatalf("the real Run reference did not abort the deletion: %+v %v", record, err)
+	}
+	if err := first.references.freezeWorkflowShard(ctx, initial.workflowDeletionTicket, part); !errors.Is(err, errWorkflowDeleteStale) {
+		t.Fatalf("a delayed first attempt re-froze the restored shard: %v", err)
+	}
+	if err := runs.TryAcquireRunLease(active.ID, "workflow-delete-runner", 0, 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	terminal, found := runs.RunState(active.ID)
+	if !found {
+		t.Fatal("leased Run is missing")
+	}
+	terminal.Status = "succeeded"
+	if err := runs.PutRun(terminal); err != nil {
+		t.Fatal(err)
+	}
+	issue := domain.Issue{ID: "delete-coordinator-issue", ProjectID: project.ID, Title: "Open dependent requirement", WorkflowID: definition.ID}
+	if err := issues.PutIssueForScope(ctx, issue, "", false); err != nil {
+		t.Fatal(err)
+	}
+	blocked, err := first.beginWorkflowDeletion(ctx, definition)
+	if err != nil || blocked.openEpoch != 2 || blocked.operation == initial.operation {
+		t.Fatalf("a later operation did not use a new epoch and identity: %+v %v", blocked, err)
+	}
+	if record, err := first.resumeWorkflowDeletion(ctx, blocked.workflowDeletionTicket, runs, issues); err != nil || record.phase != workflowDeleteAborted {
+		t.Fatalf("the real Issue reference did not abort the deletion: %+v %v", record, err)
+	}
+	if _, err := issues.PatchIssue(issue.ID, func(current *domain.Issue) error {
+		current.WorkflowID = "replacement-loop"
+		current.SOPBindings = nil
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	edit = saveScyllaWorkflow(t, second, edit)
+	final, err := first.beginWorkflowDeletion(ctx, edit)
+	if err != nil || final.openEpoch != 4 || final.revision != edit.Revision {
+		t.Fatalf("could not freeze the latest edited snapshot: %+v %v", final, err)
+	}
+	if err := first.references.freezeWorkflowShard(ctx, final.workflowDeletionTicket, part); err != nil {
+		t.Fatal(err)
+	}
+	result, err := second.resumeWorkflowDeletion(ctx, final.workflowDeletionTicket, runs, issues)
+	if err != nil || result.phase != workflowDeleteCommitted {
+		t.Fatalf("a different API could not resume and complete the deletion: %+v %v", result, err)
+	}
+	if _, found := first.Workflow(definition.ID); found {
+		t.Fatal("committed deletion left the old definition visible")
+	}
+	history, err := first.row(ctx, edit.ID, false, edit.Revision)
+	if err != nil || !history.live() || history.generation != final.generation {
+		t.Fatalf("deletion lost the latest historical snapshot: %+v %v", history, err)
+	}
+	recreated := saveScyllaWorkflow(t, first, domain.WorkflowDefinition{ID: edit.ID, Name: "New generation", ProjectID: project.ID, AutoSelectSandbox: true})
+	if replay, err := first.resumeWorkflowDeletion(ctx, final.workflowDeletionTicket, runs, issues); err != nil || replay != result {
+		t.Fatalf("recreating the ID changed its old deletion receipt: %+v %v", replay, err)
+	}
+	if current, found := second.Workflow(recreated.ID); !found || current.Revision != recreated.Revision || current.Name != recreated.Name {
+		t.Fatal("replaying a deleted generation touched its replacement")
+	}
 }
 
 func referenceFenceCommand(prefix string, shard int) workflowReferenceCommand {

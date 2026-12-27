@@ -325,6 +325,9 @@ func (r *WorkflowsRepo) DeleteWorkflow(id string) error {
 	if !validProjectID(id) {
 		return workflowNotFound()
 	}
+	if r.references.table != "" {
+		return apperr.New(apperr.Conflict, "workflow deletion requires the fenced coordinator")
+	}
 	_, err := mutateWorkflow(func(ctx context.Context) (struct{}, error) {
 		current, err := r.row(ctx, id, false, 0)
 		if err != nil {
@@ -441,13 +444,14 @@ func (r *WorkflowsRepo) insertWorkflowRow(batch *gocql.Batch, row workflowRow) {
 		row.generation, row.revision, row.project, row.deleted, row.op, row.updatedNS, row.payload)
 }
 
-func (r *WorkflowsRepo) writeWorkflow(ctx context.Context, current, next workflowRow, history, genericFence *workflowRow) error {
-	if err := next.check(); err != nil {
-		return err
-	}
+func (r *WorkflowsRepo) workflowWriteBatch(ctx context.Context) *gocql.Batch {
 	batch := r.session.Batch(gocql.LoggedBatch).WithContext(ctx).SerialConsistency(gocql.LocalSerial).
 		DefaultTimestamp(false).RetryPolicy(&gocql.SimpleRetryPolicy{NumRetries: 0})
 	batch.SetConsistency(gocql.LocalQuorum)
+	return batch
+}
+
+func (r *WorkflowsRepo) updateWorkflowHead(batch *gocql.Batch, current, next workflowRow) {
 	if current.exists() {
 		batch.Query("UPDATE "+r.authority+" SET row_version=?,generation=?,revision=?,project_id=?,deleted=?,operation_id=?,updated_ns=?,payload=?"+
 			" WHERE workflow_id=? AND generic=? AND revision_key=0 IF row_version=? AND operation_id=?",
@@ -456,6 +460,34 @@ func (r *WorkflowsRepo) writeWorkflow(ctx context.Context, current, next workflo
 	} else {
 		r.insertWorkflowRow(batch, next)
 	}
+}
+
+func (r *WorkflowsRepo) requireGenericHead(batch *gocql.Batch, current workflowRow, operation gocql.UUID) {
+	if current.exists() {
+		r.guardWorkflowHead(batch, current)
+		return
+	}
+	r.insertWorkflowRow(batch, workflowRow{
+		id: current.id, generic: true, version: 1, deleted: true, op: operation, updatedNS: time.Now().UnixNano(),
+	})
+}
+
+func (r *WorkflowsRepo) guardWorkflowHead(batch *gocql.Batch, current workflowRow) {
+	batch.Query("UPDATE "+r.authority+" SET row_version=? WHERE workflow_id=? AND generic=? AND revision_key=0"+
+		" IF row_version=? AND operation_id=?", current.version, current.id, current.generic, current.version, current.op)
+}
+
+func (r *WorkflowsRepo) writeWorkflow(ctx context.Context, current, next workflowRow, history, genericFence *workflowRow) error {
+	if err := next.check(); err != nil {
+		return err
+	}
+	batch := r.workflowWriteBatch(ctx)
+	if r.references.table != "" {
+		if err := r.fenceWorkflowEdit(ctx, batch, next.id, next.op); err != nil {
+			return err
+		}
+	}
+	r.updateWorkflowHead(batch, current, next)
 	if history != nil {
 		r.insertWorkflowRow(batch, *history)
 	}
@@ -466,14 +498,7 @@ func (r *WorkflowsRepo) writeWorkflow(ctx context.Context, current, next workflo
 		if genericFence.live() {
 			return errWorkflowRetry
 		}
-		if genericFence.exists() {
-			batch.Query("UPDATE "+r.authority+" SET row_version=? WHERE workflow_id=? AND generic=true AND revision_key=0"+
-				" IF row_version=? AND operation_id=?", genericFence.version, next.id, genericFence.version, genericFence.op)
-		} else {
-			r.insertWorkflowRow(batch, workflowRow{
-				id: next.id, generic: true, version: 1, deleted: true, op: next.op, updatedNS: time.Now().UnixNano(),
-			})
-		}
+		r.requireGenericHead(batch, *genericFence, next.op)
 	}
 	applied, result, err := r.session.MapExecuteBatchCAS(batch, make(map[string]any))
 	if result != nil {

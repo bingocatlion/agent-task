@@ -48,6 +48,7 @@ type WorkflowsRepo struct {
 	authority    string
 	candidates   string
 	lookups      workflowstore.Lookups
+	references   workflowReferenceFence
 	currentReads closedReadCohort[string, workflowHeads]
 }
 
@@ -59,8 +60,12 @@ func OpenWorkflowsRepo(ctx context.Context, session *gocql.Session, keyspace str
 	if audit.Version < 4 || audit.Version != audit.TargetVersion {
 		return nil, errors.New("ScyllaDB execution workflow catalog requires explicit upgrade")
 	}
-	return &WorkflowsRepo{session: session, authority: qualifiedTable(keyspace, workflowTable),
-		candidates: qualifiedTable(keyspace, workflowBucketTable), lookups: lookups}, nil
+	repo := &WorkflowsRepo{session: session, authority: qualifiedTable(keyspace, workflowTable),
+		candidates: qualifiedTable(keyspace, workflowBucketTable), lookups: lookups}
+	if isWorkflowReferenceCatalogRelease(audit.History[audit.Version-1]) {
+		repo.references = workflowReferenceFence{session: session, table: qualifiedTable(keyspace, workflowReferenceFenceTable)}
+	}
+	return repo, nil
 }
 
 type workflowRow struct {

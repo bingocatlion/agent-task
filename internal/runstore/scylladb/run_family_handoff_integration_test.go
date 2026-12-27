@@ -165,6 +165,43 @@ func prepareFamilyHandoffFixture(t *testing.T, ctx context.Context, session *goc
 	store *RunsRepo, queue *FixedAdmissionQueue,
 ) (FixedAdmissionTicket, FixedWorkerClaim, runstore.Dispatch) {
 	t.Helper()
+	run, dispatch := createFamilyHandoffRun(t, ctx, session, keyspace, store)
+	runner := run.ExecutionContext.ExecutionRunnerID
+	queued := enqueueFixedRunTest(t, ctx, queue, runner, run.ID)
+	if _, err := store.AttachFixedRunTicket(ctx, queued); err != nil {
+		t.Fatal(err)
+	}
+	held := reserveFixedRunTest(t, ctx, queue, queued)
+	if _, err := store.ConfirmFixedRunHeld(ctx, held); err != nil {
+		t.Fatal(err)
+	}
+	guard := WorkerClaimGuard{RunID: held.RunID, OperationID: newFixedRunTestOp(t), Epoch: 1}
+	if _, err := store.PrepareFixedWorkerClaim(ctx, held, "original-worker", guard, 25*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	grant, err := store.grantFixedWorkerClaim(ctx, guard, time.Minute, time.Time{})
+	if err != nil || !grant.Live {
+		t.Fatalf("original Worker did not acquire the Runner slot: %v", err)
+	}
+	return held, grant, dispatch
+}
+
+func createFamilyHandoffRun(t *testing.T, ctx context.Context, session *gocql.Session, keyspace string, store *RunsRepo) (domain.Run, runstore.Dispatch) {
+	t.Helper()
+	proposal, dispatch := familyHandoffProposal(t, ctx, session, keyspace, []domain.WorkflowNode{
+		{ID: "call-child", Type: "sop", SOPWorkflowID: "family-handoff-child"},
+	}, nil)
+	run, fresh, err := store.CreateFixedAdmissionRun(ctx, proposal, dispatch)
+	if err != nil || !fresh {
+		t.Fatalf("create the original admitted Run: %t, %v", fresh, err)
+	}
+	return run, dispatch
+}
+
+func familyHandoffProposal(t *testing.T, ctx context.Context, session *gocql.Session, keyspace string,
+	nodes []domain.WorkflowNode, edges []domain.WorkflowEdge,
+) (domain.Run, runstore.Dispatch) {
+	t.Helper()
 	const project, runner = "family-handoff-project", "family-handoff-runner"
 	accounts, err := OpenAccountsRepo(ctx, session, keyspace)
 	if err != nil {
@@ -188,7 +225,7 @@ func prepareFamilyHandoffFixture(t *testing.T, ctx context.Context, session *goc
 	root := scyllaFamilyRootFixture(t)
 	workflow := saveScyllaWorkflow(t, workflows, domain.WorkflowDefinition{
 		ID: "family-handoff-loop", Name: "Family handoff", ProjectID: project, AutoSelectSandbox: true,
-		Nodes: []domain.WorkflowNode{{ID: "call-child", Type: "sop", SOPWorkflowID: "family-handoff-child"}},
+		Nodes: nodes, Edges: edges,
 	})
 	workflow, err = workflows.PublishWorkflow(workflow.ID)
 	if err != nil {
@@ -202,27 +239,10 @@ func prepareFamilyHandoffFixture(t *testing.T, ctx context.Context, session *goc
 	proposal.ExecutionContext.WorkflowID, proposal.ExecutionContext.WorkflowVersion = workflow.ID, workflow.Version
 	proposal.ExecutionContext.RunnerWorkspaceLayout = domain.RunnerWorkspaceLayoutShared
 	proposal.ExecutionContext.ResponsibleUserID = owner.ID
-	proposal.Nodes = map[string]*domain.NodeRun{"call-child": {NodeID: "call-child", Status: "pending"}}
+	proposal.Nodes = make(map[string]*domain.NodeRun, len(nodes))
+	for _, node := range nodes {
+		proposal.Nodes[node.ID] = &domain.NodeRun{NodeID: node.ID, Status: "pending"}
+	}
 	dispatch := runstore.Dispatch{ProjectID: project, DispatchKey: "run-family-handoff", Fingerprint: "original-handoff"}
-	run, fresh, err := store.CreateFixedAdmissionRun(ctx, proposal, dispatch)
-	if err != nil || !fresh {
-		t.Fatalf("create the original admitted Run: %t, %v", fresh, err)
-	}
-	queued := enqueueFixedRunTest(t, ctx, queue, runner, run.ID)
-	if _, err := store.AttachFixedRunTicket(ctx, queued); err != nil {
-		t.Fatal(err)
-	}
-	held := reserveFixedRunTest(t, ctx, queue, queued)
-	if _, err := store.ConfirmFixedRunHeld(ctx, held); err != nil {
-		t.Fatal(err)
-	}
-	guard := WorkerClaimGuard{RunID: held.RunID, OperationID: newFixedRunTestOp(t), Epoch: 1}
-	if _, err := store.PrepareFixedWorkerClaim(ctx, held, "original-worker", guard, 25*time.Second); err != nil {
-		t.Fatal(err)
-	}
-	grant, err := store.grantFixedWorkerClaim(ctx, guard, time.Minute, time.Time{})
-	if err != nil || !grant.Live {
-		t.Fatalf("original Worker did not acquire the Runner slot: %v", err)
-	}
-	return held, grant, dispatch
+	return proposal, dispatch
 }

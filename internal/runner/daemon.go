@@ -314,6 +314,7 @@ func (d *Daemon) registerLocked(ctx context.Context, runnerID string) error {
 		MaxConcurrency:         d.cfg.MaxConcurrency,
 		Runtimes:               d.currentRuntimes(),
 		NativeSandboxAvailable: runtime.NativeSandboxAvailable(domain.SandboxDriverNative),
+		SupportsFamilyTasks:    true,
 	})
 	if err != nil {
 		return fmt.Errorf("register: %w", err)

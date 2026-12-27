@@ -907,6 +907,7 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 		MaxConcurrency         int                    `json:"maxConcurrency"`
 		Runtimes               []domain.RunnerRuntime `json:"runtimes"`
 		NativeSandboxAvailable bool                   `json:"nativeSandboxAvailable"`
+		SupportsFamilyTasks    bool                   `json:"supportsFamilyTasks"`
 	}
 	if !decode(c, &input) {
 		return
@@ -930,6 +931,7 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 		Status:                 domain.RunnerStatusOnline,
 		Runtimes:               normalizeRunnerRuntimes(input.Runtimes, nil),
 		NativeSandboxAvailable: input.NativeSandboxAvailable,
+		SupportsFamilyTasks:    input.SupportsFamilyTasks,
 		OwnerUserID:            owner,
 		LastSeenAt:             &now,
 	}

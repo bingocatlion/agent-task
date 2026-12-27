@@ -339,14 +339,24 @@ func (w Service) reconcile(ctx context.Context, ticket scylladb.FixedAdmissionTi
 	if current.Run.Status != "running" || current.Run.PauseRequested {
 		return nil
 	}
+	var family bool
 	if !w.FixedRunnerOnly {
-		if _, err := scylladb.BuildFixedNativeScriptTask(current.Run); err != nil {
+		family, err = w.Runs.UsesRunFamily(ctx, current.Run)
+		if err != nil {
 			return err
+		}
+		if !family {
+			if _, err := scylladb.BuildFixedNativeScriptTask(current.Run); err != nil {
+				return err
+			}
 		}
 	}
 	lease, acquired, err := w.acquire(ctx, ticket)
 	if err != nil || !acquired {
 		return err
+	}
+	if family {
+		return w.Admission.StartHeldRunFamily(ctx, ticket, lease, w.LeaseTTL, w.Artifacts)
 	}
 	run, err := w.Execute(ctx, lease, w.LeaseTTL)
 	if err != nil {

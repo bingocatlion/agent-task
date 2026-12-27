@@ -62,7 +62,10 @@ func (c *FixedAdmissionCoordinator) ReconcileHeldRunFamily(ctx context.Context, 
 	if root.Status != "running" || root.CancelRequested || root.PauseRequested {
 		return nil
 	}
-	_, err = families.reconcileResults(ctx, head, root, artifacts, 0)
+	changed, err := families.reconcileResults(ctx, head, root, artifacts, 0)
+	if err == nil && !changed {
+		_, err = families.advanceFamilyGraph(ctx, head, root, 0)
+	}
 	if errors.Is(err, runstore.ErrRunDecisionStale) {
 		return nil
 	}

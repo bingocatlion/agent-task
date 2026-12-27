@@ -105,6 +105,7 @@ func prepareRunnerRegistration(current runnerRow, proposed domain.Runner) (runne
 	next.profile.RunnerVersion, next.profile.Labels = proposed.RunnerVersion, proposed.Labels
 	next.profile.MaxConcurrency = max(proposed.MaxConcurrency, 1)
 	next.profile.NativeSandboxAvailable = proposed.NativeSandboxAvailable
+	next.profile.SupportsFamilyTasks = proposed.SupportsFamilyTasks
 	next.profile.Runtimes = runnerstore.NormalizeRuntimes(proposed.Runtimes, current.profile.Runtimes)
 	next.hash, next.expiresMS = proposed.SessionTokenHash, runnerMilliseconds(proposed.SessionExpiresAt)
 	if next.hash != "" {

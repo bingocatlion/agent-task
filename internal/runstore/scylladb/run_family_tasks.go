@@ -8,7 +8,6 @@ import (
 	"errors"
 	"math"
 	"slices"
-	"strings"
 	"time"
 
 	"agentflow/internal/domain"
@@ -72,9 +71,7 @@ func (s runFamilyAuthority) familyScript(ctx context.Context, head runFamilyHead
 		return domain.RunnerTask{}, "", runnertaskstore.ErrTaskConflict
 	}
 	node := run.WorkflowSnapshot.Nodes[index]
-	if !validFixedNativeExecution(run) || !validFixedNativeNode(run, node) || node.Type != "script" || node.ScriptLanguage != "shell" ||
-		strings.TrimSpace(node.Script) == "" || len(node.Script) > 128<<10 || node.Command != "" || node.AgentID != "" ||
-		node.ExecutorID != "" || node.SOPWorkflowID != "" || len(run.RepositoryContexts()) != 0 {
+	if !validFixedNativeExecution(run) || !validFixedNativeNode(run, node) || !validFamilyShell(node) || len(run.RepositoryContexts()) != 0 {
 		return domain.RunnerTask{}, "", ErrRunnerTaskUnsupported
 	}
 	sandbox, err := normalizeNativeTaskSandbox(run.WorkflowSnapshot.SandboxSnapshot)

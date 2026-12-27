@@ -259,7 +259,7 @@ func (c *FixedAdmissionCoordinator) promoteRunner(ctx context.Context, runnerID 
 				return changes, err
 			}
 		}
-		resolved, err := c.decideFixedAdmissionHead(ctx, head, nativeOnly)
+		resolved, err := c.decideFixedAdmissionHead(ctx, head, scope)
 		switch {
 		case errors.Is(err, runstore.ErrRunTargetUnavailable), errors.Is(err, ErrFixedAdmissionAtCapacity):
 			return changes, nil
@@ -294,7 +294,7 @@ func recordFixedAdmissionChange(changes *runstore.FixedQueueChanges, ticket Fixe
 	}
 }
 
-func (c *FixedAdmissionCoordinator) decideFixedAdmissionHead(ctx context.Context, ticket FixedAdmissionTicket, nativeOnly bool) (FixedAdmissionTicket, error) {
+func (c *FixedAdmissionCoordinator) decideFixedAdmissionHead(ctx context.Context, ticket FixedAdmissionTicket, scope fixedPromotionScope) (FixedAdmissionTicket, error) {
 	run, err := c.attachFixedTicket(ctx, ticket)
 	if err != nil {
 		return FixedAdmissionTicket{}, err
@@ -302,7 +302,14 @@ func (c *FixedAdmissionCoordinator) decideFixedAdmissionHead(ctx context.Context
 	if domain.TerminalRunStatus(run.Status) || run.CancelRequested {
 		return c.rejectFixedAdmissionTicket(ctx, ticket)
 	}
-	if nativeOnly {
+	var family bool
+	if scope == promoteNative {
+		family, err = c.runs.UsesRunFamily(ctx, run)
+		if err != nil {
+			return FixedAdmissionTicket{}, err
+		}
+	}
+	if scope != promoteAllFixed && !family {
 		task, err := BuildFixedNativeScriptTask(run)
 		if err != nil {
 			return FixedAdmissionTicket{}, err
@@ -612,7 +619,8 @@ func fixedTargetOpeningProjection(row runnerRow) fixedAdmissionTargetOpening {
 		state: row.state, hash: row.hash, version: row.version, operation: row.operation,
 		runner: domain.Runner{ID: row.id, OwnerUserID: row.ownerID, SharedProjectIDs: row.shares,
 			OS: row.profile.OS, RunnerVersion: row.profile.RunnerVersion, NativeSandboxAvailable: row.profile.NativeSandboxAvailable,
-			RunLimit: row.profile.RunLimit},
+			SupportsFamilyTasks: row.profile.SupportsFamilyTasks,
+			RunLimit:            row.profile.RunLimit},
 		terminal: slices.ContainsFunc(row.profile.Runtimes, func(runtime domain.RunnerRuntime) bool {
 			return runtime.Provider == "terminal" && runtime.Status == domain.RuntimeStatusOnline
 		}),
@@ -730,7 +738,11 @@ func (c *FixedAdmissionCoordinator) targetLimitWithReads(ctx context.Context, ru
 			len(run.RepositoryContexts()) > 0 && (!runner.SupportsVerifiedGitCheckout() || !runner.SupportsReportedOutputs()) {
 			return 0, runstore.ErrRunTargetUnavailable
 		}
-		if isNativeChain(run) {
+		if c.runs.familyHandoff && hasFamilySOP(run) {
+			if !runner.SupportsFamilyTasks {
+				return 0, runstore.ErrRunTargetUnavailable
+			}
+		} else if isNativeChain(run) {
 			_, gates, err := nativeChain(run)
 			if err != nil || !c.runs.nativeCleanup || !runner.SupportsBoundScriptChain() || len(gates) > 0 && !c.runs.nativeApprovals {
 				return 0, ErrFixedNativeScriptUnsupported

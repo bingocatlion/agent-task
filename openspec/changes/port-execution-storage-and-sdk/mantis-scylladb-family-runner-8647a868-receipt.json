@@ -1,0 +1,45 @@
+{
+  "source": "8647a868aedaccb4379a73078226993fa7987316",
+  "status": "scoped_scylladb_family_script_intent_and_claim_verified",
+  "fixture": {
+    "node": "Server2",
+    "transport": "WireGuard ProxyJump",
+    "scope": "isolated loopback ScyllaDB single node",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "arch": "linux/amd64",
+    "binary_sha256": "370fe91462e809ae19b795ef3ab82896ed7be21161b889405e8ef8f0af5a1dcc",
+    "native_log_sha256": "f6ea2a628a750b33e83f52f9b833e973957ee34e3bf0b981e097f68279669485",
+    "outer_log_sha256": "aa93a005049f2f80268052abb3614d3d73bd3b3235a6e39beb574a967bb13871",
+    "events_by_test": {
+      "TestScyllaExecutionFixedWorkerLeaseRenewAndSurrender": 2,
+      "TestScyllaExecutionRunFamilyHandoffFreezesOriginalLease": 2,
+      "TestScyllaExecutionRunFamilyLookupAndWorkflowDeletion": 2,
+      "TestScyllaExecutionRunFamilyLookupAndWorkflowDeletion/published": 2,
+      "TestScyllaExecutionRunFamilyLookupAndWorkflowDeletion/unpublished": 2,
+      "TestScyllaExecutionRunFamilyRunnerIntentAndClaim": 2
+    },
+    "pass_events": 12,
+    "failed": 0,
+    "skipped": 0,
+    "fixture_and_staging_removed": true
+  },
+  "local": {
+    "pass_events": 192,
+    "conditional_skips": 234,
+    "failures": 0,
+    "log_sha256": "eb31fd190f2d0d832c9fe519af403340f3ed055bf70e033bc4adc899794440f0"
+  },
+  "proof": [
+    "bind the task to the frozen script, root workspace, current lease generation, node attempt, project and Runner",
+    "two independent ScyllaDB connections racing with different claim identifiers yield one durable winner",
+    "exact replay returns the original script while the family authorization stays current",
+    "a successor can reauthorize the same unclaimed task and the prior generation cannot claim or replay it",
+    "a claimed intent cannot be reset during takeover and a detached child cannot replay an old claim",
+    "the ordinary Runner queue codec rejects the family task"
+  ],
+  "remaining": [
+    "real Worker scheduling and Runner queue projection",
+    "real Runner claim, execution, crash recovery, results and approvals through authenticated APIs",
+    "authenticated migration and rollback, final physical dual RF3 and exact-source Platform gate"
+  ]
+}

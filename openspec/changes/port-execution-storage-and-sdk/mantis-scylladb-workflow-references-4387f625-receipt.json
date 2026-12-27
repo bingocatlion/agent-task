@@ -1,0 +1,17 @@
+{
+  "source": "4387f625c8d8e8fa3a3f2805cc77aefadf084a55",
+  "local_test_events": {
+    "passed": 33,
+    "failed": 0,
+    "conditional_skips": 6,
+    "log_sha256": "5536046bc0f9e7c1e570660cd4dfd4958eb2744c668263ea84a4c0cc8316ea9d"
+  },
+  "staged_platform": {
+    "run_id": 52081959458,
+    "head_sha": "4387f625c8d8e8fa3a3f2805cc77aefadf084a55",
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/52081959458",
+    "observed_status": "queued"
+  },
+  "scope": "ScyllaDB read-side reference discovery; no destructive command is enabled",
+  "native_scylladb_acceptance": "two new integration tests are present and compiled locally; local fixture unavailable"
+}

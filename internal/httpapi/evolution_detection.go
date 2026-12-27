@@ -414,6 +414,16 @@ func (h *evolutionHandlers) detectSOPRunWithConfig(ctx context.Context, settings
 		rec.Status = domain.RunEvalFailed
 		rec.Error = domain.TrimEvoText(err.Error(), 400)
 	}
+	// A clean or failed result also settles the claim and suppresses another
+	// evaluation. Keep a stale claim retryable after a settings or writer change.
+	if current, err := h.currentSOPDetection(settings, job); err != nil || !current {
+		return err
+	}
+	if h.runHTTP != nil {
+		if _, err := h.sopDetectionActor(accounts, projectID, cfg.ConfiguredBy); err != nil {
+			return err
+		}
+	}
 	return runs.FinishSOPDetection(projectID, rec)
 }
 

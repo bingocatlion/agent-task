@@ -105,10 +105,7 @@ func (r *ArtifactsRepo) SaveArtifactBlob(ctx context.Context, runID, blobID stri
 	if _, err := commandAddress(runID); err != nil {
 		return domain.ArtifactBlob{}, runstore.ErrArtifactNotFound
 	}
-	if err := r.requireRun(ctx, runID); err != nil {
-		return domain.ArtifactBlob{}, err
-	}
-	return r.saveArtifactBlob(ctx, runID, blobID, source)
+	return r.saveArtifactBlob(ctx, runID, blobID, source, func() error { return r.requireRun(ctx, runID) })
 }
 
 // saveFamilyTaskArtifact stages content under the original child and attempt.
@@ -118,23 +115,29 @@ func (r *ArtifactsRepo) saveFamilyTaskArtifact(ctx context.Context, access runFa
 		return domain.ArtifactBlob{}, runnertaskstore.ErrTaskConflict
 	}
 	authority := r.runs.families
-	task, err := authority.mutateClaimedFamilyTask(ctx, access, func(_ runFamilyHead, receipt runFamilyTaskReceipt) (runFamilyTaskReceipt, error) {
-		if receipt.Status != domain.RunnerTaskRunning {
-			return runFamilyTaskReceipt{}, runnertaskstore.ErrLeaseLost
+	authorize := func() error {
+		task, err := authority.mutateClaimedFamilyTask(ctx, access, func(_ runFamilyHead, receipt runFamilyTaskReceipt) (runFamilyTaskReceipt, error) {
+			if receipt.Status != domain.RunnerTaskRunning {
+				return runFamilyTaskReceipt{}, runnertaskstore.ErrLeaseLost
+			}
+			return receipt, nil
+		})
+		if err != nil {
+			return err
 		}
-		return receipt, nil
-	})
-	if err != nil {
-		return domain.ArtifactBlob{}, err
+		if task.Invocation == nil || !slices.Contains(task.Invocation.OutputFiles, path) {
+			return runnertaskstore.ErrTaskConflict
+		}
+		return nil
 	}
-	if task.Invocation == nil || !slices.Contains(task.Invocation.OutputFiles, path) {
-		return domain.ArtifactBlob{}, runnertaskstore.ErrTaskConflict
-	}
-	id := domain.RunnerOutputBlobID(task.ID, path, task.Attempt)
-	return r.saveArtifactBlob(ctx, task.RunID, id, source)
+	id := domain.RunnerOutputBlobID(access.Candidate.TaskID, path, fixedNativeScriptAttempt)
+	return r.saveArtifactBlob(ctx, access.Candidate.Node.RunID, id, source, authorize)
 }
 
-func (r *ArtifactsRepo) saveArtifactBlob(ctx context.Context, runID, blobID string, source io.Reader) (domain.ArtifactBlob, error) {
+func (r *ArtifactsRepo) saveArtifactBlob(ctx context.Context, runID, blobID string, source io.Reader, authorize func() error) (domain.ArtifactBlob, error) {
+	if err := authorize(); err != nil {
+		return domain.ArtifactBlob{}, err
+	}
 	prior, err := r.manifest(ctx, runID, blobID, gocql.LocalQuorum)
 	if err == nil {
 		return prior.blob(), nil
@@ -158,7 +161,7 @@ func (r *ArtifactsRepo) saveArtifactBlob(ctx context.Context, runID, blobID stri
 	if err != nil {
 		return domain.ArtifactBlob{}, err
 	}
-	if err := r.requireRun(ctx, runID); err != nil {
+	if err := authorize(); err != nil {
 		return domain.ArtifactBlob{}, err
 	}
 	query := `INSERT INTO ` + r.blobs + ` (artifact_key, run_id, blob_id, upload_id, size, chunks, digest)

@@ -48,3 +48,42 @@ func readCutoverBusinessReportCatalogPlan() ([]catalogMigration, error) {
 	}
 	return plan, nil
 }
+
+// PlanCutoverRunFamilyCatalog previews the nested execution releases that can
+// follow the exact verified MySQL cutover report catalog.
+func PlanCutoverRunFamilyCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	baseline, ok := cutoverRuntimeAudit(ctx, session, keyspace)
+	if !ok || baseline.Version != scyllaCutoverNativeReportVersion || baseline.TargetVersion != baseline.Version ||
+		len(baseline.History) != baseline.Version || len(baseline.Pending) != 0 || len(baseline.Attempts) != 0 {
+		return executionstorage.Audit{}, errors.New("ScyllaDB run family catalog planning requires the verified cutover report release")
+	}
+	plan, err := readCutoverBusinessReportCatalogPlan()
+	if err != nil {
+		return executionstorage.Audit{}, err
+	}
+	if len(plan) != baseline.Version {
+		return executionstorage.Audit{}, errors.New("ScyllaDB run family catalog predecessor differs from the cutover report plan")
+	}
+	for i, step := range plan {
+		applied := baseline.History[i]
+		if applied.Version != step.Version || applied.Filename != step.Filename || applied.SHA256 != step.SHA256 {
+			return executionstorage.Audit{}, errors.New("ScyllaDB run family catalog predecessor differs from the cutover report plan")
+		}
+	}
+	for _, extend := range []func([]catalogMigration) ([]catalogMigration, error){
+		extendWorkflowReferenceCatalogPlan,
+		extendRunFamilyCatalogPlan,
+		extendRunFamilyChildrenPlan,
+		extendRunFamilyHandoffPlan,
+	} {
+		plan, err = extend(plan)
+		if err != nil {
+			return executionstorage.Audit{}, err
+		}
+	}
+	audit := newCatalogAudit(plan)
+	audit.Version = baseline.Version
+	audit.History = baseline.History
+	audit.Pending = audit.Pending[baseline.Version:]
+	return audit, nil
+}

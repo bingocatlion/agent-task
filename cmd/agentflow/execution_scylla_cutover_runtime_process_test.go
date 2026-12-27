@@ -140,13 +140,14 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		defer candidate.exec(t, "SET PERSIST_ONLY super_read_only = ON")
 		reject(command("worker", cutoverFixtureWorkerRole, workerPassword, authorization, addr), "returned MySQL archive")
 	}()
-	planCommand := func(digest string) *exec.Cmd {
+	planCommand := func(action, digest string) *exec.Cmd {
 		cmd := command("api", cutoverFixtureAPIRole, apiPassword, digest, addr)
-		cmd.Args = []string{cmd.Path, "-db-driver=scylladb", "-db-action=" + executionScyllaCutoverBusinessReportPlan}
+		cmd.Args = []string{cmd.Path, "-db-driver=scylladb", "-db-action=" + action}
 		return cmd
 	}
-	reject(planCommand(strings.Repeat("0", 64)), "SHA-256")
-	planOutput, err := planCommand(authorization).CombinedOutput()
+	reject(planCommand(executionScyllaCutoverBusinessReportPlan, strings.Repeat("0", 64)), "SHA-256")
+	reject(planCommand(executionScyllaCutoverRunFamilyPlan, authorization), "requires the verified cutover report release")
+	planOutput, err := planCommand(executionScyllaCutoverBusinessReportPlan, authorization).CombinedOutput()
 	var reportPlan executionstorage.Audit
 	if err != nil || json.Unmarshal(planOutput, &reportPlan) != nil || reportPlan.Version != 29 || reportPlan.TargetVersion != 42 ||
 		len(reportPlan.History) != 29 || len(reportPlan.Pending) != 13 || len(reportPlan.Attempts) != 0 ||
@@ -668,6 +669,21 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		reportControl("cutover-native-report-reopen")
 		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr), "catalog verification failed")
 		env[len(env)-1] = scyllaCutoverBusinessDigest + "=" + scyllaReverseReceiptDigest(nativeOutput)
+		familyOutput, err := planCommand(executionScyllaCutoverRunFamilyPlan, authorization).CombinedOutput()
+		var familyPlan executionstorage.Audit
+		if err != nil || json.Unmarshal(familyOutput, &familyPlan) != nil || familyPlan.Version != 42 || familyPlan.TargetVersion != 46 ||
+			len(familyPlan.History) != 42 || len(familyPlan.Pending) != 4 || len(familyPlan.Attempts) != 0 ||
+			!slices.Equal(familyPlan.History[:29], reportPlan.History) ||
+			familyPlan.Pending[0].Filename != "043_execution_workflow_reference_fences.cql" ||
+			familyPlan.Pending[3].Filename != "046_execution_run_family_handoff.cql" || len(heartbeats()) != 0 {
+			t.Fatalf("expected a read-only v42 to v46 run family catalog plan, got %v: %s", err, redact.Replace(string(familyOutput)))
+		}
+		for i, release := range installedNative.Releases {
+			if familyPlan.History[29+i] != release.Release {
+				t.Fatal("run family catalog plan changed a verified cutover report migration")
+			}
+		}
+		t.Log("RECOMMISSION_CUTOVER_RUN_FAMILY_PLAN verified exact v42 history and four pending releases with no heartbeat")
 		api, base = startAPI(strings.TrimPrefix(base, "http://"))
 		worker = startWorker()
 		if !strings.Contains(worker.runningLog(t), "schema_version=42") || read(myScyllaFixtureRun).ID != myScyllaFixtureRun {

@@ -32,19 +32,24 @@ const executionScyllaBusinessReportRunUpgrade = "upgrade-scylladb-business-repor
 const executionScyllaNativeMRTrackerUpgrade = "upgrade-scylladb-native-mr-tracker"
 const executionScyllaRunFamilyUpgrade = "upgrade-scylladb-run-family"
 const executionScyllaCutoverBusinessReportPlan = "plan-scylladb-cutover-business-report"
+const executionScyllaCutoverRunFamilyPlan = "plan-scylladb-cutover-run-family"
 
 func administerScyllaDB(ctx context.Context, action string) (executionstorage.Audit, error) {
 	status := executionstorage.Audit{Service: "execution", Driver: "scylladb", History: []executionstorage.Migration{}, Pending: []executionstorage.Migration{}}
 	switch action {
-	case executionScyllaCutoverBusinessReportPlan:
+	case executionScyllaCutoverBusinessReportPlan, executionScyllaCutoverRunFamilyPlan:
 		cfg, err := executionScyllaConfig(false)
 		if err != nil {
 			return status, err
 		}
 		var plan executionstorage.Audit
+		readPlan := scylladb.PlanCutoverBusinessReportCatalog
+		if action == executionScyllaCutoverRunFamilyPlan {
+			readPlan = scylladb.PlanCutoverRunFamilyCatalog
+		}
 		session, err := openScyllaCutoverRuntime(ctx, cfg, "api", func(ctx context.Context, session *gocql.Session) (func(), error) {
 			var err error
-			plan, err = scylladb.PlanCutoverBusinessReportCatalog(ctx, session, cfg.Keyspace)
+			plan, err = readPlan(ctx, session, cfg.Keyspace)
 			return nil, err
 		})
 		if err != nil {
@@ -54,7 +59,7 @@ func administerScyllaDB(ctx context.Context, action string) (executionstorage.Au
 		return plan, nil
 	case "status", "init", "upgrade", executionScyllaIssueDispatchUpgrade, executionScyllaBusinessDomainUpgrade, executionScyllaBusinessDomainAssignmentUpgrade, executionScyllaBusinessReportProjectUpgrade, executionScyllaBusinessReportIssueUpgrade, executionScyllaInsightSourcesUpgrade, executionScyllaInsightExecutionWriteUpgrade, executionScyllaInsightSourceHistoryUpgrade, executionScyllaInsightProjectHistoryUpgrade, executionScyllaInsightManagementUpgrade, executionScyllaNativeMRUpgrade, executionScyllaNativeMRDiscoveryUpgrade, executionScyllaBusinessReportRunUpgrade, executionScyllaNativeMRTrackerUpgrade, executionScyllaRunFamilyUpgrade:
 	default:
-		return status, errors.New("unknown ScyllaDB execution database action; use status, init, upgrade, " + executionScyllaCutoverBusinessReportPlan + ", " + executionScyllaIssueDispatchUpgrade + ", " + executionScyllaBusinessDomainUpgrade + ", " + executionScyllaBusinessDomainAssignmentUpgrade + ", " + executionScyllaBusinessReportProjectUpgrade + ", " + executionScyllaBusinessReportIssueUpgrade + ", " + executionScyllaInsightSourcesUpgrade + ", " + executionScyllaInsightExecutionWriteUpgrade + ", " + executionScyllaInsightSourceHistoryUpgrade + ", " + executionScyllaInsightProjectHistoryUpgrade + ", " + executionScyllaInsightManagementUpgrade + ", " + executionScyllaNativeMRUpgrade + ", " + executionScyllaNativeMRDiscoveryUpgrade + ", " + executionScyllaBusinessReportRunUpgrade + ", " + executionScyllaNativeMRTrackerUpgrade + ", or " + executionScyllaRunFamilyUpgrade)
+		return status, errors.New("unknown ScyllaDB execution database action; use status, init, upgrade, " + executionScyllaCutoverBusinessReportPlan + ", " + executionScyllaCutoverRunFamilyPlan + ", " + executionScyllaIssueDispatchUpgrade + ", " + executionScyllaBusinessDomainUpgrade + ", " + executionScyllaBusinessDomainAssignmentUpgrade + ", " + executionScyllaBusinessReportProjectUpgrade + ", " + executionScyllaBusinessReportIssueUpgrade + ", " + executionScyllaInsightSourcesUpgrade + ", " + executionScyllaInsightExecutionWriteUpgrade + ", " + executionScyllaInsightSourceHistoryUpgrade + ", " + executionScyllaInsightProjectHistoryUpgrade + ", " + executionScyllaInsightManagementUpgrade + ", " + executionScyllaNativeMRUpgrade + ", " + executionScyllaNativeMRDiscoveryUpgrade + ", " + executionScyllaBusinessReportRunUpgrade + ", " + executionScyllaNativeMRTrackerUpgrade + ", or " + executionScyllaRunFamilyUpgrade)
 	}
 	config, err := executionScyllaConfig(action != "status")
 	if err != nil {

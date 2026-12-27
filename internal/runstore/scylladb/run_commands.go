@@ -28,6 +28,7 @@ const (
 	commandSealed    = "sealed"
 	commandDeleted   = "deleted"
 	commandAbandoned = "auto-abandoned"
+	commandFamily    = "family-handoff"
 	commandTimeout   = 12 * time.Second
 	maxRunGraphBytes = 1 << 20
 )
@@ -56,6 +57,7 @@ type RunsRepo struct {
 	nativeMRTracker            bool
 	workflowReferences         *WorkflowsRepo
 	families                   runFamilyAuthority
+	familyHandoff              bool
 	mySQLRunAliases            string
 	mySQLRunPublications       string
 	mySQLStageRows             string
@@ -92,9 +94,13 @@ func OpenRunsRepo(ctx context.Context, session *gocql.Session, keyspace string) 
 	if hasRunFamilyCatalogRelease(audit.History[audit.Version-1]) {
 		repo.families = runFamilyAuthority{session: session, table: qualifiedTable(keyspace, runFamilyTable)}
 	}
-	if isRunFamilyChildrenRelease(audit.History[audit.Version-1]) {
+	if hasRunFamilyChildrenRelease(audit.History[audit.Version-1]) {
 		repo.families.children = qualifiedTable(keyspace, runFamilyChildrenTable)
 		repo.families.workflows = repo.workflowReferences
+	}
+	if isRunFamilyHandoffRelease(audit.History[audit.Version-1]) {
+		repo.familyHandoff = true
+		repo.families.requireSource = true
 	}
 	return repo, nil
 }
@@ -259,6 +265,9 @@ func (r *RunsRepo) readCommandProjectionWithNative(ctx context.Context, address,
 	if err != nil {
 		return runCommand{}, fmt.Errorf("read ScyllaDB run command: %w", err)
 	}
+	if command.state == commandFamily {
+		return runCommand{}, ErrRunFamilyOwnsExecution
+	}
 	command.serverNow = time.UnixMilli(millis).UTC()
 	if command.issueDeletionID != (gocql.UUID{}) && command.state != commandDeleted {
 		return runCommand{}, errors.New("invalid ScyllaDB Issue deletion marker")
@@ -410,6 +419,9 @@ func (r *RunsRepo) RunForDispatch(projectID, key, fingerprint string) (domain.Ru
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 	command, err := r.readDispatchCommand(ctx, projectID, key)
+	if errors.Is(err, ErrRunFamilyOwnsExecution) {
+		return r.replayFamilyDispatch(ctx, runstore.Dispatch{ProjectID: projectID, DispatchKey: key, Fingerprint: fingerprint}, "")
+	}
 	if err != nil {
 		return domain.Run{}, err
 	}
@@ -453,6 +465,10 @@ func (r *RunsRepo) CreateDispatchedRunContext(ctx context.Context, run domain.Ru
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	command, created, err := r.reserveCommand(ctx, dispatch, &run, nil)
+	if errors.Is(err, ErrRunFamilyOwnsExecution) {
+		stored, replayErr := r.replayFamilyDispatch(ctx, dispatch, "")
+		return stored, false, replayErr
+	}
 	if err != nil {
 		return domain.Run{}, false, err
 	}

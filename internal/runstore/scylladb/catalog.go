@@ -310,7 +310,7 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			plan, err = extendRunFamilyCatalogPlan(plan)
 		}
 	case runFamilyChildrenSuffix:
-		if !isRunFamilyChildrenRelease(plan[len(plan)-1].Migration) {
+		if !hasRunFamilyChildrenRelease(plan[len(plan)-1].Migration) {
 			state, inspectErr := db.inspect(ctx, plan)
 			if inspectErr != nil {
 				return state.audit, inspectErr
@@ -319,6 +319,17 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 				return state.audit, errors.New("ScyllaDB child lookup requires a fully upgraded run family catalog")
 			}
 			plan, err = extendRunFamilyChildrenPlan(plan)
+		}
+	case runFamilyHandoffSuffix:
+		if !isRunFamilyHandoffRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB run family handoff requires a fully upgraded child lookup catalog")
+			}
+			plan, err = extendRunFamilyHandoffPlan(plan)
 		}
 	}
 	if err != nil {
@@ -391,6 +402,8 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			exclusiveUpgrade = "run family authority"
 		} else if isRunFamilyChildrenRelease(step.Migration) {
 			exclusiveUpgrade = "run family child lookup"
+		} else if isRunFamilyHandoffRelease(step.Migration) {
+			exclusiveUpgrade = "run family handoff"
 		}
 		if exclusiveUpgrade != "" {
 			if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
@@ -402,7 +415,7 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 				return state.audit, errors.Join(errBusinessReportRunCatalog, err)
 			}
 		}
-		if isRunFamilyChildrenRelease(step.Migration) {
+		if isRunFamilyChildrenRelease(step.Migration) || isRunFamilyHandoffRelease(step.Migration) {
 			if err := db.requireEmptyRunFamilies(ctx); err != nil {
 				return state.audit, err
 			}
@@ -429,7 +442,7 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 				return state.audit, err
 			}
 		}
-		if isRunFamilyChildrenRelease(step.Migration) {
+		if isRunFamilyChildrenRelease(step.Migration) || isRunFamilyHandoffRelease(step.Migration) {
 			if err := db.requireEmptyRunFamilies(ctx); err != nil {
 				return state.audit, err
 			}
@@ -723,6 +736,12 @@ func catalogConfiguration(ctx context.Context, session *gocql.Session, keyspace 
 		filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
 		if err == nil && filename == runFamilyChildrenFilename(len(plan)+1) {
 			plan, err = extendRunFamilyChildrenPlan(plan)
+		}
+	}
+	if err == nil && isRunFamilyChildrenRelease(plan[len(plan)-1].Migration) {
+		filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+		if err == nil && filename == runFamilyHandoffFilename(len(plan)+1) {
+			plan, err = extendRunFamilyHandoffPlan(plan)
 		}
 	}
 	return db, plan, newCatalogAudit(plan), err

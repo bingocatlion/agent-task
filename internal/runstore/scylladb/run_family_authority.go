@@ -19,14 +19,17 @@ const (
 	runFamilyHeadKind    = 0
 	runFamilyGraphKind   = 1
 	runFamilyReceiptKind = 2
+	runFamilyHandoffKind = 3
 	runFamilyHeadKey     = "head"
+	runFamilySourceKey   = "source"
 )
 
 type runFamilyAuthority struct {
-	session   *gocql.Session
-	table     string
-	children  string
-	workflows *WorkflowsRepo
+	session       *gocql.Session
+	table         string
+	children      string
+	workflows     *WorkflowsRepo
+	requireSource bool
 }
 
 type runFamilyHead struct {
@@ -97,27 +100,54 @@ func (s runFamilyAuthority) insertPayload(batch *gocql.Batch, root string, kind 
 // initialize records an already admitted root. It does not claim a Runner
 // slot, copy an unverified root, or replace an existing family's authority.
 func (s runFamilyAuthority) initialize(ctx context.Context, root domain.Run) error {
+	return s.initializeRoot(ctx, root, nil)
+}
+
+func (s runFamilyAuthority) initializeRoot(ctx context.Context, root domain.Run, source *runFamilyHandoffRecord) error {
 	ec := root.ExecutionContext
 	lease := runLease(root)
 	if s.table == "" || !validFamilyRoot(root) || !activeRunStatus(root.Status) || !validWorkerClaimOwner(lease.Owner) ||
-		lease.Generation < 1 || lease.Generation > math.MaxInt32 || deadlineMillis(lease.Until) <= 0 {
+		lease.Generation < 1 || lease.Generation > math.MaxInt32 || deadlineMillis(lease.Until) <= 0 ||
+		s.requireSource != (source != nil) {
 		return runstore.ErrRunChildConflict
 	}
 	payload, err := encodeRunGraph(root)
 	if err != nil {
 		return err
 	}
-	op, err := gocql.RandomUUID()
-	if err != nil {
-		return err
-	}
 	batch := s.batch(ctx)
+	var op gocql.UUID
+	if source != nil {
+		if !source.valid() || source.Handle.RunID != root.ID || source.Slot.RunnerID != ec.ExecutionRunnerID ||
+			source.Owner != lease.Owner || source.Generation != lease.Generation || source.UntilMS != deadlineMillis(lease.Until) {
+			return ErrRunFamilyHandoffConflict
+		}
+		body, err := json.Marshal(source)
+		if err != nil {
+			return err
+		}
+		op = source.Handle.Operation
+		s.insertPayload(batch, root.ID, runFamilyHandoffKind, runFamilySourceKey, body)
+	} else {
+		op, err = gocql.RandomUUID()
+		if err != nil {
+			return err
+		}
+	}
 	batch.Query("INSERT INTO "+s.table+" (root_id,kind,entry_id,project_id,runner_id,version,operation_id,lease_owner,lease_generation,lease_until_ms)"+
 		" VALUES (?,?,?,?,?,1,?,?,?,?) IF NOT EXISTS", root.ID, runFamilyHeadKind, runFamilyHeadKey, ec.ProjectID, ec.ExecutionRunnerID,
 		op, lease.Owner, lease.Generation, deadlineMillis(lease.Until))
 	s.insertPayload(batch, root.ID, runFamilyGraphKind, root.ID, payload)
 	applied, err := s.apply(batch)
 	if applied && err == nil {
+		return nil
+	}
+	if source != nil {
+		check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		if _, readErr := s.readHandoffRoot(check, *source); readErr != nil {
+			return errors.Join(ErrRunCommitUnknown, err, readErr)
+		}
 		return nil
 	}
 	if err == nil {
@@ -130,6 +160,36 @@ func (s runFamilyAuthority) initialize(ctx context.Context, root domain.Run) err
 		return nil
 	}
 	return errors.Join(ErrRunCommitUnknown, err, readErr)
+}
+
+func (s runFamilyAuthority) readHandoffRoot(ctx context.Context, source runFamilyHandoffRecord) (domain.Run, error) {
+	if !s.requireSource || !source.valid() {
+		return domain.Run{}, ErrRunFamilyHandoffConflict
+	}
+	head, err := s.readHead(ctx, source.Handle.RunID)
+	if err != nil {
+		return domain.Run{}, err
+	}
+	body, err := s.payload(ctx, head.root, runFamilyHandoffKind, runFamilySourceKey)
+	if errors.Is(err, gocql.ErrNotFound) {
+		return domain.Run{}, ErrRunFamilyHandoffConflict
+	}
+	if err != nil {
+		return domain.Run{}, err
+	}
+	var stored runFamilyHandoffRecord
+	if len(body) > runFamilyHandoffLimit || json.Unmarshal(body, &stored) != nil || stored != source ||
+		head.runner != source.Slot.RunnerID || head.lease.Generation < source.Generation {
+		return domain.Run{}, ErrRunFamilyHandoffConflict
+	}
+	run, err := s.readGraph(ctx, head, head.root)
+	if errors.Is(err, gocql.ErrNotFound) {
+		return domain.Run{}, ErrRunFamilyHandoffConflict
+	}
+	if err == nil && !validFamilyRoot(run) {
+		return domain.Run{}, ErrRunFamilyHandoffConflict
+	}
+	return run, err
 }
 
 func validFamilyRoot(run domain.Run) bool {

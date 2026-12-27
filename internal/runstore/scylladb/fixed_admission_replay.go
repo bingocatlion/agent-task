@@ -4,6 +4,7 @@ package scylladb
 
 import (
 	"context"
+	"errors"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/runstore"
@@ -16,6 +17,9 @@ func (c *FixedAdmissionCoordinator) ReplayFixedDispatch(ctx context.Context, dis
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	command, err := c.runs.readDispatchCommand(ctx, dispatch.ProjectID, dispatch.DispatchKey)
+	if errors.Is(err, ErrRunFamilyOwnsExecution) {
+		return c.runs.replayFamilyDispatch(ctx, dispatch, "")
+	}
 	if err != nil {
 		return domain.Run{}, err
 	}

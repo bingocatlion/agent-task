@@ -111,6 +111,10 @@ func (c *FixedAdmissionCoordinator) SubmitWithProjectSnapshot(ctx context.Contex
 	}
 	run, created, err := c.runs.CreateFixedAdmissionRun(ctx, proposed, dispatch)
 	mark("command")
+	if errors.Is(err, ErrRunFamilyOwnsExecution) {
+		stored, replayErr := c.runs.replayFamilyDispatch(ctx, dispatch, proposed.ExecutionContext.ExecutionRunnerID)
+		return stored, false, replayErr
+	}
 	if err != nil {
 		return run, false, err
 	}

@@ -31,6 +31,10 @@ func isRunFamilyChildrenRelease(release executionstorage.Migration) bool {
 	return release.Filename == runFamilyChildrenFilename(release.Version)
 }
 
+func hasRunFamilyChildrenRelease(release executionstorage.Migration) bool {
+	return isRunFamilyChildrenRelease(release) || isRunFamilyHandoffRelease(release)
+}
+
 func extendRunFamilyChildrenPlan(base []catalogMigration) ([]catalogMigration, error) {
 	if len(base) == 0 || !isRunFamilyCatalogRelease(base[len(base)-1].Migration) {
 		return nil, errors.New("unsupported ScyllaDB child lookup catalog predecessor")
@@ -64,5 +68,5 @@ func (db catalogDB) requireEmptyRunFamilies(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return errors.New("ScyllaDB child lookup requires an empty experimental run family catalog")
+	return errors.New("ScyllaDB upgrade requires an empty experimental run family catalog")
 }

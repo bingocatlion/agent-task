@@ -29,7 +29,7 @@ func isRunFamilyCatalogRelease(release executionstorage.Migration) bool {
 }
 
 func hasRunFamilyCatalogRelease(release executionstorage.Migration) bool {
-	return isRunFamilyCatalogRelease(release) || isRunFamilyChildrenRelease(release)
+	return isRunFamilyCatalogRelease(release) || hasRunFamilyChildrenRelease(release)
 }
 
 func extendRunFamilyCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {

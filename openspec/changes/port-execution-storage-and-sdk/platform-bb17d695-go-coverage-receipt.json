@@ -1,0 +1,35 @@
+{
+  "source_commit": "bb17d69516375920b8998fadfe28efaf60948f07",
+  "source_tree": "8e46781c8dd9a339890f09fcf0a1eb203055e0ca",
+  "workflow_attempt": 2,
+  "coverage": {
+    "run": 52161337375,
+    "state": "coverage_gate_failed",
+    "coverage_job": 161313511241,
+    "covered_statements": 142231,
+    "total_statements": 168656,
+    "coverage_percent": 84.332,
+    "minimum_percent": 84.8,
+    "missing_covered_statements": 790,
+    "verified_profile_artifact_id": 17999570089,
+    "artifact_sha256": "8efc24556a7aa02be4b6886dc9aed2ffa6d977721b3efd66cc3c87923abcbd30",
+    "mongodb_runner_http": {
+      "status": "passed",
+      "job": 161311015722,
+      "artifact_id": 17998088408,
+      "tested_scenarios": 3,
+      "cleanup_exit": 0
+    },
+    "mongodb_approved_insight_provision": {
+      "status": "passed",
+      "job": 161311017523,
+      "artifact_id": 17998178978,
+      "both_replayed_identical_receipt": true,
+      "cleanup_exit": 0
+    },
+    "mongodb_hub_storage": {
+      "status": "passed",
+      "job": 161311015000
+    }
+  }
+}

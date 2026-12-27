@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - b2ae51e3 的 Platform 99 个前置作业通过。整仓 Go 覆盖率为 84.4487%（140,048 / 165,838），距 84.8% 还差 583 条语句。同提交覆盖率制品已核对 SHA-256，合并明细与逐文件统计独立复算一致。 [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52091404291/job/161084907727) [覆盖率回执](mantis-platform-go-coverage-52091404291-receipt.json)
   - f9ef5062 的 Platform 99 个前置作业全部通过，上一轮失败的 MongoDB 仓储和 HTTP 分片通过。整仓 Go 覆盖率为 84.4392%（139,725 / 165,474），距 84.8% 仍差 597 条。已核对同提交归档的 SHA-256，并独立复算覆盖明细和逐文件统计。 [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52085173558/job/161065736846) [覆盖率回执](mantis-platform-go-coverage-52085173558-receipt.json)
   - 候选 f9ef5062 已推到验收分支并启动 Platform。前一轮 MongoDB HTTP 依赖的 17 项均通过，新增的 LOOP 删除子用例也通过。清单漏登记导致作业拒绝，现已补入并用原制品核对 18 项均恰好执行并通过一次。整仓结果和 84.8% 门槛仍待本候选。 [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52085173558) [复验回执](mantis-workflow-reference-retests-f9ef5062-receipt.json)
   - 816c4f84 将进化回放的样本筛选和节点选择接到执行引擎的选定资产目录。旧版忽略了只在选定库生效的规则。修复后用当前 LOOP 找到受影响节点，复用其余符合条件的原节点，保存当次节点范围供审批和对照使用。候选资产已解绑时，回放记录为阻断。HTTP 和引擎回归三轮共 324 个通过事件、6 个条件跳过，独立 PostgreSQL 16.15 TLS 专项通过并清理。三种关系库的同提交连续性门禁已加入该专项，MySQL 结果待 CI。相对正式汇总新增 9 条可独立核对的本地语句命中。 [回执](mantis-evolution-rule-replay-816c4f84-receipt.json)

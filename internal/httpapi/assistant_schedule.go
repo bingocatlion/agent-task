@@ -107,7 +107,8 @@ func (h *assistantHandlers) runScheduleJobPromptResult(job domain.ScheduleJob, o
 	if err != nil {
 		return result, err
 	}
-	model := h.scheduledAssistantDefault(user, job.ProjectID, job.AssistantModel)
+	target := h.scheduleJobExecutionTarget(job, user.ID)
+	model := h.scheduledAssistantDefault(user, job.ProjectID, job.AssistantModel, target)
 	if shared != nil {
 		// On the shared key a run only uses the models the administrator
 		// allows, and never silently switches to another one.
@@ -130,7 +131,7 @@ func (h *assistantHandlers) runScheduleJobPromptResult(job domain.ScheduleJob, o
 		result.Model, result.Usage = model, usage
 	}}
 	if job.UsesFixedSession() {
-		policy.Continue = strings.TrimSpace(job.FixedSessionID)
+		policy.Continue = job.FixedSessionID
 	}
 	ctx = withScheduledSessionPolicy(ctx, policy)
 	err = h.executeAssistantTask(ctx, user, &task)
@@ -252,14 +253,15 @@ func (h *assistantHandlers) scheduleJobAssistantUser(job domain.ScheduleJob, mod
 	}
 	// Try each candidate's own credentials before considering the shared key.
 	for _, user := range candidates {
-		engine, _ := assistantModelEngine(h.scheduledAssistantDefault(user, job.ProjectID, model))
-		if h.scheduleHasPersonalCredential(user, job.ProjectID, engine) {
+		target := h.scheduleJobExecutionTarget(job, user.ID)
+		engine, _ := assistantModelEngine(h.scheduledAssistantDefault(user, job.ProjectID, model, target))
+		if h.scheduleHasPersonalCredential(user, job.ProjectID, engine, target) {
 			return user, nil, nil
 		}
 	}
 	engine, _ := assistantModelEngine(model)
 	for _, user := range candidates {
-		if user, shared, ok := h.scheduleCredentialUser(user, job.ProjectID, engine); ok {
+		if user, shared, ok := h.scheduleCredentialUser(user, job.ProjectID, engine, h.scheduleJobExecutionTarget(job, user.ID)); ok {
 			return user, shared, nil
 		}
 	}
@@ -284,8 +286,9 @@ func (h *assistantHandlers) scheduleJobRunAsUser(job domain.ScheduleJob, model s
 	if !(found && project.HasWritableMember(user.ID)) && !h.currentPlatformAdmin(user.LoginName, user.ID) {
 		return domain.User{}, nil, fmt.Errorf("%s 已不是该项目的可写成员，请编辑并保存一次任务，以你的凭据执行", name)
 	}
-	engine, _ := assistantModelEngine(h.scheduledAssistantDefault(user, job.ProjectID, model))
-	runUser, shared, ok := h.scheduleCredentialUser(user, job.ProjectID, engine)
+	target := h.scheduleJobExecutionTarget(job, user.ID)
+	engine, _ := assistantModelEngine(h.scheduledAssistantDefault(user, job.ProjectID, model, target))
+	runUser, shared, ok := h.scheduleCredentialUser(user, job.ProjectID, engine, target)
 	if !ok {
 		if assistantModelUnspecified(model) {
 			return domain.User{}, nil, fmt.Errorf("任务保存人 %s 缺少可用的执行器凭据，请在个人配置中设置", name)
@@ -301,14 +304,46 @@ func (h *assistantHandlers) scheduleJobRunAsUser(job domain.ScheduleJob, model s
 	return runUser, shared, nil
 }
 
-// scheduleLoginRunner resolves the actor's personal default machine for the
-// task's project. At run time an offline machine uses the API Key path.
-func (d deps) scheduleLoginRunner(userID int64, projectID, engine string) domain.Runner {
+// Use the conversation's execution target while it belongs to this task
+// and remains authorized for scheduled use. A fresh conversation can fall
+// back to the actor's current default.
+func (d *deps) pinnedScheduledConversation(userID int64, id, projectID, source, taskID string) (domain.AssistantSession, *domain.AssistantExecutionTarget) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return domain.AssistantSession{}, nil
+	}
+	prev, ok := d.historyStorage().AssistantSession(userID, id)
+	if !ok || prev.ProjectID != projectID || prev.Source != source || prev.TaskID != taskID {
+		return domain.AssistantSession{}, nil
+	}
+	target := prev.Execution()
+	if !d.canUseBoundExecutionTarget(target, projectID, userID, true) {
+		return domain.AssistantSession{}, nil
+	}
+	return prev, &target
+}
+
+func (d *deps) scheduleJobExecutionTarget(job domain.ScheduleJob, userID int64) *domain.AssistantExecutionTarget {
+	if !job.UsesFixedSession() {
+		return nil
+	}
+	_, target := d.pinnedScheduledConversation(userID, job.FixedSessionID, job.ProjectID, domain.AssistantSourceScheduled, job.ID)
+	return target
+}
+
+// Use the pinned machine for an existing conversation, or the actor's
+// personal default machine when starting a new conversation.
+func (d deps) scheduleLoginRunner(userID int64, projectID, engine string, target *domain.AssistantExecutionTarget) domain.Runner {
 	if userID <= 0 || !assistantSupportsRunnerLogin(engine) || (d.repo == nil && d.runnerTeamStore == nil) {
 		return domain.Runner{}
 	}
 	runners := d.runnerTeamAccess()
-	id := runners.ResolveRunnerDefaults(userID, "").PersonalRunnerID
+	var id string
+	if target == nil {
+		id = runners.ResolveRunnerDefaults(userID, "").PersonalRunnerID
+	} else if target.Pool == domain.ExecutionModeRunner {
+		id = target.RunnerID
+	}
 	if id == "" {
 		return domain.Runner{}
 	}
@@ -321,14 +356,14 @@ func (d deps) scheduleLoginRunner(userID int64, projectID, engine string) domain
 	return machine
 }
 
-func (d deps) scheduleHasPersonalCredential(user domain.User, projectID, engine string) bool {
+func (d deps) scheduleHasPersonalCredential(user domain.User, projectID, engine string, target *domain.AssistantExecutionTarget) bool {
 	key, _ := assistantEngineCredential(user, engine)
-	return key != "" || d.scheduleLoginRunner(user.ID, projectID, engine).ID != ""
+	return key != "" || d.scheduleLoginRunner(user.ID, projectID, engine, target).ID != ""
 }
 
 // Keep explicit schedule selections, including a CLI's own default. Unset
 // legacy selections can use the actor's default or another available CLI.
-func (d deps) scheduledAssistantDefault(user domain.User, projectID, model string) string {
+func (d deps) scheduledAssistantDefault(user domain.User, projectID, model string, target *domain.AssistantExecutionTarget) string {
 	model = strings.TrimSpace(model)
 	if !assistantModelUnspecified(model) {
 		return model
@@ -337,7 +372,7 @@ func (d deps) scheduledAssistantDefault(user domain.User, projectID, model strin
 		return preferred
 	}
 	for _, option := range assistantEngineOptions(user, false) {
-		if !d.scheduleHasPersonalCredential(user, projectID, option.ID) {
+		if !d.scheduleHasPersonalCredential(user, projectID, option.ID, target) {
 			continue
 		}
 		if option.ID == assistantEngineCodeBuddy {
@@ -351,8 +386,8 @@ func (d deps) scheduledAssistantDefault(user domain.User, projectID, model strin
 
 // scheduleCredentialUser keeps the actor's identity, substituting only the
 // CodeBuddy key and its environment when the platform sponsors the run.
-func (d deps) scheduleCredentialUser(user domain.User, projectID, engine string) (domain.User, []string, bool) {
-	if d.scheduleHasPersonalCredential(user, projectID, engine) {
+func (d deps) scheduleCredentialUser(user domain.User, projectID, engine string, target *domain.AssistantExecutionTarget) (domain.User, []string, bool) {
+	if d.scheduleHasPersonalCredential(user, projectID, engine, target) {
 		return user, nil, true
 	}
 	if engine != assistantEngineCodeBuddy || d.repo == nil {

@@ -102,60 +102,65 @@ func testScheduleJobUsesSaversDefaultRunnerLogin(t *testing.T, cliEngine string)
 	conn := testRunnerConn(machine.ID)
 	registerTestConn(h.runnerControls, conn)
 	t.Cleanup(conn.close)
-	type outcome struct {
-		message string
-		err     error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		message, err := h.prepareScheduleJob(saved)
-		done <- outcome{message, err}
-	}()
+	runOnOriginal := func(job domain.ScheduleJob) string {
+		t.Helper()
+		type outcome struct {
+			message   string
+			sessionID string
+			err       error
+		}
+		done := make(chan outcome, 1)
+		go func() {
+			message, sessionID, err := h.runScheduleJobPrompt(job)
+			done <- outcome{message, sessionID, err}
+		}()
 
-	timeout := time.NewTimer(10 * time.Second)
-	defer timeout.Stop()
-	var launched, completed bool
-	for !completed {
-		select {
-		case msg := <-conn.send:
-			var req runtime.ConversationProcessRequest
-			if msg.WorkspaceRequest == nil || json.Unmarshal(msg.WorkspaceRequest.Conversation, &req) != nil {
-				t.Fatal("expected runner conversation request")
-			}
-			result := runtime.ConversationProcessResult{ID: req.ID}
-			switch req.Operation {
-			case "start":
-				if req.Command == nil || !req.Command.RunnerLogin || req.Command.Credentials.ClaudeCode.APIKey != "" || req.Command.Credentials.AgentCLI[cliEngine].APIKey != "" {
-					t.Fatal("scheduled turn did not request CLI account login")
+		timeout := time.NewTimer(10 * time.Second)
+		defer timeout.Stop()
+		var launched bool
+		for {
+			select {
+			case msg := <-conn.send:
+				var req runtime.ConversationProcessRequest
+				if msg.WorkspaceRequest == nil || json.Unmarshal(msg.WorkspaceRequest.Conversation, &req) != nil {
+					t.Fatal("expected runner conversation request")
 				}
-				prompt := strings.Join(req.Command.Argv, " ")
-				if !strings.Contains(prompt, issue.Title) || strings.Contains(prompt, "Forged asset title") {
-					t.Fatal("runner prompt did not resolve the scheduled asset")
-				}
-				launched = true
-			case "poll":
-				result.Events = []domain.TelemetryEvent{{Name: "process.stdout", Message: `{"type":"result","result":"巡检完成"}`}}
-				if cliEngine == runtime.AgentCLIAntigravity {
-					result.Events = []domain.TelemetryEvent{
-						{Name: "process.stdout", Message: `{"event":"init","conversation_id":"schedule-agy","init":{"model":"gemini-4-hydrogen-high"}}`},
-						{Name: "process.stdout", Message: `{"event":"result","result":{"status":"SUCCESS","response":"巡检完成"}}`},
+				result := runtime.ConversationProcessResult{ID: req.ID}
+				switch req.Operation {
+				case "start":
+					if req.Command == nil || !req.Command.RunnerLogin || req.Command.Credentials.ClaudeCode.APIKey != "" || req.Command.Credentials.AgentCLI[cliEngine].APIKey != "" {
+						t.Fatal("scheduled turn did not request CLI account login")
 					}
+					prompt := strings.Join(req.Command.Argv, " ")
+					if !strings.Contains(prompt, issue.Title) || strings.Contains(prompt, "Forged asset title") {
+						t.Fatal("runner prompt did not resolve the scheduled asset")
+					}
+					launched = true
+				case "poll":
+					result.Events = []domain.TelemetryEvent{{Name: "process.stdout", Message: `{"type":"result","result":"巡检完成"}`}}
+					if cliEngine == runtime.AgentCLIAntigravity {
+						result.Events = []domain.TelemetryEvent{
+							{Name: "process.stdout", Message: `{"event":"init","conversation_id":"schedule-agy","init":{"model":"gemini-4-hydrogen-high"}}`},
+							{Name: "process.stdout", Message: `{"event":"result","result":{"status":"SUCCESS","response":"巡检完成"}}`},
+						}
+					}
+					result.Sequence, result.Done = 1, true
+				case "stop":
+					result.Done = true
 				}
-				result.Sequence, result.Done = 1, true
-			case "stop":
-				result.Done = true
+				raw, _ := json.Marshal(result)
+				h.runnerControls.resolveWorkspace(conn, msg.RequestID, domain.RunnerWorkspaceResponse{Status: http.StatusOK, Payload: raw})
+			case result := <-done:
+				if result.err != nil || result.message != "巡检完成" || result.sessionID == "" || !launched {
+					t.Fatalf("scheduled run = %q, %v, launched = %v", result.message, result.err, launched)
+				}
+				return result.sessionID
+			case <-timeout.C:
+				t.Fatal("scheduled run did not finish")
 			}
-			raw, _ := json.Marshal(result)
-			h.runnerControls.resolveWorkspace(conn, msg.RequestID, domain.RunnerWorkspaceResponse{Status: http.StatusOK, Payload: raw})
-		case result := <-done:
-			if result.err != nil || result.message != "巡检完成" || !launched {
-				t.Fatalf("scheduled run = %q, %v, launched = %v", result.message, result.err, launched)
-			}
-			completed = true
-		case <-timeout.C:
-			t.Fatal("scheduled run did not finish")
 		}
 	}
+	runOnOriginal(saved)
 
 	sessions := st.ListAssistantSessionsByTask(domain.AssistantSourceScheduled, saved.ID)
 	if len(sessions) != 1 || sessions[0].UserID != saver.ID || sessions[0].Execution().RunnerID != machine.ID || !sessions[0].ExecutionLocked() {
@@ -169,6 +174,34 @@ func testScheduleJobUsesSaversDefaultRunnerLogin(t *testing.T, cliEngine string)
 	if len(refs) != 1 || refs[0].ID != issue.ID || refs[0].Name != issue.Title {
 		t.Fatalf("runner session references = %+v", refs)
 	}
+	fixed := saved
+	fixed.SessionMode, fixed.FixedSessionID = domain.ScheduleSessionFixed, conversation.ID
+	if err := st.PutScheduleJob(fixed); err != nil {
+		t.Fatal(err)
+	}
+	setDefault("")
+	edit := fixed
+	edit.FixedSessionID = "untrusted-client-session"
+	edit.Name = "实机巡检"
+	fixed = requestJSONAuthed[domain.ScheduleJob](t, server, saver, http.MethodPut, "/api/schedule-jobs", edit, http.StatusOK)
+	if fixed.FixedSessionID != conversation.ID {
+		t.Fatalf("edited job lost the stored fixed session: %q", fixed.FixedSessionID)
+	}
+	if id := runOnOriginal(fixed); id != conversation.ID {
+		t.Fatalf("clearing the default opened another conversation %q", id)
+	}
+	alternate := machine
+	alternate.ID = "new-personal-default"
+	if err := st.PutRunner(alternate); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetRunnerSharedProjects(alternate.ID, saver.ID, []string{body.ProjectID}); err != nil {
+		t.Fatal(err)
+	}
+	setDefault(alternate.ID)
+	if id := runOnOriginal(fixed); id != conversation.ID {
+		t.Fatalf("changing the default opened another conversation %q", id)
+	}
 	issue.Title = "Updated scheduled asset"
 	if err := st.PutIssue(issue); err != nil {
 		t.Fatal(err)
@@ -177,6 +210,16 @@ func testScheduleJobUsesSaversDefaultRunnerLogin(t *testing.T, cliEngine string)
 	if err := st.PutRunner(machine); err != nil {
 		t.Fatal(err)
 	}
+	if _, id, err := h.runScheduleJobPrompt(fixed); err == nil || id != "" ||
+		!strings.Contains(err.Error(), "固定会话的执行机器 "+machine.ID+" 已离线") {
+		t.Fatalf("fixed offline turn opened session %q, error = %v", id, err)
+	}
+	settled, found := st.AssistantSession(saver.ID, conversation.ID)
+	if sessions := st.ListAssistantSessionsByTask(domain.AssistantSourceScheduled, saved.ID); len(sessions) != 1 ||
+		!found || len(settled.Messages) != 6 || settled.Execution().RunnerID != machine.ID {
+		t.Fatalf("fixed execution changed the conversation or its machine, sessions = %d, messages = %d", len(sessions), len(settled.Messages))
+	}
+	setDefault(machine.ID)
 	const saverKey = "saver-test-key"
 	keyAttempts := 0
 	var keyError error
@@ -204,6 +247,10 @@ func testScheduleJobUsesSaversDefaultRunnerLogin(t *testing.T, cliEngine string)
 	}
 	if _, err := st.UpdateUserCredentials(saver.ID, update); err != nil {
 		t.Fatal(err)
+	}
+	if _, id, err := h.runScheduleJobPrompt(fixed); err == nil || id != "" || keyAttempts != 0 ||
+		!strings.Contains(err.Error(), "固定会话的执行机器 "+machine.ID+" 已离线") {
+		t.Fatalf("fixed offline turn with personal key opened session %q, error = %v, key attempts = %d", id, err, keyAttempts)
 	}
 	if message, err := h.prepareScheduleJob(saved); err != nil || message != "云端巡检完成" || keyAttempts != 1 {
 		t.Fatalf("offline fallback = %q, %v, attempts = %d", message, err, keyAttempts)

@@ -148,6 +148,11 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 		} else if job.SharedTaskID == "" {
 			job.OwnerUserID = existingJob.OwnerUserID
 		}
+		if job.SkipDispatch && strings.TrimSpace(job.SessionMode) == domain.ScheduleSessionFixed {
+			job.SessionMode = domain.ScheduleSessionFixed
+		} else {
+			job.SessionMode = ""
+		}
 		if !h.bindScheduleRunAs(c, &job, existingJob, requestedModel) {
 			return
 		}
@@ -161,11 +166,6 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 			if existingJob.ID != "" && existingJob.ProjectID != job.ProjectID && !h.notifications.access(c, existingJob.ProjectID, true) {
 				return
 			}
-		}
-		if job.SkipDispatch && strings.TrimSpace(job.SessionMode) == domain.ScheduleSessionFixed {
-			job.SessionMode = domain.ScheduleSessionFixed
-		} else {
-			job.SessionMode = ""
 		}
 		// SessionKeep only limits jobs that open a conversation per execution;
 		// a fixed-mode job keeps its choice for when it leaves fixed mode.
@@ -220,7 +220,11 @@ func (h *scheduleHandlers) bindScheduleRunAs(c *gin.Context, job *domain.Schedul
 		c.JSON(http.StatusForbidden, gin.H{"error": "当前用户不可用"})
 		return false
 	}
-	model := h.scheduledAssistantDefault(self, job.ProjectID, requestedModel)
+	var target *domain.AssistantExecutionTarget
+	if job.UsesFixedSession() && prior.ProjectID == job.ProjectID {
+		target = h.scheduleJobExecutionTarget(prior, self.ID)
+	}
+	model := h.scheduledAssistantDefault(self, job.ProjectID, requestedModel, target)
 	if model != requestedModel && !scheduleRunConfigUnchanged(prior, *job) {
 		job.AssistantModel = model
 	}
@@ -243,7 +247,7 @@ func (h *scheduleHandlers) bindScheduleRunAs(c *gin.Context, job *domain.Schedul
 		c.JSON(200, stored)
 		return true
 	}
-	_, shared, ok := h.scheduleCredentialUser(self, job.ProjectID, engine)
+	_, shared, ok := h.scheduleCredentialUser(self, job.ProjectID, engine, target)
 	if !ok {
 		if stopOnly() {
 			return false

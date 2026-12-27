@@ -148,9 +148,9 @@ func (h *assistantHandlers) runTaskNow(c *gin.Context) {
 	}
 	user, ok := h.assistantAccount(current.ID, current.LoginName)
 	task, err := loadAssistantTask(h.scheduledTaskStorage(), current.ID, c.Param("id"))
-	model := h.scheduledAssistantDefault(user, task.ProjectID, task.Model)
+	model := h.scheduledAssistantDefault(user, task.ProjectID, task.Model, nil)
 	engine, _ := assistantModelEngine(model)
-	if !ok || !h.scheduleHasPersonalCredential(user, task.ProjectID, engine) {
+	if !ok || !h.scheduleHasPersonalCredential(user, task.ProjectID, engine, nil) {
 		msg := assistantEngineMissingKey(engine)
 		if assistantModelUnspecified(model) {
 			msg = errFeatureCredentials.Error()
@@ -295,9 +295,10 @@ func (h *assistantHandlers) executeScheduledTurn(ctx context.Context, user domai
 		task.LastError = ""
 		task.LastRunAt = time.Now().UTC()
 	}
-	model := h.scheduledAssistantDefault(user, task.ProjectID, task.Model)
+	prev, target := h.pinnedScheduledConversation(user.ID, policy.Continue, task.ProjectID, origin.Source, origin.TaskID)
+	model := h.scheduledAssistantDefault(user, task.ProjectID, task.Model, target)
 	engine, _ := assistantModelEngine(model)
-	machine := h.scheduleLoginRunner(user.ID, task.ProjectID, engine)
+	machine := h.scheduleLoginRunner(user.ID, task.ProjectID, engine, target)
 	machineOffline := machine.ID != "" && machine.Status != domain.RunnerStatusOnline
 	fail := func(msg string) error {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -305,16 +306,24 @@ func (h *assistantHandlers) executeScheduledTurn(ctx context.Context, user domai
 			return context.DeadlineExceeded
 		}
 		if machineOffline {
-			msg = fmt.Sprintf("默认执行机器 %s 已离线。%s", firstNonEmpty(machine.Name, machine.ID), msg)
+			label := "默认执行机器"
+			if prev.ID != "" {
+				label = "固定会话的执行机器"
+			}
+			msg = fmt.Sprintf("%s %s 已离线。%s", label, firstNonEmpty(machine.Name, machine.ID), msg)
 		}
 		task.LastStatus, task.LastError = "error", msg
 		return errors.New(msg)
 	}
 
-	// Select the credential and machine before creating the conversation.
-	var target *domain.AssistantExecutionTarget
+	// A fixed conversation cannot fall back to a different execution machine.
+	if prev.ID != "" && machineOffline {
+		return fail("请等待原执行机器上线后重试")
+	}
 	if machine.ID != "" && !machineOffline {
-		target = &domain.AssistantExecutionTarget{Pool: domain.ExecutionModeRunner, RunnerID: machine.ID}
+		if target == nil {
+			target = &domain.AssistantExecutionTarget{Pool: domain.ExecutionModeRunner, RunnerID: machine.ID}
+		}
 	} else {
 		if key, _ := assistantEngineCredential(user, engine); key == "" {
 			if machineOffline {
@@ -336,17 +345,11 @@ func (h *assistantHandlers) executeScheduledTurn(ctx context.Context, user domai
 	now := time.Now().UTC()
 	prompt := assistantMessage{Role: "user", Content: scheduledAssistantPrompt(*task, mode), AuthorID: user.ID, AuthorName: user.LoginName, CreatedAt: now, References: messageReferences}
 	pending := assistantConversation{ID: sessionID, Title: "定时 · " + task.Name, ProjectID: task.ProjectID, Model: model, Executor: cliEngine, ExecutionTarget: target, Source: origin.Source, TaskID: origin.TaskID, Messages: []assistantMessage{prompt}}
-	// A pinned conversation continues while it belongs to this job and its
-	// bound runner remains authorized. A fresh conversation may use the fallback.
-	if id := policy.Continue; id != "" {
-		if prev, ok := h.historyStorage().AssistantSession(user.ID, id); ok && prev.Source == origin.Source &&
-			prev.TaskID == origin.TaskID && prev.ProjectID == task.ProjectID &&
-			h.canUseBoundExecutionTarget(prev.Execution(), task.ProjectID, user.ID, true) {
-			pending = prev
-			pending.Model, pending.Executor, pending.ExecutionTarget = model, cliEngine, target
-			pending.Messages = append(append([]assistantMessage{}, prev.Messages...), prompt)
-			sessionID = prev.ID
-		}
+	if prev.ID != "" {
+		pending = prev
+		pending.Model, pending.Executor, pending.ExecutionTarget = model, cliEngine, target
+		pending.Messages = append(append([]assistantMessage{}, prev.Messages...), prompt)
+		sessionID = prev.ID
 	}
 	req := assistantRequest{
 		ApprovalMode:    AssistantApprovalAuto,
@@ -359,7 +362,7 @@ func (h *assistantHandlers) executeScheduledTurn(ctx context.Context, user domai
 	}
 	g := domain.AssistantGeneration{StartedAt: now, ActorID: user.ID, ActorName: user.LoginName, ID: newAssistantSessionID(), SessionID: sessionID, UserID: user.ID, ProjectID: task.ProjectID, Status: "running", Events: []domain.AssistantGenerationEvent{}, MessageCount: len(req.Messages)}
 	if err := h.generationStorage().BeginAssistantGeneration(g, pending); err != nil {
-		if policy.Continue == sessionID {
+		if prev.ID != "" {
 			_ = fail("固定会话正在使用中或已更新：" + err.Error())
 		} else {
 			_ = fail("无法创建定时任务会话")

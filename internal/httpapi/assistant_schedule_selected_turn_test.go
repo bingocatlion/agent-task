@@ -39,7 +39,15 @@ func TestScheduledTurnUsesSelectedAccountAndConversation(t *testing.T) {
 			Messages: []domain.AssistantMessage{{Role: "user", Content: "previous prompt"}, {Role: "assistant", Content: text}},
 		}))
 	}
-	d := &deps{repo: primary, historyStore: selected.AssistantRepo, generationStore: selected.AssistantRepo, scheduledTasks: selected.AssistantRepo}
+	machine := domain.Runner{ID: "selected-runner", OwnerUserID: user.ID, Status: domain.RunnerStatusOnline,
+		RunnerVersion: domain.RunnerVersionCLISettings, Runtimes: []domain.RunnerRuntime{
+			{Provider: "codex", Status: domain.RuntimeStatusOnline, AuthMode: domain.RuntimeAuthLocal},
+		}}
+	must(selected.PutRunner(machine))
+	must(selected.SetRunnerSharedProjects(machine.ID, user.ID, []string{projectID}))
+	must(selected.SetDefaultRunner(user.ID, machine.ID, time.Now()))
+	d := &deps{repo: primary, historyStore: selected.AssistantRepo, generationStore: selected.AssistantRepo,
+		scheduledTasks: selected.AssistantRepo, runnerTeamStore: selected.RunnersRepo}
 	ExecutionHTTPStorage{Projects: selected.ProjectsRepo, Accounts: selected.UsersRepo}.configure(d)
 	h := &assistantHandlers{deps: d, generate: func(_ context.Context, prompt string, actor domain.User) (string, error) {
 		if actor.ID != user.ID || actor.CodexAPIKey != "fixture-selected-schedule-key" {

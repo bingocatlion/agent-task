@@ -77,7 +77,7 @@ func (h *assistantHandlers) bindTurnExecutionTarget(c *gin.Context, req *assista
 	return true
 }
 
-func (h *assistantHandlers) canUseBoundExecutionTarget(target domain.AssistantExecutionTarget, projectID string, userID int64, requireShare bool) bool {
+func (h *deps) canUseBoundExecutionTarget(target domain.AssistantExecutionTarget, projectID string, userID int64, requireShare bool) bool {
 	if target.Pool != domain.ExecutionModeRunner {
 		return true
 	}
@@ -86,7 +86,7 @@ func (h *assistantHandlers) canUseBoundExecutionTarget(target domain.AssistantEx
 }
 
 // Ownerless runners can only reach this check after a server allocation.
-func (h *assistantHandlers) canUseBoundRunner(runner domain.Runner, projectID string, userID int64, requireShare bool) bool {
+func (h *deps) canUseBoundRunner(runner domain.Runner, projectID string, userID int64, requireShare bool) bool {
 	if runner.OwnerUserID == 0 {
 		return true
 	}

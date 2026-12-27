@@ -99,6 +99,10 @@ func (s runFamilyAuthority) mutateClaimedFamilyTask(ctx context.Context, access 
 		if err != nil {
 			return domain.RunnerTask{}, familyTaskError(err)
 		}
+		leaseErr := runFamilyLive(head, head.lease.Owner, candidate.Generation)
+		if leaseErr != nil && !cancellationReport {
+			return domain.RunnerTask{}, leaseErr
+		}
 		task, err := s.familyTaskScope(ctx, head, candidate)
 		if err != nil {
 			return domain.RunnerTask{}, err
@@ -112,8 +116,8 @@ func (s runFamilyAuthority) mutateClaimedFamilyTask(ctx context.Context, access 
 				return domain.RunnerTask{}, runnertaskstore.ErrLeaseLost
 			}
 			condition = noLeaseCondition
-		} else if err := runFamilyLive(head, head.lease.Owner, candidate.Generation); err != nil {
-			return domain.RunnerTask{}, err
+		} else if leaseErr != nil {
+			return domain.RunnerTask{}, leaseErr
 		}
 		prior, raw, err := s.readFamilyTask(ctx, candidate)
 		if err != nil {

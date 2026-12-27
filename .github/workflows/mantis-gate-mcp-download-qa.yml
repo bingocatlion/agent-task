@@ -1,0 +1,52 @@
+name: Mantis Gate MCP source download acceptance
+on:
+  push:
+    branches: [codex/mantis-gate-mcp-download-de1097a2-qa]
+permissions:
+  contents: read
+jobs:
+  gate-mcp-source-download:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_COMMIT: de1097a2a6a2ef206893a7ad3ee36af84d6a3780
+      SOURCE_TREE: 7db64a701623d87750e17cee4d7e801a950c2f3e
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Verify source and build native web assets
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify source compilation and exact cache reuse across requests
+        run: |
+          set -euo pipefail
+          go test ./internal/httpapi -run '^TestServeGateMCPBinary(BuildsAndInvalidatesSourceCache|SelectsPlatformArtifact)$'             -count=1 -v -coverprofile="$RUNNER_TEMP/gate-mcp-source-download.cover" | tee "$RUNNER_TEMP/gate-mcp-source-download.txt"
+          grep -q -- '--- PASS: TestServeGateMCPBinaryBuildsAndInvalidatesSourceCache' "$RUNNER_TEMP/gate-mcp-source-download.txt"
+          printf 'source_commit=%s\nsource_tree=%s\n' "$SOURCE_COMMIT" "$SOURCE_TREE" > "$RUNNER_TEMP/gate-mcp-source-provenance.txt"
+      - name: Preserve native executable and cache test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-gate-mcp-source-download-receipt
+          path: |
+            ${{ runner.temp }}/gate-mcp-source-download.cover
+            ${{ runner.temp }}/gate-mcp-source-download.txt
+            ${{ runner.temp }}/gate-mcp-source-provenance.txt
+          if-no-files-found: error
+          retention-days: 14

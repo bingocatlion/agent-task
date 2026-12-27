@@ -1,12 +1,14 @@
 package repo
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"testing"
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
 )
 
 func TestPutSyncedIssuePreservesCurrentLifecycle(t *testing.T) {
@@ -106,5 +108,34 @@ func TestPutSyncedIssueKeepsProjectAndLatestClarification(t *testing.T) {
 	if stored.ProjectID != "platform" || stored.Title != "refreshed" ||
 		stored.Clarification.Summary != "Saved while the tracker request was in flight" {
 		t.Fatalf("sync changed a local field: %+v", stored)
+	}
+}
+
+func TestPatchIssueKeepsCompetingDatabaseUpdate(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	issue := domain.Issue{ID: "issue-patch-snapshot", ProjectID: "platform", Title: "Before", Status: "backlog"}
+	if err := store.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.PatchIssue(issue.ID, func(current *domain.Issue) error {
+		// Model a different process writing the same row while this patch runs.
+		peer := *current
+		peer.Title = "Saved by another process"
+		if err := store.DB.Model(&issueRow{}).Where("id = ?", peer.ID).Updates(issueValues(peer)).Error; err != nil {
+			return err
+		}
+		current.Title = "Outdated patch"
+		return nil
+	})
+	if !errors.Is(err, issuestore.ErrIssueEditStale) {
+		t.Fatalf("stale patch was accepted: %v", err)
+	}
+	stored, ok := store.Issue(issue.ID)
+	if !ok || stored.Title != "Saved by another process" {
+		t.Fatalf("competing write was overwritten: %+v", stored)
 	}
 }

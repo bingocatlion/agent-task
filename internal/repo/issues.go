@@ -339,14 +339,40 @@ func (r *IssuesRepo) PatchIssue(id string, fn func(*domain.Issue) error) (domain
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	issue, ok := r.Issue(id)
-	if !ok {
-		return domain.Issue{}, ErrIssueNotFound
+	var row issueRow
+	if err := r.DB.Where("id = ?", id).Take(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return domain.Issue{}, ErrIssueNotFound
+		}
+		return domain.Issue{}, err
+	}
+	old, err := row.toIssue()
+	if err != nil {
+		return domain.Issue{}, err
+	}
+	// Keep the exact database snapshot when a patch mutates slices in place.
+	issue, err := row.toIssue()
+	if err != nil {
+		return domain.Issue{}, err
 	}
 	if err := fn(&issue); err != nil {
 		return issue, err
 	}
-	if err := r.saveIssueLocked(issue, false, true); err != nil {
+	if issue.ID != id {
+		return issue, fmt.Errorf("issue patch cannot change ID")
+	}
+	projectID, err := row.executionProjectID()
+	if err != nil {
+		return issue, err
+	}
+	issue, err = r.prepareIssueForSaveFrom(issue, old, true, false)
+	if err != nil {
+		return issue, err
+	}
+	expected := issueWriteScope{projectID: projectID, exists: true, payload: row.Payload}
+	if err := r.DB.Transaction(func(tx *gorm.DB) error {
+		return r.writeIssueInScope(tx, issue, expected)
+	}, r.admissionTxOptions()...); err != nil {
 		return issue, err
 	}
 	stored, ok := r.Issue(id)

@@ -10,6 +10,7 @@ import (
 
 	"agentflow/internal/analyticsreport"
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
 	"gorm.io/gorm"
 )
 
@@ -283,28 +284,10 @@ func issueDeliverySkipped(issue domain.Issue, mrs []domain.DeliveryMR, delivered
 }
 
 func (r *DeliveryRepo) ReopenDeliveredIssue(issueID string) (domain.Issue, error) {
-	issue, ok := r.issues.Issue(strings.TrimSpace(issueID))
-	if !ok {
-		return domain.Issue{}, fmt.Errorf("issue not found")
-	}
-	if !strings.EqualFold(issue.Status, "closed") && !issue.DeliveryLocked() {
-		return domain.Issue{}, fmt.Errorf("工作项尚未完成交付，无需重新打开")
-	}
-	if issue.TrackerClosed() {
-		return domain.Issue{}, fmt.Errorf("外部工作项仍处于关闭状态，请先在外部系统重新打开")
-	}
-	if issue.DeliveryLocked() {
-		issue.DeliveryState = "reopened"
-	}
-	issue.DeliveryUpdatedAt = time.Now().UTC()
-	issue.Status = "todo"
-	issue.CloseSource = ""
-	issue.AutomationState = "eligible"
-	if err := r.issues.PutIssue(issue); err != nil {
-		return domain.Issue{}, err
-	}
-	stored, _ := r.issues.Issue(issue.ID)
-	return stored, nil
+	now := time.Now().UTC()
+	return r.issues.PatchIssue(issueID, func(issue *domain.Issue) error {
+		return issuestore.ReopenDeliveredIssue(issue, now)
+	})
 }
 
 // ReconcileMergedMRDeliveries applies terminal delivery state for MR rows that

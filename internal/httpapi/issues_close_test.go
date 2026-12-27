@@ -10,10 +10,62 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/notification"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
 )
+
+func TestReopenIssueUsesSelectedExecutionStorage(t *testing.T) {
+	control, selected := cvAStore(t), cvAStore(t)
+	const id = "selected-reopen"
+	controlIssue := domain.Issue{ID: id, ProjectID: "platform", Title: "Control copy", Status: "closed", CloseSource: "manual"}
+	if err := control.PutIssue(controlIssue); err != nil {
+		t.Fatal(err)
+	}
+	issue := controlIssue
+	issue.Title, issue.Status, issue.CloseSource, issue.DeliveryState = "Delivered requirement", "done", "", "merged"
+	issue.AutomationState = "ignored"
+	if err := selected.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	execution := engine.New(control, runtime.NewManager(t.TempDir()))
+	options := BackgroundOptions{ExecutionStorage: ExecutionHTTPStorage{Issues: selected.IssuesRepo, Projects: selected.ProjectsRepo}}
+	handler, background := NewWithNotificationsAndBackground(ctx, control, execution, nil,
+		"", "", notification.New(control), options)
+	defer background.Stop()
+
+	if err := selected.DB.Exec(`CREATE TRIGGER reject_selected_reopen BEFORE UPDATE ON issues
+		WHEN OLD.id = 'selected-reopen' AND NEW.status = 'todo'
+		BEGIN SELECT RAISE(ABORT, 'test write refused'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/issues/" + id + "/reopen"
+	requestJSON[map[string]any](t, handler, http.MethodPost, path, nil, http.StatusConflict)
+	stored, ok := selected.Issue(id)
+	if !ok || stored.Status != "done" || stored.DeliveryState != "merged" || len(stored.Operations) != 0 {
+		t.Fatalf("failed reopen left partial state: %+v", stored)
+	}
+	if err := selected.DB.Exec("DROP TRIGGER reject_selected_reopen").Error; err != nil {
+		t.Fatal(err)
+	}
+	reopened := requestJSON[domain.Issue](t, handler, http.MethodPost, path, nil, http.StatusOK)
+	if reopened.Title != issue.Title || reopened.Status != "todo" || reopened.DeliveryState != "reopened" ||
+		reopened.AutomationState != "eligible" || len(reopened.Operations) != 1 || reopened.Operations[0].Action != "reopen" {
+		t.Fatalf("unexpected reopened requirement or audit: %+v", reopened)
+	}
+	requestJSON[map[string]any](t, handler, http.MethodPost, path, nil, http.StatusConflict)
+	stored, ok = selected.Issue(id)
+	if !ok || stored.Status != "todo" || len(stored.Operations) != 1 {
+		t.Fatalf("repeated request changed reopen audit: %+v", stored)
+	}
+	original, ok := control.Issue(id)
+	if !ok || original.Status != "closed" || original.CloseSource != "manual" || len(original.Operations) != 0 {
+		t.Fatalf("reopen wrote to the control database: %+v", original)
+	}
+}
 
 func TestCloseAndFilterIssues(t *testing.T) {
 	root := t.TempDir()

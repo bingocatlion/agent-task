@@ -241,17 +241,26 @@ func (h issuesHandlers) cancelChatClarifyIssue(c *gin.Context, issue domain.Issu
 }
 
 func (h issuesHandlers) reopenIssue(c *gin.Context, issue domain.Issue) {
-	reopened, err := h.repo.ReopenDeliveredIssue(issue.ID)
-	if err != nil {
-		c.JSON(409, map[string]string{"error": err.Error()})
-		return
+	now := time.Now().UTC()
+	saved, err := h.issueStorage().PatchIssue(issue.ID, func(current *domain.Issue) error {
+		if current.ProjectID != issue.ProjectID {
+			return issuestore.ErrIssueScopeChanged
+		}
+		if err := issuestore.ReopenDeliveredIssue(current, now); err != nil {
+			return err
+		}
+		h.recordIssueOperation(c, current, "reopen", "重新打开需求")
+		return nil
+	})
+	switch {
+	case err == nil:
+		h.writeIssueView(c, http.StatusOK, saved)
+	case errors.Is(err, issuestore.ErrIssueNotFound), errors.Is(err, issuestore.ErrIssueScopeChanged),
+		errors.Is(err, issuestore.ErrIssueEditStale), errors.Is(err, issuestore.ErrIssueDeleting):
+		respondIssueContent(c, err)
+	default:
+		c.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
 	}
-	saved, err := h.appendStoredOperation(c, reopened.ID, "reopen", "重新打开需求")
-	if err != nil {
-		respond(c, err)
-		return
-	}
-	h.writeIssueView(c, 200, saved)
 }
 
 func (h issuesHandlers) closeIssue(c *gin.Context, issue domain.Issue) {

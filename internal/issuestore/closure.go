@@ -5,6 +5,8 @@ package issuestore
 import (
 	"context"
 	"errors"
+	"strings"
+	"time"
 
 	"agentflow/internal/domain"
 )
@@ -13,6 +15,24 @@ var (
 	ErrIssueReopenUnavailable = errors.New("工作项尚未完成交付，无需重新打开")
 	ErrIssueReopenTracker     = errors.New("外部工作项仍处于关闭状态，请先在外部系统重新打开")
 )
+
+// ReopenDeliveredIssue resets local delivery state after a human reopens an issue.
+func ReopenDeliveredIssue(issue *domain.Issue, now time.Time) error {
+	if !strings.EqualFold(issue.Status, "closed") && !issue.DeliveryLocked() {
+		return ErrIssueReopenUnavailable
+	}
+	if issue.TrackerClosed() {
+		return ErrIssueReopenTracker
+	}
+	if issue.DeliveryLocked() {
+		issue.DeliveryState = "reopened"
+	}
+	issue.DeliveryUpdatedAt = now.UTC()
+	issue.Status = "todo"
+	issue.CloseSource = ""
+	issue.AutomationState = "eligible"
+	return nil
+}
 
 type ClosureActor struct {
 	ID               int64

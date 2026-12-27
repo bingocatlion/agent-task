@@ -7,6 +7,8 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - fe177c67 将普通需求的重新打开和审计记入同一次选定存储更新。两个 SQLite 库验证旧库不受影响，写入失败无部分状态，重复请求不重复审计。关系库通用需求补丁在提交时比较原有效载荷，保护其他进程的并发写入。本地 HTTP、仓储和 Tracker 整包共 3,359 项通过，Linux 真库门禁仍待复验。
+  - 83434f93 的 Linux Platform 第二次运行中，99 项上游全部通过。覆盖率为 84.2549%（138,943 / 164,908），距 84.8% 还差 899 条语句。已用官方压缩明细重新计算总数。 [验收回执](mantis-platform-go-coverage-52006504557-attempt-2-receipt.json) [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52006504557/job/160887610883)
   - 03e45f4b 将网页与群聊澄清的需求读写、后台恢复、会话记录和结论写回定位接到选定的执行仓储。网页路由在双 SQLite、原生 ARM64 MySQL 8.4.13、PostgreSQL 16.15 TLS 上通过，独立读回确认结论进度和提问只写入选定库。MySQL 和 PostgreSQL 专项已加入 Linux 同提交门禁。
   - 6555a74a 将对话工作区的需求、用量和 PR/MR 登记接入选定关系库。两个并发会话共享首次建单，需求和工作区关联在同一事务提交。双 SQLite、原生 ARM64 MySQL 8.4.13、PostgreSQL 16.15 TLS 均验证了所选库隔离、工作区项目变更拒绝、并发建单、用量及交付记录。SQLite 注入关联写入失败后，确认没有留下半条需求。Linux MySQL 和 PostgreSQL 专项已加入同提交验收。
   - a555da07 统一普通需求派发的所选项目、账号、任务、运行和准入仓储。HTTP、定时与协作群派发携带已核对的项目编号。运行准入使用其他库时在预约前返回 503，需求已迁出时返回 409。双 SQLite、MySQL 8.4.13、PostgreSQL 16.15 TLS 验证发起人与 LOOP 步骤责任人、并发安全的代次约束、原任务补联、失效工作区释放后重试和旧库无写入。关系库真库专项已接入同提交门禁。
@@ -252,6 +254,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 容量脚本 7ea1d8e7 为新建和重放写入记录服务端 p95、p99 对应的实际请求和阶段耗时。客户端往返单列。达到门槛的样本单独计数，证据不足沿用原判定。容量与多数派恢复脚本的 21 项本地合约测试通过。 [诊断提交](https://github.com/bingocatlion/agent-task/commit/7ea1d8e7594d0f08d0d127952f65e30d008a901e)
   - 进化策略的 2 项托管回归均通过。成员降权后系统保留失败回放并停止继续修正。平台管理员无法强制发布正在执行的灰度。 [灰度回归](https://github.com/bingocatlion/agent-task/actions/runs/51208459257) [降权回归](https://github.com/bingocatlion/agent-task/actions/runs/51211587029)
 - [ ] 4.4 Validate export, import, audit and rollback with real MySQL source data.
+  - 728100ea 的 Linux amd64 认证专项已通过 MongoDB 原生需求反向封存、暂存、重放和独立读回，夹具与清理均退出 0。83434f93 整仓第二次运行的 MongoDB 暂存和回切授权也通过。fad0ac52 使用原生 macOS ARM64 的 MongoDB 8.0.32 单成员副本集及两套 MySQL 8.4.13 补跑同一回迁，耗时 6.84 秒，三套夹具均停止。最终集成证据待同提交 CI。 [Linux 专项](https://github.com/bingocatlion/agent-task/actions/runs/52037312049) [Linux 授权复跑](https://github.com/bingocatlion/agent-task/actions/runs/52006504557/job/160885325569)
   - 728100ea 为 MongoDB 原生需求回迁的封存拒绝增加固定原因码。测试确认回执保留失败状态并过滤附加输出。本地夹具未执行完整认证回迁。 [认证真库回迁专项](https://github.com/bingocatlion/agent-task/actions/runs/52037312049)
   - 83434f93 的 Linux PostgreSQL 回迁授权专项已通过。回执确认夹具自动清理设置、测试及资源清理结果。该次整仓在 MongoDB 原生需求回迁的源端封存阶段失败，未生成正式整仓覆盖率。同一提交的失败作业及下游门禁正在复跑。 [PostgreSQL 通过作业](https://github.com/bingocatlion/agent-task/actions/runs/52006504557) [MongoDB 首次失败作业](https://github.com/bingocatlion/agent-task/actions/runs/52006504557/job/160798619100)
   - 695c4d8c 的 Linux PostgreSQL 回迁授权专项在重新生成逆向清册时被末次停写检查拒绝，夹具已清理。[失败回执](https://github.com/bingocatlion/agent-task/actions/runs/52003216756/job/160788118860) 本机 PostgreSQL 16.15 独立探针证实自动清理进程会被只读账号看到为类型未知。逆向交接夹具关闭自主清理，并将实测设置写入回执。探针复验仍能发现新接入的普通客户端。正式前后停写检查及真实双库回切验收保留，等待同提交 Linux 复验。

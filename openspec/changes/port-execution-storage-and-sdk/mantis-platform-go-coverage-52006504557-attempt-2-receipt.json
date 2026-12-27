@@ -1,0 +1,16 @@
+{
+  "source_commit": "83434f930284c1ac7382ed7cc2f9821a818e52af",
+  "run": 52006504557,
+  "attempt": 2,
+  "coverage_job": 160887610883,
+  "merged_profile_sha256": "1503cca1d292cc2a45bf2d010497ab9dbfa4b0d062168f6f009805492aa5b968",
+  "per_file_report_sha256": "ae9c395bd336aa4a186a31ad42cf4d844dd80134d6f81dc8e9b5a13cc39ebb13",
+  "covered": 138943,
+  "total": 164908,
+  "percent": 84.2549,
+  "statements_to_threshold": 899,
+  "artifact_id": 17945119537,
+  "artifact_reported_sha256": "aee307be3aa047ba76d3215a9026a21b293060a8d9e6eb5d00b9fd35560ba7fc",
+  "statement_threshold_percent": 84.8,
+  "upstream_successes": 99
+}

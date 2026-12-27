@@ -37,12 +37,15 @@ func (r *RunsRepo) RejectFixedNativeRun(ctx context.Context, runID, projectID st
 		!validFixedNativeReworkNotes(req.Reason, req.Context) {
 		return domain.Run{}, ErrFixedNativeApprovalInvalid
 	}
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	if r.familyHandoff && validFamilyChildID(runID) {
+		return r.rejectFamilyGate(ctx, runID, projectID, req, actor, artifacts)
+	}
 	address, err := commandAddress(runID)
 	if err != nil {
 		return domain.Run{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
-	defer cancel()
 	op, err := gocql.RandomUUID()
 	if err != nil {
 		return domain.Run{}, err
@@ -50,6 +53,9 @@ func (r *RunsRepo) RejectFixedNativeRun(ctx context.Context, runID, projectID st
 	var blob domain.ArtifactBlob
 	for range fixedNativeScriptCASAttempts {
 		command, err := r.readCommand(ctx, address)
+		if errors.Is(err, ErrRunFamilyOwnsExecution) {
+			return r.rejectFamilyGate(ctx, runID, projectID, req, actor, artifacts)
+		}
 		if err != nil {
 			return domain.Run{}, err
 		}

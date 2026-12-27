@@ -91,6 +91,10 @@ func (s runFamilyAuthority) readChild(ctx context.Context, child, project string
 	if locator.Project != project {
 		return domain.Run{}, runstore.ErrRunDispatchNotFound
 	}
+	return s.readLocatedFamilyChild(ctx, child, locator)
+}
+
+func (s runFamilyAuthority) readLocatedFamilyChild(ctx context.Context, child string, locator familyChildLocator) (domain.Run, error) {
 	head, err := s.readHead(ctx, locator.Root)
 	if errors.Is(err, gocql.ErrNotFound) {
 		return domain.Run{}, runstore.ErrRunDispatchNotFound
@@ -116,4 +120,14 @@ func (s runFamilyAuthority) readChild(ctx context.Context, child, project string
 		return domain.Run{}, err
 	}
 	return s.readFamilyChild(ctx, head, parent, record.Attempt, child, record.Workflow)
+}
+
+func (r *RunsRepo) loadFamilyChild(ctx context.Context, id string) (domain.Run, error) {
+	locator, err := r.families.readChildLocator(ctx, id)
+	if err != nil {
+		return domain.Run{}, err
+	}
+	run, err := r.families.readLocatedFamilyChild(ctx, id, locator)
+	assignLease(&run, runstore.Lease{})
+	return run, err
 }

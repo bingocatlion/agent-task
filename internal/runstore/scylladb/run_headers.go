@@ -93,11 +93,20 @@ func (r *RunsRepo) readCommandHeader(ctx context.Context, address string) (runCo
 }
 
 func (r *RunsRepo) readRunHeader(ctx context.Context, id string) (domain.Run, error) {
+	if r.familyHandoff && validFamilyChildID(id) {
+		run, err := r.loadFamilyChild(ctx, id)
+		if !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+			return projectRunHeader(run), err
+		}
+	}
 	projection := "run_header"
 	if !r.runIndexEnabled() {
 		projection = "run_payload"
 	}
 	row, err := r.readPublicRunCommand(ctx, id, projection, projection == "run_payload")
+	if errors.Is(err, ErrRunFamilyOwnsExecution) {
+		return r.readFamilyRunHeader(ctx, id)
+	}
 	if errors.Is(err, runstore.ErrRunDispatchNotFound) || err == nil && row.state != commandActive {
 		return domain.Run{}, nil
 	}
@@ -105,6 +114,14 @@ func (r *RunsRepo) readRunHeader(ctx context.Context, id string) (domain.Run, er
 		row.run = projectRunHeader(row.run)
 	}
 	return row.run, err
+}
+
+func (r *RunsRepo) readFamilyRunHeader(ctx context.Context, id string) (domain.Run, error) {
+	run, err := r.loadRun(ctx, id)
+	if errors.Is(err, runstore.ErrRunDispatchNotFound) {
+		return domain.Run{}, nil
+	}
+	return projectRunHeader(run), err
 }
 
 func (r *RunsRepo) RunHeader(id string) (domain.Run, error) {

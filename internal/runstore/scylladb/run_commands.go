@@ -672,6 +672,12 @@ func (r *RunsRepo) ReadRunSnapshot(runID string) (domain.Run, error) {
 }
 
 func (r *RunsRepo) loadRun(ctx context.Context, id string) (domain.Run, error) {
+	if r.familyHandoff && validFamilyChildID(id) {
+		run, err := r.loadFamilyChild(ctx, id)
+		if !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+			return run, err
+		}
+	}
 	command, err := r.readPublicRunCommand(ctx, id, "run_payload", true)
 	if errors.Is(err, ErrRunFamilyOwnsExecution) {
 		_, receipt, err := r.readRunFamilyHandoff(ctx, id)
@@ -694,6 +700,12 @@ func (r *RunsRepo) loadRun(ctx context.Context, id string) (domain.Run, error) {
 func (r *RunsRepo) ReadRunStatus(ctx context.Context, id string) (string, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
+	if r.familyHandoff && validFamilyChildID(id) {
+		run, err := r.loadFamilyChild(ctx, id)
+		if !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+			return run.Status, err == nil && run.ID != "", err
+		}
+	}
 	command, err := r.readPublicRunCommand(ctx, id, "", false)
 	if errors.Is(err, ErrRunFamilyOwnsExecution) {
 		run, err := r.loadRun(ctx, id)

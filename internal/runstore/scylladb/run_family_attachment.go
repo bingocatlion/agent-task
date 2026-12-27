@@ -95,7 +95,7 @@ func (s runFamilyAuthority) lineage(ctx context.Context, head runFamilyHead, id 
 				return nil, err
 			}
 			node, ok := runFamilyChildNode(current, record.Attempt, child.WorkflowID)
-			if !ok || node.ChildRunID != child.ID || record.Workflow != child.WorkflowID ||
+			if !ok || record.Sealed || node.ChildRunID != child.ID || record.Workflow != child.WorkflowID ||
 				record.Attempt.Node != child.ExecutionContext.ParentNodeID || !childFamilyScopeMatches(head, current, child) ||
 				child.ConcurrencyExempt != current.ConcurrencyExempt || !slices.Equal(child.RepositoryContexts(), current.RepositoryContexts()) {
 				return nil, runstore.ErrRunChildConflict

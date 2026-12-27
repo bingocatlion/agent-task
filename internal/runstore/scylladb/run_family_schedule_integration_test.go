@@ -5,6 +5,7 @@ package scylladb
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,15 @@ import (
 )
 
 func TestScyllaExecutionWorkerSchedulesOriginalFamilyThroughApproval(t *testing.T) {
+	exerciseScyllaFamilyGate(t, false)
+}
+
+func TestScyllaExecutionWorkerSettlesRejectedFamilyGate(t *testing.T) {
+	exerciseScyllaFamilyGate(t, true)
+}
+
+func exerciseScyllaFamilyGate(t *testing.T, reject bool) {
+	t.Helper()
 	_, session, keyspace := testScyllaCatalog(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
@@ -209,5 +219,130 @@ func TestScyllaExecutionWorkerSchedulesOriginalFamilyThroughApproval(t *testing.
 	if err != nil || loadErr != nil || currentRoot.ID != root.ID || currentRoot.Nodes["call-child"].ChildRunID != childID ||
 		currentRoot.Nodes["verify"].Status != "pending" || currentRoot.Nodes["package"].Status != "pending" || load.OccupiedRuns != 1 {
 		t.Fatalf("the family's original dispatch or slot changed: %q %+v, %v, %v", currentRoot.ID, load, err, loadErr)
+	}
+	peerArtifacts, err := OpenArtifactsRepo(ctx, peer, keyspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	details, err := OpenExecutionRunHTTPRepo(other, peerArtifacts, tasks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, found, err := details.RunViewContext(ctx, childID)
+	if err != nil || !found || view.Nodes["review"].Status != "waiting_approval" || view.OwnerInstanceID != "" {
+		t.Fatalf("selected HTTP store did not expose the scoped child approval: %t, %v", found, err)
+	}
+	access, found, err := details.RunAccess(childID)
+	if err != nil || !found || access.ProjectID != scope.ProjectID || access.ID != childID || access.ResponsibleUserID != scope.ResponsibleUserID {
+		t.Fatalf("approval access resolved the wrong child scope: %+v, %t, %v", access, found, err)
+	}
+	actor := FixedNativeApprovalActor{UserID: scope.ResponsibleUserID, Login: "family-handoff-owner"}
+	decision := domain.HumanDecision{NodeID: "review", Reason: "original review evidence", Context: "confirmed the original result",
+		Expected: &domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: 1}}
+	viewer, err := registry.accounts.RefreshIdentity(domain.User{LoginName: "family-review-viewer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, found := registry.projects.Project(scope.ProjectID)
+	if !found {
+		t.Fatal("the original review project disappeared")
+	}
+	project.Members = append(project.Members, domain.ProjectMember{UserID: viewer.ID, Role: domain.ProjectRoleViewer})
+	if err := registry.projects.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	viewerActor := FixedNativeApprovalActor{UserID: viewer.ID, Login: viewer.LoginName}
+	if _, err := runs.ApproveFixedNativeRun(ctx, childID, scope.ProjectID, decision, viewerActor, artifacts); !errors.Is(err, ErrFixedNativeApprovalScope) {
+		t.Fatalf("a read-only member could approve the child: %v", err)
+	}
+	if _, err := runs.ApproveFixedNativeRun(ctx, childID, "another-project", decision, actor, artifacts); !errors.Is(err, ErrFixedNativeApprovalScope) {
+		t.Fatalf("another project could approve the child: %v", err)
+	}
+	stale := decision
+	stale.Expected = &domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: 2}
+	if _, err := runs.ApproveFixedNativeRun(ctx, childID, scope.ProjectID, stale, actor, artifacts); !errors.Is(err, runstore.ErrRunDecisionStale) {
+		t.Fatalf("an expectation for another attempt could approve the child: %v", err)
+	}
+	if _, err := runs.ApproveFixedNativeRun(ctx, root.ID, scope.ProjectID, decision, actor, artifacts); !errors.Is(err, runstore.ErrRunDecisionStale) {
+		t.Fatalf("the parent Run could consume its child's gate: %v", err)
+	}
+	rejection := domain.RejectRequest{NodeID: decision.NodeID, Expected: decision.Expected, Reason: decision.Reason, Context: decision.Context, TargetID: "shell"}
+	if _, err := other.RejectFixedNativeRun(ctx, childID, scope.ProjectID, rejection, actor, tasks, peerArtifacts); !errors.Is(err, ErrFixedNativeReworkTarget) {
+		t.Fatalf("an undeclared rework was accepted: %v", err)
+	}
+	expireScyllaFamilyFixtureLease(t, ctx, runs.families, root.ID)
+	if reject {
+		rejection.TargetID = ""
+		child, err = other.RejectFixedNativeRun(ctx, childID, scope.ProjectID, rejection, actor, tasks, peerArtifacts)
+		if err != nil || child.Status != "failed" || child.Nodes["review"].Status != "failed" {
+			t.Fatalf("the original child rejection was not committed: %q, %v", child.Status, err)
+		}
+	} else {
+		peerDecision := decision
+		peerDecision.Reason = "competing review evidence"
+		attempts := make(chan error, 2)
+		go func() {
+			_, err := runs.ApproveFixedNativeRun(ctx, childID, scope.ProjectID, decision, actor, artifacts)
+			attempts <- err
+		}()
+		go func() {
+			_, err := other.ApproveFixedNativeRun(ctx, childID, scope.ProjectID, peerDecision, actor, peerArtifacts)
+			attempts <- err
+		}()
+		first, second := <-attempts, <-attempts
+		if !(first == nil && errors.Is(second, runstore.ErrRunDecisionStale) || second == nil && errors.Is(first, runstore.ErrRunDecisionStale)) {
+			t.Fatalf("expected one committed decision and one stale decision, got %v and %v", first, second)
+		}
+	}
+	view, found, err = details.RunViewContext(ctx, childID)
+	if err != nil || !found || len(view.Artifacts) != 1 || view.Artifacts[0].NodeID != "review" {
+		t.Fatalf("child decision must publish one original gate artifact: %t, %v", found, err)
+	}
+	_, body, err := details.OpenArtifactContent(ctx, childID, view.Artifacts[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, readErr := io.ReadAll(body)
+	closeErr := body.Close()
+	if readErr != nil || closeErr != nil || !strings.Contains(string(content), decision.Context) {
+		t.Fatalf("the decision artifact lost its notes: %v, %v", readErr, closeErr)
+	}
+	if !reject && (view.Nodes["review"].Approval == nil || view.Nodes["review"].Approval.UserID != actor.UserID) {
+		t.Fatal("the approval lost its authenticated actor")
+	}
+	if !reject {
+		unpublished := decision
+		if strings.Contains(string(content), decision.Reason) {
+			unpublished.Reason = "competing review evidence"
+		}
+		loserID := fixedNativeApprovalBlobPrefix + artifactDigest([]byte(familyGateDecisionMarkdown(unpublished, actor, false)))
+		if _, stream, err := peerArtifacts.OpenArtifactBlob(ctx, childID, loserID); !errors.Is(err, runstore.ErrArtifactNotFound) {
+			if stream != nil {
+				stream.Close()
+			}
+			t.Fatalf("the losing decision was visible as a child artifact: %v", err)
+		}
+	}
+	for range 4 {
+		if err := recovery.ReconcileHeldRunFamily(ctx, held, "after-human-gate-worker", time.Minute, peerArtifacts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	currentRoot, err = other.RunForDispatch(dispatch.ProjectID, dispatch.DispatchKey, dispatch.Fingerprint)
+	if err != nil || currentRoot.ID != root.ID || currentRoot.Nodes["call-child"].ChildRunID != childID {
+		t.Fatalf("recovery lost the original dispatch or child: %q, %v", currentRoot.ID, err)
+	}
+	if reject {
+		if currentRoot.Status != "failed" || currentRoot.Nodes["verify"].Status != "pending" {
+			t.Fatalf("rejected child did not fail the parent before its next script: %s", currentRoot.Status)
+		}
+		return
+	}
+	if currentRoot.Nodes["call-child"].Status != "succeeded" || currentRoot.Nodes["verify"].Status != "running" {
+		t.Fatal("the replacement Worker did not advance the original parent after approval")
+	}
+	resumed, _, err := tasks.OfferFamilyTask(ctx, runner, 0)
+	if err != nil || resumed.RootID != root.ID || resumed.Generation != next.Generation+1 {
+		t.Fatalf("the replacement Worker did not publish the original next script: %+v, %v", resumed, err)
 	}
 }

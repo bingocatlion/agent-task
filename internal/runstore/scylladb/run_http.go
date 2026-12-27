@@ -76,11 +76,21 @@ const (
 )
 
 func (r *ExecutionRunHTTPRepo) readNativeTimeline(ctx context.Context, id string, view nativeTimelineView) (nativeRunTimeline, error) {
+	if r.familyHandoff && validFamilyChildID(id) {
+		run, err := r.loadFamilyChild(ctx, id)
+		if !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+			return nativeRunTimeline{run: run}, err
+		}
+	}
 	projection := "run_header"
 	if view != nativeTimelineHeader {
 		projection = "run_payload"
 	}
 	command, err := r.readPublicRunCommand(ctx, id, projection, true)
+	if errors.Is(err, ErrRunFamilyOwnsExecution) {
+		run, err := r.loadRun(ctx, id)
+		return nativeRunTimeline{run: run}, err
+	}
 	if err != nil {
 		return nativeRunTimeline{}, err
 	}

@@ -250,6 +250,15 @@ func (r *ArtifactsRepo) artifactBlobManifest(ctx context.Context, runID, blobID 
 }
 
 func (r *ArtifactsRepo) OpenArtifactBlob(ctx context.Context, runID, blobID string) (domain.ArtifactBlob, io.ReadCloser, error) {
+	if r.runs.familyHandoff && validFamilyChildID(runID) {
+		run, err := r.runs.loadFamilyChild(ctx, runID)
+		if err != nil && !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+			return domain.ArtifactBlob{}, nil, err
+		}
+		if err == nil && (blobID == "" || !slices.ContainsFunc(run.Artifacts, func(artifact domain.Artifact) bool { return artifact.BlobID == blobID })) {
+			return domain.ArtifactBlob{}, nil, runstore.ErrArtifactNotFound
+		}
+	}
 	return r.openBlob(ctx, runID, blobID)
 }
 

@@ -25,12 +25,11 @@ var ErrDispatchProjectChanged = errors.New("project changed during dispatch prep
 // FixedAdmissionCoordinator reconciles the durable Runner decisions into the
 // original run. Reserving a slot here does not issue a Worker execution lease.
 type FixedAdmissionCoordinator struct {
-	runs               *RunsRepo
-	queue              *FixedAdmissionQueue
-	runners            *RunnersRepo
-	coalescer          *fixedAdmissionEnqueueCoalescer
-	submitTargetOpens  closedReadCohort[string, fixedAdmissionRunnerRead[fixedAdmissionTargetOpening]]
-	submitTargetFences closedReadCohort[string, fixedAdmissionRunnerRead[runnerRow]]
+	runs              *RunsRepo
+	queue             *FixedAdmissionQueue
+	runners           *RunnersRepo
+	coalescer         *fixedAdmissionEnqueueCoalescer
+	submitTargetReads closedReadCohort[string, fixedAdmissionRunnerRead]
 }
 
 func OpenFixedAdmissionCoordinator(ctx context.Context, session *gocql.Session, keyspace string,
@@ -46,10 +45,7 @@ func OpenFixedAdmissionCoordinator(ctx context.Context, session *gocql.Session, 
 	}
 	return &FixedAdmissionCoordinator{runs: runs, queue: queue, runners: runners,
 		coalescer: newFixedAdmissionEnqueueCoalescer(queue.enqueueBatchWithConfirmedHead),
-		submitTargetOpens: closedReadCohort[string, fixedAdmissionRunnerRead[fixedAdmissionTargetOpening]]{
-			prepareContext: fixedAdmissionRunnerReadContext,
-		},
-		submitTargetFences: closedReadCohort[string, fixedAdmissionRunnerRead[runnerRow]]{
+		submitTargetReads: closedReadCohort[string, fixedAdmissionRunnerRead]{
 			prepareContext: fixedAdmissionRunnerReadContext,
 		},
 	}, nil
@@ -82,11 +78,12 @@ func (c *FixedAdmissionCoordinator) SubmitWithProjectSnapshot(ctx context.Contex
 	}
 	reads := fixedAdmissionTargetReads{
 		opening: func(ctx context.Context, id string) (fixedAdmissionTargetOpening, error) {
-			return c.readSubmitTargetOpening(ctx, id, targetTimings)
+			row, err := c.readSubmitTargetRunner(ctx, id, targetTimings, fixedTargetOpeningWaitStage)
+			return fixedTargetOpeningProjection(row), err
 		},
 		membership: projects.readMembershipCohort, accountActive: c.readSubmitTargetAccountActive,
 		closing: func(ctx context.Context, id string) (runnerRow, error) {
-			return c.readSubmitTargetFence(ctx, id, targetTimings)
+			return c.readSubmitTargetRunner(ctx, id, targetTimings, fixedTargetClosingWaitStage)
 		},
 	}
 	projectMatches := snapshot == nil
@@ -627,7 +624,7 @@ func (c *FixedAdmissionCoordinator) readTargetOpening(ctx context.Context, runne
 func fixedTargetOpeningProjection(row runnerRow) fixedAdmissionTargetOpening {
 	return fixedAdmissionTargetOpening{
 		state: row.state, hash: row.hash, version: row.version, operation: row.operation,
-		runner: domain.Runner{ID: row.id, OwnerUserID: row.ownerID, SharedProjectIDs: row.shares,
+		runner: domain.Runner{ID: row.id, OwnerUserID: row.ownerID, SharedProjectIDs: slices.Clone(row.shares),
 			OS: row.profile.OS, RunnerVersion: row.profile.RunnerVersion, NativeSandboxAvailable: row.profile.NativeSandboxAvailable,
 			SupportsFamilyTasks: row.profile.SupportsFamilyTasks,
 			RunLimit:            row.profile.RunLimit},
@@ -635,23 +632,6 @@ func fixedTargetOpeningProjection(row runnerRow) fixedAdmissionTargetOpening {
 			return runtime.Provider == "terminal" && runtime.Status == domain.RuntimeStatusOnline
 		}),
 	}
-}
-
-func (c *FixedAdmissionCoordinator) readSubmitTargetOpening(ctx context.Context, runnerID string,
-	timings *fixedAdmissionTargetTimings,
-) (fixedAdmissionTargetOpening, error) {
-	started := timings.startRunnerRead(ctx)
-	read, err := c.submitTargetOpens.Do(ctx, runnerID, c.readMeasuredTargetOpening)
-	opening := read.value
-	opening.runner.SharedProjectIDs = slices.Clone(opening.runner.SharedProjectIDs)
-	timings.recordRunnerRead(ctx, fixedTargetOpeningWaitStage, started, read.timing)
-	return opening, err
-}
-
-func (c *FixedAdmissionCoordinator) readMeasuredTargetOpening(ctx context.Context, id string) (fixedAdmissionRunnerRead[fixedAdmissionTargetOpening], error) {
-	timing := startFixedAdmissionRunnerRead(ctx)
-	row, err := c.runners.readRunnerRecordTimed(ctx, id, true, false, timing.cqlSample())
-	return fixedAdmissionRunnerRead[fixedAdmissionTargetOpening]{value: fixedTargetOpeningProjection(row), timing: timing}, err
 }
 
 func (c *FixedAdmissionCoordinator) readSubmitTargetAccountActive(ctx context.Context, userID int64) (bool, error) {
@@ -665,21 +645,22 @@ func (c *FixedAdmissionCoordinator) readTargetFence(ctx context.Context, runnerI
 	return c.runners.readRunner(ctx, runnerID, false)
 }
 
-func (c *FixedAdmissionCoordinator) readSubmitTargetFence(ctx context.Context, runnerID string,
-	timings *fixedAdmissionTargetTimings,
+func (c *FixedAdmissionCoordinator) readSubmitTargetRunner(ctx context.Context, runnerID string,
+	timings *fixedAdmissionTargetTimings, waitStage int,
 ) (runnerRow, error) {
-	// A fresh full closing read can also open the next bracket when the
-	// Runner changes. A retry still reads independent authority and closes again.
+	// Opening and closing callers for a Runner read the same full authority.
+	// Each call joins before its read starts, so a submitter that has passed
+	// its opening and membership checks can only close on a fresh read.
 	started := timings.startRunnerRead(ctx)
-	read, err := c.submitTargetFences.Do(ctx, runnerID, c.readMeasuredTargetFence)
-	timings.recordRunnerRead(ctx, fixedTargetClosingWaitStage, started, read.timing)
-	return read.value, err
+	read, err := c.submitTargetReads.Do(ctx, runnerID, c.readMeasuredTargetRunner)
+	timings.recordRunnerRead(ctx, waitStage, started, read.timing)
+	return read.row, err
 }
 
-func (c *FixedAdmissionCoordinator) readMeasuredTargetFence(ctx context.Context, id string) (fixedAdmissionRunnerRead[runnerRow], error) {
+func (c *FixedAdmissionCoordinator) readMeasuredTargetRunner(ctx context.Context, id string) (fixedAdmissionRunnerRead, error) {
 	timing := startFixedAdmissionRunnerRead(ctx)
 	row, err := c.runners.readRunnerRecordTimed(ctx, id, true, false, timing.cqlSample())
-	return fixedAdmissionRunnerRead[runnerRow]{value: row, timing: timing}, err
+	return fixedAdmissionRunnerRead{row: row, timing: timing}, err
 }
 
 func (c *FixedAdmissionCoordinator) targetLimitWithReads(ctx context.Context, run domain.Run, reads fixedAdmissionTargetReads,
@@ -738,7 +719,6 @@ func (c *FixedAdmissionCoordinator) targetLimitWithReads(ctx context.Context, ru
 			// Worker's scalar fence still requires a fresh full opening read.
 			if latest.profile.ID != "" {
 				opening = fixedTargetOpeningProjection(latest)
-				opening.runner.SharedProjectIDs = slices.Clone(opening.runner.SharedProjectIDs)
 			}
 			continue
 		}

@@ -62,8 +62,8 @@ func (t *fixedAdmissionTargetTimings) record(stage int, started time.Time) {
 	}
 }
 
-type fixedAdmissionRunnerRead[T any] struct {
-	value  T
+type fixedAdmissionRunnerRead struct {
+	row    runnerRow
 	timing fixedAdmissionRunnerReadTiming
 }
 

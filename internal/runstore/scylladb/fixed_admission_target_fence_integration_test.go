@@ -36,8 +36,8 @@ func waitForFixedTargetCohort[K comparable, V any](t *testing.T, ctx context.Con
 
 func TestScyllaExecutionFixedAdmissionSubmitClosingFence(t *testing.T) {
 	f := testFixedAdmissionCoordinator(t)
-	cohort := &f.first.submitTargetFences
-	cohort.window = time.Hour // The test controls the closing read's dispatch.
+	cohort := &f.first.submitTargetReads
+	cohort.window = time.Hour // The test releases each physical read in order.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(f.ctx))
 	defer cancel()
 	leaderCtx, cancelLeader := context.WithCancel(ctx)
@@ -66,7 +66,13 @@ func TestScyllaExecutionFixedAdmissionSubmitClosingFence(t *testing.T) {
 	})
 	leader := submit(WithFixedAdmissionSubmitDetails(leaderCtx), "target-fence-cancelled")
 	follower := submit(WithFixedAdmissionSubmitDetails(followerCtx), "target-fence-stale-opening")
+	opening := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 2)
+	opening.ready <- struct{}{}
+	waitForClosedReadSignal(t, opening.done)
 	first := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 2)
+	if first == opening {
+		t.Fatal("the closing fence reused the opening read")
+	}
 	cancelLeader()
 	cancelled := waitForClosedReadSignal(t, leader)
 	if !errors.Is(cancelled.err, context.Canceled) || cancelled.created {
@@ -102,9 +108,12 @@ func TestScyllaExecutionFixedAdmissionSubmitClosingFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	later := submit(ctx, "target-fence-restored-grant")
+	laterOpening := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 1)
+	laterOpening.ready <- struct{}{}
+	waitForClosedReadSignal(t, laterOpening.done)
 	second := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 1)
-	if second == first {
-		t.Fatal("the later submitter joined a previously closed fence")
+	if second == first || second == laterOpening {
+		t.Fatal("the later submitter did not close on a fresh read")
 	}
 	second.ready <- struct{}{}
 	if result := waitForClosedReadSignal(t, later); result.err != nil || !result.created {
@@ -122,8 +131,8 @@ func TestScyllaExecutionFixedAdmissionSubmitOpeningCohort(t *testing.T) {
 	if err := f.peer.runners.projects.PutProject(project); err != nil {
 		t.Fatal(err)
 	}
-	opening, closing := &f.first.submitTargetOpens, &f.first.submitTargetFences
-	opening.window, closing.window = time.Hour, time.Hour
+	cohort := &f.first.submitTargetReads
+	cohort.window = time.Hour
 	ctx, cancel := context.WithCancel(context.WithoutCancel(f.ctx))
 	defer cancel()
 	ownerStages := make(map[string]int)
@@ -145,12 +154,16 @@ func TestScyllaExecutionFixedAdmissionSubmitOpeningCohort(t *testing.T) {
 	}
 	owner := submit(WithFixedAdmissionSubmitDetails(ownerCtx), "target-opening-owner", f.owner)
 	viewer := submit(ctx, "target-opening-viewer", f.actor)
-	first := waitForFixedTargetCohort(t, f.ctx, opening, coordinatorRunner, 2)
+	first := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 2)
 	first.ready <- struct{}{}
 	if err := waitForClosedReadSignal(t, viewer); !errors.Is(err, runstore.ErrRunDispatchForbidden) {
 		t.Fatalf("viewer inherited the owner's authorization: %v", err)
 	}
-	firstClose := waitForFixedTargetCohort(t, f.ctx, closing, coordinatorRunner, 1)
+	firstClose := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 1)
+	later := submit(ctx, "target-opening-after-grant-change", f.owner)
+	if mixed := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 2); mixed != firstClose || mixed == first {
+		t.Fatal("one closing caller and a different opening caller must share the fresh read")
+	}
 	if err := f.peer.runners.SetRunnerSharedProjects(coordinatorRunner, f.owner, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +172,9 @@ func TestScyllaExecutionFixedAdmissionSubmitOpeningCohort(t *testing.T) {
 	// check must reject the revoked share without awaiting another Runner read.
 	if err := waitForClosedReadSignal(t, owner); !errors.Is(err, runstore.ErrRunTargetDenied) {
 		t.Fatalf("owner retained the revoked Runner grant across a retry: %v", err)
+	}
+	if err := waitForClosedReadSignal(t, later); !errors.Is(err, runstore.ErrRunTargetDenied) {
+		t.Fatalf("a new submitter used a stale grant from the earlier opening: %v", err)
 	}
 	wantStages := []string{"target", "target_opening", "target_project_accounts", "target_closing", "target_retry",
 		"target_opening_wait", "target_opening_cql", "target_opening_overhead",
@@ -183,8 +199,8 @@ func TestScyllaExecutionFixedAdmissionSubmitOpeningCohort(t *testing.T) {
 
 func TestScyllaExecutionFixedAdmissionSubmitClosesAgainAfterRunnerChange(t *testing.T) {
 	f := testFixedAdmissionCoordinator(t)
-	opening, closing := &f.first.submitTargetOpens, &f.first.submitTargetFences
-	opening.window, closing.window = time.Hour, time.Hour
+	cohort := &f.first.submitTargetReads
+	cohort.window = time.Hour
 	ctx, cancel := context.WithCancel(context.WithoutCancel(f.ctx))
 	defer cancel()
 	proposed, dispatch := coordinatorRun("target-new-opening-rechecked", f.owner)
@@ -193,17 +209,22 @@ func TestScyllaExecutionFixedAdmissionSubmitClosesAgainAfterRunnerChange(t *test
 		_, _, err := f.first.Submit(ctx, proposed, dispatch)
 		done <- err
 	}()
-	initial := waitForFixedTargetCohort(t, f.ctx, opening, coordinatorRunner, 1)
+	initial := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 1)
 	initial.ready <- struct{}{}
-	firstClose := waitForFixedTargetCohort(t, f.ctx, closing, coordinatorRunner, 1)
+	waitForClosedReadSignal(t, initial.done)
+	firstClose := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 1)
 	if err := f.peer.runners.SetOwnedRunnerRunLimit(f.ctx, coordinatorRunner, f.owner, 2); err != nil {
 		t.Fatal(err)
 	}
+	membership := &f.first.runners.projects.membershipReads
+	membership.window = time.Hour
 	firstClose.ready <- struct{}{}
 	waitForClosedReadSignal(t, firstClose.done)
-	// No second opening cohort is released. Arriving here proves the changed
-	// close's full projection can start the next independent bracket.
-	nextClose := waitForFixedTargetCohort(t, f.ctx, closing, coordinatorRunner, 1)
+	// The changed close opens the next bracket, so its membership read must
+	// arrive before we release any further Runner read.
+	nextMembership := waitForFixedTargetCohort(t, f.ctx, membership, coordinatorProject, 1)
+	nextMembership.ready <- struct{}{}
+	nextClose := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 1)
 	if nextClose == firstClose {
 		t.Fatal("the new bracket did not begin a fresh closing read")
 	}

@@ -659,7 +659,8 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	}
 
 	if err := d.uploadTaskOutputs(ctx, task, result.outputs); err != nil {
-		result = execResult{status: domain.RunnerTaskFailed, errMsg: err.Error(), workspaceIdentity: result.workspaceIdentity}
+		// An unverifiable workspace cannot supply identity or artifact evidence.
+		result = execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}
 		artifacts = nil
 	}
 	if result.workspaceIdentity != "" {

@@ -211,6 +211,7 @@ jobs:
               "report_scope": "RECOMMISSION_CUTOVER_REPORT_SCOPE verified v33 backfill, independent readback, scoped assignment and live project and Issue projections",
               "insight": "RECOMMISSION_CUTOVER_INSIGHT verified v38 scoped source issuance, accepted observation, idempotent replay, durable revocation and archived Run readback",
               "family_plan": "RECOMMISSION_CUTOVER_RUN_FAMILY_PLAN verified exact v42 history and four pending releases with no heartbeat",
+              "family_runtime": "RECOMMISSION_CUTOVER_RUN_FAMILY_RUNTIME verified v46 install, independent receipt, original Runner, nested approval and cleanup",
               "native_report": "RECOMMISSION_CUTOVER_NATIVE_REPORT verified v42 MR catalogs, imported alias exclusion and native Run census backfill and live settlement",
               "scoped_run_census": "RECOMMISSION_CUTOVER_SCOPED_RUN_CENSUS verified authorized Run readback, original archive separation and denial outside the selected business domain",
               "original_runs": "RECOMMISSION_CUTOVER_ORIGINAL_RUNS verified original and native Run identities in one authorized project without counting the internal alias",
@@ -226,8 +227,10 @@ jobs:
           cleaned_up = required_cleanup <= set(cleanup)
           status = int(sys.argv[2])
           success = status == 0 and test_passed and skipped == 0 and failed == 0 and cleaned_up and all(checks.values())
+          sites = re.findall(r"^\s*(execution_(?:migration_scylladb_[a-z_]+|scylla_cutover_runtime_process)_test\.go:\d+):", log, re.M)
           result = {"test": test, "fixture_exit": status, "checks": checks, "skipped": skipped,
-                    "failed": failed, "cleaned_up": cleaned_up, "passed": success}
+                    "failed": failed, "cleaned_up": cleaned_up, "failure_locations": [] if success else sorted(set(sites)),
+                    "passed": success}
           (work / "evidence/report-verdict.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
           print(json.dumps(result))
           sys.exit(0 if success else 1)

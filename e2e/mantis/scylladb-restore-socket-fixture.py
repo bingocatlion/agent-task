@@ -86,7 +86,9 @@ CUTOVER_INSIGHT_TABLES = ("mantis_execution_insight_sources", "mantis_execution_
                          "mantis_execution_insight_sources_by_project", "mantis_execution_insight_project_sources")
 CUTOVER_NATIVE_API_TABLES = ("mantis_execution_native_mr_candidates", "mantis_execution_business_report_runs")
 CUTOVER_NATIVE_WORKER_TABLES = (*CUTOVER_NATIVE_API_TABLES, "mantis_execution_native_mr_observations", "mantis_execution_native_mr_tracker")
-CUTOVER_CATALOG_PREFIXES = ("cutover-report-", "cutover-scope-", "cutover-insight-", "cutover-native-report-")
+CUTOVER_CATALOG_PREFIXES = ("cutover-report-", "cutover-scope-", "cutover-insight-", "cutover-native-report-", "cutover-run-family-")
+CUTOVER_FAMILY_API_TABLES = ("mantis_execution_workflow_reference_fences", "mantis_execution_run_families")
+CUTOVER_FAMILY_WORKER_TABLES = (*CUTOVER_FAMILY_API_TABLES, "mantis_execution_run_family_children")
 # Mirror MySQLScyllaWorkerGrantTables, independently checked by Go admission.
 WORKER_TABLES = (
     "mantis_execution_engine_instances", "mantis_execution_run_commands", "mantis_execution_run_index",
@@ -106,7 +108,10 @@ PREVIOUS = {"catalog": "bootstrap", "apply": "catalog", "verify": "apply",
             "cutover-scope-reopen": "cutover-scope-verify", "cutover-insight-install": "cutover-scope-reopen",
             "cutover-insight-verify": "cutover-insight-install", "cutover-insight-reopen": "cutover-insight-verify",
             "cutover-native-report-install": "cutover-insight-reopen", "cutover-native-report-verify": "cutover-native-report-install",
-            "cutover-native-report-reopen": "cutover-native-report-verify"}
+            "cutover-native-report-reopen": "cutover-native-report-verify",
+            "cutover-run-family-install": "cutover-native-report-reopen",
+            "cutover-run-family-verify": "cutover-run-family-install",
+            "cutover-run-family-reopen": "cutover-run-family-verify"}
 JOURNAL = "mantis_execution_mysql_project_restore"
 JOURNAL_SCOPES = {"isolated-settled-project-worker-restore-prepared", "isolated-settled-project-worker-restore-committed"}
 TABLES = ("mantis_execution_projects", JOURNAL)
@@ -794,7 +799,9 @@ client_encryption_options:
                          "cutover-scope-verify": (report_installing, offline), "cutover-scope-reopen": (offline, active),
                          "cutover-insight-install": (active, report_installing), "cutover-insight-verify": (report_installing, offline),
                          "cutover-insight-reopen": (offline, active), "cutover-native-report-install": (active, report_installing),
-                         "cutover-native-report-verify": (report_installing, offline), "cutover-native-report-reopen": (offline, active)}[phase]
+                         "cutover-native-report-verify": (report_installing, offline), "cutover-native-report-reopen": (offline, active),
+                         "cutover-run-family-install": (active, report_installing), "cutover-run-family-verify": (report_installing, offline),
+                         "cutover-run-family-reopen": (offline, active)}[phase]
         release = 28 if decision or worker else (26 if phase == "catalog" else 27)
         self.ready("product", auditor)
         self.step = "admitting original fixture role and catalog state"
@@ -812,10 +819,13 @@ client_encryption_options:
         if cutover:
             evidence = self.cutover_evidence(phase, auditor)
         expected = evidence.get("runtime_tables", {})
-        if phase.startswith(("cutover-insight-", "cutover-native-report-")):
+        if phase.startswith(("cutover-insight-", "cutover-native-report-", "cutover-run-family-")):
             expected = {**expected, CUTOVER_API: [*expected[CUTOVER_API], *CUTOVER_SCOPE_TABLES]}
-        if phase.startswith("cutover-native-report-"):
+        if phase.startswith(("cutover-native-report-", "cutover-run-family-")):
             expected = {**expected, CUTOVER_API: [*expected[CUTOVER_API], *CUTOVER_INSIGHT_TABLES]}
+        if phase.startswith("cutover-run-family-"):
+            expected = {**expected, CUTOVER_API: [*expected[CUTOVER_API], *CUTOVER_NATIVE_API_TABLES],
+                        CUTOVER_WORKER: [*expected[CUTOVER_WORKER], *CUTOVER_NATIVE_WORKER_TABLES]}
         if runtime:
             # Keep the negative control separate from the immutable decision.
             # Re-read precisely this one extra grant before revoking it.
@@ -858,7 +868,9 @@ client_encryption_options:
             added_grants = {"cutover-scope-reopen": {CUTOVER_API: CUTOVER_SCOPE_TABLES},
                             "cutover-insight-reopen": {CUTOVER_API: CUTOVER_INSIGHT_TABLES},
                             "cutover-native-report-reopen": {CUTOVER_API: CUTOVER_NATIVE_API_TABLES,
-                                                              CUTOVER_WORKER: CUTOVER_NATIVE_WORKER_TABLES}}.get(phase, {})
+                                                              CUTOVER_WORKER: CUTOVER_NATIVE_WORKER_TABLES},
+                            "cutover-run-family-reopen": {CUTOVER_API: CUTOVER_FAMILY_API_TABLES,
+                                                           CUTOVER_WORKER: CUTOVER_FAMILY_WORKER_TABLES}}.get(phase, {})
             for role, tables in added_grants.items():
                 self.cql("\n".join(f"GRANT MODIFY ON TABLE {KEYSPACE}.{table} TO {role};" for table in tables))
                 expected = {**expected, role: [*expected[role], *tables]}
@@ -911,7 +923,7 @@ client_encryption_options:
                  "recommission-authorize": decision, "recommission-worker-check": worker,
                  "recommission-stage-work": admin, "cutover-catalog": admin, "cutover-authorize": signer,
                  "cutover-report-install": admin, "cutover-scope-install": admin, "cutover-insight-install": admin,
-                 "cutover-native-report-install": admin}.get(phase)
+                 "cutover-native-report-install": admin, "cutover-run-family-install": admin}.get(phase)
         if login is not None:
             self.identity(login)
         if worker and not cutover:
@@ -943,7 +955,10 @@ client_encryption_options:
                   "cutover-insight-reopen": [admin, restorer, worker, signer],
                   "cutover-native-report-install": [restorer, worker, signer, *runtime.items()],
                   "cutover-native-report-verify": [admin, restorer, worker, signer, *runtime.items()],
-                  "cutover-native-report-reopen": [admin, restorer, worker, signer]}
+                  "cutover-native-report-reopen": [admin, restorer, worker, signer],
+                  "cutover-run-family-install": [restorer, worker, signer, *runtime.items()],
+                  "cutover-run-family-verify": [admin, restorer, worker, signer, *runtime.items()],
+                  "cutover-run-family-reopen": [admin, restorer, worker, signer]}
         for credentials in denied[phase]:
             require(self.cql("SELECT host_id FROM system.local;", credentials=credentials, allow_failure=True),
                     "retired fixture credential did not return an explicit authentication refusal")

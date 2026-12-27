@@ -870,6 +870,88 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			t.Fatal("v42 cutover runtime left heartbeat records")
 		}
 		t.Log("RECOMMISSION_CUTOVER_NATIVE_REPORT verified v42 MR catalogs, imported alias exclusion and native Run census backfill and live settlement")
+
+		reportControl("cutover-run-family-install")
+		familyReceiptRaw, err := catalogCommand(installScyllaCutoverRunFamily, adminPassword).CombinedOutput()
+		var installedFamily scylladb.MySQLScyllaCutoverRunFamilyReceipt
+		if err != nil || json.Unmarshal(familyReceiptRaw, &installedFamily) != nil || installedFamily.VerifiedCutoverSHA256 != authorization ||
+			installedFamily.VerifiedNativeReportSHA256 != scyllaReverseReceiptDigest(nativeOutput) ||
+			len(installedFamily.Releases) != 17 || len(installedFamily.Tables) != 16 ||
+			!slices.Equal(installedFamily.Releases[:13], installedNative.Releases) {
+			t.Fatalf("v46 nested execution catalog did not preserve its verified report prefix: %v: %s", err, redact.Replace(string(familyReceiptRaw)))
+		}
+		for i, planned := range familyPlan.Pending {
+			applied := installedFamily.Releases[13+i].Release
+			if applied.Version != planned.Version || applied.Filename != planned.Filename || applied.SHA256 != planned.SHA256 || applied.Applied == "" {
+				t.Fatal("v46 installed a release outside the verified upgrade plan")
+			}
+		}
+		reportControl("cutover-run-family-verify")
+		if verified, err := catalogCommand(verifyScyllaCutoverRunFamily, "").CombinedOutput(); err != nil || !bytes.Equal(verified, familyReceiptRaw) {
+			t.Fatalf("independent v46 receipt differs from installation: %v: %s", err, redact.Replace(string(verified)))
+		}
+		reportControl("cutover-run-family-reopen")
+		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr), "catalog verification failed")
+		env[len(env)-1] = scyllaCutoverBusinessDigest + "=" + scyllaReverseReceiptDigest(familyReceiptRaw)
+		api, base = startAPI(strings.TrimPrefix(base, "http://"))
+		worker = startWorker()
+		session = adminSession
+		if !strings.Contains(worker.runningLog(t), "schema_version=46") || read(myScyllaFixtureRun).ID != myScyllaFixtureRun {
+			t.Fatal("v46 runtime did not preserve the original MySQL Run")
+		}
+		runnerCmd = exec.CommandContext(ctx, os.Getenv(scyllaRecommissionRunnerFixtureBinaryEnv), "-server", base, "-name", "v29-cutover",
+			"-state", runnerState, "-workspace", workspace, "-heartbeat", "1s", "-long-poll", "2s", "-auto-update=false")
+		runnerCmd.Env = []string{"PATH=" + os.Getenv("PATH"), "AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN=" + bind.Code}
+		runner = startCutoverFixtureProcess(t, runnerCmd, reverseHandoffFixtureRedactor([]string{bind.Code}))
+		awaitCutoverFixture(t, ctx, "the original Runner reconnects to v46", func() bool {
+			runner.runningLog(t)
+			var listed []domain.Runner
+			call(http.MethodGet, "/api/runners?mine=1", nil, &listed, http.StatusOK)
+			return slices.ContainsFunc(listed, func(item domain.Runner) bool {
+				return item.ID == runnerID && item.Status == domain.RunnerStatusOnline && item.SupportsFamilyTasks
+			})
+		})
+		const parentFlow, parentKey = "cutover-family-root", "cutover-v46-family"
+		call(http.MethodPut, "/api/workflows", domain.WorkflowDefinition{ID: parentFlow, ProjectID: project,
+			Name: "Cutover nested workflow", SandboxProfileID: sandbox,
+			Nodes: []domain.WorkflowNode{{ID: "nested", Type: "sop", Name: "Run original workflow", SOPWorkflowID: workflow}}}, nil, http.StatusOK)
+		call(http.MethodPost, "/api/workflows/"+parentFlow+"/publish", nil, nil, http.StatusOK)
+		parent := dispatch(parentFlow, parentKey)
+		var child domain.Run
+		awaitCutoverFixture(t, ctx, "nested Runner output awaiting review", func() bool {
+			worker.runningLog(t)
+			runner.runningLog(t)
+			root := read(parent.ID)
+			if domain.TerminalRunStatus(root.Status) {
+				t.Fatalf("nested root reached %s before review: %+v", root.Status, root.Nodes["nested"])
+			}
+			if node := root.Nodes["nested"]; node != nil && node.ChildRunID != "" {
+				child = read(node.ChildRunID)
+				return child.Nodes["gate"] != nil && child.Nodes["gate"].Status == "waiting_approval"
+			}
+			return false
+		})
+		if child.ExecutionContext.ParentRunID != parent.ID || child.ExecutionContext.WorkspaceRunID != parent.ID ||
+			child.Nodes["proof"] == nil || !strings.Contains(child.Nodes["proof"].Output, proof) {
+			t.Fatal("v46 child did not retain the original parent workspace and Runner result")
+		}
+		gate := child.Nodes["gate"]
+		call(http.MethodPost, "/api/runs/"+child.ID+"/approve", domain.HumanDecision{NodeID: gate.NodeID, Context: "Reviewed nested cutover execution",
+			Expected: &domain.NodeDecisionExpectation{Status: gate.Status, Attempt: gate.Attempt, ReworkCount: gate.ReworkCount}}, nil, http.StatusOK)
+		verifySettled(parentKey, parent.ID, "succeeded")
+		finalParent, finalChild := read(parent.ID), read(child.ID)
+		if finalParent.Nodes["nested"] == nil || finalParent.Nodes["nested"].ChildRunID != child.ID || finalChild.Status != "succeeded" ||
+			finalChild.Nodes["gate"] == nil || finalChild.Nodes["gate"].Approval == nil ||
+			finalChild.Nodes["gate"].Approval.UserID != identity.User.ID {
+			t.Fatal("v46 terminal Run lost its nested attachment or approval evidence")
+		}
+		runner.stop(t)
+		worker.stop(t)
+		api.stop(t)
+		if len(heartbeats()) != 0 {
+			t.Fatal("v46 cutover runtime left heartbeat records")
+		}
+		t.Log("RECOMMISSION_CUTOVER_RUN_FAMILY_RUNTIME verified v46 install, independent receipt, original Runner, nested approval and cleanup")
 	}
 }
 

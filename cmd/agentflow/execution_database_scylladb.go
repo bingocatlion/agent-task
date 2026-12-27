@@ -43,16 +43,19 @@ func administerScyllaDB(ctx context.Context, action string) (executionstorage.Au
 			return status, err
 		}
 		var plan executionstorage.Audit
+		var planErr error
 		readPlan := scylladb.PlanCutoverBusinessReportCatalog
 		if action == executionScyllaCutoverRunFamilyPlan {
 			readPlan = scylladb.PlanCutoverRunFamilyCatalog
 		}
 		session, err := openScyllaCutoverRuntime(ctx, cfg, "api", func(ctx context.Context, session *gocql.Session) (func(), error) {
-			var err error
-			plan, err = readPlan(ctx, session, cfg.Keyspace)
-			return nil, err
+			plan, planErr = readPlan(ctx, session, cfg.Keyspace)
+			return nil, planErr
 		})
 		if err != nil {
+			if errors.Is(planErr, scylladb.ErrCutoverRunFamilyPlanPredecessor) {
+				return status, scylladb.ErrCutoverRunFamilyPlanPredecessor
+			}
 			return status, err
 		}
 		session.Close()

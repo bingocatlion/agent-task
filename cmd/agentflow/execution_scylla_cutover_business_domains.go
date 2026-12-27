@@ -21,6 +21,8 @@ const (
 	verifyScyllaCutoverInsight          = "verify-scylladb-cutover-insight"
 	installScyllaCutoverNativeReport    = "install-scylladb-cutover-native-report"
 	verifyScyllaCutoverNativeReport     = "verify-scylladb-cutover-native-report"
+	installScyllaCutoverRunFamily       = "install-scylladb-cutover-run-family"
+	verifyScyllaCutoverRunFamily        = "verify-scylladb-cutover-run-family"
 )
 
 func writeScyllaCutoverBusinessDomains(ctx context.Context, driver, action string, out io.Writer) error {
@@ -34,7 +36,7 @@ func writeScyllaCutoverBusinessDomains(ctx context.Context, driver, action strin
 	const adminEnv = scyllaOfflineEnv + "ADMIN_PASSWORD"
 	adminPassword := os.Getenv(adminEnv)
 	install := action == installScyllaCutoverBusinessDomains || action == installScyllaCutoverBusinessScope ||
-		action == installScyllaCutoverInsight || action == installScyllaCutoverNativeReport
+		action == installScyllaCutoverInsight || action == installScyllaCutoverNativeReport || action == installScyllaCutoverRunFamily
 	if install != (adminPassword != "") {
 		return fmt.Errorf("%s permits %s only for installation", action, adminEnv)
 	}
@@ -59,6 +61,8 @@ func writeScyllaCutoverBusinessDomains(ctx context.Context, driver, action strin
 	predecessor := os.Getenv(scyllaCutoverBusinessDigest)
 	var receipt any
 	switch action {
+	case installScyllaCutoverRunFamily, verifyScyllaCutoverRunFamily:
+		receipt, err = scylladb.MaintainMySQLScyllaCutoverRunFamily(ctx, candidate, auditor, auditorPassword, api, cutoverSHA256, predecessor, original, returned)
 	case installScyllaCutoverNativeReport, verifyScyllaCutoverNativeReport:
 		receipt, err = scylladb.MaintainMySQLScyllaCutoverNativeReport(ctx, candidate, auditor, auditorPassword, api, cutoverSHA256, predecessor, original, returned)
 	case installScyllaCutoverInsight, verifyScyllaCutoverInsight:

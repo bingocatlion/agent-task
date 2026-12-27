@@ -119,7 +119,7 @@ func OpenMySQLScyllaCutoverRuntime(ctx context.Context, candidate MySQLScyllaCan
 	checkRoles := func(ctx context.Context) error {
 		return target.checkCutoverRuntimeRoles(ctx, runtime, evidence.decision, auditorRole, service, extension.appliedVersion())
 	}
-	evidence.verifyReportRuns = service == "api" && extension.appliedVersion() == scyllaCutoverNativeReportVersion
+	evidence.verifyReportRuns = service == "api" && extension.appliedVersion() >= scyllaCutoverNativeReportVersion
 	err = target.withCutoverEvidence(ctx, original, returned, evidence, func(ctx context.Context, imports cutoverReportRunPartition, recheck func(context.Context, scyllaCutoverCatalogExtension) error) error {
 		audit, err := inspectCutoverRuntimeCatalog(ctx, runtime, cfg.Keyspace, *target.cutoverCatalog, extension)
 		if err != nil {
@@ -282,6 +282,8 @@ func inspectCutoverRuntimeCatalog(ctx context.Context, runtime *gocql.Session, k
 		plan, err = readCutoverInsightPlan()
 	case scyllaCutoverNativeReportVersion:
 		plan, err = readCutoverBusinessReportCatalogPlan()
+	case scyllaCutoverRunFamilyVersion:
+		plan, err = readCutoverRunFamilyPlan()
 	}
 	if err != nil {
 		return executionstorage.Audit{}, err
@@ -392,7 +394,7 @@ func (target *mySQLScyllaTarget) checkCutoverRuntimeAuthority(ctx context.Contex
 	}
 	var catalog scyllaProjectCutoverCatalog
 	if extension.target != 0 {
-		reportPlan, planErr := readCutoverBusinessReportCatalogPlan()
+		reportPlan, planErr := readCutoverRunFamilyPlan()
 		if planErr != nil {
 			return planErr
 		}

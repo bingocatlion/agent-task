@@ -48,7 +48,9 @@ func newCutoverReportRunAuthority(session *gocql.Session, candidate MySQLScyllaC
 	evidence scyllaCutoverEvidence, imports cutoverReportRunPartition,
 ) (*cutoverReportRunAuthority, error) {
 	index := slices.IndexFunc(extension.tables, func(table MySQLScyllaCutoverTable) bool { return table.Name == businessReportRunTable })
-	if session == nil || imports == nil || len(evidence.raw) == 0 || extension.appliedVersion() != scyllaCutoverNativeReportVersion ||
+	version := extension.appliedVersion()
+	if session == nil || imports == nil || len(evidence.raw) == 0 ||
+		(version != scyllaCutoverNativeReportVersion && version != scyllaCutoverRunFamilyVersion) ||
 		index < 0 || extension.tables[index].ID == (gocql.UUID{}) {
 		return nil, errBusinessReportRunCatalog
 	}
@@ -60,7 +62,7 @@ func newCutoverReportRunAuthority(session *gocql.Session, candidate MySQLScyllaC
 		byProject[imported.project][address] = imported
 	}
 	target := &mySQLScyllaTarget{candidate: candidate, identity: evidence.handoff.Stage.TargetIdentitySHA256, admin: session,
-		runs: versionedRunsRepo(session, candidate.Administrator.Keyspace, scyllaCutoverNativeReportVersion)}
+		runs: versionedRunsRepo(session, candidate.Administrator.Keyspace, version)}
 	return &cutoverReportRunAuthority{target: target, decision: bytes.Clone(evidence.raw), censusID: extension.tables[index].ID, imports: byProject,
 		handoff: evidence.handoff, handoffAuthorization: evidence.activation.Restore.Return.Stage.Source.AuthorizationSHA256}, nil
 }

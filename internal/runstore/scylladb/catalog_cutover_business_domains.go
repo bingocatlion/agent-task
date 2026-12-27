@@ -18,6 +18,7 @@ const (
 	scyllaCutoverBusinessScopeVersion  = scyllaCutoverBusinessDomainVersion + 3
 	scyllaCutoverInsightVersion        = scyllaCutoverBusinessScopeVersion + 5
 	scyllaCutoverNativeReportVersion   = scyllaCutoverInsightVersion + 4
+	scyllaCutoverRunFamilyVersion      = scyllaCutoverNativeReportVersion + 4
 )
 
 type scyllaCutoverCatalogExtension struct {
@@ -81,6 +82,14 @@ type MySQLScyllaCutoverNativeReportReceipt struct {
 	VerifiedInsightSHA256 string                        `json:"verifiedInsightSha256"`
 	Releases              []cutoverReportReleaseReceipt `json:"releases"`
 	Tables                []MySQLScyllaCutoverTable     `json:"tables"`
+}
+
+type MySQLScyllaCutoverRunFamilyReceipt struct {
+	Kind                       string                        `json:"kind"`
+	VerifiedCutoverSHA256      string                        `json:"verifiedCutoverSha256"`
+	VerifiedNativeReportSHA256 string                        `json:"verifiedNativeReportSha256"`
+	Releases                   []cutoverReportReleaseReceipt `json:"releases"`
+	Tables                     []MySQLScyllaCutoverTable     `json:"tables"`
 }
 
 func readCutoverBusinessDomainPlan() ([]catalogMigration, error) {
@@ -246,7 +255,8 @@ func (extension scyllaCutoverCatalogExtension) insightReceipt(cutoverSHA256, sco
 	}
 	for _, table := range extension.tables {
 		switch table.Name {
-		case nativeMRObservationTable, nativeMRCandidateTable, businessReportRunTable, nativeMRTrackerTable:
+		case nativeMRObservationTable, nativeMRCandidateTable, businessReportRunTable, nativeMRTrackerTable,
+			workflowReferenceFenceTable, runFamilyTable, runFamilyChildrenTable:
 		default:
 			receipt.Tables = append(receipt.Tables, table)
 		}
@@ -256,7 +266,25 @@ func (extension scyllaCutoverCatalogExtension) insightReceipt(cutoverSHA256, sco
 
 func (extension scyllaCutoverCatalogExtension) nativeReportReceipt(cutoverSHA256, insightSHA256 string) MySQLScyllaCutoverNativeReportReceipt {
 	receipt := MySQLScyllaCutoverNativeReportReceipt{Kind: "scylladb-cutover-native-report-catalog",
-		VerifiedCutoverSHA256: cutoverSHA256, VerifiedInsightSHA256: insightSHA256, Tables: extension.tables}
+		VerifiedCutoverSHA256: cutoverSHA256, VerifiedInsightSHA256: insightSHA256}
+	for _, table := range extension.tables {
+		switch table.Name {
+		case workflowReferenceFenceTable, runFamilyTable, runFamilyChildrenTable:
+		default:
+			receipt.Tables = append(receipt.Tables, table)
+		}
+	}
+	for _, row := range extension.records {
+		if row.version <= scyllaCutoverNativeReportVersion {
+			receipt.Releases = append(receipt.Releases, cutoverReportReceiptRelease(row))
+		}
+	}
+	return receipt
+}
+
+func (extension scyllaCutoverCatalogExtension) runFamilyReceipt(cutoverSHA256, nativeReportSHA256 string) MySQLScyllaCutoverRunFamilyReceipt {
+	receipt := MySQLScyllaCutoverRunFamilyReceipt{Kind: "scylladb-cutover-run-family-catalog",
+		VerifiedCutoverSHA256: cutoverSHA256, VerifiedNativeReportSHA256: nativeReportSHA256, Tables: extension.tables}
 	for _, row := range extension.records {
 		receipt.Releases = append(receipt.Releases, cutoverReportReceiptRelease(row))
 	}
@@ -272,7 +300,7 @@ func cutoverBusinessDomainBatch(predecessorSHA256 string, release executionstora
 }
 
 type cutoverReportReceipts struct {
-	cutover, directory, scope, insight string
+	cutover, directory, scope, insight, nativeReport string
 }
 
 func (receipts cutoverReportReceipts) predecessor(version int) string {
@@ -283,8 +311,10 @@ func (receipts cutoverReportReceipts) predecessor(version int) string {
 		return receipts.directory
 	case version <= scyllaCutoverInsightVersion:
 		return receipts.scope
-	default:
+	case version <= scyllaCutoverNativeReportVersion:
 		return receipts.insight
+	default:
+		return receipts.nativeReport
 	}
 }
 
@@ -305,6 +335,12 @@ func (extension scyllaCutoverCatalogExtension) receiptDigests(cutoverSHA256 stri
 	}
 	if extension.appliedVersion() >= scyllaCutoverInsightVersion {
 		receipts.insight, err = hashMySQLScyllaReport(extension.insightReceipt(cutoverSHA256, receipts.scope))
+		if err != nil {
+			return receipts, err
+		}
+	}
+	if extension.appliedVersion() >= scyllaCutoverNativeReportVersion {
+		receipts.nativeReport, err = hashMySQLScyllaReport(extension.nativeReportReceipt(cutoverSHA256, receipts.insight))
 	}
 	return receipts, err
 }
@@ -323,7 +359,7 @@ func (extension scyllaCutoverCatalogExtension) checkBatches(plan []catalogMigrat
 func (target *mySQLScyllaTarget) verifyCutoverBusinessReportCatalog(ctx context.Context, cutoverSHA256, receiptSHA256 string) (scyllaProjectCutoverCatalog, scyllaCutoverCatalogExtension, error) {
 	var zero scyllaProjectCutoverCatalog
 	var none scyllaCutoverCatalogExtension
-	plan, err := readCutoverBusinessReportCatalogPlan()
+	plan, err := readCutoverRunFamilyPlan()
 	if err != nil {
 		return zero, none, err
 	}
@@ -344,7 +380,9 @@ func (target *mySQLScyllaTarget) verifyCutoverBusinessReportCatalog(ctx context.
 	case scyllaCutoverInsightVersion:
 		observed = receipts.insight
 	case scyllaCutoverNativeReportVersion:
-		observed, err = hashMySQLScyllaReport(extension.nativeReportReceipt(cutoverSHA256, receipts.insight))
+		observed = receipts.nativeReport
+	case scyllaCutoverRunFamilyVersion:
+		observed, err = hashMySQLScyllaReport(extension.runFamilyReceipt(cutoverSHA256, receipts.nativeReport))
 	}
 	if err != nil || observed != receiptSHA256 {
 		return zero, none, errors.New("ScyllaDB report catalog differs from the independently verified receipt")
@@ -355,5 +393,6 @@ func (target *mySQLScyllaTarget) verifyCutoverBusinessReportCatalog(ctx context.
 
 func isCutoverBusinessReportVersion(version int) bool {
 	return version == scyllaProjectCutoverCatalogVersion || version == scyllaCutoverBusinessDomainVersion ||
-		version == scyllaCutoverBusinessScopeVersion || version == scyllaCutoverInsightVersion || version == scyllaCutoverNativeReportVersion
+		version == scyllaCutoverBusinessScopeVersion || version == scyllaCutoverInsightVersion ||
+		version == scyllaCutoverNativeReportVersion || version == scyllaCutoverRunFamilyVersion
 }

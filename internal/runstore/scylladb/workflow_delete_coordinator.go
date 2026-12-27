@@ -53,11 +53,21 @@ func (r *WorkflowsRepo) resumeWorkflowDeletion(ctx context.Context, ticket workf
 		if err != nil || drained {
 			return err
 		}
-		store, ok := runs.(*RunsRepo)
-		if !ok || store.workflowReferences == nil || store.session != r.session || store.workflowReferences.references.table != r.references.table {
+		if err := r.references.recoverPendingWorkflowReferences(ctx, part, frozen, func(ctx context.Context, receipt workflowReferenceReceipt) error {
+			switch receipt.command.kind {
+			case workflowRunReferenceKind:
+				store, ok := runs.(*RunsRepo)
+				if ok && store.workflowReferences != nil && store.session == r.session && store.workflowReferences.references.table == r.references.table {
+					return store.recoverWorkflowRunReference(ctx, part, receipt)
+				}
+			case workflowIssueReferenceKind:
+				store, ok := issues.(*IssuesRepo)
+				if ok && store.workflowReferences != nil && store.session == r.session && store.workflowReferences.references.table == r.references.table {
+					return store.recoverWorkflowIssueReference(ctx, part, receipt.command)
+				}
+			}
 			return errWorkflowDeletePending
-		}
-		if err := r.references.recoverPendingRunReferences(ctx, part, frozen, store); err != nil {
+		}); err != nil {
 			return err
 		}
 		drained, err = r.references.drained(ctx, part, frozen)

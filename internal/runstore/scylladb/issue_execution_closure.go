@@ -250,12 +250,19 @@ func (r *IssuesRepo) commitIssueClosure(ctx context.Context, row scyllaIssueReco
 	if err != nil {
 		return false, err
 	}
+	mutation, err := r.reserveIssueWorkflowChanges(ctx, row, issue, payload, op)
+	if err != nil {
+		return false, err
+	}
 	batch := r.issueExecutionBatch(ctx)
 	batch.Query("UPDATE "+r.authority+" SET revision=?,operation_id=?,payload=?,execution_pending=?"+
 		" WHERE issue_id=? AND kind=0 AND entry_id='' IF revision=? AND project_id=?",
 		row.revision+1, op, payload, remaining, row.id, row.revision, row.project)
 	for _, link := range pending {
 		batch.Query("DELETE FROM "+r.authority+" WHERE issue_id=? AND kind=? AND entry_id=?", row.id, issueExecutionPendingKind, link.RunID)
+	}
+	if mutation != nil {
+		return r.applyIssueWorkflowMutation(ctx, batch, mutation)
 	}
 	applied, iter, err := r.session.MapExecuteBatchCAS(batch, make(map[string]any))
 	if iter != nil {

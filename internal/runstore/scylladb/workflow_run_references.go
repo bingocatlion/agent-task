@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/runstore"
 	"agentflow/internal/workflowstore"
 
@@ -54,60 +55,75 @@ func workflowRunOperation(scope workflowReferencePartition, command workflowRefe
 
 func (r *RunsRepo) reserveWorkflowRunReference(ctx context.Context, next runCommand) (*runWorkflowReference, error) {
 	workflows := r.workflowReferences
-	heads, err := workflows.heads(ctx, next.run.WorkflowID)
-	if err != nil {
+	part, epoch, err := workflows.workflowReferenceTarget(ctx, next.run.WorkflowID, next.projectID, &next.run.WorkflowSnapshot)
+	if err != nil || part.generation == 0 {
 		return nil, err
 	}
-	head := heads.effective()
-	current, err := head.definition()
-	if err != nil {
-		return nil, err
-	}
-	if err := workflowstore.CheckSnapshot(&next.run.WorkflowSnapshot, current); err != nil {
-		return nil, err
-	}
-	if current.Generic {
-		return nil, nil // generic templates cannot enter the delete coordinator
-	}
-	if current.ProjectID != "" && current.ProjectID != next.projectID && !current.Shared {
-		return nil, runstore.ErrRunDispatchForbidden
-	}
-	control, err := workflows.readWorkflowDeletion(ctx, head.id, workflowDeleteControlKey)
-	if err != nil {
-		return nil, err
-	}
-	var epoch int64
-	if control.generation == head.generation && control.phase == workflowDeleteAborted {
-		epoch = control.openEpoch + 2
-	} else if control.generation >= head.generation {
-		return nil, errWorkflowReferenceStale
-	}
-	part := workflowReferencePartition{workflow: head.id, generation: head.generation}
 	command, err := workflowRunCommand(workflowRunLocator{Project: next.projectID, Key: next.key, Version: next.version}, part, next.fingerprint)
 	if err != nil {
 		return nil, err
 	}
 	_, part.shard = command.address()
-	fence := workflows.references
-	receipt, err := fence.reserve(ctx, part, epoch, command)
-	if errors.Is(err, errWorkflowReferenceStale) && epoch == 0 {
-		// An untouched shard starts at epoch zero. The conditional insert
-		// cannot reopen a shard another API already froze or restored.
-		if observed, readErr := fence.head(ctx, part); errors.Is(readErr, gocql.ErrNotFound) {
-			if err := fence.initialize(ctx, part); err != nil {
-				return nil, err
-			}
-			receipt, err = fence.reserve(ctx, part, epoch, command)
-		} else if readErr != nil {
-			return nil, readErr
-		} else if observed.epoch == epoch && !observed.closed {
-			receipt, err = fence.reserve(ctx, part, epoch, command)
-		}
-	}
+	receipt, err := workflows.references.reserveOpenWorkflowReference(ctx, part, epoch, command)
 	if err != nil {
 		return nil, err
 	}
 	return &runWorkflowReference{partition: part, receipt: receipt, version: next.version}, nil
+}
+
+func (r *WorkflowsRepo) workflowReferenceTarget(ctx context.Context, id, project string,
+	expected *domain.WorkflowDefinition,
+) (workflowReferencePartition, int64, error) {
+	heads, err := r.heads(ctx, id)
+	if err != nil {
+		return workflowReferencePartition{}, 0, err
+	}
+	head := heads.effective()
+	current, err := head.definition()
+	if err != nil {
+		return workflowReferencePartition{}, 0, err
+	}
+	if err := workflowstore.CheckSnapshot(expected, current); err != nil {
+		return workflowReferencePartition{}, 0, err
+	}
+	if current.Generic {
+		return workflowReferencePartition{}, 0, nil // generic templates cannot enter the delete coordinator
+	}
+	if current.ProjectID != "" && current.ProjectID != project && !current.Shared {
+		return workflowReferencePartition{}, 0, runstore.ErrRunDispatchForbidden
+	}
+	control, err := r.readWorkflowDeletion(ctx, head.id, workflowDeleteControlKey)
+	if err != nil {
+		return workflowReferencePartition{}, 0, err
+	}
+	var epoch int64
+	if control.generation == head.generation && control.phase == workflowDeleteAborted {
+		epoch = control.openEpoch + 2
+	} else if control.generation >= head.generation {
+		return workflowReferencePartition{}, 0, errWorkflowReferenceStale
+	}
+	return workflowReferencePartition{workflow: head.id, generation: head.generation}, epoch, nil
+}
+
+func (f workflowReferenceFence) reserveOpenWorkflowReference(ctx context.Context, part workflowReferencePartition,
+	epoch int64, command workflowReferenceCommand,
+) (workflowReferenceReceipt, error) {
+	receipt, err := f.reserve(ctx, part, epoch, command)
+	if errors.Is(err, errWorkflowReferenceStale) && epoch == 0 {
+		// An untouched shard starts at epoch zero. The conditional insert
+		// cannot reopen a shard another API already froze or restored.
+		if observed, readErr := f.head(ctx, part); errors.Is(readErr, gocql.ErrNotFound) {
+			if err := f.initialize(ctx, part); err != nil {
+				return workflowReferenceReceipt{}, err
+			}
+			receipt, err = f.reserve(ctx, part, epoch, command)
+		} else if readErr != nil {
+			return workflowReferenceReceipt{}, readErr
+		} else if observed.epoch == epoch && !observed.closed {
+			receipt, err = f.reserve(ctx, part, epoch, command)
+		}
+	}
+	return receipt, err
 }
 
 func (r *RunsRepo) settleWorkflowRunReference(ctx context.Context, ref *runWorkflowReference, observed runCommand) error {
@@ -162,8 +178,8 @@ func (r *RunsRepo) recoverWorkflowRunReference(ctx context.Context, part workflo
 	return r.settleWorkflowRunReference(ctx, &runWorkflowReference{partition: part, receipt: receipt, version: locator.Version}, observed)
 }
 
-func (f workflowReferenceFence) recoverPendingRunReferences(ctx context.Context, part workflowReferencePartition,
-	frozen workflowReferenceHead, runs *RunsRepo,
+func (f workflowReferenceFence) recoverPendingWorkflowReferences(ctx context.Context, part workflowReferencePartition,
+	frozen workflowReferenceHead, recover func(context.Context, workflowReferenceReceipt) error,
 ) (err error) {
 	rows := f.session.QueryWithContext(ctx, "SELECT entry_key,operation_id FROM "+f.table+
 		" WHERE workflow_id=? AND generation=? AND shard=? AND kind=?",
@@ -171,6 +187,7 @@ func (f workflowReferenceFence) recoverPendingRunReferences(ctx context.Context,
 	defer func() { err = errors.Join(err, rows.Close()) }()
 	var key string
 	var operation gocql.UUID
+	unresolved := false
 	for rows.Scan(&key, &operation) {
 		head, err := f.head(ctx, part)
 		if err != nil || head != frozen {
@@ -184,10 +201,15 @@ func (f workflowReferenceFence) recoverPendingRunReferences(ctx context.Context,
 			return errWorkflowReferenceInvalid
 		}
 		if !receipt.settled {
-			if err := runs.recoverWorkflowRunReference(ctx, part, receipt); err != nil {
+			if err := recover(ctx, receipt); errors.Is(err, errWorkflowDeletePending) {
+				unresolved = true
+			} else if err != nil {
 				return err
 			}
 		}
+	}
+	if unresolved {
+		return errWorkflowDeletePending
 	}
 	return nil
 }

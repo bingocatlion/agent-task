@@ -42,6 +42,7 @@ type IssuesRepo struct {
 	deletionEnabled                                     bool
 	reportCatalog                                       *businessReportIssueIndex
 	nativeMRCandidates                                  *nativeMRCandidates
+	workflowReferences                                  *WorkflowsRepo
 }
 
 func OpenIssuesRepo(ctx context.Context, session *gocql.Session, keyspace string,
@@ -74,6 +75,10 @@ func OpenIssuesRepo(ctx context.Context, session *gocql.Session, keyspace string
 	if hasMySQLIssueDispatchCatalog(audit) {
 		repo.dispatchImports = qualifiedTable(keyspace, mysqlIssueDispatchImportTable)
 		repo.dispatchImportPublication = qualifiedTable(keyspace, mySQLRunPublicationTable)
+	}
+	if isWorkflowReferenceCatalogRelease(audit.History[audit.Version-1]) {
+		repo.workflowReferences = &WorkflowsRepo{session: session, authority: qualifiedTable(keyspace, workflowTable),
+			references: workflowReferenceFence{session: session, table: qualifiedTable(keyspace, workflowReferenceFenceTable)}}
 	}
 	return repo, nil
 }

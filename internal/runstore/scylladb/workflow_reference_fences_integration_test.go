@@ -4,6 +4,7 @@ package scylladb
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
+	"agentflow/internal/issuestore"
 	"agentflow/internal/runstore"
 	"agentflow/internal/workflowstore"
 
@@ -278,6 +280,7 @@ func testWorkflowDeletionCoordinator(t *testing.T, ctx context.Context, session,
 	if record, err := first.resumeWorkflowDeletion(ctx, blocked.workflowDeletionTicket, runs, issues); err != nil || record.phase != workflowDeleteAborted {
 		t.Fatalf("the real Issue reference did not abort the deletion: %+v %v", record, err)
 	}
+	saveScyllaWorkflow(t, first, domain.WorkflowDefinition{ID: "replacement-loop", Name: "Replacement", ProjectID: project.ID, AutoSelectSandbox: true})
 	if _, err := issues.PatchIssue(issue.ID, func(current *domain.Issue) error {
 		current.WorkflowID = "replacement-loop"
 		current.SOPBindings = nil
@@ -357,6 +360,115 @@ func testWorkflowDeletionCoordinator(t *testing.T, ctx context.Context, session,
 				replay, _, err := peerRuns.CreateDispatchedRunContext(ctx, proposal, dispatch)
 				if published && (err != nil || replay.ID != runID) || !published && !errors.Is(err, runstore.ErrRunDispatchSealed) {
 					t.Fatalf("the original request did not replay its durable outcome: %s %v", replay.ID, err)
+				}
+			})
+		}
+	})
+	t.Run("issue-binding-recovery-seals-only-the-original-edit", func(t *testing.T) {
+		readerAccounts, err := OpenAccountsRepo(ctx, peer, keyspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		readerProjects, err := OpenProjectsRepo(ctx, peer, keyspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		peerIssues, err := OpenIssuesRepo(ctx, peer, keyspace, readerProjects, readerAccounts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, published := range []bool{false, true} {
+			name := fmt.Sprintf("binding-published-%t", published)
+			t.Run(name, func(t *testing.T) {
+				wf := saveScyllaWorkflow(t, first, domain.WorkflowDefinition{ID: name, Name: name, ProjectID: project.ID, AutoSelectSandbox: true})
+				id := name + "-issue"
+				if err := issues.PutIssueForScope(ctx, domain.Issue{ID: id, ProjectID: project.ID, Title: "Original requirement"}, "", false); err != nil {
+					t.Fatal(err)
+				}
+				if saved, found := issues.Issue(id); !found || saved.WorkflowID != "" {
+					t.Fatalf("Issue creation fabricated a binding to an uninstalled default: %t %q", found, saved.WorkflowID)
+				}
+				missing := domain.Issue{ID: name + "-missing", ProjectID: project.ID, Title: "Explicit unavailable LOOP", WorkflowID: "explicit-missing-loop"}
+				requireScyllaWorkflowError(t, issues.PutIssueForScope(ctx, missing, "", false), apperr.NotFound)
+				if _, found := issues.Issue(missing.ID); found {
+					t.Fatal("an explicit missing LOOP left behind a dangling Issue binding")
+				}
+				closedID := name + "-closed"
+				closed := domain.Issue{ID: closedID, ProjectID: project.ID, Title: "Closed requirement", WorkflowID: wf.ID, Status: "closed"}
+				if err := issues.PutIssueForScope(ctx, closed, "", false); err != nil {
+					t.Fatal(err)
+				}
+				previous, found, err := issues.issueRecord(ctx, id, issuePayload)
+				if err != nil || !found {
+					t.Fatalf("missing authoritative Issue: %v", err)
+				}
+				proposed, err := previous.issue()
+				if err != nil {
+					t.Fatal(err)
+				}
+				proposed.SOPBindings = []domain.IssueSOPBinding{{WorkflowID: wf.ID}}
+				payload, err := json.Marshal(proposed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				mutation, err := issues.reserveIssueWorkflowChanges(ctx, previous, proposed, payload, gocql.TimeUUID())
+				if err != nil || mutation == nil || len(mutation.references) != 1 {
+					t.Fatalf("the original Issue edit did not reserve its secondary binding: %+v %v", mutation, err)
+				}
+				newBatch := func() *gocql.Batch {
+					batch := issues.issueExecutionBatch(ctx)
+					batch.Query("UPDATE "+issues.authority+" SET revision=?,operation_id=?,payload=?"+
+						" WHERE issue_id=? AND kind=0 AND entry_id='' IF revision=? AND project_id=?",
+						mutation.locator.Revision, mutation.operation, payload, id, previous.revision, previous.project)
+					return batch
+				}
+				if published {
+					// Persist the Issue edit and its receipt, then simulate a crash
+					// before settlement in the workflow reference partition.
+					batch := newBatch()
+					if err := issues.insertIssueWorkflowOutcome(batch, mutation, issueWorkflowApplied); err != nil {
+						t.Fatal(err)
+					}
+					if applied, err := issues.applyIssueDispatchBatch(batch); err != nil || !applied {
+						t.Fatalf("the Issue edit was not published: %t %v", applied, err)
+					}
+				}
+				frozen, err := second.beginWorkflowDeletion(ctx, wf)
+				if err != nil {
+					t.Fatal(err)
+				}
+				closedRow, found, err := peerIssues.issueRecord(ctx, closedID, issuePayload|issueExecution)
+				if err != nil || !found {
+					t.Fatalf("missing previously closed Issue: %v", err)
+				}
+				reopened, err := closedRow.issue()
+				if err != nil {
+					t.Fatal(err)
+				}
+				reopened.Status = "todo"
+				if applied, err := peerIssues.commitIssueClosure(ctx, closedRow, reopened, nil); applied || !errors.Is(err, errWorkflowReferenceStale) {
+					t.Fatalf("a reopening created a reference after the workflow was frozen: %t %v", applied, err)
+				}
+				decision, err := second.resumeWorkflowDeletion(ctx, frozen.workflowDeletionTicket, peerRuns, peerIssues)
+				want, marker := workflowDeleteCommitted, issueWorkflowSealed
+				if published {
+					want, marker = workflowDeleteAborted, issueWorkflowApplied
+				}
+				if err != nil || decision.phase != want {
+					t.Fatalf("the Issue result did not determine deletion: %+v %v", decision, err)
+				}
+				if state, err := peerIssues.readIssueWorkflowOutcome(ctx, mutation); err != nil || state != marker {
+					t.Fatalf("the original Issue receipt was not durable: %q %v", state, err)
+				}
+				if applied, err := issues.applyIssueWorkflowMutation(ctx, newBatch(), mutation); err != nil || applied != published {
+					t.Fatalf("late edit did not replay the original Issue outcome: %t %v", applied, err)
+				}
+				current, found := issues.Issue(id)
+				if !found || slices.Contains(issuestore.OpenWorkflowIDs(current), wf.ID) != published {
+					t.Fatalf("the delayed mutation changed whether the Issue used this workflow: %t %+v", found, current.SOPBindings)
+				}
+				if _, err := issues.PatchIssue(id, func(next *domain.Issue) error { next.Title = "Independent edit"; return nil }); err != nil {
+					t.Fatalf("operation-specific marker poisoned a subsequent Issue edit: %v", err)
 				}
 			})
 		}

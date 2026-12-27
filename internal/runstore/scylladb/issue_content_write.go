@@ -137,7 +137,19 @@ func (r *IssuesRepo) prepareIssueWrite(ctx context.Context, value, old domain.Is
 	}
 	value.AssigneeUserID = max(value.AssigneeUserID, 0)
 	if !value.WithoutSOP() {
+		implicit := value.WorkflowID == ""
 		issuestore.BindDefaultWorkflow(&value, project.WorkflowID, "")
+		if implicit && r.workflowReferences != nil {
+			// An Issue can be created before its default LOOP is installed.
+			// Persist it without a primary binding in that case.
+			_, found, err := r.workflowReferences.WorkflowContext(ctx, value.WorkflowID)
+			if err != nil {
+				return value, err
+			}
+			if !found {
+				value.WorkflowID = ""
+			}
+		}
 	}
 	if !found || old.ProjectID != value.ProjectID || old.Number != value.Number {
 		value.Number, err = r.reserveIssueNumber(ctx, value.ProjectID, value.Number)
@@ -161,17 +173,27 @@ func (r *IssuesRepo) commitIssue(ctx context.Context, previous scyllaIssueRecord
 	if err != nil {
 		return false, err
 	}
-	var applied bool
-	if exists {
-		query := "UPDATE " + r.authority + " SET project_id=?,issue_number=?,revision=?,operation_id=?,payload=?" +
-			" WHERE issue_id=? AND kind=0 AND entry_id='' IF revision=? AND project_id=?"
-		applied, err = r.cas(ctx, query, proposed.ProjectID, int64(proposed.Number), previous.revision+1, op, payload,
-			proposed.ID, previous.revision, previous.project)
-	} else {
-		query := "INSERT INTO " + r.authority + " (issue_id,kind,entry_id,project_id,issue_number,revision,operation_id,created_ns,payload,images)" +
-			" VALUES (?,0,'',?,?,1,?,?,?,?) IF NOT EXISTS"
-		applied, err = r.cas(ctx, query, proposed.ID, proposed.ProjectID, int64(proposed.Number), op, proposed.CreatedAt.UnixNano(), payload, images)
+	mutation, err := r.reserveIssueWorkflowChanges(ctx, previous, proposed, payload, op)
+	if err != nil {
+		return false, err
 	}
+	var query string
+	var args []any
+	if exists {
+		query = "UPDATE " + r.authority + " SET project_id=?,issue_number=?,revision=?,operation_id=?,payload=?" +
+			" WHERE issue_id=? AND kind=0 AND entry_id='' IF revision=? AND project_id=?"
+		args = []any{proposed.ProjectID, int64(proposed.Number), previous.revision + 1, op, payload, proposed.ID, previous.revision, previous.project}
+	} else {
+		query = "INSERT INTO " + r.authority + " (issue_id,kind,entry_id,project_id,issue_number,revision,operation_id,created_ns,payload,images)" +
+			" VALUES (?,0,'',?,?,1,?,?,?,?) IF NOT EXISTS"
+		args = []any{proposed.ID, proposed.ProjectID, int64(proposed.Number), op, proposed.CreatedAt.UnixNano(), payload, images}
+	}
+	if mutation != nil {
+		batch := r.issueExecutionBatch(ctx)
+		batch.Query(query, args...)
+		return r.applyIssueWorkflowMutation(ctx, batch, mutation)
+	}
+	applied, err := r.cas(ctx, query, args...)
 	if err == nil {
 		return applied, nil
 	}

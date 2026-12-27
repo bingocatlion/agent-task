@@ -1,0 +1,44 @@
+name: Mantis full MongoDB election acceptance
+on:
+  push:
+    branches: [codex/mantis-mongodb-full-election-023e30c3]
+permissions:
+  contents: read
+jobs:
+  mongodb-full-election:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SOURCE_COMMIT: 023e30c382121726e805e46acf6c243a0fab4fa1
+      SOURCE_TREE: c4ea8430a6c35c3074960df6ce09be7bf9b6fdb1
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify dispatch, decision, and Runner completion across MongoDB elections
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          go mod download
+          deb="$RUNNER_TEMP/mongodb-org-server_8.0.32_amd64.deb"
+          url=https://repo.mongodb.org/apt/ubuntu/dists/noble/mongodb-org/8.0/multiverse/binary-amd64/mongodb-org-server_8.0.32_amd64.deb
+          sha=a6f0d74f63fa232a8cada49580368f4c29022d6b13ec157a7a816aaa8ce4203b
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 --output "$deb" "$url"
+          printf '%s  %s\n' "$sha" "$deb" | sha256sum --check
+          bash e2e/mantis/execution-mongodb-failover-ci.sh "$RUNNER_TEMP/mongodb-full-election" "$deb"
+      - name: Retain sanitized election receipts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-mongodb-full-election-evidence
+          path: |
+            ${{ runner.temp }}/mongodb-full-election/status.txt
+            ${{ runner.temp }}/mongodb-full-election/provenance.txt
+            ${{ runner.temp }}/mongodb-full-election/test-summary.json
+          if-no-files-found: error
+          retention-days: 14

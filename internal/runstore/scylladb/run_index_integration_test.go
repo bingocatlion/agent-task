@@ -94,12 +94,27 @@ func TestScyllaExecutionWorkflowReferencesIncludeQueuedAndOldRuns(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, seed := range []struct{ project, key, status string }{
-		{"reference-project-a", "old-running", "running"},
-		{"reference-project-b", "foreign-reference", "waiting"},
-		{"reference-project-b", "completed-reference", "succeeded"},
+	if _, err := create(ctx, "reference-project-a", "old-running", wanted, "running"); err != nil {
+		t.Fatal(err)
+	}
+	for _, seed := range []struct{ key, status, nodeStatus string }{
+		{"foreign-reference", "waiting", "waiting_approval"},
+		{"completed-reference", "succeeded", "succeeded"},
 	} {
-		if _, err := create(ctx, seed.project, seed.key, wanted, seed.status); err != nil {
+		run, err := create(ctx, "reference-project-b", seed.key, wanted, "running")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := first.TryAcquireRunLease(run.ID, "reference-index-worker", 0, 30*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		progress, found := first.RunState(run.ID)
+		if !found {
+			t.Fatalf("missing leased reference fixture %s", run.ID)
+		}
+		progress.Status = seed.status
+		progress.Nodes["gate"].Status, progress.Nodes["gate"].Attempt = seed.nodeStatus, 1
+		if err := first.PutRun(progress); err != nil {
 			t.Fatal(err)
 		}
 	}

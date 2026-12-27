@@ -232,7 +232,7 @@ func TestClarifyResultCoercionAndPersistence(t *testing.T) {
 	_ = st.PutProject(domain.Project{ID: "clarify-p", Name: "P"})
 	_ = st.PutIssue(domain.Issue{ID: "clarify-i", ProjectID: "clarify-p", Title: "Need", Description: "Original"})
 	h := &streamHandlers{deps: &deps{repo: st}}
-	saved, err := h.saveClarificationAssessment("clarify-i", ready)
+	saved, err := h.saveClarificationAssessment(domain.Issue{ID: "clarify-i", ProjectID: "clarify-p"}, ready)
 	if err != nil || saved.Clarification.Status != domain.ClarificationReady || !strings.Contains(saved.Description, "complete") {
 		t.Fatalf("ready save=%+v %v", saved.Clarification, err)
 	}
@@ -240,7 +240,7 @@ func TestClarifyResultCoercionAndPersistence(t *testing.T) {
 		Questions: []domain.ClarificationQuestion{{ID: "q", Question: "Pick", Options: []string{"A", "B"}}},
 		raw:       map[string]any{"ready": false, "questions": []any{}},
 	}
-	saved, err = h.saveClarificationAssessment("clarify-i", pending)
+	saved, err = h.saveClarificationAssessment(domain.Issue{ID: "clarify-i", ProjectID: "clarify-p"}, pending)
 	if err != nil || saved.Clarification.Status != domain.ClarificationInProgress {
 		t.Fatalf("pending save=%+v %v", saved.Clarification, err)
 	}

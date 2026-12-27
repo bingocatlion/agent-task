@@ -140,6 +140,93 @@ func testIssueClarifySelectedStorage(t *testing.T, selected *repo.Store) {
 	}
 }
 
+func TestIssueClarifyDoesNotCrossProjectMove(t *testing.T) {
+	control, selected := cvAStore(t), cvAStore(t)
+	const oldProject, newProject, issueID = "clarify-old-project", "clarify-new-project", "moving-clarification"
+	for _, id := range []string{oldProject, newProject} {
+		if err := selected.PutProject(domain.Project{ID: id, Name: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	issue := domain.Issue{ID: issueID, ProjectID: oldProject, Title: "Move during analysis",
+		Clarification: domain.ClarificationAssessment{SessionID: "original-model-session", SessionUserID: 17}}
+	if err := selected.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+
+	started, release := make(chan struct{}), make(chan struct{})
+	setClarifyExecForTest(func(ctx context.Context, _ domain.Issue, _ chatClarifyRequest, emit func(string, any)) (any, string, map[string]any, error) {
+		close(started)
+		select {
+		case <-ctx.Done():
+			return nil, "", nil, ctx.Err()
+		case <-release:
+		}
+		emit("thought", map[string]string{"text": "original project analysis"})
+		return map[string]any{"ready": true, "summary": "original project conclusion"}, "", nil, nil
+	})
+	t.Cleanup(func() { setClarifyExecForTest(nil) })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	execution := engine.New(control, runtime.NewManager(t.TempDir()))
+	stores := ExecutionHTTPStorage{Issues: selected.IssuesRepo, Projects: selected.ProjectsRepo}
+	handler, background := NewWithNotificationsAndBackground(ctx, control, execution, nil,
+		"", "", notification.New(control), BackgroundOptions{ExecutionStorage: stores})
+	defer background.Stop()
+
+	path := "/api/issues/" + issueID + "/chat-clarify"
+	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"message":"Clarify this requirement"}`)).WithContext(ctx)
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		handler.ServeHTTP(recorder, request)
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("clarification did not start")
+	}
+	moved, ok := selected.Issue(issueID)
+	if !ok || moved.Clarification.Status != domain.ClarificationAnalyzing {
+		t.Fatal("original project did not enter analysis")
+	}
+	moved.ProjectID = newProject
+	if err := selected.PutIssue(moved); err != nil {
+		t.Fatal(err)
+	}
+	cancelled := requestJSON[map[string]bool](t, handler, http.MethodPost, path+"/cancel", nil, http.StatusOK)
+	if cancelled["cancelled"] {
+		t.Fatal("destination project cancelled the source project's clarification")
+	}
+	requestJSON[map[string]any](t, handler, http.MethodGet, path, nil, http.StatusConflict)
+
+	close(release)
+	select {
+	case <-finished:
+	case <-ctx.Done():
+		t.Fatal("original clarification request did not finish")
+	}
+	if recorder.Code != http.StatusConflict || strings.Contains(recorder.Body.String(), "original project conclusion") {
+		t.Fatalf("original request exposed its result after the move: %d %s", recorder.Code, recorder.Body.String())
+	}
+	saved, ok := selected.Issue(issueID)
+	if !ok || saved.ProjectID != newProject || saved.Clarification.SessionID != "" || saved.Clarification.SessionUserID != 0 ||
+		saved.Clarification.Status != domain.ClarificationNeedsUser || saved.Clarification.Summary != "" || len(saved.Clarification.History) != 1 {
+		t.Fatalf("the moved issue kept the previous project's active clarification: %+v", saved.Clarification)
+	}
+
+	setClarifyExecForTest(nil)
+	result := requestJSON[struct{ Issue domain.Issue }](t, handler, http.MethodPost, path,
+		map[string]any{"message": "Start a round in the destination project"}, http.StatusOK)
+	if result.Issue.ProjectID != newProject || result.Issue.Clarification.Status != domain.ClarificationInProgress ||
+		len(result.Issue.Clarification.Questions) == 0 {
+		t.Fatalf("the destination could not start a fresh clarification: %+v", result.Issue)
+	}
+}
+
 func TestIssueClarifyContinuesAfterClientDisconnect(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -360,7 +447,7 @@ func TestPersistClarifyEmptyQuestionsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &streamHandlers{deps: &deps{repo: s, sync: tracker.NewService()}}
-	if _, err := h.persistClarifyOutcome("iss-mcp-round", map[string]any{
+	if _, err := h.persistClarifyOutcome(domain.Issue{ID: "iss-mcp-round", ProjectID: "platform"}, map[string]any{
 		"summary":   "正在读 TAPD 原单",
 		"questions": []any{},
 		"ready":     false,
@@ -394,7 +481,7 @@ func TestPersistClarifyReadyPromotesBacklogToTodo(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &streamHandlers{deps: &deps{repo: s, sync: tracker.NewService()}}
-	stored, err := h.persistClarifyOutcome("iss-clarify-todo", map[string]any{
+	stored, err := h.persistClarifyOutcome(domain.Issue{ID: "iss-clarify-todo", ProjectID: "platform"}, map[string]any{
 		"summary": "已确认返回空数据的语义", "questions": []any{}, "ready": true,
 	}, "")
 	if err != nil {
@@ -403,7 +490,7 @@ func TestPersistClarifyReadyPromotesBacklogToTodo(t *testing.T) {
 	if stored.Status != "todo" {
 		t.Fatalf("clarified backlog requirement status=%q want todo", stored.Status)
 	}
-	blocked, err := h.persistClarifyOutcome("iss-clarify-blocked", map[string]any{
+	blocked, err := h.persistClarifyOutcome(domain.Issue{ID: "iss-clarify-blocked", ProjectID: "platform"}, map[string]any{
 		"summary": "失败后重新澄清", "questions": []any{}, "ready": true,
 	}, "")
 	if err != nil {
@@ -428,7 +515,7 @@ func TestPersistClarifyReadyWaitsForUserConfirm(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &streamHandlers{deps: &deps{repo: s, sync: tracker.NewService()}}
-	stored, err := h.persistClarifyOutcome("iss-ready-confirm", map[string]any{
+	stored, err := h.persistClarifyOutcome(domain.Issue{ID: "iss-ready-confirm", ProjectID: "platform"}, map[string]any{
 		"summary":   "查不到套餐时应返回空数据",
 		"questions": []any{},
 		"ready":     true,
@@ -445,7 +532,7 @@ func TestPersistClarifyReadyWaitsForUserConfirm(t *testing.T) {
 	if !strings.Contains(stored.Description, "原 TAPD 描述") || !strings.Contains(stored.Description, "## Mantis 澄清结论") || !strings.Contains(stored.Description, "查不到套餐时应返回空数据") {
 		t.Fatalf("platform description missing conclusion: %q", stored.Description)
 	}
-	again, err := h.persistClarifyOutcome("iss-ready-confirm", map[string]any{
+	again, err := h.persistClarifyOutcome(domain.Issue{ID: "iss-ready-confirm", ProjectID: "platform"}, map[string]any{
 		"summary":   "第二轮结论：返回空数据并记日志",
 		"questions": []any{},
 		"ready":     true,
@@ -507,7 +594,7 @@ func TestPersistClarifyRejectsRawDump(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &streamHandlers{deps: &deps{repo: s}}
-	if _, err := h.persistClarifyOutcome("iss-dump", nil, "正在思考\n{\"type\":\"conversation_record\"}"); err == nil {
+	if _, err := h.persistClarifyOutcome(domain.Issue{ID: "iss-dump", ProjectID: "platform"}, nil, "正在思考\n{\"type\":\"conversation_record\"}"); err == nil {
 		t.Fatal("raw dump should not persist")
 	}
 	stored, ok := s.Issue("iss-dump")
@@ -532,7 +619,7 @@ func TestPersistClarifyKeepsSessionID(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &streamHandlers{deps: &deps{repo: s}}
-	stored, err := h.persistClarifyOutcome("iss-session", map[string]any{
+	stored, err := h.persistClarifyOutcome(domain.Issue{ID: "iss-session", ProjectID: "platform"}, map[string]any{
 		"summary":   "请补充验收标准",
 		"questions": []any{map[string]any{"id": "q1", "question": "怎么验收？", "options": []any{"接口回归", "手工验收"}}},
 		"ready":     false,
@@ -546,7 +633,7 @@ func TestPersistClarifyKeepsSessionID(t *testing.T) {
 	if stored.Clarification.SessionUserID != 1 {
 		t.Fatalf("sessionUserId=%d", stored.Clarification.SessionUserID)
 	}
-	h.rememberClarifySession("iss-session", "new-session", 13)
+	h.rememberClarifySession(domain.Issue{ID: "iss-session", ProjectID: "platform"}, "new-session", 13)
 	updated, _ := s.Issue("iss-session")
 	if updated.Clarification.SessionID != "new-session" || updated.Clarification.SessionUserID != 13 {
 		t.Fatalf("session binding not updated: %+v", updated.Clarification)

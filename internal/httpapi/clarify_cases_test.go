@@ -44,7 +44,7 @@ func TestClarifyHubLifecycleAndPersistence(t *testing.T) {
 		t.Fatal("composer key not clipped")
 	}
 
-	job, err := h.ensureClarifyJob(domain.Issue{ID: issueID}, chatClarifyRequest{Message: "start"})
+	job, err := h.ensureClarifyJob(domain.Issue{ID: issueID, ProjectID: projectID}, chatClarifyRequest{Message: "start"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,31 +91,31 @@ func TestClarifyHubLifecycleAndPersistence(t *testing.T) {
 	_ = st.PutIssue(domain.Issue{ID: "cva-revert", ProjectID: projectID, Title: "R", Clarification: domain.ClarificationAssessment{
 		Status: domain.ClarificationAnalyzing, Questions: []domain.ClarificationQuestion{{ID: "q"}},
 	}})
-	h.revertAnalyzing("cva-revert", errors.New("failure"))
+	h.revertAnalyzing(domain.Issue{ID: "cva-revert", ProjectID: projectID}, errors.New("failure"))
 	reverted, _ := st.Issue("cva-revert")
 	if reverted.Clarification.Status != domain.ClarificationInProgress || reverted.Clarification.WriteBackError != "failure" {
 		t.Fatalf("reverted=%+v", reverted.Clarification)
 	}
 	_ = st.PutIssue(domain.Issue{ID: "cva-revert-empty", ProjectID: projectID, Title: "R", Clarification: domain.ClarificationAssessment{Status: domain.ClarificationAnalyzing}})
-	h.revertAnalyzing("cva-revert-empty", context.Canceled)
+	h.revertAnalyzing(domain.Issue{ID: "cva-revert-empty", ProjectID: projectID}, context.Canceled)
 	reverted, _ = st.Issue("cva-revert-empty")
 	if reverted.Clarification.Status != domain.ClarificationNeedsUser || reverted.Clarification.WriteBackError != "" {
 		t.Fatalf("empty reverted=%+v", reverted.Clarification)
 	}
 
-	if _, err := h.persistClarifyOutcome("missing", nil, "bad"); err == nil {
+	if _, err := h.persistClarifyOutcome(domain.Issue{ID: "missing"}, nil, "bad"); err == nil {
 		t.Fatal("invalid clarify outcome persisted")
 	}
 	readyParsed := map[string]any{"summary": "Complete", "ready": true, "questions": []any{}}
-	ready, err := h.persistClarifyOutcome(issueID, readyParsed, `{"summary":"Complete","ready":true,"questions":[]}`)
+	ready, err := h.persistClarifyOutcome(domain.Issue{ID: issueID, ProjectID: projectID}, readyParsed, `{"summary":"Complete","ready":true,"questions":[]}`)
 	if err != nil || ready.Clarification.Status != domain.ClarificationReady || ready.Clarification.WriteBackStatus != "skipped" {
 		t.Fatalf("ready=%+v %v", ready.Clarification, err)
 	}
 
 	cancelCtx, cancel := context.WithCancel(context.Background())
 	cancel()
-	cancelJob := &clarifyJob{issueID: issueID, done: make(chan struct{}), cancel: func() {}, subs: map[chan clarifyJobEvent]struct{}{}}
-	h.runClarifyJob(cancelCtx, cancelJob, issueID, chatClarifyRequest{})
+	cancelJob := &clarifyJob{issueID: issueID, projectID: projectID, done: make(chan struct{}), cancel: func() {}, subs: map[chan clarifyJobEvent]struct{}{}}
+	h.runClarifyJob(cancelCtx, cancelJob, chatClarifyRequest{})
 	if !cancelJob.finished() {
 		t.Fatal("cancelled direct job not finished")
 	}

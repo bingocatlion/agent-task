@@ -685,13 +685,13 @@ func TestClarifyFailureAndQueueBranches(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	job := &clarifyJob{issueID: "missing", done: make(chan struct{}), cancel: cancel, subs: map[chan clarifyJobEvent]struct{}{}}
-	h.runClarifyJob(ctx, job, "missing", chatClarifyRequest{})
+	h.runClarifyJob(ctx, job, chatClarifyRequest{})
 	if job.err != "issue not found" {
 		t.Fatalf("missing issue err=%q", job.err)
 	}
 	ctx, cancel = context.WithCancel(context.Background())
-	job = &clarifyJob{issueID: "cva-r3-clarify-i", done: make(chan struct{}), cancel: cancel, subs: map[chan clarifyJobEvent]struct{}{}}
-	h.runClarifyJob(ctx, job, job.issueID, chatClarifyRequest{})
+	job = &clarifyJob{issueID: "cva-r3-clarify-i", projectID: "cva-r3-clarify-p", done: make(chan struct{}), cancel: cancel, subs: map[chan clarifyJobEvent]struct{}{}}
+	h.runClarifyJob(ctx, job, chatClarifyRequest{})
 	if job.err != "runner failed" {
 		t.Fatalf("runner err=%q", job.err)
 	}
@@ -705,7 +705,7 @@ func TestClarifyFailureAndQueueBranches(t *testing.T) {
 	if composer.err != "分析已取消" {
 		t.Fatalf("composer cancel=%q", composer.err)
 	}
-	if h.cancelClarifyJob("missing") {
+	if h.cancelClarifyJob("missing", "") {
 		t.Fatal("missing clarify job canceled")
 	}
 }

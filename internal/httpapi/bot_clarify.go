@@ -805,7 +805,7 @@ func (h *assistantHandlers) botClarifyEnd(bot domain.NotificationBot, sess domai
 		return "这次澄清正在保存，不能结束。"
 	}
 	if h.clarify != nil && sess.Status == domain.BotClarifyAnalyzing {
-		h.clarify.cancelClarifyJob(sess.IssueID)
+		h.clarify.cancelClarifyJob(sess.IssueID, sess.ProjectID)
 	}
 	return "已结束澄清（" + botinteraction.DisplayName(user) + "）。已有的问答保留在需求的澄清记录里。"
 }

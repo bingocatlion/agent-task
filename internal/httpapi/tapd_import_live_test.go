@@ -209,7 +209,7 @@ func TestMySQLImportTAPDAndSanitizeClarifyOptions(t *testing.T) {
 		},
 		"ready": false,
 	}
-	stored, err := h.persistClarifyOutcome(issue.ID, parsed, "")
+	stored, err := h.persistClarifyOutcome(issue, parsed, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func TestSeedLocalClarifyPreview(t *testing.T) {
 	}
 	h := &streamHandlers{deps: &deps{repo: st, sync: svc}}
 	dump := `{"type":"conversation_record","id":"tapd-chat","payload":{"comments":[{"body":"DescribeDomainLastPackageInfo"}]}}`
-	if _, err := h.persistClarifyOutcome(issue.ID, map[string]any{
+	if _, err := h.persistClarifyOutcome(issue, map[string]any{
 		"summary": "国际站取回绑定套餐应对齐国内站",
 		"questions": []any{map[string]any{
 			"id": "q1", "question": "取回时套餐如何处理？",

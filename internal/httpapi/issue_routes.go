@@ -236,7 +236,7 @@ func (h issuesHandlers) chatClarifyIssue(c *gin.Context, issue domain.Issue) {
 }
 
 func (h issuesHandlers) cancelChatClarifyIssue(c *gin.Context, issue domain.Issue) {
-	cancelled := h.stream.cancelClarifyJob(issue.ID)
+	cancelled := h.stream.cancelClarifyJob(issue.ID, issue.ProjectID)
 	c.JSON(200, map[string]bool{"cancelled": cancelled})
 }
 

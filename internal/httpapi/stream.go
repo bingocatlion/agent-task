@@ -740,7 +740,7 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 		}
 	}
 	sessionContext := userMsg
-	h.rememberClarifySession(issue.ID, sessionID, responsible.ID)
+	h.rememberClarifySession(issue, sessionID, responsible.ID)
 	if repoInfo == nil {
 		repoInfo = map[string]any{}
 	}
@@ -772,7 +772,7 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 		if captured != "" {
 			sessionID = captured
 			repoInfo["sessionId"] = sessionID
-			h.rememberClarifySession(issue.ID, sessionID, responsible.ID)
+			h.rememberClarifySession(issue, sessionID, responsible.ID)
 		}
 		if err != nil && resume {
 			// Never reuse the missing/incompatible session ID when starting over.
@@ -786,7 +786,7 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 			if captured != "" {
 				sessionID = captured
 				repoInfo["sessionId"] = sessionID
-				h.rememberClarifySession(issue.ID, sessionID, responsible.ID)
+				h.rememberClarifySession(issue, sessionID, responsible.ID)
 			}
 		}
 		if parsed, raw, ok := takeNativeClarification(toolSession, turnRaw); ok {
@@ -818,16 +818,16 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 	}
 }
 
-func (h *streamHandlers) rememberClarifySession(issueID, sessionID string, userID int64) {
+func (h *streamHandlers) rememberClarifySession(scope domain.Issue, sessionID string, userID int64) {
 	if h == nil || h.repo == nil {
 		return
 	}
-	issueID = strings.TrimSpace(issueID)
+	scope.ID = strings.TrimSpace(scope.ID)
 	sessionID = strings.TrimSpace(sessionID)
-	if issueID == "" || sessionID == "" {
+	if scope.ID == "" || sessionID == "" {
 		return
 	}
-	_, _ = h.issueStorage().PatchIssue(issueID, func(issue *domain.Issue) error {
+	_, _ = h.patchClarification(scope, func(issue *domain.Issue) error {
 		issue.Clarification.SessionID = sessionID
 		issue.Clarification.SessionUserID = userID
 		return nil
@@ -1035,7 +1035,7 @@ func (h *streamHandlers) chatClarifyCancel(c *gin.Context) {
 		jobID = strings.TrimSpace(c.Query("jobId"))
 	}
 	if jobID != "" {
-		cancelled := h.cancelClarifyJob(composerJobKey(jobID))
+		cancelled := h.cancelClarifyJob(composerJobKey(jobID), "")
 		c.JSON(200, map[string]bool{"cancelled": cancelled})
 		return
 	}
@@ -1059,7 +1059,7 @@ func (h *streamHandlers) chatClarifyCancel(c *gin.Context) {
 		}
 		h.jobs.mu.Unlock()
 		for _, id := range ids {
-			h.cancelClarifyJob(id)
+			h.cancelClarifyJob(id, "")
 		}
 	}
 	c.JSON(200, map[string]bool{"cancelled": true})

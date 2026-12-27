@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -34,6 +36,7 @@ type clarifyJobEvent struct {
 
 type clarifyJob struct {
 	issueID   string
+	projectID string
 	startedAt time.Time
 	mu        stdsync.Mutex
 	seq       int
@@ -199,6 +202,9 @@ func (h *streamHandlers) startClarifyJob(issue domain.Issue, request chatClarify
 	h.jobs.mu.Lock()
 	if existing := h.jobs.jobs[issue.ID]; existing != nil && !existing.finished() {
 		h.jobs.mu.Unlock()
+		if existing.projectID != issue.ProjectID {
+			return nil, issuestore.ErrIssueScopeChanged
+		}
 		return existing, nil
 	}
 	if h.predecessorActive() {
@@ -210,6 +216,7 @@ func (h *streamHandlers) startClarifyJob(issue domain.Issue, request chatClarify
 	ctx, cancel := context.WithTimeout(context.Background(), clarifyJobTimeout)
 	job := &clarifyJob{
 		issueID:   issue.ID,
+		projectID: issue.ProjectID,
 		startedAt: time.Now().UTC(),
 		subs:      map[chan clarifyJobEvent]struct{}{},
 		cancel:    cancel,
@@ -223,9 +230,11 @@ func (h *streamHandlers) startClarifyJob(issue domain.Issue, request chatClarify
 		message = domain.ClarificationKickoff
 		request.Message = message
 	}
-	if err := h.markIssueAnalyzing(issue.ID, message, request); err != nil {
+	if err := h.markIssueAnalyzing(issue, message, request); err != nil {
 		cancel()
 		h.jobs.mu.Lock()
+		job.fail(err.Error())
+		close(job.done)
 		delete(h.jobs.jobs, issue.ID)
 		h.jobs.mu.Unlock()
 		return nil, err
@@ -233,7 +242,7 @@ func (h *streamHandlers) startClarifyJob(issue domain.Issue, request chatClarify
 	untrack := inflightTasks.Add()
 	go func() {
 		defer untrack()
-		h.runClarifyJob(ctx, job, issue.ID, request, opts)
+		h.runClarifyJob(ctx, job, request, opts)
 	}()
 	return job, nil
 }
@@ -403,8 +412,17 @@ func (h *streamHandlers) attachChatClarify(c *gin.Context) {
 	h.subscribeClarifySSE(c, job, "")
 }
 
-func (h *streamHandlers) markIssueAnalyzing(issueID, message string, request chatClarifyRequest) error {
-	_, err := h.issueStorage().PatchIssue(issueID, func(issue *domain.Issue) error {
+func (h *streamHandlers) patchClarification(scope domain.Issue, patch func(*domain.Issue) error) (domain.Issue, error) {
+	return h.issueStorage().PatchIssue(scope.ID, func(issue *domain.Issue) error {
+		if issue.ProjectID != scope.ProjectID {
+			return issuestore.ErrIssueScopeChanged
+		}
+		return patch(issue)
+	})
+}
+
+func (h *streamHandlers) markIssueAnalyzing(scope domain.Issue, message string, request chatClarifyRequest) error {
+	_, err := h.patchClarification(scope, func(issue *domain.Issue) error {
 		if issue.Clarification.StartedAt.IsZero() {
 			issue.Clarification.StartedAt = time.Now().UTC()
 		}
@@ -425,7 +443,9 @@ func (h *streamHandlers) markIssueAnalyzing(issueID, message string, request cha
 	return err
 }
 
-func (h *streamHandlers) runClarifyJob(ctx context.Context, job *clarifyJob, issueID string, request chatClarifyRequest, opts ...clarifyJobOptions) {
+func (h *streamHandlers) runClarifyJob(ctx context.Context, job *clarifyJob, request chatClarifyRequest, opts ...clarifyJobOptions) {
+	issueID := job.issueID
+	scope := domain.Issue{ID: issueID, ProjectID: job.projectID}
 	var opt clarifyJobOptions
 	if len(opts) > 0 {
 		opt = opts[0]
@@ -451,7 +471,7 @@ func (h *streamHandlers) runClarifyJob(ctx context.Context, job *clarifyJob, iss
 		defer func() { <-h.jobs.tokens }()
 	case <-ctx.Done():
 		job.fail("澄清已取消")
-		h.revertAnalyzing(issueID, ctx.Err())
+		h.revertAnalyzing(scope, ctx.Err())
 		done(clarifyModelResult{}, fmt.Errorf("澄清已取消"))
 		return
 	}
@@ -459,6 +479,11 @@ func (h *streamHandlers) runClarifyJob(ctx context.Context, job *clarifyJob, iss
 	if !ok {
 		job.fail("issue not found")
 		done(clarifyModelResult{}, fmt.Errorf("需求不存在"))
+		return
+	}
+	if issue.ProjectID != scope.ProjectID {
+		job.fail(issuestore.ErrIssueScopeChanged.Error())
+		done(clarifyModelResult{}, issuestore.ErrIssueScopeChanged)
 		return
 	}
 	emit := func(event string, payload any) {
@@ -475,7 +500,7 @@ func (h *streamHandlers) runClarifyJob(ctx context.Context, job *clarifyJob, iss
 			msg = "澄清已取消"
 		}
 		job.fail(msg)
-		h.revertAnalyzing(issueID, err)
+		h.revertAnalyzing(scope, err)
 		job.publish("error", map[string]string{"error": msg})
 		done(clarifyModelResult{}, fmt.Errorf("%s", msg))
 		return
@@ -484,13 +509,13 @@ func (h *streamHandlers) runClarifyJob(ctx context.Context, job *clarifyJob, iss
 	var stored domain.Issue
 	var persistErr error
 	if opt.HoldReady && model.Ready {
-		stored, persistErr = h.holdClarifyConclusion(issueID, model)
+		stored, persistErr = h.holdClarifyConclusion(scope, model)
 	} else {
-		stored, persistErr = h.persistClarifyOutcome(issueID, parsed, raw)
+		stored, persistErr = h.persistClarifyOutcome(scope, parsed, raw)
 	}
 	if persistErr != nil {
 		if opt.HoldReady {
-			h.revertAnalyzing(issueID, nil)
+			h.revertAnalyzing(scope, nil)
 		}
 		job.fail(persistErr.Error())
 		job.publish("error", map[string]string{"error": persistErr.Error()})
@@ -554,19 +579,19 @@ func (j *clarifyJob) unsubscribe(ch chan clarifyJobEvent) {
 	j.mu.Unlock()
 }
 
-func (h *streamHandlers) cancelClarifyJob(issueID string) bool {
+func (h *streamHandlers) cancelClarifyJob(issueID, projectID string) bool {
 	h.jobs.mu.Lock()
 	job := h.jobs.jobs[issueID]
 	h.jobs.mu.Unlock()
-	if job == nil || job.finished() {
+	if job == nil || job.projectID != projectID || job.finished() {
 		return false
 	}
 	job.cancel()
 	return true
 }
 
-func (h *streamHandlers) revertAnalyzing(issueID string, cause error) {
-	_, _ = h.issueStorage().PatchIssue(issueID, func(issue *domain.Issue) error {
+func (h *streamHandlers) revertAnalyzing(scope domain.Issue, cause error) {
+	_, _ = h.patchClarification(scope, func(issue *domain.Issue) error {
 		if issue.Clarification.Status != domain.ClarificationAnalyzing {
 			return nil
 		}
@@ -585,12 +610,12 @@ func (h *streamHandlers) revertAnalyzing(issueID string, cause error) {
 // holdClarifyConclusion records a ready analysis of a chat clarification
 // in the history without saving it into the requirement: the status goes
 // back to in progress until an authorized member saves the conclusion.
-func (h *streamHandlers) holdClarifyConclusion(issueID string, model clarifyModelResult) (domain.Issue, error) {
+func (h *streamHandlers) holdClarifyConclusion(scope domain.Issue, model clarifyModelResult) (domain.Issue, error) {
 	if err := model.userFacingOK(); err != nil {
 		return domain.Issue{}, fmt.Errorf("澄清结果无效，未保存原文: %w", err)
 	}
 	encoded, _ := json.Marshal(stripClarifyMCPCalls(model.raw))
-	return h.issueStorage().PatchIssue(issueID, func(issue *domain.Issue) error {
+	return h.patchClarification(scope, func(issue *domain.Issue) error {
 		issue.Clarification.History = append(append([]domain.ClarificationMessage(nil), issue.Clarification.History...), domain.ClarificationMessage{Role: "assistant", Content: string(encoded)})
 		issue.Clarification.Questions = nil
 		issue.Clarification.Status = domain.ClarificationInProgress
@@ -598,12 +623,12 @@ func (h *streamHandlers) holdClarifyConclusion(issueID string, model clarifyMode
 	})
 }
 
-func (h *streamHandlers) persistClarifyOutcome(issueID string, parsed any, raw string) (domain.Issue, error) {
+func (h *streamHandlers) persistClarifyOutcome(scope domain.Issue, parsed any, raw string) (domain.Issue, error) {
 	model := parseClarifyModel(parsed, raw)
 	if err := model.userFacingOK(); err != nil {
 		return domain.Issue{}, fmt.Errorf("澄清结果无效，未保存原文: %w", err)
 	}
-	stored, err := h.saveClarificationAssessment(issueID, model)
+	stored, err := h.saveClarificationAssessment(scope, model)
 	if err != nil {
 		return stored, err
 	}
@@ -612,7 +637,7 @@ func (h *streamHandlers) persistClarifyOutcome(issueID string, parsed any, raw s
 	}
 	if stored.ExternalRef == nil || (stored.Source != "gongfeng" && stored.Source != "tapd") || h.sync == nil {
 		if stored.Clarification.WriteBackStatus == "pending" {
-			return h.issueStorage().PatchIssue(issueID, func(issue *domain.Issue) error {
+			return h.patchClarification(scope, func(issue *domain.Issue) error {
 				issue.Clarification.WriteBackStatus = "skipped"
 				return nil
 			})
@@ -864,9 +889,9 @@ func stringValueOf(v any) string {
 	}
 }
 
-func (h *streamHandlers) saveClarificationAssessment(issueID string, result clarifyModelResult) (domain.Issue, error) {
+func (h *streamHandlers) saveClarificationAssessment(scope domain.Issue, result clarifyModelResult) (domain.Issue, error) {
 	encoded, _ := json.Marshal(stripClarifyMCPCalls(result.raw))
-	stored, err := h.issueStorage().PatchIssue(issueID, func(issue *domain.Issue) error {
+	stored, err := h.patchClarification(scope, func(issue *domain.Issue) error {
 		history := append([]domain.ClarificationMessage(nil), issue.Clarification.History...)
 		history = append(history, domain.ClarificationMessage{Role: "assistant", Content: string(encoded)})
 		assessment := issue.Clarification
@@ -917,7 +942,7 @@ func (h *streamHandlers) handleIssueClarify(c *gin.Context, issue domain.Issue, 
 		status := http.StatusBadRequest
 		if strings.Contains(err.Error(), "not found") {
 			status = http.StatusNotFound
-		} else if strings.Contains(err.Error(), "项目未配置") || strings.Contains(err.Error(), "责任人") {
+		} else if errors.Is(err, issuestore.ErrIssueScopeChanged) || strings.Contains(err.Error(), "项目未配置") || strings.Contains(err.Error(), "责任人") {
 			status = http.StatusConflict
 		}
 		c.JSON(status, map[string]string{"error": err.Error()})
@@ -930,6 +955,15 @@ func (h *streamHandlers) handleIssueClarify(c *gin.Context, issue domain.Issue, 
 	}
 	select {
 	case <-job.done:
+		currentProject, err := h.issueStorage().IssueProjectID(issue.ID)
+		if err != nil {
+			respondIssueContent(c, err)
+			return
+		}
+		if currentProject != issue.ProjectID {
+			respondIssueContent(c, issuestore.ErrIssueScopeChanged)
+			return
+		}
 		if !h.requireProjectReader(c, issue.ProjectID) {
 			return
 		}
@@ -954,6 +988,10 @@ func (h *streamHandlers) attachIssueClarify(c *gin.Context, issue domain.Issue) 
 	h.jobs.mu.Lock()
 	job := h.jobs.jobs[issue.ID]
 	h.jobs.mu.Unlock()
+	if job != nil && job.projectID != issue.ProjectID {
+		respondIssueContent(c, issuestore.ErrIssueScopeChanged)
+		return
+	}
 	if job == nil || job.finished() {
 		if issue.Clarification.Status == domain.ClarificationAnalyzing && h.predecessorActive() {
 			h.followPredecessorClarify(c, issue)
@@ -994,7 +1032,7 @@ func (h *streamHandlers) predecessorActive() bool {
 // starting a duplicate model turn here.
 func (h *streamHandlers) followPredecessorClarify(c *gin.Context, initial domain.Issue) {
 	issueID := initial.ID
-	allowed := h.clarificationStreamAccess(c.Request, initial.ProjectID)
+	allowed := h.clarificationStreamAccess(c.Request, initial.ProjectID, initial.ID)
 	if !allowed() {
 		return
 	}
@@ -1030,6 +1068,9 @@ func (h *streamHandlers) followPredecessorClarify(c *gin.Context, initial domain
 			send("error", map[string]string{"error": "issue not found"})
 			return
 		}
+		if issue.ProjectID != initial.ProjectID {
+			return
+		}
 		if issue.Clarification.Status != domain.ClarificationAnalyzing {
 			send("done", map[string]any{"parsed": clarificationAPIPayload(issue.Clarification), "issue": issue})
 			return
@@ -1053,8 +1094,14 @@ func writeClarifySSEHeaders(c *gin.Context) {
 	c.Status(http.StatusOK)
 }
 
-func (h *streamHandlers) clarificationStreamAccess(request *http.Request, projectID string) func() bool {
+func (h *streamHandlers) clarificationStreamAccess(request *http.Request, projectID, issueID string) func() bool {
 	return func() bool {
+		if issueID != "" {
+			current, err := h.issueStorage().IssueProjectID(issueID)
+			if err != nil || current != projectID {
+				return false
+			}
+		}
 		if projectID == "" || !authRequired() {
 			return true
 		}
@@ -1064,7 +1111,11 @@ func (h *streamHandlers) clarificationStreamAccess(request *http.Request, projec
 }
 
 func (h *streamHandlers) subscribeClarifySSE(c *gin.Context, job *clarifyJob, projectID string) {
-	allowed := h.clarificationStreamAccess(c.Request, projectID)
+	issueID := job.issueID
+	if strings.HasPrefix(issueID, composerJobPrefix) {
+		issueID = ""
+	}
+	allowed := h.clarificationStreamAccess(c.Request, projectID, issueID)
 	if !allowed() {
 		c.JSON(http.StatusForbidden, gin.H{"error": "没有该项目的澄清访问权限"})
 		return

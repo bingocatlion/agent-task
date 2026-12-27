@@ -51,6 +51,16 @@ func PrepareIssueForSave(v domain.Issue, old domain.Issue, ok, fromSync bool, no
 		if !old.Clarification.StartedAt.IsZero() && (v.Clarification.StartedAt.IsZero() || v.Clarification.StartedAt.After(old.Clarification.StartedAt)) {
 			v.Clarification.StartedAt = old.Clarification.StartedAt
 		}
+		if v.ProjectID != old.ProjectID {
+			v.Clarification.SessionID = ""
+			v.Clarification.SessionUserID = 0
+			if v.Clarification.Status == domain.ClarificationAnalyzing {
+				v.Clarification.Status = domain.ClarificationNeedsUser
+				if len(v.Clarification.Questions) > 0 {
+					v.Clarification.Status = domain.ClarificationInProgress
+				}
+			}
+		}
 		preserveIssueDeliveryFields(&v, old)
 	} else {
 		v.CreatedAt = now

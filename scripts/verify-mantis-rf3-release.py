@@ -8,9 +8,12 @@ import hashlib
 from ipaddress import ip_address
 import json
 import math
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tarfile
 from uuid import UUID
 
 
@@ -19,6 +22,9 @@ HOSTS = ("Server2", "Server3", "Server4")
 OPERATIONS = {"dispatch_create": 201, "dispatch_replay": 201, "read_run": 200, "read_dispatch_key": 200}
 QUORUM_FAILURES = {"prior_lookup", "probe_lookup", "prior_replay", "probe_dispatch"}
 QUORUM_REFUSALS = {"credential_lookup_unavailable", "dispatch_association_unavailable"}
+RELEASE_BINARY_ROLES = {"agentflow": "agentflow/cmd/agentflow", "agentflow-runner": "agentflow/cmd/agentflow-runner"}
+RELEASE_METADATA = {"agentflow.buildinfo", "agentflow-runner.buildinfo", "provenance.txt", "SHA256SUMS"}
+RELEASE_MEMBERS = RELEASE_BINARY_ROLES.keys() | RELEASE_METADATA
 
 
 def require(condition, detail):
@@ -32,6 +38,86 @@ def digest(path):
         for chunk in iter(lambda: data.read(1024 * 1024), b""):
             checksum.update(chunk)
     return checksum.hexdigest()
+
+
+def read_release_tar(stream, candidate):
+    metadata, hashes = {}, {}
+    with tarfile.open(fileobj=stream, mode="r|") as archive:
+        for entry in archive:
+            name = entry.name
+            require(name in RELEASE_MEMBERS and name not in hashes and entry.isfile(),
+                    "Release archive contains an unexpected, repeated or non-regular member")
+            limit = 512 * 1024 * 1024 if name in RELEASE_BINARY_ROLES else 64 * 1024
+            require(0 < entry.size <= limit, f"Invalid release archive member size for {name}")
+            with archive.extractfile(entry) as content:
+                checksum = hashlib.sha256()
+                if name in RELEASE_METADATA:
+                    data = content.read()
+                    metadata[name] = data.decode()
+                    checksum.update(data)
+                else:
+                    for chunk in iter(lambda: content.read(1024 * 1024), b""):
+                        checksum.update(chunk)
+                hashes[name] = checksum.hexdigest()
+    require(hashes.keys() == RELEASE_MEMBERS, "Release archive is missing a required member")
+    for name, field in (("agentflow", "execution_sha256"), ("agentflow-runner", "runner_sha256")):
+        require(hashes[name] == candidate[field], f"Packaged {name} differs from the physical candidate")
+    expected = {f"{sha}  {name}" for name, sha in hashes.items() if name != "SHA256SUMS"}
+    manifest = metadata["SHA256SUMS"].splitlines()
+    require(len(manifest) == len(expected) and set(manifest) == expected, "Invalid release archive checksum manifest")
+    provenance = metadata["provenance.txt"].splitlines()
+    for field in ("source_commit", "source_tree"):
+        require([line for line in provenance if line.startswith(f"{field}=")] == [f"{field}={candidate[field]}"],
+                f"Release provenance has a missing or different {field}")
+    return metadata
+
+
+def go_release_metadata(info, role, commit):
+    lines = [line.strip() for line in info.splitlines()]
+    require([line for line in lines if line.startswith("path\t")] == [f"path\t{RELEASE_BINARY_ROLES[role]}"],
+            f"{role} has an unexpected Go command path")
+    settings = {}
+    for line in lines:
+        if not line.startswith("build\t"):
+            continue
+        key, sep, value = line.removeprefix("build\t").partition("=")
+        require(sep and key not in settings, f"{role} has invalid or repeated Go build settings")
+        settings[key] = value
+    expected = {"GOOS": "linux", "GOARCH": "amd64", "vcs": "git", "vcs.revision": commit, "vcs.modified": "false"}
+    require(all(settings.get(key) == value for key, value in expected.items()),
+            f"{role} is not a clean Linux amd64 build of the release commit")
+    require(not settings.keys() & {"-cover", "-covermode", "-coverpkg"}, f"{role} has coverage instrumentation")
+    return settings
+
+
+def verify_release_archive(path, candidate, execution, runner):
+    with path.open("rb") as package:
+        require(package.read(4) == b"\x28\xb5\x2f\xfd", "Expected the Zstandard-compressed Linux release archive")
+        package.seek(0)
+        checksum = hashlib.sha256()
+        for chunk in iter(lambda: package.read(1024 * 1024), b""):
+            checksum.update(chunk)
+        require(checksum.hexdigest() == candidate["inner_archive_sha256"],
+                "Linux release archive differs from the package used in physical testing")
+        package.seek(0)
+        with subprocess.Popen(["zstd", "-q", "-d", "-c"], stdin=package, stdout=subprocess.PIPE) as decoder:
+            with decoder.stdout as stream:
+                metadata = read_release_tar(stream, candidate)
+                # Let zstd finish and validate the frame after tar's terminator.
+                while stream.read(1024 * 1024):
+                    pass
+            require(decoder.wait() == 0, "Linux release archive did not decompress cleanly")
+    commit = candidate["source_commit"]
+    for name, binary in (("agentflow", execution), ("agentflow-runner", runner)):
+        with binary.open("rb") as data:
+            header = data.read(20)
+        require(header.startswith(b"\x7fELF\x02\x01\x01") and header[18:20] == b"\x3e\x00",
+                f"{name} is not a Linux x86-64 ELF binary")
+        build = subprocess.run(["go", "version", "-m", str(binary.resolve())],
+                               env={**os.environ, "GOTOOLCHAIN": "local"}, capture_output=True, text=True, timeout=20, check=True)
+        require(go_release_metadata(build.stdout, name, commit) ==
+                go_release_metadata(metadata[name + ".buildinfo"], name, commit),
+                f"{name}'s packaged Go metadata differs from the executable")
 
 
 def read_json(path, expected_digest=None):
@@ -115,14 +201,17 @@ def check_quorum_refusals(samples):
                 for item in samples), "Quorum loss lacks a structured storage refusal")
 
 
-def check_recovery(folder, receipt, candidates):
+def check_recovery(folder, receipt, workloads):
+    originals = set().union(*workloads.values())
+    count = len(originals)
     expected_counts = {
-        "degraded": {"read_run": 200, "read_dispatch_key": 200, "probe_absence": 1},
+        "degraded": {"read_run": count, "read_dispatch_key": count, "probe_absence": 1},
         "quorum-lost": dict.fromkeys(QUORUM_FAILURES, 1),
-        "recovered": {"read_run": 200, "read_dispatch_key": 200, "probe_absence": 1, "prior_replay": 1,
+        "recovered": {"read_run": count, "read_dispatch_key": count, "probe_absence": 1, "prior_replay": 1,
                       "probe_dispatch": 1, "probe_replay": 1, "probe_read_run": 1, "probe_read_dispatch_key": 1,
-                      "native_settlement": 201},
+                      "native_settlement": count + 1},
     }
+    prior, probe_request = None, None
     for phase, counts in expected_counts.items():
         record = receipt[phase]
         result = read_json(folder / f"{phase}.json", record["receipt_sha256"])
@@ -130,27 +219,51 @@ def check_recovery(folder, receipt, candidates):
         require(Counter(item["operation"] for item in result["samples"]) == counts and record["verified"] == counts,
                 f"{phase} does not cover the full expected scenario")
         groups = {name: [item for item in result["samples"] if item["operation"] == name] for name in counts}
+        reported_workloads = result["prior_workloads"]
+        require(len(reported_workloads) == len(workloads) and {entry["sha256"] for entry in reported_workloads} == workloads.keys(),
+                f"{phase} refers to a different set of measured workloads")
+        declared_prior = result["selected_prior"]
+        declared_probe = result["probe"]
+        request = (declared_probe["dispatch_key"], declared_probe["request_body_sha256"])
+        if phase == "degraded":
+            prior = declared_prior
+            probe_request = request
+            require((prior["dispatch_key"], prior["run_id"]) in workloads.get(prior["source_sha256"], set()) and
+                    all(key != request[0] for key, _ in originals) and re.fullmatch(r"[0-9a-f]{64}", request[1]),
+                    "Degraded phase did not select an original Run from its measured workload and a distinct probe")
+        require(declared_prior == prior and request == probe_request, f"{phase} changed the original Run or probe request")
         if phase == "quorum-lost":
             check_quorum_refusals(result["samples"])
+            for name in ("prior_lookup", "prior_replay"):
+                item = groups[name][0]
+                require(item["dispatch_key"] == prior["dispatch_key"] and item["expected_run_id"] == prior["run_id"],
+                        f"{name} did not exercise the selected original Run")
+            for name in ("probe_lookup", "probe_dispatch"):
+                require(groups[name][0]["dispatch_key"] == request[0], f"{name} did not exercise the recovery probe")
             continue
         check_samples(groups["probe_absence"], 404)
+        require(groups["probe_absence"][0]["dispatch_key"] == request[0], f"{phase} checked absence for a different probe")
         for operation in ("read_run", "read_dispatch_key"):
             check_samples(groups[operation], 200)
-            require(identities(groups[operation], 200) == candidates, f"{phase} read did not preserve all candidate Runs")
+            require(identities(groups[operation], count) == originals, f"{phase} read did not preserve all expected original Runs")
         if phase == "recovered":
+            require(result["degraded_receipt_sha256"] == receipt["degraded"]["receipt_sha256"] and
+                    result["failure_receipt_sha256"] == receipt["quorum-lost"]["receipt_sha256"],
+                    "Recovery is not linked to the verified degraded and quorum-loss samples")
             probe = identities(groups["probe_dispatch"], 1)
-            probe_key, probe_run = next(iter(probe))
-            require(all(key != probe_key and run != probe_run for key, run in candidates),
-                    "Recovered probe reused a prior dispatch key or Run ID")
+            require(probe == {(request[0], declared_probe["run_id"])} and all(run != declared_probe["run_id"] for _, run in originals),
+                    "Recovered probe used a different key or reused a prior Run ID")
             for operation in ("probe_dispatch", "probe_replay", "probe_read_run", "probe_read_dispatch_key"):
                 check_samples(groups[operation], 201 if operation in ("probe_dispatch", "probe_replay") else 200)
                 require(identities(groups[operation], 1) == probe, f"{operation} did not preserve the single probe Run")
             check_samples(groups["prior_replay"], 201)
-            require(identities(groups["prior_replay"], 1) <= candidates, "Recovery replay did not find an original Run")
+            require(identities(groups["prior_replay"], 1) == {(prior["dispatch_key"], prior["run_id"])},
+                    "Recovery replay did not preserve the selected original Run")
             check_samples(groups["native_settlement"], 200)
             require(all(item["dispatch_settled"] is True for item in groups["native_settlement"])
-                    and identities(groups["native_settlement"], 201) == candidates | probe,
-                    "Recovered Runner did not settle the 200 original Runs and the single probe exactly")
+                    and identities(groups["native_settlement"], count + 1) == originals | probe,
+                    "Recovered Runner did not settle the expected original Runs and probe exactly")
+
 
 
 def read_scylla_ring(path):
@@ -199,7 +312,8 @@ def verify_backend(root, receipt, backend):
     if backend == "scylladb":
         verify_scylla_ring_recovery(folder)
     require(len(receipt["rounds"]) == len(ARMS), "Capacity evidence does not contain A/B/B/A rounds")
-    candidates, all_keys, all_runs = set(), set(), set()
+    candidates, all_rounds = {}, {}
+    all_keys, all_runs = set(), set()
     for number, (round_receipt, arm) in enumerate(zip(receipt["rounds"], ARMS), 1):
         created = check_round(folder, round_receipt, number, arm, backend, p95, p99)
         keys = {key for key, _ in created}
@@ -207,19 +321,27 @@ def verify_backend(root, receipt, backend):
         require(all_keys.isdisjoint(keys) and all_runs.isdisjoint(runs), "Capacity rounds reused a dispatch key or Run ID")
         all_keys.update(keys)
         all_runs.update(runs)
+        workload_digest = round_receipt["capacity_sha256"]
+        all_rounds[workload_digest] = created
         if arm == "candidate":
-            candidates.update(created)
-    check_recovery(folder, receipt["recovery"], candidates)
+            candidates[workload_digest] = created
+    recovery_scope = receipt.get("recovery_scope", "candidate_rounds")
+    require(recovery_scope in ("candidate_rounds", "all_rounds"), f"Unknown {backend} recovery scope")
+    workloads = all_rounds if recovery_scope == "all_rounds" else candidates
+    check_recovery(folder, receipt["recovery"], workloads)
     cleanup = read_json(evidence / "fixture" / "cleanup.json")
     require(cleanup == receipt["cleanup"] and cleanup["credentialRevoked"] is True and cleanup["runnerExit"] == "exited (0)",
             f"{backend} Runner shutdown or credential revocation is missing")
-    return {"settled_round_runs": len(all_runs), "recovered_candidate_runs_and_probe": len(candidates) + 1}
+    return {"settled_round_runs": len(all_runs),
+            "recovered_candidate_runs_and_probe": sum(len(round_runs) for round_runs in candidates.values()) + 1,
+            "recovered_original_runs_and_probe": sum(len(round_runs) for round_runs in workloads.values()) + 1,
+            "recovery_scope": recovery_scope}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release-commit", required=True)
-    for name in ("execution", "runner", "evidence-root", "mongodb-receipt", "scylladb-receipt"):
+    for name in ("release-archive", "execution", "runner", "evidence-root", "mongodb-receipt", "scylladb-receipt"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     args = parser.parse_args()
     try:
@@ -230,6 +352,10 @@ def main():
         candidate = mongodb["builds"]["candidate"]
         require(candidate["source_commit"] == args.release_commit and candidate["execution_sha256"] == digest(args.execution)
                 and candidate["runner_sha256"] == digest(args.runner), "Physical candidate differs from the release commit or binaries")
+        tree = subprocess.run(["git", "rev-parse", "--verify", f"{args.release_commit}^{{tree}}"],
+                              cwd=Path(__file__).resolve().parent.parent, capture_output=True, text=True, timeout=15, check=True)
+        require(tree.stdout.strip() == candidate["source_tree"], "Attested source tree differs from the release commit's Git tree")
+        verify_release_archive(args.release_archive, candidate, args.execution, args.runner)
         root = args.evidence_root
         for receipt in (mongodb, scylladb):
             require(receipt["remote_artifact_attestation_sha256"] == digest(root / "verified-builds.txt")
@@ -243,9 +369,10 @@ def main():
                 f"{candidate['inner_archive_sha256']}  mantis-linux-amd64-capacity.tar.zst"} <= set(attestation[1].splitlines()),
                 "Physical runner host did not attest the exact release candidate")
         result = {backend: verify_backend(root, receipt, backend) for backend, receipt in (("mongodb", mongodb), ("scylladb", scylladb))}
-    except (KeyError, OSError, TypeError, ValueError) as problem:
+    except (KeyError, OSError, TypeError, ValueError, tarfile.TarError, subprocess.SubprocessError) as problem:
         parser.exit(1, f"Physical RF3 release evidence rejected: {problem}\n")
-    print(json.dumps({"verified": True, "release_commit": args.release_commit, "backends": result}))
+    print(json.dumps({"verified": True, "release_commit": args.release_commit,
+                      "release_archive_sha256": candidate["inner_archive_sha256"], "backends": result}))
 
 
 if __name__ == "__main__":

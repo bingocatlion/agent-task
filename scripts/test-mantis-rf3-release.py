@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -128,6 +130,101 @@ class PhysicalCapacityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "structured storage refusal"):
             rf3.check_quorum_refusals([unrelated])
 
+    def release_tar(self, *, packaged_runner=b"runner", anomaly=None):
+        candidate = {"source_commit": "1" * 40, "source_tree": "2" * 40,
+                     "execution_sha256": hashlib.sha256(b"execution").hexdigest(),
+                     "runner_sha256": hashlib.sha256(b"runner").hexdigest()}
+        provenance = f"source_commit={candidate['source_commit']}\nsource_tree={candidate['source_tree']}\n"
+        members = {"agentflow": b"execution", "agentflow-runner": packaged_runner, "agentflow.buildinfo": b"exec settings",
+                   "agentflow-runner.buildinfo": b"runner settings", "provenance.txt": provenance.encode()}
+        members["SHA256SUMS"] = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in members.items()).encode()
+        archive_data = io.BytesIO()
+        with tarfile.open(fileobj=archive_data, mode="w") as archive:
+            for name, data in members.items():
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                archive.addfile(member, io.BytesIO(data))
+            if anomaly == "duplicate":
+                archive.addfile(tarfile.TarInfo("agentflow"))
+            if anomaly == "symlink":
+                member = tarfile.TarInfo("unwanted")
+                member.type, member.linkname = tarfile.SYMTYPE, "agentflow"
+                archive.addfile(member)
+        archive_data.seek(0)
+        return archive_data, candidate
+
+    def test_archive_requires_exact_attested_members(self):
+        archive, candidate = self.release_tar()
+        self.assertIn("SHA256SUMS", rf3.read_release_tar(archive, candidate))
+        archive, candidate = self.release_tar(packaged_runner=b"different runner")
+        with self.assertRaisesRegex(ValueError, "Packaged agentflow-runner differs"):
+            rf3.read_release_tar(archive, candidate)
+        for anomaly in ("duplicate", "symlink"):
+            with self.subTest(anomaly=anomaly):
+                archive, candidate = self.release_tar(anomaly=anomaly)
+                with self.assertRaisesRegex(ValueError, "unexpected, repeated or non-regular"):
+                    rf3.read_release_tar(archive, candidate)
+
+    def test_go_build_metadata_requires_uninstrumented_linux_release_at_exact_sha(self):
+        commit = "1" * 40
+        info = ("agentflow: go1.26.12\n\tpath\tagentflow/cmd/agentflow\n"
+                "\tbuild\tGOOS=linux\n\tbuild\tGOARCH=amd64\n\tbuild\tvcs=git\n"
+                f"\tbuild\tvcs.revision={commit}\n\tbuild\tvcs.modified=false\n")
+        self.assertEqual(rf3.go_release_metadata(info, "agentflow", commit)["GOARCH"], "amd64")
+        for polluted in (info + "\tbuild\t-cover=true\n", info + "\tbuild\t-covermode=set\n"):
+            with self.assertRaisesRegex(ValueError, "coverage instrumentation"):
+                rf3.go_release_metadata(polluted, "agentflow", commit)
+        for changed in (info.replace("amd64", "arm64"), info.replace("modified=false", "modified=true")):
+            with self.assertRaisesRegex(ValueError, "not a clean Linux amd64 build"):
+                rf3.go_release_metadata(changed, "agentflow", commit)
+        with self.assertRaisesRegex(ValueError, "unexpected Go command path"):
+            rf3.go_release_metadata(info, "agentflow-runner", commit)
+
+    def configure_recovery(self, workloads, *, wrong_refusal_key=False, wrong_parent_digest=False, wrong_workload=False):
+        originals = set().union(*workloads.values())
+        first_workload = next(iter(workloads))
+        k, run = sorted(workloads[first_workload])[0]
+        selected = {"dispatch_key": k, "run_id": run, "source_sha256": "a" * 64 if wrong_workload else first_workload}
+        probe = {"dispatch_key": "probe", "request_body_sha256": "e" * 64}
+
+        def sample(name, key, run_id=None, status=200, **extra):
+            return {"operation": name, "dispatch_key": key, "run_id": run_id, "http_status": status,
+                    "verified": True, "errors": [], **extra}
+
+        reads = [sample(name, key, run_id) for name in ("read_run", "read_dispatch_key") for key, run_id in sorted(originals)]
+        absence = sample("probe_absence", "probe", status=404)
+        refusal = {"response_kind": "credential_lookup_unavailable", "api_error": {"code": "credential_lookup_unavailable"}}
+        losses = [sample(name, "different-key" if wrong_refusal_key else k, status=503, expected_run_id=run, **refusal)
+                  for name in ("prior_lookup", "prior_replay")]
+        losses.extend(sample(name, "probe", status=503, **refusal) for name in ("probe_lookup", "probe_dispatch"))
+        recovered = reads + [absence, sample("prior_replay", k, run, status=201)]
+        recovered.extend(sample(name, "probe", "new", status=status) for name, status in (
+            ("probe_dispatch", 201), ("probe_replay", 201), ("probe_read_run", 200), ("probe_read_dispatch_key", 200)))
+        recovered.extend(sample("native_settlement", key, run_id, dispatch_settled=True)
+                         for key, run_id in sorted(originals | {("probe", "new")}))
+        receipt = {}
+        for phase, samples in (("degraded", reads + [absence]), ("quorum-lost", losses), ("recovered", recovered)):
+            result = {"phase": phase, "status": "passed", "errors": [], "samples": samples, "selected_prior": selected,
+                      "probe": probe, "prior_workloads": [{"sha256": sha} for sha in workloads]}
+            if phase == "recovered":
+                result.update(probe={**probe, "run_id": "new"},
+                              failure_receipt_sha256=receipt["quorum-lost"]["receipt_sha256"],
+                              degraded_receipt_sha256="stale" if wrong_parent_digest else receipt["degraded"]["receipt_sha256"])
+            receipt[phase] = {"verified": dict(rf3.Counter(item["operation"] for item in samples)),
+                              "receipt_sha256": self.write_receipt(f"{phase}.json", result)}
+        return receipt
+
+    def test_recovery_cannot_mix_keys_or_failure_evidence_between_rounds(self):
+        workloads = {f"{number:064x}": {(f"dispatch-{i}", f"run-{i}") for i in range(number * 100, (number + 1) * 100)}
+                     for number in range(4)}
+        rf3.check_recovery(self.root, self.configure_recovery(workloads), workloads)
+        with self.assertRaisesRegex(ValueError, "did not exercise the selected original Run"):
+            rf3.check_recovery(self.root, self.configure_recovery(workloads, wrong_refusal_key=True), workloads)
+        with self.assertRaisesRegex(ValueError, "not linked to the verified degraded"):
+            rf3.check_recovery(self.root, self.configure_recovery(workloads, wrong_parent_digest=True), workloads)
+        with self.assertRaisesRegex(ValueError, "original Run from its measured workload"):
+            rf3.check_recovery(self.root, self.configure_recovery(workloads, wrong_workload=True), workloads)
+
     def test_cli_rejects_current_commit_with_unverified_binary(self):
         commit = "1" * 40
         runner = self.root / "runner"
@@ -139,7 +236,8 @@ class PhysicalCapacityTests(unittest.TestCase):
         receipt = self.root / "build.json"
         receipt.write_text(json.dumps({"build_run": 1, "builds": {"candidate": candidate}}))
         result = subprocess.run([
-            sys.executable, "-B", str(SCRIPT), "--release-commit", commit, "--execution", str(execution),
+            sys.executable, "-B", str(SCRIPT), "--release-commit", commit, "--release-archive", str(self.root / "release.tar.zst"),
+            "--execution", str(execution),
             "--runner", str(runner), "--evidence-root", str(self.root), "--mongodb-receipt", str(receipt),
             "--scylladb-receipt", str(receipt),
         ], capture_output=True, text=True, timeout=5)

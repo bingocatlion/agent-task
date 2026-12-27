@@ -27,7 +27,11 @@ type scyllaIssueCalendarFixture struct {
 
 func testScyllaIssueCalendar(t *testing.T) scyllaIssueCalendarFixture {
 	t.Helper()
-	f := testScyllaIssueDispatches(t)
+	return openTestScyllaIssueCalendar(t, testScyllaIssueDispatches(t))
+}
+
+func openTestScyllaIssueCalendar(t *testing.T, f scyllaIssueDispatchFixture) scyllaIssueCalendarFixture {
+	t.Helper()
 	open := func(dispatch *IssueDispatches) *IssueCalendar {
 		t.Helper()
 		keyspace := strings.Trim(strings.TrimSuffix(dispatch.issues.authority, "."+issueContentTable), `"`)

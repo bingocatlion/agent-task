@@ -32,16 +32,17 @@ const (
 var errIssueDispatchProjectionPending = errors.New("ScyllaDB Issue dispatch publication is still pending")
 
 type scyllaIssueDispatchReceipt struct {
-	Intent             issuestore.DispatchIntent  `json:"intent"`
-	HeadRevision       int64                      `json:"headRevision"`
-	SourceDigest       string                     `json:"sourceDigest"`
-	State              string                     `json:"state"`
-	Denial             string                     `json:"denial,omitempty"`
-	Task               domain.Task                `json:"task"`
-	ImportedGeneration *int64                     `json:"importedGeneration,omitempty"`
-	Draft              json.RawMessage            `json:"draft,omitempty"`
-	Binding            issueDispatchBinding       `json:"binding"`
-	Calendar           *issueCalendarDispatchLink `json:"calendar,omitempty"`
+	Intent             issuestore.DispatchIntent   `json:"intent"`
+	HeadRevision       int64                       `json:"headRevision"`
+	SourceDigest       string                      `json:"sourceDigest"`
+	State              string                      `json:"state"`
+	Denial             string                      `json:"denial,omitempty"`
+	Task               domain.Task                 `json:"task"`
+	ImportedGeneration *int64                      `json:"importedGeneration,omitempty"`
+	Draft              json.RawMessage             `json:"draft,omitempty"`
+	Binding            issueDispatchBinding        `json:"binding"`
+	Calendar           *issueCalendarDispatchLink  `json:"calendar,omitempty"`
+	WorkflowFence      *issueDispatchWorkflowFence `json:"workflowFence,omitempty"`
 	operation          gocql.UUID
 }
 
@@ -144,7 +145,7 @@ func (receipt scyllaIssueDispatchReceipt) valid() bool {
 		receipt.Binding.WorkflowID != "" && !validProjectID(receipt.Binding.WorkflowID) ||
 		receipt.Task.IssueID != receipt.Intent.IssueID || !validProjectID(receipt.Task.WorkflowID) ||
 		receipt.Task.DispatchMode != receipt.Intent.Mode || receipt.Task.Status != "queued" || receipt.Task.CreatedAt.IsZero() ||
-		!receipt.validTaskIdentity() {
+		!receipt.validTaskIdentity() || receipt.WorkflowFence != nil && !receipt.WorkflowFence.valid() {
 		return false
 	}
 	if receipt.Intent.Mode == "scheduled" {
@@ -185,7 +186,7 @@ func issueDispatchDenial(reason string) error {
 		return runstore.ErrRunDispatchForbidden
 	case "source":
 		return issuestore.ErrDispatchSourceChanged
-	case "blocked":
+	case "blocked", "workflow":
 		return issuestore.ErrDispatchBlocked
 	case "principal":
 		return issuestore.ErrDispatchPrincipal

@@ -65,6 +65,14 @@ func (r *WorkflowsRepo) resumeWorkflowDeletion(ctx context.Context, ticket workf
 				if ok && store.workflowReferences != nil && store.session == r.session && store.workflowReferences.references.table == r.references.table {
 					return store.recoverWorkflowIssueReference(ctx, part, receipt.command)
 				}
+			case workflowIssueDispatchReferenceKind:
+				store, ok := issues.(*IssuesRepo)
+				runAuthority, native := runs.(*RunsRepo)
+				if ok && native && store.workflowReferences != nil && store.session == r.session &&
+					store.workflowReferences.references.table == r.references.table && runAuthority.session == r.session &&
+					issueAuthorityForCommands(runAuthority.table) == store.authority {
+					return store.recoverWorkflowIssueDispatchReference(ctx, part, receipt.command, runAuthority)
+				}
 			}
 			return errWorkflowDeletePending
 		}); err != nil {

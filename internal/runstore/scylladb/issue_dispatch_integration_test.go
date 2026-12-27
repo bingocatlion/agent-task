@@ -38,6 +38,11 @@ func testScyllaIssueDispatchesWithReplication(t *testing.T, withImports bool, re
 			t.Fatalf("install optional Issue dispatch import catalog: %+v %v", upgraded, err)
 		}
 	}
+	return openTestScyllaIssueDispatches(t, f, keyspace)
+}
+
+func openTestScyllaIssueDispatches(t *testing.T, f coordinatorFixture, keyspace string) scyllaIssueDispatchFixture {
+	t.Helper()
 	open := func(coordinator *FixedAdmissionCoordinator) *IssueDispatches {
 		t.Helper()
 		issues, err := OpenIssuesRepo(f.ctx, coordinator.runs.session, keyspace, coordinator.runners.projects, coordinator.runners.accounts)

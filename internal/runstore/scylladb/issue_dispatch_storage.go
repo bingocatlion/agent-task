@@ -33,13 +33,23 @@ func (r *IssuesRepo) insertIssueDispatchRow(batch *gocql.Batch, row scyllaIssueR
 }
 
 func (r *IssuesRepo) beginIssueDispatch(ctx context.Context, row scyllaIssueRecord, receipt scyllaIssueDispatchReceipt) (bool, error) {
-	if !receipt.valid() || row.dispatchKey != "" || row.revision != receipt.HeadRevision || row.revision == math.MaxInt64 || row.executionLinks == math.MaxInt64 {
+	if !receipt.valid() || receipt.WorkflowFence != nil || row.dispatchKey != "" || row.revision != receipt.HeadRevision || row.revision == math.MaxInt64 || row.executionLinks == math.MaxInt64 {
 		return false, errIssueContentInvalid
 	}
 	op, err := gocql.RandomUUID()
 	if err != nil {
 		return false, err
 	}
+	mutation, err := r.reserveIssueDispatchWorkflow(ctx, &receipt, op)
+	if err != nil {
+		return false, err
+	}
+	return r.commitIssueDispatchReservation(ctx, row, receipt, op, mutation)
+}
+
+func (r *IssuesRepo) commitIssueDispatchReservation(ctx context.Context, row scyllaIssueRecord, receipt scyllaIssueDispatchReceipt,
+	op gocql.UUID, mutation *issueWorkflowMutation,
+) (bool, error) {
 	payload, err := json.Marshal(receipt)
 	if err != nil {
 		return false, err
@@ -57,9 +67,17 @@ func (r *IssuesRepo) beginIssueDispatch(ctx context.Context, row scyllaIssueReco
 	r.insertIssueDispatchRow(batch, row, issueExecutionHistoryKind, link.RunID, op, binding)
 	r.insertIssueDispatchRow(batch, row, issueExecutionPendingKind, link.RunID, op, binding)
 	r.insertIssueDispatchRow(batch, row, issueExecutionTaskKind, link.TaskID, op, binding)
+	if mutation != nil {
+		if err := r.insertIssueWorkflowOutcome(batch, mutation, issueWorkflowApplied); err != nil {
+			return false, err
+		}
+	}
 	applied, err := r.applyIssueDispatchBatch(batch)
 	if err != nil {
 		return r.recoverIssueDispatchCommit(ctx, receipt, err)
+	}
+	if !applied && mutation != nil {
+		return false, r.rejectIssueWorkflowMutation(ctx, mutation)
 	}
 	return applied, nil
 }

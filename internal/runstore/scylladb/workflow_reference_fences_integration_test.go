@@ -32,20 +32,7 @@ func TestScyllaExecutionWorkflowReferenceFences(t *testing.T) {
 	if _, err := applyCatalog(ctx, session, keyspace, false, workflowReferenceCatalogSuffix); err == nil {
 		t.Fatal("base catalog bypassed the workflow reference predecessor")
 	}
-	for _, apply := range []func(context.Context, *gocql.Session, string) (executionstorage.Audit, error){
-		ApplyBusinessDomainCatalog, ApplyBusinessDomainAssignmentCatalog, ApplyBusinessReportProjectCatalog, ApplyBusinessReportIssueCatalog,
-		ApplyInsightSourcesCatalog, ApplyInsightExecutionWriteCatalog, ApplyInsightSourceHistoryCatalog, ApplyInsightProjectHistoryCatalog,
-		ApplyInsightManagementCatalog, ApplyNativeMRObservationsCatalog, ApplyNativeMRDiscoveryCatalog, ApplyBusinessReportRunCatalog, ApplyNativeMRTrackerCatalog,
-	} {
-		if base, err = apply(ctx, session, keyspace); err != nil {
-			t.Fatal(err)
-		}
-	}
-	installed, err := applyCatalog(ctx, session, keyspace, false, workflowReferenceCatalogSuffix)
-	assertScyllaCatalogInstalled(t, installed, base.Version+1, err)
-	if !slices.Equal(installed.History[:base.Version], base.History) || !isWorkflowReferenceCatalogRelease(installed.History[base.Version]) {
-		t.Fatal("workflow reference release did not preserve the catalog ledger")
-	}
+	installed := installTestWorkflowReferenceCatalog(t, ctx, session, keyspace)
 	observed, err := AuditCatalog(ctx, session, keyspace)
 	if err != nil || !slices.Equal(observed.History, installed.History) {
 		t.Fatalf("workflow reference release was not recognized on startup: %v", err)
@@ -166,6 +153,27 @@ func TestScyllaExecutionWorkflowReferenceFences(t *testing.T) {
 	t.Run("workflow-authority-recovers-blockers-and-retains-original-deletion", func(t *testing.T) {
 		testWorkflowDeletionCoordinator(t, ctx, session, peer, keyspace, runs)
 	})
+}
+
+func installTestWorkflowReferenceCatalog(t *testing.T, ctx context.Context, session *gocql.Session, keyspace string) executionstorage.Audit {
+	t.Helper()
+	var base executionstorage.Audit
+	var err error
+	for _, apply := range []func(context.Context, *gocql.Session, string) (executionstorage.Audit, error){
+		ApplyBusinessDomainCatalog, ApplyBusinessDomainAssignmentCatalog, ApplyBusinessReportProjectCatalog, ApplyBusinessReportIssueCatalog,
+		ApplyInsightSourcesCatalog, ApplyInsightExecutionWriteCatalog, ApplyInsightSourceHistoryCatalog, ApplyInsightProjectHistoryCatalog,
+		ApplyInsightManagementCatalog, ApplyNativeMRObservationsCatalog, ApplyNativeMRDiscoveryCatalog, ApplyBusinessReportRunCatalog, ApplyNativeMRTrackerCatalog,
+	} {
+		if base, err = apply(ctx, session, keyspace); err != nil {
+			t.Fatal(err)
+		}
+	}
+	installed, err := applyCatalog(ctx, session, keyspace, false, workflowReferenceCatalogSuffix)
+	assertScyllaCatalogInstalled(t, installed, base.Version+1, err)
+	if !slices.Equal(installed.History[:base.Version], base.History) || !isWorkflowReferenceCatalogRelease(installed.History[base.Version]) {
+		t.Fatal("workflow reference release did not preserve the catalog ledger")
+	}
+	return installed
 }
 
 func testWorkflowDeletionCoordinator(t *testing.T, ctx context.Context, session, peer *gocql.Session,

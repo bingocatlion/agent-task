@@ -310,7 +310,7 @@ func (r *IssueDispatches) resumeIssueDispatch(ctx context.Context, intent issues
 			case issueDispatchPublished:
 				return r.publishedIssueDispatch(ctx, receipt, true)
 			case issueDispatchDenied:
-				return issuestore.DispatchResult{}, issueDispatchDenial(receipt.Denial)
+				return issuestore.DispatchResult{}, r.issues.deniedIssueDispatch(ctx, receipt)
 			}
 		}
 		row, issue, err := r.dispatchIssue(ctx, intent)
@@ -319,7 +319,7 @@ func (r *IssueDispatches) resumeIssueDispatch(ctx context.Context, intent issues
 		}
 		switch receipt.State {
 		case issueDispatchDenied:
-			return issuestore.DispatchResult{}, issueDispatchDenial(receipt.Denial)
+			return issuestore.DispatchResult{}, r.issues.deniedIssueDispatch(ctx, receipt)
 		case issueDispatchReserved:
 			if row.dispatchKey != intent.Key {
 				continue
@@ -365,6 +365,14 @@ func (r *IssueDispatches) publishedIssueDispatch(ctx context.Context, receipt sc
 	}
 	if canonical.fixedAdmission == nil || issueExecutionLinkFor(canonical) != link || !receipt.matchesRun(canonical.run) {
 		return issuestore.DispatchResult{}, errIssueContentInvalid
+	}
+	if receipt.WorkflowFence != nil {
+		if err := r.issues.confirmIssueDispatchWorkflowPublication(ctx, receipt, canonical); err != nil {
+			return issuestore.DispatchResult{}, err
+		}
+		if err := r.issues.settleIssueDispatchWorkflow(ctx, receipt); err != nil {
+			return issuestore.DispatchResult{}, err
+		}
 	}
 	if retainDeleted && canonical.state == commandDeleted && canonical.fixedAdmission.Settled != nil {
 		return issuestore.DispatchResult{Task: receipt.Task, Run: canonical.run}, nil

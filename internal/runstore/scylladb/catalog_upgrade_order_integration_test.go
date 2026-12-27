@@ -75,6 +75,42 @@ func TestScyllaExecutionOptionalCatalogRejectsOutOfOrderUpgrades(t *testing.T) {
 	t.Run("initialized-base", func(t *testing.T) {
 		confirmRefusals(t, later, "catalog predecessor")
 	})
+	t.Run("foreign-table-preserves-base-audit", func(t *testing.T) {
+		const table = "unrelated_project_heads"
+		if err := db.executeSchema(ctx, `CREATE TABLE @keyspace@.unrelated_project_heads (id text PRIMARY KEY, revision bigint)`); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := db.executeSchema(ctx, `DROP TABLE @keyspace@.unrelated_project_heads`); err != nil {
+				t.Error(err)
+			}
+		})
+		q := qualifiedTable(keyspace, table)
+		if err := session.QueryWithContext(ctx, "INSERT INTO "+q+" (id, revision) VALUES (?, ?)", "foreign", int64(7)).Consistency(gocql.LocalQuorum).Exec(); err != nil {
+			t.Fatal(err)
+		}
+		before, err := db.listTables(ctx)
+		if err != nil || !before[table] {
+			t.Fatalf("foreign-table fixture was not visible: %v %v", before, err)
+		}
+		upgrades := append([]optionalMigration{domains, {"run-family", ApplyRunFamilyExecutionCatalog}}, later...)
+		for _, upgrade := range upgrades {
+			t.Run(upgrade.name, func(t *testing.T) {
+				audit, err := upgrade.apply(ctx, session, keyspace)
+				if err == nil || !strings.Contains(err.Error(), "outside its catalog") || !reflect.DeepEqual(base, audit) {
+					t.Fatalf("foreign table did not preserve and refuse the base catalog: %+v %v", audit, err)
+				}
+			})
+		}
+		after, err := db.listTables(ctx)
+		if err != nil || !maps.Equal(before, after) {
+			t.Fatalf("refused upgrades changed physical tables: before=%v after=%v err=%v", before, after, err)
+		}
+		var revision int64
+		if err := session.QueryWithContext(ctx, "SELECT revision FROM "+q+" WHERE id = ?", "foreign").Consistency(gocql.LocalQuorum).Scan(&revision); err != nil || revision != 7 {
+			t.Fatalf("refused upgrades changed unrelated data: revision=%d err=%v", revision, err)
+		}
+	})
 
 	upgraded, err := domains.apply(ctx, session, keyspace)
 	assertScyllaCatalogInstalled(t, upgraded, base.Version+1, err)

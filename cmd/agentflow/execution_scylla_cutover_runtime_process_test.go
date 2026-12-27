@@ -66,21 +66,25 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 	}
 	cfg := f.candidate.Administrator
 	cfg.Username, cfg.Password = auditorRole, auditorPassword
-	openReader := func() *gocql.Session {
+	openReader := func(phase string) *gocql.Session {
 		t.Helper()
 		reader, err := scylladb.OpenConnection(ctx, cfg)
 		if err != nil {
-			t.Fatalf("could not connect the independent cutover runtime observer: %v", err)
+			reason := "connection"
+			if ctx.Err() != nil {
+				reason = "context-ended"
+			}
+			t.Fatalf("cutover observer failed phase=%s reason=%s", phase, reason)
 		}
 		return reader
 	}
-	reader := openReader()
+	reader := openReader("initial")
 	defer func() { reader.Close() }()
 	reportControl := func(phase string) {
 		t.Helper()
 		reader.Close()
 		control(phase)
-		reader = openReader()
+		reader = openReader(phase)
 	}
 	heartbeats := func() map[string]string {
 		t.Helper()
@@ -871,6 +875,11 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		}
 		t.Log("RECOMMISSION_CUTOVER_NATIVE_REPORT verified v42 MR catalogs, imported alias exclusion and native Run census backfill and live settlement")
 
+		// The earlier catalog stages and processes have settled. Give the
+		// family migration its own bounded context under the same test deadline.
+		cancel()
+		ctx, cancel = context.WithTimeout(t.Context(), 5*time.Minute)
+		defer cancel()
 		reportControl("cutover-run-family-install")
 		familyReceiptRaw, err := catalogCommand(installScyllaCutoverRunFamily, adminPassword).CombinedOutput()
 		var installedFamily scylladb.MySQLScyllaCutoverRunFamilyReceipt

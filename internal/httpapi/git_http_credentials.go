@@ -531,7 +531,7 @@ func (s *gitCommitIdentityStore) reset() {
 	clear(s.entries)
 }
 
-func resolveGitCommitIdentity(ctx context.Context, st *repo.Store, cred domain.GitHTTPCredentialSecret) (name, email string) {
+func resolveGitCommitIdentity(ctx context.Context, hostLookup gitegress.HTTPSHostLookup, cred domain.GitHTTPCredentialSecret) (name, email string) {
 	if cred.Token == "" {
 		return "", ""
 	}
@@ -551,12 +551,7 @@ func resolveGitCommitIdentity(ctx context.Context, st *repo.Store, cred domain.G
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	var client *http.Client
-	if st != nil {
-		client = gitHostClient(st.PlatformGitHTTPSAddresses)
-	} else {
-		client = gitHostClient(nil)
-	}
+	client := gitHostClient(hostLookup)
 	var err error
 	if cred.Managed {
 		_, name, email, err = fetchManagedCommitIdentity(lookupCtx, cred, client)

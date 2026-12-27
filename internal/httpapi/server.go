@@ -331,7 +331,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	}
 	e.WorkspaceActive = func(run domain.Run) bool { return api.runs.terminals.HasRunScope(run.ID) }
 	e.ResolveGitCommitIdentity = func(ctx context.Context, _ int64, cred domain.GitHTTPCredentialSecret) (string, string) {
-		return resolveGitCommitIdentity(ctx, s, cred)
+		return resolveGitCommitIdentity(ctx, s.PlatformGitHTTPSAddresses, cred)
 	}
 	api.catalog.notifications = api.notifications
 	api.schedule.notifications = api.notifications

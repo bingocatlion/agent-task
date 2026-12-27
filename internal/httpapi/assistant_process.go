@@ -613,13 +613,27 @@ func waitConversationProcessStop(ctx context.Context, id string, call func(conte
 // removed token stops working at once.
 func (h *assistantHandlers) bindWorkspaceGit(ctx context.Context, s *AgentToolSession, command runtime.CommandSpec, credentials runtime.RunCredentials) (runtime.CommandSpec, runtime.RunCredentials) {
 	credentials.GitHTTPCredentials = nil
-	if s.User.ID <= 0 || h.repo == nil {
-		return command, credentials
+	credentials.GitHTTPHosts = nil
+	credentials.GitSSHHostKeys = nil
+	credentials.GitUserName, credentials.GitUserEmail = "", ""
+	gitEnvironment := map[string]string{runtime.SessionGatewayEnv: ""}
+	if s.User.ID <= 0 {
+		return runtime.WithCommandEnvironment(command, gitEnvironment), credentials
 	}
-	credentials.GitSSHHostKeys = h.repo.GitSSHKeysByHost(s.User.ID)
-	hosts := h.repo.GitHTTPWorkspaceHosts(s.User.ID)
+	user, found := h.workspaceGitAccount(s.User.ID, s.User.LoginName)
+	if !found {
+		return runtime.WithCommandEnvironment(command, gitEnvironment), credentials
+	}
+	if h.repo != nil {
+		credentials.GitSSHHostKeys = h.repo.GitSSHKeysByHost(user.ID)
+	}
+	hosts := h.workspaceGitHTTPHosts(ctx, user.ID)
+	if name, email := h.resolveWorkspaceGitIdentity(ctx, user, s.ProjectID, hosts); name != "" && email != "" {
+		credentials.GitUserName = name
+		credentials.GitUserEmail = email
+	}
 	if len(hosts) > 0 && s.ExecutionRunnerID != "" {
-		runner, _ := h.repo.Runner(s.ExecutionRunnerID)
+		runner, _ := h.runnerRegistry().Runner(s.ExecutionRunnerID)
 		if !runner.SupportsGitPlainHTTP() {
 			before := len(hosts)
 			maps.DeleteFunc(hosts, func(host, _ string) bool { return strings.HasPrefix(host, "http://") })
@@ -634,62 +648,48 @@ func (h *assistantHandlers) bindWorkspaceGit(ctx context.Context, s *AgentToolSe
 	}
 	if len(hosts) > 0 {
 		credentials.GitHTTPHosts = hosts
-		command = runtime.WithCommandEnvironment(command, map[string]string{runtime.SessionGatewayEnv: agentToolMCPURL(s.Token)})
-	}
-	if name, email := h.resolveWorkspaceGitIdentity(ctx, s); name != "" && email != "" {
-		credentials.GitUserName = name
-		credentials.GitUserEmail = email
+		gitEnvironment[runtime.SessionGatewayEnv] = agentToolMCPURL(s.Token)
 	}
 	if !slices.Contains(command.CredentialBindings, runtime.BindGitWorkspace) {
 		command.CredentialBindings = append(append([]runtime.CredentialBinding(nil), command.CredentialBindings...), runtime.BindGitWorkspace)
 	}
-	return command, credentials
+	return runtime.WithCommandEnvironment(command, gitEnvironment), credentials
 }
 
-func (h *assistantHandlers) resolveWorkspaceGitIdentity(ctx context.Context, s *AgentToolSession) (string, string) {
-	if h.repo == nil || s.User.ID <= 0 {
-		return "", ""
-	}
-	user, ok := h.repo.User(s.User.ID)
-	if !ok {
-		return "", ""
-	}
+func (h *assistantHandlers) resolveWorkspaceGitIdentity(ctx context.Context, user domain.User, projectID string, hosts map[string]string) (string, string) {
 	login := strings.TrimSpace(user.LoginName)
 	if login == "" {
 		return "", ""
 	}
-	creds := h.repo.GitHTTPCredentialSecrets(ctx, s.User.ID)
-	if len(creds) > 0 {
-		candidates := workspaceGitCredentialHostOrder(h.repo, s.ProjectID, creds)
-		for _, host := range candidates {
-			cred, ok := creds[host]
-			if !ok || cred.Token == "" || (gitHostAPIBase(cred.GitHTTPCredential) == "" && !cred.Managed) {
-				continue
+	for _, host := range h.workspaceGitCredentialHostOrder(projectID, hosts) {
+		credential, ok := h.workspaceGitHTTPCredential(ctx, user.ID, host)
+		if !ok || (gitHostAPIBase(credential.GitHTTPCredential) == "" && !credential.Managed) {
+			continue
+		}
+		name, email := resolveGitCommitIdentity(ctx, h.gitCommitIdentityHostLookup(), credential)
+		if email = strings.TrimSpace(email); email != "" {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				name = login
 			}
-			name, email := resolveGitCommitIdentity(ctx, h.repo, domain.GitHTTPCredentialSecret{
-				GitHTTPCredential: cred.GitHTTPCredential, Token: cred.Token, ExpiresAt: cred.ExpiresAt,
-			})
-			if email = strings.TrimSpace(email); email != "" {
-				name = strings.TrimSpace(name)
-				if name == "" {
-					name = login
-				}
-				return name, email
-			}
+			return name, email
 		}
 	}
 	return login, login + "@users.noreply.loopforge.invalid"
 }
 
-func workspaceGitCredentialHostOrder(store *repo.Store, projectID string, creds map[string]domain.GitHTTPExecutionCredential) []string {
+func (d deps) workspaceGitCredentialHostOrder(projectID string, hosts map[string]string) []string {
 	var out []string
-	seen := make(map[string]bool, len(creds)+2)
+	if len(hosts) == 0 {
+		return out
+	}
+	seen := make(map[string]bool, len(hosts))
 	addHost := func(host string) {
 		host = strings.TrimSpace(host)
 		if host == "" || seen[host] {
 			return
 		}
-		if _, ok := creds[host]; !ok {
+		if _, ok := hosts[host]; !ok {
 			return
 		}
 		seen[host] = true
@@ -702,9 +702,9 @@ func workspaceGitCredentialHostOrder(store *repo.Store, projectID string, creds 
 			addHost(sshRef.Host)
 		}
 	}
-	if projectID != "" && store != nil {
-		project, _ := store.Project(projectID)
-		repos := projectRepositories(store.Repositories(), projectID)
+	if projectID != "" && (d.repo != nil || d.projectSettings != nil && d.repositoryStore != nil) {
+		project, _ := d.executionProject(projectID)
+		repos := projectRepositories(d.repositoryStorage().Repositories(), projectID)
 		if defID := strings.TrimSpace(project.DefaultRepositoryID); defID != "" {
 			for _, r := range repos {
 				if r.ID == defID {
@@ -719,8 +719,8 @@ func workspaceGitCredentialHostOrder(store *repo.Store, projectID string, creds 
 		}
 	}
 	addHost("github.com")
-	rest := make([]string, 0, len(creds))
-	for host := range creds {
+	rest := make([]string, 0, len(hosts))
+	for host := range hosts {
 		if !seen[host] {
 			rest = append(rest, host)
 		}

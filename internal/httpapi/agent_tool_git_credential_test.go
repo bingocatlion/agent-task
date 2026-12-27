@@ -5,14 +5,17 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitcredentialstore"
 	"agentflow/internal/gitegress"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
@@ -157,6 +160,155 @@ func TestBindWorkspaceGitCarriesHostsNotTokens(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestWorkspaceGitUsesSelectedCredentialsAndRepository(t *testing.T) {
+	gitCommitIdentityCache.reset()
+	t.Cleanup(gitCommitIdentityCache.reset)
+	h, user := workbenchFixture(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const (
+		selectedHost = "selected-git.example.test"
+		legacyHost   = "legacy-git.example.test"
+		runnerID     = "workspace-git-runner"
+		selectedKey  = "fixture-selected-git-credential"
+	)
+	for _, host := range []string{selectedHost, legacyHost} {
+		must(h.repo.SaveGitHTTPCredential(user.ID, "", domain.GitHTTPCredentialSecret{
+			GitHTTPCredential: domain.GitHTTPCredential{Name: host, Platform: domain.GitPlatformGitLab, Host: host},
+			Token:             "fixture-primary-only-credential",
+		}))
+	}
+	must(h.repo.PutProject(domain.Project{ID: "workbench", Name: "Primary project", OwnerID: user.ID, DefaultRepositoryID: "primary-repository"}))
+	must(h.repo.PutRepository(domain.Repository{
+		ID: "primary-repository", ProjectID: "workbench", Name: "Primary repo", CloneURL: "https://" + legacyHost + "/team/source.git",
+	}))
+	must(h.repo.PutRunner(domain.Runner{ID: runnerID, RunnerVersion: "0.10.1"}))
+	must(selected.PutUser(domain.User{ID: user.ID, LoginName: user.LoginName}))
+	must(selected.PutProject(domain.Project{ID: "workbench", Name: "Selected project", OwnerID: user.ID, DefaultRepositoryID: "selected-repository"}))
+	must(selected.PutRepository(domain.Repository{
+		ID: "selected-repository", ProjectID: "workbench", Name: "Selected repo", CloneURL: "https://" + selectedHost + "/team/source.git",
+	}))
+	must(selected.PutRunner(domain.Runner{ID: runnerID, RunnerVersion: domain.RunnerVersionGitPlainHTTP}))
+	credential := domain.GitHTTPExecutionCredential{
+		GitHTTPCredential: domain.GitHTTPCredential{Name: "Selected GitLab", Platform: domain.GitPlatformGitLab, Host: selectedHost},
+		Token:             selectedKey,
+	}
+	fixture := &workspaceGitHTTPSFixture{
+		owner:      user.ID,
+		credential: credential,
+		github:     domain.GitHTTPCredential{Name: "Other selected endpoint", Platform: domain.GitPlatformGitHub, Host: "github.com"},
+		address:    netip.MustParseAddr("192.0.2.41"),
+	}
+	ExecutionHTTPStorage{Accounts: selected.UsersRepo, Projects: selected.ProjectsRepo,
+		Repositories: selected.CatalogRepo, GitHTTPS: fixture}.configure(h.deps)
+	h.runnerStore = selected.RunnersRepo
+	previousHostClient := gitHostClient
+	t.Cleanup(func() { gitHostClient = previousHostClient })
+	gitHostClient = func(lookup gitegress.HTTPSHostLookup) *http.Client {
+		return &http.Client{Transport: githubTestTransport(func(request *http.Request) (*http.Response, error) {
+			addresses, err := lookup(request.Context(), selectedHost)
+			if err != nil || !slices.Equal(addresses, []netip.Addr{fixture.address}) {
+				t.Error("commit identity did not use the selected host authorization")
+			}
+			if request.URL.Host != selectedHost || request.Header.Get("PRIVATE-TOKEN") != selectedKey {
+				t.Error("commit identity used an unexpected host or credential")
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
+				`{"username":"selected-user","name":"Selected User","commit_email":"selected@example.test"}`))}, nil
+		})}
+	}
+	session := &AgentToolSession{Token: "workspace-selected-token", User: user, UserID: user.ID,
+		ProjectID: "workbench", RuntimeMode: domain.AssistantModeWorkspace, ExecutionRunnerID: runnerID}
+	command, credentials := h.bindWorkspaceGit(t.Context(), session, runtime.CommandSpec{}, runtime.RunCredentials{})
+	if credentials.GitHTTPHosts[selectedHost] != domain.GitPlatformGitLab || credentials.GitHTTPHosts[legacyHost] != "" ||
+		credentials.GitHTTPCredentials != nil || runtime.CommandEnvironment(command)[runtime.SessionGatewayEnv] != agentToolMCPURL(session.Token) {
+		t.Fatal("workspace command did not receive exactly the selected host metadata and relay")
+	}
+	if credentials.GitUserName != "Selected User" || credentials.GitUserEmail != "selected@example.test" ||
+		!slices.Equal(fixture.requested, []string{selectedHost}) {
+		t.Fatal("commit identity did not prefer the repository selected for the project")
+	}
+	gateway := &agentToolGateway{deps: h.deps}
+	ask := func(host string) gitCredentialResult {
+		payload, err := json.Marshal(map[string]string{"protocol": "https", "host": host, "caller": "git"})
+		must(err)
+		return gateway.gitCredential(t.Context(), session, payload)
+	}
+	if got := ask(selectedHost); got.Password != selectedKey || got.Platform != domain.GitPlatformGitLab {
+		t.Fatal("workspace credential relay did not read the selected credential")
+	}
+	if got := ask(legacyHost); got != (gitCredentialResult{}) {
+		t.Fatal("workspace credential relay fell back to a primary-only credential")
+	}
+	fixture.credential.ExpiresAt = time.Now().Add(-time.Minute)
+	if got := ask(selectedHost); got != (gitCredentialResult{}) {
+		t.Fatal("workspace credential relay used an expired credential")
+	}
+	fixture.credential = credential
+	fixture.credential.Host = legacyHost
+	if got := ask(selectedHost); got != (gitCredentialResult{}) {
+		t.Fatal("workspace credential relay used a credential for a different host")
+	}
+	fixture.credential = credential
+	fixture.err = gitcredentialstore.ErrHostChanged
+	if got := ask(selectedHost); got != (gitCredentialResult{}) {
+		t.Fatal("workspace credential relay fell back after authorization was revoked")
+	}
+	fixture.err = nil
+	credentials.GitSSHHostKeys = map[string]string{"stale-host.example.test:22": "fixture-stale-ssh-key"}
+	session.User.LoginName = "stale-account"
+	if got := ask(selectedHost); got != (gitCredentialResult{}) {
+		t.Fatal("workspace credential relay used the selected credential for a stale account")
+	}
+	rejectedCommand, declined := h.bindWorkspaceGit(t.Context(), session, command, credentials)
+	if len(declined.GitHTTPHosts) != 0 || len(declined.GitSSHHostKeys) != 0 ||
+		declined.GitUserName != "" || declined.GitUserEmail != "" ||
+		runtime.CommandEnvironment(rejectedCommand)[runtime.SessionGatewayEnv] != "" {
+		t.Fatal("workspace bind kept credentials after account identity changed")
+	}
+}
+
+type workspaceGitHTTPSFixture struct {
+	gitcredentialstore.Store
+	owner      int64
+	credential domain.GitHTTPExecutionCredential
+	github     domain.GitHTTPCredential
+	address    netip.Addr
+	requested  []string
+	err        error
+}
+
+func (f *workspaceGitHTTPSFixture) GitHTTPCredentials(_ context.Context, userID int64) ([]domain.GitHTTPCredential, error) {
+	if userID != f.owner {
+		return nil, gitcredentialstore.ErrCredentialMissing
+	}
+	return []domain.GitHTTPCredential{f.github, f.credential.GitHTTPCredential}, nil
+}
+
+func (f *workspaceGitHTTPSFixture) ResolveGitHTTPSCheckout(_ context.Context, userID int64, hosts []string) (gitcredentialstore.Checkout, error) {
+	if userID != f.owner || len(hosts) != 1 {
+		return gitcredentialstore.Checkout{}, gitcredentialstore.ErrCredentialMissing
+	}
+	f.requested = append(f.requested, hosts[0])
+	if hosts[0] != "selected-git.example.test" || f.err != nil {
+		return gitcredentialstore.Checkout{}, f.err
+	}
+	return gitcredentialstore.Checkout{Credentials: map[string]domain.GitHTTPExecutionCredential{hosts[0]: f.credential}}, nil
+}
+
+func (f *workspaceGitHTTPSFixture) PlatformGitHTTPSAddresses(_ context.Context, _ string) ([]netip.Addr, error) {
+	return []netip.Addr{f.address}, nil
 }
 
 func TestBindWorkspaceGitResolvesCommitIdentityAndFallsBack(t *testing.T) {

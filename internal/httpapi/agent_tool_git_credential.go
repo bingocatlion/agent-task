@@ -13,7 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/accountstore"
 	"agentflow/internal/domain"
+	"agentflow/internal/gitegress"
 	"agentflow/internal/gitwork"
 )
 
@@ -55,7 +57,7 @@ func (h *agentToolGateway) gitCredential(ctx context.Context, s *AgentToolSessio
 		log.Printf("git credential %s: session=%s speaker=%d host=%q caller=%s", outcome, s.ChatSessionID, s.UserID, req.Host, caller)
 	}()
 	switch {
-	case s.RuntimeMode != domain.AssistantModeWorkspace || h.repo == nil:
+	case s.RuntimeMode != domain.AssistantModeWorkspace:
 		outcome = "refused (not a workspace turn)"
 		return gitCredentialResult{}
 	case !h.nativeToolTurnActive(ctx, s):
@@ -68,7 +70,13 @@ func (h *agentToolGateway) gitCredential(ctx context.Context, s *AgentToolSessio
 		outcome = "refused (HTTP credentials are for Git)"
 		return gitCredentialResult{}
 	}
-	cred, ok := h.repo.GitHTTPCredentialForHost(ctx, s.UserID, host)
+	if h.gitHTTPS != nil && s.User.LoginName != "" {
+		if _, current := h.workspaceGitAccount(s.UserID, s.User.LoginName); !current {
+			outcome = "refused (workspace account changed)"
+			return gitCredentialResult{}
+		}
+	}
+	cred, ok := h.workspaceGitHTTPCredential(ctx, s.UserID, host)
 	if !ok || cred.Token == "" {
 		outcome = "not configured"
 		return gitCredentialResult{}
@@ -79,6 +87,69 @@ func (h *agentToolGateway) gitCredential(ctx context.Context, s *AgentToolSessio
 		result.PasswordExpiryUTC = cred.ExpiresAt.Unix()
 	}
 	return result
+}
+
+func (d deps) workspaceGitAccount(userID int64, login string) (domain.User, bool) {
+	user, found := d.identity(userID)
+	expected := accountstore.CanonicalLogin(login)
+	if !found || user.ID != userID || (expected != "" && accountstore.CanonicalLogin(user.LoginName) != expected) {
+		return domain.User{}, false
+	}
+	return user, true
+}
+
+func (d deps) workspaceGitHTTPCredential(ctx context.Context, userID int64, host string) (domain.GitHTTPCredentialSecret, bool) {
+	if userID <= 0 {
+		return domain.GitHTTPCredentialSecret{}, false
+	}
+	if d.gitHTTPS == nil {
+		if d.repo == nil {
+			return domain.GitHTTPCredentialSecret{}, false
+		}
+		return d.repo.GitHTTPCredentialForHost(ctx, userID, host)
+	}
+	if canonical, err := domain.HTTPSHostScope(host); err != nil || canonical != host {
+		return domain.GitHTTPCredentialSecret{}, false
+	}
+	checkout, err := d.gitHTTPS.ResolveGitHTTPSCheckout(ctx, userID, []string{host})
+	credential, found := checkout.Credentials[host]
+	if err != nil || !found || credential.Host != host || credential.Token == "" ||
+		(!credential.ExpiresAt.IsZero() && !credential.ExpiresAt.After(time.Now())) {
+		return domain.GitHTTPCredentialSecret{}, false
+	}
+	return domain.GitHTTPCredentialSecret{
+		GitHTTPCredential: credential.GitHTTPCredential, Token: credential.Token, ExpiresAt: credential.ExpiresAt,
+	}, true
+}
+
+func (d deps) workspaceGitHTTPHosts(ctx context.Context, userID int64) map[string]string {
+	if d.gitHTTPS == nil {
+		if d.repo == nil {
+			return nil
+		}
+		return d.repo.GitHTTPWorkspaceHosts(userID)
+	}
+	metadata, err := d.gitHTTPS.GitHTTPCredentials(ctx, userID)
+	if err != nil {
+		return nil
+	}
+	hosts := make(map[string]string, len(metadata))
+	for _, credential := range metadata {
+		if host, err := domain.HTTPSHostScope(credential.Host); err == nil && host == credential.Host {
+			hosts[host] = credential.Platform
+		}
+	}
+	return hosts
+}
+
+func (d deps) gitCommitIdentityHostLookup() gitegress.HTTPSHostLookup {
+	if d.gitHTTPS != nil {
+		return d.gitHTTPS.PlatformGitHTTPSAddresses
+	}
+	if d.repo != nil {
+		return d.repo.PlatformGitHTTPSAddresses
+	}
+	return nil
 }
 
 func (s *AgentToolSession) rememberGitCredential(host, platform, username, token string) {

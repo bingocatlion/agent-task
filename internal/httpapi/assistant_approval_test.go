@@ -128,16 +128,16 @@ func TestAssistantDraftWarnings(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &assistantHandlers{deps: &deps{repo: st}}
-	if warnings := h.assistantDraftWarnings(assistantDraft{Tool: "agents_delete", Path: map[string]any{"id": "ghost"}}); len(warnings) != 1 || !strings.Contains(warnings[0], "不存在") {
+	if warnings := h.assistantDraftWarnings("p", assistantDraft{Tool: "agents_delete", Path: map[string]any{"id": "ghost"}}); len(warnings) != 1 || !strings.Contains(warnings[0], "不存在") {
 		t.Fatalf("missing agent warnings = %#v", warnings)
 	}
-	if warnings := h.assistantDraftWarnings(assistantDraft{Tool: "agents_save", Body: json.RawMessage(`{"id":"a","name":"A","projectId":"p"}`)}); len(warnings) != 0 {
+	if warnings := h.assistantDraftWarnings("p", assistantDraft{Tool: "agents_save", Body: json.RawMessage(`{"id":"a","name":"A","projectId":"p"}`)}); len(warnings) != 0 {
 		t.Fatalf("save draft should have no warnings: %#v", warnings)
 	}
-	if warnings := h.assistantDraftWarnings(assistantDraft{Tool: "workflows_delete", Query: map[string]any{"id": "no-such"}}); len(warnings) != 1 || !strings.Contains(warnings[0], "不存在") {
+	if warnings := h.assistantDraftWarnings("p", assistantDraft{Tool: "workflows_delete", Query: map[string]any{"id": "no-such"}}); len(warnings) != 1 || !strings.Contains(warnings[0], "不存在") {
 		t.Fatalf("missing workflow warnings = %#v", warnings)
 	}
-	if warnings := h.assistantDraftWarnings(assistantDraft{Tool: "sandboxes_delete"}); len(warnings) != 1 || !strings.Contains(warnings[0], "缺少目标资源 id") {
+	if warnings := h.assistantDraftWarnings("p", assistantDraft{Tool: "sandboxes_delete"}); len(warnings) != 1 || !strings.Contains(warnings[0], "缺少目标资源 id") {
 		t.Fatalf("missing-id warnings = %#v", warnings)
 	}
 	if err := validateAssistantDraft(&assistantDraft{Tool: "sandboxes_delete"}, "p"); err == nil || !strings.Contains(err.Error(), "缺少目标资源 id") {
@@ -197,16 +197,16 @@ func TestWorkflowDraftNodeWarnings(t *testing.T) {
 	}
 	h := &assistantHandlers{deps: &deps{repo: st}}
 	unbound := assistantDraft{Tool: "workflows_save", Body: json.RawMessage(`{"id":"p-wf","name":"WF","projectId":"p","nodes":[{"id":"n1","name":"澄清","type":"agent"},{"id":"n2","name":"评审","type":"agent","agentId":"p-reviewer"},{"id":"n3","name":"检查","type":"agent","agentId":"p-ghost"}]}`)}
-	warnings := h.assistantDraftWarnings(unbound)
+	warnings := h.assistantDraftWarnings("p", unbound)
 	if len(warnings) != 2 || !strings.Contains(warnings[0], "未绑定角色") || !strings.Contains(warnings[1], "不存在") {
 		t.Fatalf("unbound/missing agent warnings = %#v", warnings)
 	}
 	bound := assistantDraft{Tool: "workflows_save", Body: json.RawMessage(`{"id":"p-wf","name":"WF","projectId":"p","nodes":[{"id":"n2","name":"评审","type":"agent","agentId":"p-reviewer"},{"id":"n4","name":"脚本","type":"script","script":"echo ok"}]}`)}
-	if warnings := h.assistantDraftWarnings(bound); len(warnings) != 0 {
+	if warnings := h.assistantDraftWarnings("p", bound); len(warnings) != 0 {
 		t.Fatalf("fully bound workflow should have no warnings: %#v", warnings)
 	}
 	emptyScript := assistantDraft{Tool: "workflows_save", Body: json.RawMessage(`{"id":"p-wf","nodes":[{"id":"n5","type":"script"}]}`)}
-	if warnings := h.assistantDraftWarnings(emptyScript); len(warnings) != 1 || !strings.Contains(warnings[0], "缺少脚本内容") {
+	if warnings := h.assistantDraftWarnings("p", emptyScript); len(warnings) != 1 || !strings.Contains(warnings[0], "缺少脚本内容") {
 		t.Fatalf("empty script warnings = %#v", warnings)
 	}
 }

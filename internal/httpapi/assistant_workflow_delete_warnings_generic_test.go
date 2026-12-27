@@ -29,7 +29,7 @@ func TestWorkflowDeleteWarningsGenericTemplateAndOtherWorkflowsIgnored(t *testin
 	}
 	h := &assistantHandlers{deps: &deps{repo: st}}
 
-	warnings := h.workflowDeleteWarnings("gen-wf")
+	warnings := h.workflowDeleteWarnings("p", "gen-wf")
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "通用模板不可删除") {
 		t.Fatalf("generic template warnings = %#v", warnings)
 	}
@@ -48,7 +48,7 @@ func TestWorkflowDeleteWarningsGenericTemplateAndOtherWorkflowsIgnored(t *testin
 		t.Fatal(err)
 	}
 
-	warnings = h.workflowDeleteWarnings("gen-wf")
+	warnings = h.workflowDeleteWarnings("p", "gen-wf")
 	if len(warnings) != 2 {
 		t.Fatalf("generic template with a waiting run warnings = %#v", warnings)
 	}
@@ -61,7 +61,7 @@ func TestWorkflowDeleteWarningsGenericTemplateAndOtherWorkflowsIgnored(t *testin
 		}
 	}
 
-	otherWarnings := h.workflowDeleteWarnings("other")
+	otherWarnings := h.workflowDeleteWarnings("p", "other")
 	if len(otherWarnings) != 2 || strings.Contains(strings.Join(otherWarnings, "|"), "通用模板") {
 		t.Fatalf("other workflow warnings = %#v", otherWarnings)
 	}

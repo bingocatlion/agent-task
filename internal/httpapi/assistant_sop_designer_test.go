@@ -241,7 +241,7 @@ func TestWorkflowDraftGraphWarnings(t *testing.T) {
 func TestWorkflowDraftWarningsAcceptPreviewBuildNode(t *testing.T) {
 	h, _ := workbenchFixture(t)
 	draft := assistantDraft{Tool: "workflows_save", Body: json.RawMessage(`{"nodes":[{"id":"af-preview-build","name":"构建静态站点","type":"agent","agentId":"af-preview-builder"}],"edges":[]}`)}
-	if warns := h.assistantDraftWarnings(draft); len(warns) != 0 {
+	if warns := h.assistantDraftWarnings("p", draft); len(warns) != 0 {
 		t.Fatalf("preview build node warned: %v", warns)
 	}
 }
@@ -427,7 +427,7 @@ func TestSOPDesignerRolesMatchTheSaveRule(t *testing.T) {
 		}
 	}
 	draft := assistantDraft{Tool: "workflows_save", Body: json.RawMessage(`{"projectId":"workbench","nodes":[{"id":"a","name":"A","type":"agent","agentId":"global-builtin"},{"id":"b","name":"B","type":"agent","agentId":"own-dev"},{"id":"c","name":"C","type":"agent","agentId":"other-shared"}],"edges":[]}`)}
-	warns := h.assistantDraftWarnings(draft)
+	warns := h.assistantDraftWarnings("p", draft)
 	if len(warns) != 1 || !strings.Contains(warns[0], "节点 A") || !strings.Contains(warns[0], "保存会失败") {
 		t.Fatalf("warnings = %v", warns)
 	}

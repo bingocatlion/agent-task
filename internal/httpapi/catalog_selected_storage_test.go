@@ -105,7 +105,7 @@ func testCatalogApprovalSelectedStores(t *testing.T, selected *repo.Store) {
 	stores.configure(d)
 	assistant := &assistantHandlers{deps: d}
 	warnings := func(tool, id string) string {
-		return strings.Join(assistant.assistantDraftWarnings(assistantDraft{Tool: tool, Path: map[string]any{"id": id}}), "|")
+		return strings.Join(assistant.assistantDraftWarnings(projectID, assistantDraft{Tool: tool, Path: map[string]any{"id": id}}), "|")
 	}
 	deleteWorkflow := func(user domain.User, id string, status int, message string) {
 		t.Helper()
@@ -149,9 +149,9 @@ func testCatalogApprovalSelectedStores(t *testing.T, selected *repo.Store) {
 		t.Helper()
 		body, err := json.Marshal(w)
 		must(err)
-		return strings.Join(assistant.assistantDraftWarnings(assistantDraft{Tool: "workflows_save", Body: body}), "|")
+		return strings.Join(assistant.assistantDraftWarnings(projectID, assistantDraft{Tool: "workflows_save", Body: body}), "|")
 	}
-	wf := domain.WorkflowDefinition{ID: workflow, Name: "Selected review workflow", ProjectID: projectID, AutoSelectSandbox: true,
+	wf := domain.WorkflowDefinition{ID: workflow, Name: "Selected review workflow", ProjectID: projectID, Shared: true, AutoSelectSandbox: true,
 		Nodes: []domain.WorkflowNode{{ID: "review", Name: "Review", Type: "agent", AgentID: roleID}}}
 	if warning := draftWarnings(wf); warning != "" {
 		t.Fatalf("valid selected role blocked by preflight: %s", warning)
@@ -186,12 +186,36 @@ func testCatalogApprovalSelectedStores(t *testing.T, selected *repo.Store) {
 	issue := domain.Issue{ID: "approval-selected-issue", ProjectID: projectID, Title: "Selected requirement", Status: "todo",
 		WorkflowID: "approval-first-step", SOPBindings: []domain.IssueSOPBinding{{WorkflowID: "approval-first-step"}, {WorkflowID: workflow}}}
 	must(selected.PutIssue(issue))
-	if warning := warnings("workflows_delete", workflow); !strings.Contains(warning, issue.ID) {
-		t.Fatalf("preflight missed a secondary LOOP binding: %q", warning)
+	foreign := domain.Issue{ID: "approval-private-requirement", ProjectID: "approval-other-team", Title: "Private requirement",
+		Status: "todo", WorkflowID: workflow}
+	must(selected.PutProject(domain.Project{ID: foreign.ProjectID, Name: "Other team", OwnerID: viewer.ID}))
+	must(selected.PutIssue(foreign))
+	if warning := warnings("workflows_delete", workflow); !strings.Contains(warning, issue.ID) || strings.Contains(warning, foreign.ID) {
+		t.Fatalf("preflight did not isolate issue binding details: %q", warning)
 	}
-	deleteWorkflow(owner, workflow, http.StatusConflict, issue.ID)
+	deletePath := "/api/workflows/" + workflow
+	checkScopedBlock := func(visible, hidden string) {
+		t.Helper()
+		out := requestJSONAuthed[map[string]string](t, router, owner, http.MethodDelete, deletePath, nil, http.StatusConflict)
+		if !strings.Contains(out["error"], visible) || strings.Contains(out["error"], hidden) {
+			t.Fatalf("deletion conflict did not isolate issue binding details: %q", out["error"])
+		}
+	}
+	checkScopedBlock(issue.ID, foreign.ID)
+	draft := assistantDraft{Tool: "workflows_delete", Path: map[string]any{"id": workflow}}
+	reply := assistant.resolveAssistantDrafts(t.Context(), viewer, foreign.ProjectID, []assistantDraft{draft}, AssistantApprovalConfirm)
+	warning := strings.Join(reply[0].Warnings, "|")
+	if !strings.Contains(warning, "当前项目中不存在") || strings.Contains(warning, issue.ID) || strings.Contains(warning, foreign.ID) {
+		t.Fatalf("assistant preflight crossed the conversation project: %q", warning)
+	}
 	issue.Status = "closed"
 	must(selected.PutIssue(issue))
+	checkScopedBlock("未关闭的 Issue", foreign.ID)
+	if warning := warnings("workflows_delete", workflow); !strings.Contains(warning, "未关闭的 Issue") || strings.Contains(warning, foreign.ID) {
+		t.Fatalf("private external binding was exposed or did not block the preflight: %q", warning)
+	}
+	foreign.Status = "closed"
+	must(selected.PutIssue(foreign))
 	if warning := warnings("workflows_delete", workflow); warning != "" {
 		t.Fatalf("closed issue or finished run blocked deletion: %q", warning)
 	}

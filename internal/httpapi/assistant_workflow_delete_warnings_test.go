@@ -19,14 +19,14 @@ func TestWorkflowDeleteWarnings(t *testing.T) {
 	}
 	h := &assistantHandlers{deps: &deps{repo: st}}
 
-	if warnings := h.workflowDeleteWarnings("no-such"); len(warnings) != 1 || !strings.Contains(warnings[0], "不存在") {
+	if warnings := h.workflowDeleteWarnings("p", "no-such"); len(warnings) != 1 || !strings.Contains(warnings[0], "不存在") {
 		t.Fatalf("missing workflow warnings = %#v", warnings)
 	}
 
 	if err := st.PutWorkflow(domain.WorkflowDefinition{ID: "wf", Name: "WF", ProjectID: "p"}); err != nil {
 		t.Fatal(err)
 	}
-	if warnings := h.workflowDeleteWarnings("wf"); len(warnings) != 0 {
+	if warnings := h.workflowDeleteWarnings("p", "wf"); len(warnings) != 0 {
 		t.Fatalf("unused workflow should have no warnings: %#v", warnings)
 	}
 
@@ -47,7 +47,7 @@ func TestWorkflowDeleteWarnings(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	warnings := h.workflowDeleteWarnings("wf")
+	warnings := h.workflowDeleteWarnings("p", "wf")
 	if len(warnings) != 2 {
 		t.Fatalf("warnings = %#v", warnings)
 	}
@@ -57,7 +57,7 @@ func TestWorkflowDeleteWarnings(t *testing.T) {
 	if !strings.Contains(warnings[1], "1 个未关闭的 Issue 绑定（i-open）") {
 		t.Fatalf("bound issue warning = %q", warnings[1])
 	}
-	if got := h.assistantDraftWarnings(assistantDraft{Tool: "workflows_delete", Query: map[string]any{"id": "wf"}}); strings.Join(got, "|") != strings.Join(warnings, "|") {
+	if got := h.assistantDraftWarnings("p", assistantDraft{Tool: "workflows_delete", Query: map[string]any{"id": "wf"}}); strings.Join(got, "|") != strings.Join(warnings, "|") {
 		t.Fatalf("assistantDraftWarnings = %#v, want %#v", got, warnings)
 	}
 }

@@ -240,16 +240,16 @@ func TestAssistantAcceptanceAndDraftWarnings(t *testing.T) {
 		"workflows_delete": "不存在",
 	} {
 		d := assistantDraft{Tool: tool, Body: json.RawMessage(`{"id":"missing"}`)}
-		warnings := h.assistantDraftWarnings(d)
+		warnings := h.assistantDraftWarnings("p", d)
 		if len(warnings) == 0 || !strings.Contains(warnings[0], wantPart) {
 			t.Fatalf("%s warnings=%v", tool, warnings)
 		}
 	}
-	if warnings := h.assistantDraftWarnings(assistantDraft{Tool: "agents_delete"}); len(warnings) != 1 {
+	if warnings := h.assistantDraftWarnings("p", assistantDraft{Tool: "agents_delete"}); len(warnings) != 1 {
 		t.Fatalf("missing id warnings=%v", warnings)
 	}
 	wf := assistantDraft{Tool: "workflows_save", Body: json.RawMessage(`{"nodes":[{"id":"a","type":"agent"},{"id":"b","type":"agent","agentId":"missing"},{"id":"s","type":"script"},{"id":"sub","type":"sop"}]}`)}
-	if warnings := h.assistantDraftWarnings(wf); len(warnings) != 4 {
+	if warnings := h.assistantDraftWarnings("p", wf); len(warnings) != 4 {
 		t.Fatalf("workflow warnings=%v", warnings)
 	}
 	if got := sharedAssetWarnings("规则", true, []string{"A"}, "角色"); len(got) != 2 {

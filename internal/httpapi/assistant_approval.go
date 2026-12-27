@@ -81,7 +81,7 @@ func (h *assistantHandlers) resolveAssistantDrafts(ctx context.Context, user dom
 		draft.Review = nil
 		draft.Decision = ""
 		draft.Body = injectAssistantDraftProjectID(draft.Tool, draft.Body, projectID)
-		draft.Warnings = h.assistantDraftWarnings(draft)
+		draft.Warnings = h.assistantDraftWarnings(projectID, draft)
 		if mode == AssistantApprovalAssisted {
 			draft.Auto = true
 			if len(draft.Warnings) > 0 {
@@ -261,7 +261,7 @@ func assistantDraftRefID(d assistantDraft) string {
 
 // assistantDraftWarnings 复刻 catalog 删除端点的引用检查，在用户确认前
 // 预先给出依赖冲突警告。返回空切片表示当前没有已知冲突。
-func (h *assistantHandlers) assistantDraftWarnings(d assistantDraft) []string {
+func (h *assistantHandlers) assistantDraftWarnings(projectID string, d assistantDraft) []string {
 	if h == nil || h.repo == nil {
 		return nil
 	}
@@ -323,7 +323,7 @@ func (h *assistantHandlers) assistantDraftWarnings(d assistantDraft) []string {
 		}
 		return sharedAssetWarnings("沙箱", item.Shared, h.workflowNamesReferencingSandbox(id), "流程")
 	case "workflows_delete":
-		return h.workflowDeleteWarnings(id)
+		return h.workflowDeleteWarnings(projectID, id)
 	default:
 		return nil
 	}
@@ -331,10 +331,10 @@ func (h *assistantHandlers) assistantDraftWarnings(d assistantDraft) []string {
 
 // workflowDeleteWarnings 汇总删除 LOOP 前的冲突：通用模板不可删、仍有进行中的
 // 运行、仍被未关闭的 Issue 绑定。
-func (h *assistantHandlers) workflowDeleteWarnings(id string) []string {
+func (h *assistantHandlers) workflowDeleteWarnings(projectID, id string) []string {
 	workflow, ok := h.workflowCatalog().Workflow(id)
-	if !ok {
-		return []string{fmt.Sprintf("LOOP %s 不存在，执行将失败", id)}
+	if !ok || !workflow.Generic && workflow.ProjectID != projectID {
+		return []string{fmt.Sprintf("当前项目中不存在 LOOP %s，执行将失败", id)}
 	}
 	out := []string{}
 	if workflow.Generic {
@@ -348,7 +348,7 @@ func (h *assistantHandlers) workflowDeleteWarnings(id string) []string {
 		out = append(out, fmt.Sprintf("该 LOOP 还有 %d 个进行中的运行，请先终止后再删除", running))
 	}
 	if len(boundIssues) > 0 {
-		out = append(out, fmt.Sprintf("该 LOOP 仍被 %d 个未关闭的 Issue 绑定（%s），请先改绑", len(boundIssues), strings.Join(boundIssues, "、")))
+		out = append(out, h.workflowIssueBindingWarning(workflow, boundIssues))
 	}
 	return out
 }

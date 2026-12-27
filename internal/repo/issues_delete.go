@@ -73,6 +73,42 @@ func (r *IssuesRepo) DeleteIssue(id string) error {
 // DeleteIssueAfterRunCleanup rechecks the deletion conditions and removes the
 // issue, comments, images and tasks atomically after the engine has cleaned all runs.
 func (r *IssuesRepo) DeleteIssueAfterRunCleanup(id string, mode IssueDeletionMode) error {
+	return r.deleteIssueAfterRunCleanup(id, mode, nil)
+}
+
+// DeleteConversationDraft checks the original project, origin and delivery
+// under the issue lock that also serializes dispatch reservations.
+func (r *IssuesRepo) DeleteConversationDraft(id, projectID, conversationID string) error {
+	if id == "" || conversationID == "" {
+		return issuestore.ErrIssueScopeChanged
+	}
+	return r.deleteIssueAfterRunCleanup(id, IssueDeleteUnsuccessful, func(tx *gorm.DB) error {
+		var row issueRow
+		if err := tx.Where("id = ?", id).Take(&row).Error; err != nil {
+			return err
+		}
+		var issue domain.Issue
+		if err := jsonUnmarshal(row.Payload, &issue); err != nil {
+			return err
+		}
+		if issue.ID != id || issue.ProjectID != projectID || issue.ConversationSessionID != conversationID {
+			return issuestore.ErrIssueScopeChanged
+		}
+		if issue.ConversationDeliveryCommitted() {
+			return ErrIssueSucceeded
+		}
+		dispatched, err := issueHasTasks(tx, id)
+		if err != nil {
+			return err
+		}
+		if dispatched {
+			return ErrIssueForceRequired
+		}
+		return nil
+	})
+}
+
+func (r *IssuesRepo) deleteIssueAfterRunCleanup(id string, mode IssueDeletionMode, verify func(*gorm.DB) error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.DB.Transaction(func(tx *gorm.DB) error {
@@ -82,6 +118,11 @@ func (r *IssuesRepo) DeleteIssueAfterRunCleanup(id string, mode IssueDeletionMod
 		}
 		if len(ids) > 0 {
 			return fmt.Errorf("请先清理需求的历史运行记录")
+		}
+		if verify != nil {
+			if err := verify(tx); err != nil {
+				return err
+			}
 		}
 		if err := r.tasks.deleteIssueTasks(tx, id); err != nil {
 			return err

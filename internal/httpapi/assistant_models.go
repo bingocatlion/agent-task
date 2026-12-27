@@ -341,7 +341,7 @@ func (h *assistantHandlers) models(c *gin.Context) {
 			runnerLogin = make(map[string]bool)
 			for i := range catalog.Engines {
 				engine := catalog.Engines[i].ID
-				if scheduleLoginRunner(h.repo, user.ID, projectID, engine).ID != "" {
+				if h.scheduleLoginRunner(user.ID, projectID, engine).ID != "" {
 					runnerLogin[engine] = true
 					catalog.Engines[i].Configured = true
 				}

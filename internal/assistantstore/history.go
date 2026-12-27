@@ -57,6 +57,13 @@ type History interface {
 	DeleteAssistantSession(ownerID int64, id string) error
 }
 
+// HistoryMaintenance reads the same conversation catalog that cleanup mutates.
+type HistoryMaintenance interface {
+	ListAssistantSessionsBySource(source string) []domain.AssistantSession
+	ListAssistantSessionsByTask(source, taskID string) []domain.AssistantSession
+	AssistantSessionIDs() ([]string, error)
+}
+
 // RunAssistantSessionID is the stable ID for a LOOP run's root conversation.
 func RunAssistantSessionID(runID string) string {
 	sum := sha256.Sum256([]byte(runID))

@@ -7,6 +7,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
 
@@ -167,8 +168,92 @@ func TestConversationIssueDelivered(t *testing.T) {
 		{"legacy MR", domain.Issue{Status: "in_progress", DeliveryMRURL: "https://git.example.com/g/web/merge_requests/1"}, true},
 		{"merged", domain.Issue{Status: "in_progress", DeliveryState: "merged"}, true},
 	} {
-		if got := conversationIssueDelivered(tc.issue); got != tc.want {
+		if got := tc.issue.ConversationDeliveryCommitted(); got != tc.want {
 			t.Errorf("%s: delivered = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestDeletingConversationSettlesSelectedWorkspacesOnly(t *testing.T) {
+	t.Setenv("AGENTFLOW_ASSISTANT_DIR", t.TempDir())
+	primary, selected := cvAStore(t), cvAStore(t)
+	const userID = 481
+	const sessionID, projectID = "selected-cleanup-session", "selected-cleanup-project"
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, store := range []*repo.Store{primary, selected} {
+		must(store.PutProject(domain.Project{ID: projectID, Name: "Cleanup project", OwnerID: userID}))
+		must(store.PutProject(domain.Project{ID: "moved-workspace-project", Name: "Other project", OwnerID: 482}))
+		for _, id := range []string{"draft-issue", "delivered-issue", "borrowed-workspace-issue"} {
+			status := "in_progress"
+			if store == selected && id == "delivered-issue" {
+				status = "in_review"
+			}
+			must(store.PutIssue(domain.Issue{ID: id, ProjectID: projectID, Title: id, Status: status, ConversationSessionID: sessionID}))
+		}
+	}
+	for _, entry := range []struct {
+		id, issue string
+		owned     bool
+	}{
+		{"draft-workspace", "draft-issue", true},
+		{"delivered-workspace", "delivered-issue", true},
+		{"moved-workspace", "", true},
+		{"borrowed-workspace", "borrowed-workspace-issue", false},
+	} {
+		run := domain.Run{ID: entry.id, Kind: domain.RunKindWorkspace, WorkflowID: domain.ConversationWorkspaceWorkflowID, Status: "waiting",
+			ExecutionContext: domain.TelemetryContext{ProjectID: projectID, IssueID: entry.issue, ResponsibleUserID: userID}}
+		if entry.id == "borrowed-workspace" {
+			run.Status = "cancelled"
+		}
+		must(primary.PutRun(run))
+		if entry.id == "moved-workspace" {
+			run.ExecutionContext.ProjectID, run.ExecutionContext.ResponsibleUserID = "moved-workspace-project", 482
+		}
+		must(selected.PutRun(run))
+	}
+	session := domain.AssistantSession{ID: sessionID, Title: "Selected cleanup", ProjectID: projectID, IssueID: "borrowed-workspace-issue"}
+	must(selected.PutAssistantSession(userID, session))
+	must(primary.PutAssistantSession(userID, session))
+	for _, store := range []*repo.Store{selected, primary} {
+		for _, id := range []string{"draft-workspace", "delivered-workspace", "moved-workspace"} {
+			must(store.SetAssistantSessionWorkspaceRun(userID, sessionID, projectID, id, true))
+		}
+	}
+	d := &deps{repo: primary, historyStore: selected.AssistantRepo,
+		engine: engine.New(selected, runtime.NewManager(t.TempDir()))}
+	ExecutionHTTPStorage{Projects: selected.ProjectsRepo, Runs: selected.RunsRepo, Issues: selected.IssuesRepo, Workspaces: selected.RunsRepo}.configure(d)
+	h := &assistantHandlers{deps: d}
+	must(h.deleteConversation(userID, sessionID))
+	if _, found := selected.AssistantSession(userID, sessionID); found {
+		t.Error("selected conversation remains")
+	}
+	if _, found := selected.RunState("draft-workspace"); found {
+		t.Error("selected undelivered workspace remains")
+	}
+	if _, found := selected.Issue("draft-issue"); found {
+		t.Error("selected conversation draft remains")
+	}
+	for id, status := range map[string]string{"delivered-workspace": "cancelled", "moved-workspace": "waiting", "borrowed-workspace": "cancelled"} {
+		if run, found := selected.RunState(id); !found || run.Status != status {
+			t.Errorf("selected %s got state %q, present %t, want %q", id, run.Status, found, status)
+		}
+	}
+	for _, id := range []string{"delivered-issue", "borrowed-workspace-issue"} {
+		if _, found := selected.Issue(id); !found {
+			t.Errorf("selected issue %s should have been kept", id)
+		}
+	}
+	for _, id := range []string{"draft-workspace", "delivered-workspace", "moved-workspace"} {
+		if run, found := primary.RunState(id); !found || run.Status != "waiting" {
+			t.Errorf("conversation cleanup changed legacy run %s, state %q, present %t", id, run.Status, found)
+		}
+	}
+	if _, found := primary.Issue("draft-issue"); !found {
+		t.Error("conversation cleanup removed a legacy issue with the same ID")
 	}
 }

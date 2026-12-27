@@ -41,6 +41,40 @@ func testIssueStoreContract(t *testing.T, open func() (*Store, error)) {
 		t.Fatal("expected a fresh execution issue fixture")
 	}
 
+	t.Run("conversation draft deletion protects changed scope and delivery", func(t *testing.T) {
+		const projectID, conversationID = "draft-delete-project", "draft-delete-conversation"
+		for _, test := range []struct {
+			id, project, conversation, status string
+			dispatched                        bool
+			want                              error
+		}{
+			{id: "moved", project: "new-project", conversation: conversationID, want: issuestore.ErrIssueScopeChanged},
+			{id: "relinked", project: projectID, conversation: "new-conversation", want: issuestore.ErrIssueScopeChanged},
+			{id: "delivered", project: projectID, conversation: conversationID, status: "in_review", want: issuestore.ErrIssueSucceeded},
+			{id: "dispatched", project: projectID, conversation: conversationID, dispatched: true, want: issuestore.ErrIssueForceRequired},
+			{id: "original-draft", project: projectID, conversation: conversationID},
+		} {
+			t.Run(test.id, func(t *testing.T) {
+				id := "conversation-draft-delete-" + test.id
+				if err := writes.PutIssue(domain.Issue{ID: id, Title: test.id, ProjectID: test.project,
+					ConversationSessionID: test.conversation, Status: test.status}); err != nil {
+					t.Fatal(err)
+				}
+				if test.dispatched {
+					if err := first.PutTask(domain.Task{ID: id + "-task", IssueID: id, Status: "failed"}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := second.IssuesRepo.DeleteConversationDraft(id, projectID, conversationID); !errors.Is(err, test.want) {
+					t.Fatalf("delete error = %v, want %v", err, test.want)
+				}
+				if _, found := peer.Issue(id); found != (test.want != nil) {
+					t.Fatalf("issue present = %t after result %v", found, test.want)
+				}
+			})
+		}
+	})
+
 	t.Run("latest task for exact Run identity", func(t *testing.T) {
 		for i, run := range []string{"run-a", "run-a", "run-A", ""} {
 			task := domain.Task{ID: fmt.Sprintf("link-%d", i), IssueID: fmt.Sprintf("issue-%d", i), RunID: run}

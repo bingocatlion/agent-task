@@ -215,11 +215,12 @@ func (h *scheduleHandlers) bindScheduleRunAs(c *gin.Context, job *domain.Schedul
 	if !ok || current == nil || current.ID <= 0 {
 		return true
 	}
-	self, ok := h.repo.User(current.ID)
+	self, ok := h.assistantAccount(current.ID, current.LoginName)
 	if !ok {
-		return true
+		c.JSON(http.StatusForbidden, gin.H{"error": "当前用户不可用"})
+		return false
 	}
-	model := scheduledAssistantDefault(h.repo, self, job.ProjectID, requestedModel)
+	model := h.scheduledAssistantDefault(self, job.ProjectID, requestedModel)
 	if model != requestedModel && !scheduleRunConfigUnchanged(prior, *job) {
 		job.AssistantModel = model
 	}
@@ -242,7 +243,7 @@ func (h *scheduleHandlers) bindScheduleRunAs(c *gin.Context, job *domain.Schedul
 		c.JSON(200, stored)
 		return true
 	}
-	_, shared, ok := scheduleCredentialUser(h.repo, self, job.ProjectID, engine)
+	_, shared, ok := h.scheduleCredentialUser(self, job.ProjectID, engine)
 	if !ok {
 		if stopOnly() {
 			return false

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/assistantstore"
 	"agentflow/internal/domain"
 )
 
@@ -70,7 +71,11 @@ func (h *assistantHandlers) pruneScheduledAssistantSessions(now time.Time) int {
 	if h == nil || h.repo == nil {
 		return 0
 	}
-	items := h.repo.ListAssistantSessionsBySource(domain.AssistantSourceScheduled)
+	history, ok := h.historyStorage().(assistantstore.HistoryMaintenance)
+	if !ok {
+		return 0
+	}
+	items := history.ListAssistantSessionsBySource(domain.AssistantSourceScheduled)
 	groups := make(map[string][]domain.AssistantSession, len(items))
 	for _, item := range items {
 		key := strings.TrimSpace(item.TaskID)
@@ -108,7 +113,11 @@ func (h *assistantHandlers) pruneScheduledTaskSessions(job domain.ScheduleJob) i
 	if keep <= 0 {
 		return 0
 	}
-	group := h.repo.ListAssistantSessionsByTask(domain.AssistantSourceScheduled, job.ID)
+	history, ok := h.historyStorage().(assistantstore.HistoryMaintenance)
+	if !ok {
+		return 0
+	}
+	group := history.ListAssistantSessionsByTask(domain.AssistantSourceScheduled, job.ID)
 	if len(group) <= keep {
 		return 0
 	}
@@ -167,7 +176,11 @@ func (h *assistantHandlers) pruneOrphanSharedRoots(now time.Time) int {
 	if err != nil {
 		return 0
 	}
-	ids, err := h.repo.AssistantSessionIDs()
+	history, ok := h.historyStorage().(assistantstore.HistoryMaintenance)
+	if !ok {
+		return 0
+	}
+	ids, err := history.AssistantSessionIDs()
 	if err != nil {
 		log.Printf("assistant shared root cleanup skipped: %v", err)
 		return 0
@@ -207,7 +220,11 @@ func (h *assistantHandlers) deleteScheduledSessions(taskID, keepID string, owner
 	if h == nil || h.repo == nil || taskID == "" {
 		return
 	}
-	for _, item := range h.repo.ListAssistantSessionsByTask(domain.AssistantSourceScheduled, taskID) {
+	history, ok := h.historyStorage().(assistantstore.HistoryMaintenance)
+	if !ok {
+		return
+	}
+	for _, item := range history.ListAssistantSessionsByTask(domain.AssistantSourceScheduled, taskID) {
 		if item.ID == keepID || (ownerID > 0 && item.UserID != ownerID) || (!before.IsZero() && !item.CreatedAt.Before(before)) {
 			continue
 		}

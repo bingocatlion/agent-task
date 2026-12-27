@@ -137,8 +137,12 @@ func (r *TasksRepo) deleteIssueTasks(tx *gorm.DB, issueID string) error {
 // IssueHasTasks reports whether the issue was ever dispatched: every LOOP
 // dispatch reserves a Task first, and nothing else creates one.
 func (r *TasksRepo) IssueHasTasks(issueID string) (bool, error) {
+	return issueHasTasks(r.DB, issueID)
+}
+
+func issueHasTasks(db *gorm.DB, issueID string) (bool, error) {
 	var n int64
-	if err := r.DB.Model(&taskRow{}).Where("issue_id = ? AND (COALESCE(status, '') <> ? OR COALESCE(run_id, '') <> '')", issueID,
+	if err := db.Model(&taskRow{}).Where("issue_id = ? AND (COALESCE(status, '') <> ? OR COALESCE(run_id, '') <> '')", issueID,
 		issuestore.TaskStatusDispatchAbandoned).Limit(1).Count(&n).Error; err != nil {
 		return false, err
 	}

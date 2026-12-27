@@ -81,11 +81,16 @@ func (h *assistantHandlers) putTask(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "请先在顶栏选择项目后再保存定时任务"})
 		return
 	}
-	if _, ok := h.repo.Project(task.ProjectID); !ok {
+	project, found, err := h.scheduleProjectMembership(task.ProjectID)
+	if err != nil {
+		c.JSON(503, gin.H{"error": err.Error()})
+		return
+	}
+	if !found {
 		c.JSON(404, gin.H{"error": "项目不存在"})
 		return
 	}
-	if !h.workbenchProjectAllowed(c, task.ProjectID, current.ID) {
+	if !workbenchProjectAllowsUser(project, current.ID, h.isPlatformAdmin(c.Request)) {
 		c.JSON(403, gin.H{"error": "无权访问项目"})
 		return
 	}
@@ -141,11 +146,11 @@ func (h *assistantHandlers) runTaskNow(c *gin.Context) {
 		c.JSON(401, gin.H{"error": "请先登录后使用 AI 助手"})
 		return
 	}
-	user, ok := h.repo.User(current.ID)
+	user, ok := h.assistantAccount(current.ID, current.LoginName)
 	task, err := loadAssistantTask(h.scheduledTaskStorage(), current.ID, c.Param("id"))
-	model := scheduledAssistantDefault(h.repo, user, task.ProjectID, task.Model)
+	model := h.scheduledAssistantDefault(user, task.ProjectID, task.Model)
 	engine, _ := assistantModelEngine(model)
-	if !ok || !scheduleHasPersonalCredential(h.repo, user, task.ProjectID, engine) {
+	if !ok || !h.scheduleHasPersonalCredential(user, task.ProjectID, engine) {
 		msg := assistantEngineMissingKey(engine)
 		if assistantModelUnspecified(model) {
 			msg = errFeatureCredentials.Error()
@@ -194,7 +199,7 @@ func (h *assistantHandlers) tickAssistantTasks() {
 		return
 	}
 	for _, item := range due {
-		user, ok := h.repo.User(item.UserID)
+		user, ok := h.assistantAccount(item.UserID, "")
 		if !ok {
 			continue
 		}
@@ -290,9 +295,9 @@ func (h *assistantHandlers) executeScheduledTurn(ctx context.Context, user domai
 		task.LastError = ""
 		task.LastRunAt = time.Now().UTC()
 	}
-	model := scheduledAssistantDefault(h.repo, user, task.ProjectID, task.Model)
+	model := h.scheduledAssistantDefault(user, task.ProjectID, task.Model)
 	engine, _ := assistantModelEngine(model)
-	machine := scheduleLoginRunner(h.repo, user.ID, task.ProjectID, engine)
+	machine := h.scheduleLoginRunner(user.ID, task.ProjectID, engine)
 	machineOffline := machine.ID != "" && machine.Status != domain.RunnerStatusOnline
 	fail := func(msg string) error {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -334,7 +339,7 @@ func (h *assistantHandlers) executeScheduledTurn(ctx context.Context, user domai
 	// A pinned conversation continues while it belongs to this job and its
 	// bound runner remains authorized. A fresh conversation may use the fallback.
 	if id := policy.Continue; id != "" {
-		if prev, ok := h.repo.AssistantSession(user.ID, id); ok && prev.Source == origin.Source &&
+		if prev, ok := h.historyStorage().AssistantSession(user.ID, id); ok && prev.Source == origin.Source &&
 			prev.TaskID == origin.TaskID && prev.ProjectID == task.ProjectID &&
 			h.canUseBoundExecutionTarget(prev.Execution(), task.ProjectID, user.ID, true) {
 			pending = prev
@@ -393,9 +398,11 @@ func (h *assistantHandlers) readScheduledTurn(user domain.User, task *assistantT
 		task.LastStatus, task.LastError = "error", msg
 		return errors.New(msg)
 	}
-	session, ok := h.repo.AssistantSession(user.ID, g.SessionID)
+	history := h.historyStorage()
+	session, ok := history.AssistantSession(user.ID, g.SessionID)
 	var reply *assistantMessage
-	if ok && len(session.Messages) > prompts && session.Messages[prompts].Role == "assistant" {
+	if ok && session.ID == g.SessionID && session.ProjectID == g.ProjectID && len(session.Messages) > prompts &&
+		session.Messages[prompts].Role == "assistant" && session.Messages[prompts].GenerationID == g.ID {
 		reply = &session.Messages[prompts]
 	}
 	if reply == nil || reply.Unfinished != "" {
@@ -421,10 +428,10 @@ func (h *assistantHandlers) readScheduledTurn(user domain.User, task *assistantT
 		var payload map[string]any
 		if json.Unmarshal([]byte(reply.Content), &payload) == nil {
 			payload["message"] = message
-			reply.Content = jsonObject(payload)
-			// Keep the title stored now; the user may have renamed it during the run.
-			session.TitleEdited = false
-			if err := saveAssistantConversation(h.repo, user.ID, session); err != nil {
+			expected := session
+			session.Messages = append([]assistantMessage(nil), expected.Messages...)
+			session.Messages[prompts].Content = jsonObject(payload)
+			if err := history.PutAssistantSessionIfUnchanged(user.ID, session, expected); err != nil {
 				log.Printf("scheduled assistant notification strip session=%s: %v", g.SessionID, err)
 			}
 		}

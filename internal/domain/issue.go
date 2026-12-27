@@ -249,6 +249,13 @@ func (i Issue) DeliveryLocked() bool {
 	return strings.EqualFold(strings.TrimSpace(i.DeliveryState), "merged")
 }
 
+// ConversationDeliveryCommitted preserves work handed in before its
+// originating conversation is removed.
+func (i Issue) ConversationDeliveryCommitted() bool {
+	return i.Completed() || i.DeliveryLocked() || len(i.DeliveryMRList()) > 0 ||
+		strings.EqualFold(strings.TrimSpace(i.Status), "in_review")
+}
+
 // DeliveryLockedLabel is the user-facing stage label for a delivery-locked issue.
 // MR wording requires a real MR link. Historical manual close stored
 // deliveryMrState=closed without a link, and that is not an MR.

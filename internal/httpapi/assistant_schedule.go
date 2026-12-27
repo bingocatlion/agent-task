@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
 	"agentflow/internal/schedule"
 )
 
@@ -108,7 +107,7 @@ func (h *assistantHandlers) runScheduleJobPromptResult(job domain.ScheduleJob, o
 	if err != nil {
 		return result, err
 	}
-	model := scheduledAssistantDefault(h.repo, user, job.ProjectID, job.AssistantModel)
+	model := h.scheduledAssistantDefault(user, job.ProjectID, job.AssistantModel)
 	if shared != nil {
 		// On the shared key a run only uses the models the administrator
 		// allows, and never silently switches to another one.
@@ -237,7 +236,7 @@ func (h *assistantHandlers) scheduleJobAssistantUser(job domain.ScheduleJob, mod
 		if id == 0 || h.repo == nil {
 			return
 		}
-		if user, ok := h.repo.User(id); ok {
+		if user, ok := h.assistantAccount(id, ""); ok {
 			candidates = append(candidates, user)
 		}
 	}
@@ -253,14 +252,14 @@ func (h *assistantHandlers) scheduleJobAssistantUser(job domain.ScheduleJob, mod
 	}
 	// Try each candidate's own credentials before considering the shared key.
 	for _, user := range candidates {
-		engine, _ := assistantModelEngine(scheduledAssistantDefault(h.repo, user, job.ProjectID, model))
-		if scheduleHasPersonalCredential(h.repo, user, job.ProjectID, engine) {
+		engine, _ := assistantModelEngine(h.scheduledAssistantDefault(user, job.ProjectID, model))
+		if h.scheduleHasPersonalCredential(user, job.ProjectID, engine) {
 			return user, nil, nil
 		}
 	}
 	engine, _ := assistantModelEngine(model)
 	for _, user := range candidates {
-		if user, shared, ok := scheduleCredentialUser(h.repo, user, job.ProjectID, engine); ok {
+		if user, shared, ok := h.scheduleCredentialUser(user, job.ProjectID, engine); ok {
 			return user, shared, nil
 		}
 	}
@@ -274,7 +273,7 @@ func (h *assistantHandlers) scheduleJobAssistantUser(job domain.ScheduleJob, mod
 // write to the project.
 func (h *assistantHandlers) scheduleJobRunAsUser(job domain.ScheduleJob, model string) (domain.User, []string, error) {
 	name := firstNonEmpty(job.RunAsName, fmt.Sprintf("用户 %d", job.RunAsUserID))
-	user, ok := h.repo.User(job.RunAsUserID)
+	user, ok := h.assistantAccount(job.RunAsUserID, "")
 	if !ok {
 		return domain.User{}, nil, fmt.Errorf("任务保存人 %s 的账号已不存在，请编辑并保存一次任务，以你的凭据执行", name)
 	}
@@ -285,8 +284,8 @@ func (h *assistantHandlers) scheduleJobRunAsUser(job domain.ScheduleJob, model s
 	if !(found && project.HasWritableMember(user.ID)) && !h.currentPlatformAdmin(user.LoginName, user.ID) {
 		return domain.User{}, nil, fmt.Errorf("%s 已不是该项目的可写成员，请编辑并保存一次任务，以你的凭据执行", name)
 	}
-	engine, _ := assistantModelEngine(scheduledAssistantDefault(h.repo, user, job.ProjectID, model))
-	runUser, shared, ok := scheduleCredentialUser(h.repo, user, job.ProjectID, engine)
+	engine, _ := assistantModelEngine(h.scheduledAssistantDefault(user, job.ProjectID, model))
+	runUser, shared, ok := h.scheduleCredentialUser(user, job.ProjectID, engine)
 	if !ok {
 		if assistantModelUnspecified(model) {
 			return domain.User{}, nil, fmt.Errorf("任务保存人 %s 缺少可用的执行器凭据，请在个人配置中设置", name)
@@ -304,31 +303,32 @@ func (h *assistantHandlers) scheduleJobRunAsUser(job domain.ScheduleJob, model s
 
 // scheduleLoginRunner resolves the actor's personal default machine for the
 // task's project. At run time an offline machine uses the API Key path.
-func scheduleLoginRunner(r *repo.Store, userID int64, projectID, engine string) domain.Runner {
-	if r == nil || userID <= 0 || !assistantSupportsRunnerLogin(engine) {
+func (d deps) scheduleLoginRunner(userID int64, projectID, engine string) domain.Runner {
+	if userID <= 0 || !assistantSupportsRunnerLogin(engine) || (d.repo == nil && d.runnerTeamStore == nil) {
 		return domain.Runner{}
 	}
-	id := r.DefaultRunner(userID)
+	runners := d.runnerTeamAccess()
+	id := runners.ResolveRunnerDefaults(userID, "").PersonalRunnerID
 	if id == "" {
 		return domain.Runner{}
 	}
-	machine, ok := r.Runner(id)
-	if !ok || machine.OwnerUserID != userID || !machine.SupportsCLISettings() ||
+	machine, ok := runners.Runner(id)
+	if !ok || machine.ID != id || machine.OwnerUserID != userID || !machine.SupportsCLISettings() ||
 		!machine.SupportsProvider(engine) || !runnerUsesLocalLogin(machine, engine) ||
-		!r.CanUseRunner(machine, projectID, userID) {
+		!runners.CanUseRunner(machine, projectID, userID) {
 		return domain.Runner{}
 	}
 	return machine
 }
 
-func scheduleHasPersonalCredential(r *repo.Store, user domain.User, projectID, engine string) bool {
+func (d deps) scheduleHasPersonalCredential(user domain.User, projectID, engine string) bool {
 	key, _ := assistantEngineCredential(user, engine)
-	return key != "" || scheduleLoginRunner(r, user.ID, projectID, engine).ID != ""
+	return key != "" || d.scheduleLoginRunner(user.ID, projectID, engine).ID != ""
 }
 
 // Keep explicit schedule selections, including a CLI's own default. Unset
 // legacy selections can use the actor's default or another available CLI.
-func scheduledAssistantDefault(r *repo.Store, user domain.User, projectID, model string) string {
+func (d deps) scheduledAssistantDefault(user domain.User, projectID, model string) string {
 	model = strings.TrimSpace(model)
 	if !assistantModelUnspecified(model) {
 		return model
@@ -337,7 +337,7 @@ func scheduledAssistantDefault(r *repo.Store, user domain.User, projectID, model
 		return preferred
 	}
 	for _, option := range assistantEngineOptions(user, false) {
-		if !scheduleHasPersonalCredential(r, user, projectID, option.ID) {
+		if !d.scheduleHasPersonalCredential(user, projectID, option.ID) {
 			continue
 		}
 		if option.ID == assistantEngineCodeBuddy {
@@ -351,14 +351,14 @@ func scheduledAssistantDefault(r *repo.Store, user domain.User, projectID, model
 
 // scheduleCredentialUser keeps the actor's identity, substituting only the
 // CodeBuddy key and its environment when the platform sponsors the run.
-func scheduleCredentialUser(r *repo.Store, user domain.User, projectID, engine string) (domain.User, []string, bool) {
-	if scheduleHasPersonalCredential(r, user, projectID, engine) {
+func (d deps) scheduleCredentialUser(user domain.User, projectID, engine string) (domain.User, []string, bool) {
+	if d.scheduleHasPersonalCredential(user, projectID, engine) {
 		return user, nil, true
 	}
-	if engine != assistantEngineCodeBuddy || r == nil {
+	if engine != assistantEngineCodeBuddy || d.repo == nil {
 		return user, nil, false
 	}
-	key, found := r.SharedCodeBuddyKey()
+	key, found := d.repo.SharedCodeBuddyKey()
 	if !found || strings.TrimSpace(key.APIKey) == "" || len(key.Models) == 0 || (key.SponsorID != 0 && key.SponsorID == user.ID) {
 		return user, nil, false
 	}

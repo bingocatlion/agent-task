@@ -1123,6 +1123,8 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 		SupportsTaskAttempt         bool     `json:"supportsTaskAttempt"`
 		SupportsGitSSHKnownHosts    bool     `json:"supportsGitSshKnownHosts"`
 		SupportsDockerSandboxLimits bool     `json:"supportsDockerSandboxLimits"`
+		SupportsFamilyTasks         bool     `json:"supportsFamilyTasks"`
+		FamilyAfter                 int64    `json:"familyAfter"`
 	}
 	if !decode(c, &input) {
 		return
@@ -1148,8 +1150,35 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 		}
 		return nil
 	}
+	family, supportsFamily := h.taskStore.(runnertaskstore.FamilyRunnerTasks)
+	familyEnabled := supportsFamily && family.FamilyTasksEnabled() && input.SupportsFamilyTasks &&
+		slices.Contains(input.AvailableRuntimes, "terminal")
+	familyAfter := max(input.FamilyAfter, 0)
+	var offer runnertaskstore.FamilyOffer
+	offerFamily := func() (domain.RunnerTask, bool, error) {
+		if !familyEnabled {
+			return domain.RunnerTask{}, false, nil
+		}
+		candidate, next, err := family.OfferFamilyTask(c.Request.Context(), runner, familyAfter)
+		if err != nil {
+			return domain.RunnerTask{}, false, err
+		}
+		offer = candidate
+		if offer.TaskID == "" {
+			familyAfter = next
+		}
+		return domain.RunnerTask{}, offer.TaskID != "", nil
+	}
+	noClaim := func() {
+		if familyEnabled {
+			c.Header("Cache-Control", "no-store")
+			c.JSON(http.StatusOK, gin.H{"familyNext": familyAfter})
+			return
+		}
+		c.Status(http.StatusNoContent)
+	}
 	writeClaimError := func(err error) {
-		if errors.Is(err, errRunnerClaimSessionChanged) {
+		if errors.Is(err, errRunnerClaimSessionChanged) || errors.Is(err, runnertaskstore.ErrRunnerSessionChanged) {
 			writeInvalidRunnerSession(c)
 			return
 		}
@@ -1167,12 +1196,18 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 		firstClaim = false
 		if input.Preflight {
 			available, err := h.taskStore.RunnerTaskAvailable(runner.ID, input.AvailableRuntimes, input.SupportsTaskAttempt)
-			return domain.RunnerTask{}, available, err
+			if available || err != nil {
+				return domain.RunnerTask{}, available, err
+			}
+			return offerFamily()
 		}
 		for {
 			task, claimed, err := h.taskStore.ClaimRunnerTask(runner.ID, input.AvailableRuntimes, time.Now().UTC(), runnerTaskLeaseTTL, input.SupportsTaskAttempt)
-			if err != nil || !claimed {
-				return task, claimed, err
+			if err != nil {
+				return task, false, err
+			}
+			if !claimed {
+				return offerFamily()
 			}
 			if task.Sandbox != nil {
 				profile := task.Sandbox.Profile
@@ -1216,7 +1251,20 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 				writeClaimError(err)
 				return
 			}
+			if offer.TaskID != "" {
+				c.JSON(http.StatusOK, gin.H{"taskAvailable": true, "familyNext": familyAfter})
+				return
+			}
 			c.JSON(http.StatusOK, map[string]bool{"taskAvailable": true})
+			return
+		}
+		if offer.TaskID != "" {
+			if err := verifySession(); err != nil {
+				writeClaimError(err)
+				return
+			}
+			c.Header("Cache-Control", "no-store")
+			c.JSON(http.StatusOK, gin.H{"familyOffer": offer})
 			return
 		}
 		if len(task.ProjectCredentialEnv) > 0 {
@@ -1265,12 +1313,12 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 			return
 		}
 		if input.NoWait {
-			c.Status(http.StatusNoContent)
+			noClaim()
 			return
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
-			c.Status(http.StatusNoContent)
+			noClaim()
 			return
 		}
 		// Register before the second claim. This closes the race where a task

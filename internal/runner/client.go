@@ -12,9 +12,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runnertaskstore"
 
 	"github.com/gorilla/websocket"
 )
@@ -30,6 +32,11 @@ type Client struct {
 	http    *http.Client
 	mu      sync.RWMutex
 	session string
+
+	familyClaimMu    sync.Mutex
+	familyPending    runnertaskstore.FamilyClaim
+	familyExecutions sync.Map
+	familyAfter      atomic.Int64
 }
 
 func NewClient(serverURL string) *Client {
@@ -88,6 +95,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	} else if strings.HasPrefix(path, "/runners/tasks/") {
 		setRunnerTaskAttempt(req)
 	}
+	setFamilyTaskRequest(req)
 	if session := c.sessionToken(); session != "" {
 		req.Header.Set("Authorization", "Bearer "+session)
 	}
@@ -106,9 +114,12 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	if path == runnerTaskClaimPath {
 		responseLimit += domain.RunnerSSHKnownHostsWireLimit + domain.RunnerTaskAssetWireLimit
 	}
-	payload, _ := io.ReadAll(io.LimitReader(resp.Body, responseLimit))
+	payload, readErr := io.ReadAll(io.LimitReader(resp.Body, responseLimit))
 	if resp.StatusCode >= 400 {
 		return runnerResponseError(method, path, resp.StatusCode, payload)
+	}
+	if readErr != nil && out != nil {
+		return readErr
 	}
 	if out != nil && len(payload) > 0 {
 		if err := json.Unmarshal(payload, out); err != nil {
@@ -237,17 +248,25 @@ type ClaimRequest struct {
 	SupportsTaskAttempt         bool     `json:"supportsTaskAttempt,omitempty"`
 	SupportsGitSSHKnownHosts    bool     `json:"supportsGitSshKnownHosts,omitempty"`
 	SupportsDockerSandboxLimits bool     `json:"supportsDockerSandboxLimits,omitempty"`
+	SupportsFamilyTasks         bool     `json:"supportsFamilyTasks,omitempty"`
+	FamilyAfter                 int64    `json:"familyAfter,omitempty"`
 }
 
 // WaitForTask long-polls without leasing work. Older servers ignore preflight
 // and return a leased task, which the daemon can still execute.
 func (c *Client) WaitForTask(ctx context.Context, req ClaimRequest) (bool, *domain.RunnerTask, error) {
+	if c.pendingFamilyTask() {
+		return true, nil, nil
+	}
+	req.SupportsFamilyTasks = true
+	req.FamilyAfter = c.familyAfter.Load()
 	req.Preflight = true
 	req.SupportsTaskAttempt = true
 	req.SupportsGitSSHKnownHosts = true
 	req.SupportsDockerSandboxLimits = true
 	var out struct {
 		TaskAvailable bool              `json:"taskAvailable"`
+		FamilyNext    *int64            `json:"familyNext"`
 		Task          domain.RunnerTask `json:"task"`
 	}
 	if err := c.do(ctx, http.MethodPost, runnerTaskClaimPath, req, &out); err != nil {
@@ -256,6 +275,9 @@ func (c *Client) WaitForTask(ctx context.Context, req ClaimRequest) (bool, *doma
 	if out.Task.ID != "" {
 		return true, &out.Task, nil
 	}
+	if out.FamilyNext != nil {
+		c.familyAfter.Store(*out.FamilyNext)
+	}
 	return out.TaskAvailable, nil, nil
 }
 
@@ -263,23 +285,34 @@ func (c *Client) WaitForTask(ctx context.Context, req ClaimRequest) (bool, *doma
 // is reported as (nil, false, nil); the caller simply polls again. The
 // context deadline must exceed the server long-poll timeout.
 func (c *Client) Claim(ctx context.Context, req ClaimRequest) (*domain.RunnerTask, bool, error) {
+	if c.pendingFamilyTask() {
+		return c.claimFamily(ctx, runnertaskstore.FamilyOffer{})
+	}
+	req.SupportsFamilyTasks = true
+	req.FamilyAfter = c.familyAfter.Load()
 	req.SupportsTaskAttempt = true
 	req.SupportsGitSSHKnownHosts = true
 	req.SupportsDockerSandboxLimits = true
 	var out struct {
-		Task domain.RunnerTask `json:"task"`
+		Task       domain.RunnerTask           `json:"task"`
+		Offer      runnertaskstore.FamilyOffer `json:"familyOffer"`
+		FamilyNext *int64                      `json:"familyNext"`
 	}
 	if err := c.do(ctx, http.MethodPost, runnerTaskClaimPath, req, &out); err != nil {
 		return nil, false, err
 	}
+	if out.FamilyNext != nil {
+		c.familyAfter.Store(*out.FamilyNext)
+	}
 	if out.Task.ID == "" {
-		return nil, false, nil
+		return c.claimFamily(ctx, out.Offer)
 	}
 	return &out.Task, true, nil
 }
 
 func (c *Client) StartTask(ctx context.Context, taskID string) error {
-	return c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/start", map[string]any{}, nil)
+	ctx, path := c.taskEndpoint(ctx, taskID, "start")
+	return c.do(ctx, http.MethodPost, path, map[string]any{}, nil)
 }
 
 type RenewResponse struct {
@@ -288,6 +321,9 @@ type RenewResponse struct {
 }
 
 func (c *Client) RenewLease(ctx context.Context, taskID string) (*RenewResponse, error) {
+	if family := c.familyExecution(taskID); family != nil {
+		return c.renewFamilyLease(ctx, taskID, family)
+	}
 	var out RenewResponse
 	if err := c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/lease/renew", map[string]any{}, &out); err != nil {
 		return nil, err
@@ -296,8 +332,13 @@ func (c *Client) RenewLease(ctx context.Context, taskID string) (*RenewResponse,
 }
 
 func (c *Client) TaskControl(ctx context.Context, taskID string) (*RenewResponse, error) {
+	ctx, path := c.taskEndpoint(ctx, taskID, "control")
+	method := http.MethodGet
+	if c.familyExecution(taskID) != nil {
+		method = http.MethodPost
+	}
 	var out RenewResponse
-	if err := c.do(ctx, http.MethodGet, "/runners/tasks/"+taskID+"/control", nil, &out); err != nil {
+	if err := c.do(ctx, method, path, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -343,7 +384,12 @@ func (c *Client) OpenControl(ctx context.Context) (*websocket.Conn, error) {
 }
 
 func (c *Client) SendEvents(ctx context.Context, taskID string, events []domain.RunnerTaskEvent) error {
-	return c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/events", map[string]any{"events": events}, nil)
+	ctx, path := c.taskEndpoint(ctx, taskID, "events")
+	body := map[string]any{"events": events}
+	if c.familyExecution(taskID) != nil {
+		return retryTaskTransfer(ctx, func() error { return c.do(ctx, http.MethodPost, path, body, nil) })
+	}
+	return c.do(ctx, http.MethodPost, path, body, nil)
 }
 
 type CompleteRequest struct {
@@ -356,7 +402,8 @@ type CompleteRequest struct {
 }
 
 func (c *Client) Complete(ctx context.Context, taskID string, req CompleteRequest) error {
-	return c.do(ctx, http.MethodPost, "/runners/tasks/"+taskID+"/complete", req, nil)
+	ctx, path := c.taskEndpoint(ctx, taskID, "complete")
+	return c.do(ctx, http.MethodPost, path, req, nil)
 }
 
 func (c *Client) UploadPreview(ctx context.Context, previewID, token string, body io.Reader) error {

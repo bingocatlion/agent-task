@@ -548,6 +548,7 @@ func (d *Daemon) claimTaskUncoordinated(ctx context.Context, providers []string,
 func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	defer atomic.AddInt32(&d.running, -1)
 	defer d.releaseManagedTask(task.ID)
+	defer d.client.familyExecutions.Delete(task.ID)
 	// A claim already owns a lease. Keep it alive while waiting for workspace
 	// locks, cloning repositories, creating sandboxes and collecting outputs too.
 	ctx, stopLease := d.keepTaskLease(ctx, task, leaseRenewInterval)
@@ -664,7 +665,7 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 		// An unacknowledged recoverable cleanup success retains its witness.
 		// Let its original lease expire instead of publishing a failed result.
 		cleanupCanReplay := result.outputs != nil && result.outputs.WorkspaceCleanupWitness != "" && result.status == domain.RunnerTaskSuccess
-		if !cleanupCanReplay && !errors.Is(err, ErrTaskLeaseLost) && !errors.Is(err, ErrUnauthorized) {
+		if c := d.client.familyExecution(task.ID); c == nil && !cleanupCanReplay && !errors.Is(err, ErrTaskLeaseLost) && !errors.Is(err, ErrUnauthorized) {
 			reportCtx, stop := context.WithTimeout(withRunnerTaskAttempt(context.Background(), task.Attempt), 10*time.Second)
 			defer stop()
 			report := CompleteRequest{Status: domain.RunnerTaskFailed, Error: fmt.Sprintf("%s：%.512s", domain.RunnerResultReportError, err.Error())}

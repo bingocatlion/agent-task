@@ -38,5 +38,6 @@ type FamilyRunnerTasks interface {
 	RenewFamilyTask(context.Context, domain.Runner, FamilyClaim, time.Time, time.Duration) (time.Time, error)
 	ControlFamilyTask(context.Context, domain.Runner, FamilyClaim) (domain.RunnerTask, error)
 	CompleteFamilyTask(context.Context, domain.Runner, FamilyClaim, domain.RunnerTask) error
+	AppendFamilyTaskEvents(context.Context, domain.Runner, FamilyClaim, []domain.RunnerTaskEvent) (int, error)
 	UploadFamilyTaskOutput(context.Context, domain.Runner, FamilyClaim, string, io.Reader) (domain.ArtifactBlob, error)
 }

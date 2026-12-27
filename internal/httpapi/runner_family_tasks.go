@@ -22,7 +22,7 @@ func registerFixedRunnerFamilyRoutes(g *gin.Engine, runner *runnersHandlers) {
 	}
 	prefix := "/runners/family-tasks"
 	g.POST(prefix+"/offer", runner.familyTaskOffer(store))
-	for _, action := range []string{"claim", "start", "renew", "control", "complete"} {
+	for _, action := range []string{"claim", "start", "renew", "control", "events", "complete"} {
 		g.POST(prefix+"/:id/"+action, runner.familyTaskAction(store, action))
 	}
 	g.PUT(prefix+"/:id/output", runner.familyTaskAction(store, "output"))
@@ -95,6 +95,16 @@ func (h *runnersHandlers) familyTaskAction(store runnertaskstore.FamilyRunnerTas
 			var task domain.RunnerTask
 			task, err = store.ControlFamilyTask(ctx, runner, claim)
 			reply = gin.H{"leaseUntil": task.LeaseUntil, "desiredState": task.DesiredState, "status": task.Status}
+		case "events":
+			var input struct {
+				Events []domain.RunnerTaskEvent `json:"events"`
+			}
+			if !decodeLimit(c, &input, 2<<20) {
+				return
+			}
+			var accepted int
+			accepted, err = store.AppendFamilyTaskEvents(ctx, runner, claim, input.Events)
+			reply = gin.H{"accepted": accepted}
 		case "complete":
 			var input struct {
 				Status   string                    `json:"status"`

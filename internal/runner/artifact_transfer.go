@@ -32,7 +32,11 @@ func (c *Client) openTaskInput(ctx context.Context, taskID, path string) (io.Rea
 }
 
 func (c *Client) taskArtifactRequest(ctx context.Context, method, taskID, action, path string, body io.Reader, size int64) (*http.Response, error) {
-	requestPath := "/runners/tasks/" + url.PathEscape(taskID) + "/" + action + "?path=" + url.QueryEscape(path)
+	if action == "output-file" && c.familyExecution(taskID) != nil {
+		action = "output"
+	}
+	ctx, endpoint := c.taskEndpoint(ctx, taskID, action)
+	requestPath := endpoint + "?path=" + url.QueryEscape(path)
 	if method == http.MethodPut && size == 0 {
 		body = http.NoBody
 	}
@@ -41,6 +45,7 @@ func (c *Client) taskArtifactRequest(ctx context.Context, method, taskID, action
 		return nil, err
 	}
 	setRunnerTaskAttempt(req)
+	setFamilyTaskRequest(req)
 	if method == http.MethodPut {
 		req.ContentLength = size
 		req.Header.Set("Content-Type", "application/octet-stream")

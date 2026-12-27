@@ -323,16 +323,6 @@ func (codec *scyllaReverseCodec) collectNewRun(command runCommand, row ScyllaMyS
 	if err != nil || !bytes.Equal(header, row.cell("run_header")) {
 		return errors.New("ScyllaDB reverse history cannot account for the native Run header")
 	}
-	var payload map[string]json.RawMessage
-	if err := json.Unmarshal(graph, &payload); err != nil {
-		return err
-	}
-	jsonField := func(name string) any {
-		if value, ok := payload[name]; ok {
-			return value
-		}
-		return nil
-	}
 	bucket := runstore.PlatformAdmissionBucketKey
 	if run.ConcurrencyExempt {
 		bucket = runstore.RunnerAdmissionBucketKey(scope.ExecutionRunnerID)
@@ -343,20 +333,7 @@ func (codec *scyllaReverseCodec) collectNewRun(command runCommand, row ScyllaMyS
 	if err != nil {
 		return err
 	}
-	if err := codec.add("runs", map[string]any{
-		"id": run.ID, "kind": run.Kind, "workflow_id": run.WorkflowID, "status": run.Status,
-		"quota_bucket": bucket, "quota_project_id": scope.ProjectID, "quota_parent_run_id": "", "quota_exempt": run.ConcurrencyExempt,
-		"admission_state": run.AdmissionState, "queue_entered_at": codec.date("runs.queue_entered_at", run.QueueEnteredAt),
-		"revision": int64(run.Revision), "input": run.Input, "human_context": run.HumanContext,
-		"cancel_requested": run.CancelRequested, "pause_requested": run.PauseRequested, "sandbox_id": run.SandboxID,
-		"repositories": jsonField("repositories"), "repository": jsonField("repository"), "snapshot": jsonField("workflowSnapshot"),
-		"execution_context": jsonField("executionContext"), "usage_json": jsonField("usage"), "tool_calls": int64(run.ToolCalls),
-		"telemetry_sequence": cursor, "log_sequence": cursor, "owner_instance_id": run.OwnerInstanceID, "lease_until": nil,
-		"execution_generation": int64(run.Generation), "workspace_host": run.WorkspaceHost, "workspace_root": run.WorkspaceRoot,
-		"workspace_editor_id": run.WorkspaceEditorID, "workspace_edit_until": nil,
-		"workspace_cleaned_at": codec.date("runs.workspace_cleaned_at", run.WorkspaceCleanedAt), "workspace_cleanup_not_before": nil,
-		"created_at": codec.date("runs.created_at", run.CreatedAt), "updated_at": codec.date("runs.updated_at", run.UpdatedAt),
-	}); err != nil {
+	if err := codec.addRunRow(run, graph, bucket, "", cursor, cursor); err != nil {
 		return err
 	}
 	// Scylla derives a native fixed dispatch's identity from its address
@@ -386,6 +363,33 @@ func (codec *scyllaReverseCodec) collectNewRun(command runCommand, row ScyllaMyS
 	return nil
 }
 
+func (codec *scyllaReverseCodec) addRunRow(run domain.Run, graph []byte, bucket, parent string, telemetry, logs int64) error {
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(graph, &payload); err != nil {
+		return err
+	}
+	jsonField := func(name string) any {
+		if value, ok := payload[name]; ok {
+			return value
+		}
+		return nil
+	}
+	return codec.add("runs", map[string]any{
+		"id": run.ID, "kind": run.Kind, "workflow_id": run.WorkflowID, "status": run.Status,
+		"quota_bucket": bucket, "quota_project_id": run.ExecutionContext.ProjectID, "quota_parent_run_id": parent, "quota_exempt": run.ConcurrencyExempt,
+		"admission_state": run.AdmissionState, "queue_entered_at": codec.date("runs.queue_entered_at", run.QueueEnteredAt),
+		"revision": int64(run.Revision), "input": run.Input, "human_context": run.HumanContext,
+		"cancel_requested": run.CancelRequested, "pause_requested": run.PauseRequested, "sandbox_id": run.SandboxID,
+		"repositories": jsonField("repositories"), "repository": jsonField("repository"), "snapshot": jsonField("workflowSnapshot"),
+		"execution_context": jsonField("executionContext"), "usage_json": jsonField("usage"), "tool_calls": int64(run.ToolCalls),
+		"telemetry_sequence": telemetry, "log_sequence": logs, "owner_instance_id": run.OwnerInstanceID, "lease_until": nil,
+		"execution_generation": int64(run.Generation), "workspace_host": run.WorkspaceHost, "workspace_root": run.WorkspaceRoot,
+		"workspace_editor_id": run.WorkspaceEditorID, "workspace_edit_until": nil,
+		"workspace_cleaned_at": codec.date("runs.workspace_cleaned_at", run.WorkspaceCleanedAt), "workspace_cleanup_not_before": nil,
+		"created_at": codec.date("runs.created_at", run.CreatedAt), "updated_at": codec.date("runs.updated_at", run.UpdatedAt),
+	})
+}
+
 func (codec *scyllaReverseCodec) checkWorkflow(run domain.Run) error {
 	for _, workflow := range codec.original.Workflows {
 		if workflow.Evidence.ID != run.WorkflowID || run.WorkflowSnapshot.ID != run.WorkflowID {
@@ -406,12 +410,17 @@ func (codec *scyllaReverseCodec) checkWorkflow(run domain.Run) error {
 }
 
 func (codec *scyllaReverseCodec) addRunGraphChildren(run domain.Run) error {
+	return codec.addRunGraphTimeline(run, false)
+}
+
+func (codec *scyllaReverseCodec) addRunGraphTimeline(run domain.Run, family bool) error {
 	for id, node := range run.Nodes {
-		if node == nil || node.NodeID != id || node.Attempt < 0 || node.ChildRunID != "" ||
+		if node == nil || node.NodeID != id || node.Attempt < 0 || node.ChildRunID != "" && !family ||
 			node.Status == "running" || node.Status == "waiting_approval" || node.Status == "pending_input" {
 			return errors.New("ScyllaDB reverse history found an unsettled or detached node")
 		}
-		if node.Approval != nil && (!codec.accounts[node.Approval.UserID] || node.Approval.Attempt != node.Attempt || node.Approval.ReworkCount != node.ReworkCount) {
+		if node.Approval != nil && (family && node.Approval.UserID <= 0 || !family && !codec.accounts[node.Approval.UserID] ||
+			node.Approval.Attempt != node.Attempt || node.Approval.ReworkCount != node.ReworkCount) {
 			return errors.New("ScyllaDB reverse history found an approval outside its native actor or attempt")
 		}
 		codec.requiresTextWidth("run_nodes.node_id", id, 64)

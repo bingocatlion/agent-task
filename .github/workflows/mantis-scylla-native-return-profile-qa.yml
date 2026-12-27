@@ -214,6 +214,7 @@ jobs:
               "family_runtime": "RECOMMISSION_CUTOVER_RUN_FAMILY_RUNTIME verified v46 install, independent receipt, original Runner, nested approval and cleanup",
               "family_return_plan": "RECOMMISSION_CUTOVER_FAMILY_RETURN_PLAN verified read-only v46 snapshot, original Runner release, exact lineage and replay",
               "family_return_archive": "RECOMMISSION_CUTOVER_FAMILY_RETURN_ARCHIVE verified private native archive and independent offline readback",
+              "family_mysql_projection": "RECOMMISSION_CUTOVER_FAMILY_MYSQL_PROJECTION verified typed root and child rows, dispatch, approval, artifacts and exact replay",
               "native_report": "RECOMMISSION_CUTOVER_NATIVE_REPORT verified v42 MR catalogs, imported alias exclusion and native Run census backfill and live settlement",
               "scoped_run_census": "RECOMMISSION_CUTOVER_SCOPED_RUN_CENSUS verified authorized Run readback, original archive separation and denial outside the selected business domain",
               "original_runs": "RECOMMISSION_CUTOVER_ORIGINAL_RUNS verified original and native Run identities in one authorized project without counting the internal alias",

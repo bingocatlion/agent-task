@@ -230,6 +230,12 @@ v29 普通运行沿用回切目录和裁决表。现有业务域读取器要求�
 
 `-db-action=verify-scylladb-cutover-family-archive` 只需归档路径和已批准的预检摘要。断开数据库连接后，验读会重算物理表、主键和原生单元格摘要，并返回归档及源快照摘要。保留私有权限，因为归档包含原始任务和产物。此回执用于后续生成类型化 SQL 并比对暂存、回滚及独立读回，源库的最终停写授权仍需持久记录。
 
+### MySQL 行清单
+
+将已核准的文件摘要设置为 `MANTIS_EXECUTION_SCYLLADB_CUTOVER_RUNTIME_FAMILY_RETURN_ARCHIVE_SHA256`，使用 `-db-action=plan-scylladb-cutover-family-mysql` 离线生成行清单。原 Run 和子 Run 保留现有 MySQL 行列结构、原派发键、最终 Worker 代次、父子挂接和共享工作区关联。节点保留人工审批，事件保留原顺序，产物逐块核对内容和摘要。子尝试单独绑定发布回执、工作流引用与当前挂接状态。回执提供各表行数、账号清单、超出现有列宽的字段、投影到微秒精度的时间字段以及确定性的行摘要。原生 Runner 记录和纳秒时间继续由归档保全。
+
+导入阶段须独立验证目标账号、父子尝试目录、原生 Runner 回执与目标列宽，在隔离 MySQL 中验证事务边界和无源读回。同一归档和预检回执应每次生成相同的行摘要。
+
 使用 `mantis-execution -db-driver=scylladb -db-action=plan-scylladb-cutover-business-report` 预检 v29 实例。该命令复用 v29 API 启动的独立审核账号、API 账号、裁决摘要和两套 MySQL 只读连接。在两库停写和实际 ScyllaDB 目录通过验证后，返回已应用的 29 条记录以及 v30 至 v42 的 13 条待执行迁移及各自的 CQL 摘要。命令仅生成清单，无数据库写入或心跳。候选 `b64629ca` 在两套真实 MySQL 和认证 TLS ScyllaDB RF1 上通过，错误的裁决摘要在启动前被拒绝，MongoDB 历史 Insight 兼容同提交通过。 [目录预检回执](scylladb-cutover-business-report-catalog-51839928558-receipt.json)
 
 v30 目录使用 `install-scylladb-cutover-business-domains` 显式安装。保持两套 MySQL 停写，先关闭 API 和 Worker、锁定这两个 CQL 登录并排空会话，再由数据库管理员安装。每一步核对既有裁决、原表身份、数据库角色与持久停写，并用迁移账本保留相同批次的恢复点。安装后关闭管理员登录，使用独立审计账号执行 `verify-scylladb-cutover-business-domains` 读回同一回执。重新启用原 API 与 Worker 时，通过 `MANTIS_EXECUTION_SCYLLADB_CUTOVER_RUNTIME_BUSINESS_DOMAIN_CATALOG_SHA256` 提供独立复核的回执正文（含末尾换行）的 SHA-256。候选 `cedebf78` 在两套真实 MySQL 和认证 TLS ScyllaDB RF1 上通过安装重放、独立复核和普通运行重启。缺少摘要或摘要错误时拒绝启动。 [v30 安装回执](scylladb-cutover-v30-report-directory-51843498847-receipt.json)

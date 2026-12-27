@@ -52,6 +52,12 @@ func (m artifactManifest) blob() domain.ArtifactBlob {
 	return domain.ArtifactBlob{ID: m.blobID, Size: m.size, SHA256: m.digest}
 }
 
+func (m artifactManifest) validFor(runID, blobID string) bool {
+	return m.size >= 0 && m.size <= domain.MaxSOPArtifactBytes && m.runID == runID && m.blobID == blobID &&
+		m.upload != (gocql.UUID{}) && m.chunks == int((m.size+runstore.ArtifactChunkBytes-1)/runstore.ArtifactChunkBytes) &&
+		m.digest != "" && canonicalSHA256(m.digest) == m.digest
+}
+
 func artifactAddress(runID, blobID string) string {
 	frame := binary.BigEndian.AppendUint32(nil, uint32(len(runID)))
 	frame = append(frame, runID...)
@@ -79,9 +85,7 @@ func (r *ArtifactsRepo) manifestAt(ctx context.Context, key, runID, blobID strin
 	if err != nil {
 		return value, errors.New("could not read ScyllaDB artifact manifest")
 	}
-	if value.size < 0 || value.size > domain.MaxSOPArtifactBytes || value.runID != runID || value.blobID != blobID ||
-		value.upload == (gocql.UUID{}) || value.chunks != int((value.size+runstore.ArtifactChunkBytes-1)/runstore.ArtifactChunkBytes) ||
-		canonicalSHA256(value.digest) != value.digest || value.digest == "" {
+	if !value.validFor(runID, blobID) {
 		return artifactManifest{}, errors.New("invalid ScyllaDB artifact manifest")
 	}
 	return value, nil

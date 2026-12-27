@@ -65,6 +65,12 @@ func writeScyllaCutoverFamilyArchive(path, planSHA256 string, archive scylladb.M
 }
 
 func readScyllaCutoverFamilyArchive(path, planSHA256 string) (scyllaCutoverFamilyArchiveReceipt, error) {
+	return visitScyllaCutoverFamilyArchive(path, planSHA256, nil)
+}
+
+func visitScyllaCutoverFamilyArchive(path, planSHA256 string,
+	visit func(scylladb.MySQLScyllaCutoverFamilyArchive, scyllaCutoverFamilyArchiveReceipt) error,
+) (scyllaCutoverFamilyArchiveReceipt, error) {
 	var zero scyllaCutoverFamilyArchiveReceipt
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -97,7 +103,13 @@ func readScyllaCutoverFamilyArchive(path, planSHA256 string) (scyllaCutoverFamil
 	if err := archive.Verify(planSHA256); err != nil {
 		return zero, err
 	}
-	return familyArchiveReceipt(archive, planSHA256, hex.EncodeToString(digest.Sum(nil))), nil
+	receipt := familyArchiveReceipt(archive, planSHA256, hex.EncodeToString(digest.Sum(nil)))
+	if visit != nil {
+		if err := visit(archive, receipt); err != nil {
+			return zero, err
+		}
+	}
+	return receipt, nil
 }
 
 func familyArchiveReceipt(archive scylladb.MySQLScyllaCutoverFamilyArchive, planSHA256, archiveSHA256 string) scyllaCutoverFamilyArchiveReceipt {
@@ -105,14 +117,29 @@ func familyArchiveReceipt(archive scylladb.MySQLScyllaCutoverFamilyArchive, plan
 		ArchiveSHA256: archiveSHA256, NativeSHA256: archive.Plan.NativeSnapshotSHA256, NativeRows: archive.Plan.NativeRows}
 }
 
-func verifyLocalScyllaCutoverFamilyArchive(driver string, out io.Writer) error {
-	const action = verifyScyllaCutoverFamilyArchive
+func processLocalScyllaCutoverFamilyArchive(driver, action string, out io.Writer) error {
 	if driver != "scylladb" {
 		return fmt.Errorf("%s requires -db-driver scylladb", action)
 	}
 	path, plan := os.Getenv(scyllaCutoverFamilyArchivePath), os.Getenv(scyllaCutoverFamilyPlanDigest)
 	if path == "" {
 		return fmt.Errorf("%s requires %s", action, scyllaCutoverFamilyArchivePath)
+	}
+	if action == planScyllaCutoverFamilyMySQL {
+		var projection scylladb.MySQLScyllaCutoverFamilyProjection
+		expected := os.Getenv(scyllaCutoverFamilyArchiveDigest)
+		_, err := visitScyllaCutoverFamilyArchive(path, plan, func(archive scylladb.MySQLScyllaCutoverFamilyArchive, receipt scyllaCutoverFamilyArchiveReceipt) error {
+			if expected != receipt.ArchiveSHA256 {
+				return errors.New("ScyllaDB family projection differs from the verified archive file digest")
+			}
+			var err error
+			projection, err = archive.ProjectMySQLFamilyRows(plan, expected)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		return writeExecutionMigrationReport(out, action, projection.Receipt)
 	}
 	receipt, err := readScyllaCutoverFamilyArchive(path, plan)
 	if err != nil {

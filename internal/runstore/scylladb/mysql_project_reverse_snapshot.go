@@ -216,6 +216,14 @@ func (target *mySQLScyllaTarget) digestReverseSnapshotForOperation(ctx context.C
 	if err != nil {
 		return zero, err
 	}
+	return target.digestReverseSnapshotTables(ctx, version, header, tables, capture)
+}
+
+func (target *mySQLScyllaTarget) digestReverseSnapshotTables(ctx context.Context, version int, header any,
+	tables []catalogTable, capture scyllaReverseRowCapture,
+) (reverseSourceSnapshot, error) {
+	keyspace := target.candidate.Administrator.Keyspace
+	var zero reverseSourceSnapshot
 	var cutoff time.Time
 	if err := target.admin.QueryWithContext(ctx, "SELECT toTimestamp(now()) FROM system.local WHERE key='local'").Consistency(gocql.One).Scan(&cutoff); err != nil || cutoff.IsZero() {
 		return zero, errors.New("ScyllaDB reverse source could not pin the server TTL clock")

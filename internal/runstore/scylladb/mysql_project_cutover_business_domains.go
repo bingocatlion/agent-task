@@ -17,7 +17,7 @@ func MaintainMySQLScyllaCutoverBusinessDomains(ctx context.Context, candidate My
 	auditorRole, auditorPassword, apiRole, verifiedCutoverSHA256 string, original, returned *sql.DB,
 ) (MySQLScyllaCutoverBusinessDomainReceipt, error) {
 	state, err := maintainMySQLScyllaCutoverBusinessReport(ctx, candidate, auditorRole, auditorPassword, apiRole,
-		verifiedCutoverSHA256, "", scyllaCutoverBusinessDomainVersion, original, returned)
+		verifiedCutoverSHA256, "", scyllaCutoverBusinessDomainVersion, original, returned, nil)
 	if err != nil {
 		return MySQLScyllaCutoverBusinessDomainReceipt{}, err
 	}
@@ -34,7 +34,7 @@ func MaintainMySQLScyllaCutoverBusinessScope(ctx context.Context, candidate MySQ
 		return MySQLScyllaCutoverBusinessScopeReceipt{}, errors.New("ScyllaDB report scope requires the independently verified v30 directory receipt")
 	}
 	state, err := maintainMySQLScyllaCutoverBusinessReport(ctx, candidate, auditorRole, auditorPassword, apiRole,
-		verifiedCutoverSHA256, verifiedDirectorySHA256, scyllaCutoverBusinessScopeVersion, original, returned)
+		verifiedCutoverSHA256, verifiedDirectorySHA256, scyllaCutoverBusinessScopeVersion, original, returned, nil)
 	if err != nil {
 		return MySQLScyllaCutoverBusinessScopeReceipt{}, err
 	}
@@ -50,7 +50,7 @@ func MaintainMySQLScyllaCutoverInsight(ctx context.Context, candidate MySQLScyll
 		return MySQLScyllaCutoverInsightReceipt{}, errors.New("ScyllaDB Insight requires the independently verified v33 scope receipt")
 	}
 	state, err := maintainMySQLScyllaCutoverBusinessReport(ctx, candidate, auditorRole, auditorPassword, apiRole,
-		verifiedCutoverSHA256, verifiedScopeSHA256, scyllaCutoverInsightVersion, original, returned)
+		verifiedCutoverSHA256, verifiedScopeSHA256, scyllaCutoverInsightVersion, original, returned, nil)
 	if err != nil {
 		return MySQLScyllaCutoverInsightReceipt{}, err
 	}
@@ -66,7 +66,7 @@ func MaintainMySQLScyllaCutoverNativeReport(ctx context.Context, candidate MySQL
 		return MySQLScyllaCutoverNativeReportReceipt{}, errors.New("ScyllaDB native report catalog requires the independently verified v38 Insight receipt")
 	}
 	state, err := maintainMySQLScyllaCutoverBusinessReport(ctx, candidate, auditorRole, auditorPassword, apiRole,
-		verifiedCutoverSHA256, verifiedInsightSHA256, scyllaCutoverNativeReportVersion, original, returned)
+		verifiedCutoverSHA256, verifiedInsightSHA256, scyllaCutoverNativeReportVersion, original, returned, nil)
 	if err != nil {
 		return MySQLScyllaCutoverNativeReportReceipt{}, err
 	}
@@ -82,7 +82,7 @@ func MaintainMySQLScyllaCutoverRunFamily(ctx context.Context, candidate MySQLScy
 		return MySQLScyllaCutoverRunFamilyReceipt{}, errors.New("ScyllaDB run family catalog requires the independently verified v42 report receipt")
 	}
 	state, err := maintainMySQLScyllaCutoverBusinessReport(ctx, candidate, auditorRole, auditorPassword, apiRole,
-		verifiedCutoverSHA256, verifiedNativeReportSHA256, scyllaCutoverRunFamilyVersion, original, returned)
+		verifiedCutoverSHA256, verifiedNativeReportSHA256, scyllaCutoverRunFamilyVersion, original, returned, nil)
 	if err != nil {
 		return MySQLScyllaCutoverRunFamilyReceipt{}, err
 	}
@@ -91,6 +91,7 @@ func MaintainMySQLScyllaCutoverRunFamily(ctx context.Context, candidate MySQLScy
 
 func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MySQLScyllaCandidate,
 	auditorRole, auditorPassword, apiRole, cutoverSHA256, predecessorSHA256 string, version int, original, returned *sql.DB,
+	readOffline func(context.Context, *mySQLScyllaTarget, scyllaCutoverCatalogExtension) error,
 ) (scyllaCutoverCatalogExtension, error) {
 	var none scyllaCutoverCatalogExtension
 	if candidate.validateIdentity() != nil || original == nil || returned == nil || original == returned ||
@@ -172,6 +173,11 @@ func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MyS
 				return err
 			}
 			if err := db.verifyBusinessReportRunsFor(ctx, version, imports); err != nil {
+				return err
+			}
+		}
+		if readOffline != nil {
+			if err := readOffline(ctx, target, state); err != nil {
 				return err
 			}
 		}

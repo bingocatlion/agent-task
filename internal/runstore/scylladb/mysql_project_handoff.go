@@ -341,6 +341,12 @@ func (target *mySQLScyllaTarget) checkHandoffOffline(ctx context.Context, featur
 	if err := target.checkHandoffIdentity(ctx); err != nil {
 		return err
 	}
+	return target.checkHandoffWriteDrain(ctx, feature, tables)
+}
+
+// The caller must establish the exact connection roles and physical identity
+// before checking for outstanding writes.
+func (target *mySQLScyllaTarget) checkHandoffWriteDrain(ctx context.Context, feature string, tables []string) error {
 	var deferred gocql.UUID
 	if err := target.admin.QueryWithContext(ctx, "SELECT id FROM system.batchlog LIMIT 1").Consistency(gocql.One).Scan(&deferred); !errors.Is(err, gocql.ErrNotFound) {
 		return errors.New("ScyllaDB handoff could not confirm there are no pending logged batch writes")

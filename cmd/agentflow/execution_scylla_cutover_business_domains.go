@@ -23,6 +23,8 @@ const (
 	verifyScyllaCutoverNativeReport     = "verify-scylladb-cutover-native-report"
 	installScyllaCutoverRunFamily       = "install-scylladb-cutover-run-family"
 	verifyScyllaCutoverRunFamily        = "verify-scylladb-cutover-run-family"
+	planScyllaCutoverFamilyReturn       = "plan-scylladb-cutover-family-return"
+	scyllaCutoverFamilyReturnDigest     = scyllaCutoverRuntimeEnv + "FAMILY_CATALOG_SHA256"
 )
 
 func writeScyllaCutoverBusinessDomains(ctx context.Context, driver, action string, out io.Writer) error {
@@ -61,6 +63,9 @@ func writeScyllaCutoverBusinessDomains(ctx context.Context, driver, action strin
 	predecessor := os.Getenv(scyllaCutoverBusinessDigest)
 	var receipt any
 	switch action {
+	case planScyllaCutoverFamilyReturn:
+		receipt, err = scylladb.PlanMySQLScyllaCutoverFamilyReturn(ctx, candidate, auditor, auditorPassword, api, cutoverSHA256,
+			predecessor, os.Getenv(scyllaCutoverFamilyReturnDigest), original, returned)
 	case installScyllaCutoverRunFamily, verifyScyllaCutoverRunFamily:
 		receipt, err = scylladb.MaintainMySQLScyllaCutoverRunFamily(ctx, candidate, auditor, auditorPassword, api, cutoverSHA256, predecessor, original, returned)
 	case installScyllaCutoverNativeReport, verifyScyllaCutoverNativeReport:

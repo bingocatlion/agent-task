@@ -964,6 +964,23 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			t.Fatalf("independent v46 census changed after a settled family: %v: %s", err, redact.Replace(string(verified)))
 		}
 		t.Log("RECOMMISSION_CUTOVER_RUN_FAMILY_RUNTIME verified v46 install, independent receipt, original Runner, nested approval and cleanup")
+		familyReturnPlan := func(digest string) *exec.Cmd {
+			cmd := catalogCommand(planScyllaCutoverFamilyReturn, "")
+			cmd.Env = append(cmd.Env, scyllaCutoverBusinessDigest+"="+scyllaReverseReceiptDigest(nativeOutput), scyllaCutoverFamilyReturnDigest+"="+digest)
+			return cmd
+		}
+		reject(familyReturnPlan(strings.Repeat("0", 64)), "independently verified v46 receipt")
+		plan, err := familyReturnPlan(scyllaReverseReceiptDigest(familyReceiptRaw)).CombinedOutput()
+		var prepared scylladb.MySQLScyllaCutoverFamilyReturnPlan
+		if err != nil || json.Unmarshal(plan, &prepared) != nil || prepared.CatalogVersion != 46 || prepared.RootRuns != 1 || prepared.ChildRuns != 1 ||
+			prepared.SealedUnpublishedAttempts != 0 || prepared.VerifiedFamilySHA256 != scyllaReverseReceiptDigest(familyReceiptRaw) ||
+			len(prepared.NativeSnapshotSHA256) != 64 || prepared.NativeRows <= 2 {
+			t.Fatalf("v46 offline family return preflight did not bind the original root and child: %v: %s", err, redact.Replace(string(plan)))
+		}
+		if replay, err := familyReturnPlan(scyllaReverseReceiptDigest(familyReceiptRaw)).CombinedOutput(); err != nil || !bytes.Equal(replay, plan) {
+			t.Fatalf("v46 offline family return readback changed: %v: %s", err, redact.Replace(string(replay)))
+		}
+		t.Log("RECOMMISSION_CUTOVER_FAMILY_RETURN_PLAN verified read-only v46 snapshot, original Runner release, exact lineage and replay")
 	}
 }
 

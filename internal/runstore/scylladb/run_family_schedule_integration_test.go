@@ -61,6 +61,9 @@ func TestScyllaExecutionWorkerSchedulesOriginalFamilyThroughApproval(t *testing.
 	if err := registry.RegisterRunner(runner, false); err != nil {
 		t.Fatal(err)
 	}
+	if err := registry.SetRunnerSharedProjects(runner.ID, runner.OwnerUserID, []string{scope.ProjectID}); err != nil {
+		t.Fatal(err)
+	}
 	workflows, err := OpenWorkflowsRepo(ctx, session, keyspace, workflowstore.Lookups{})
 	if err != nil {
 		t.Fatal(err)

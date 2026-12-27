@@ -380,6 +380,7 @@ func issueDispatchSourceFixture(t *testing.T, ctx context.Context, issues *Issue
 func issueDispatchRunFixture(issue domain.Issue, intent IssueDispatchIntent, id string) domain.Run {
 	run := fixedTargetRun(id, issue.ProjectID, "issue-runner", issue.AssigneeUserID)
 	run.WorkflowID, run.WorkflowSnapshot.ID = issue.WorkflowID, issue.WorkflowID
+	run.WorkflowSnapshot.ProjectID = issue.ProjectID
 	run.Input = issue.Title
 	run.ExecutionContext.IssueID, run.ExecutionContext.IssueNumber = issue.ID, issue.Number
 	run.ExecutionContext.TaskID = intent.TaskID(issue.WorkflowID)

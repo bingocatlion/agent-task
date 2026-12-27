@@ -83,6 +83,12 @@ func TestMongoIssueCalendarTakeoverKeepsOriginalRunAndTask(t *testing.T) {
 	if _, err := peer.PrepareIssueOccurrence(f.ctx, lease, digest, owner, 1, 2); !errors.Is(err, issuestore.ErrDispatchSourceChanged) {
 		t.Fatalf("takeover replaced a pinned workflow revision: %v", err)
 	}
+	wrongScope := draft
+	wrongScope.WorkflowSnapshot.ProjectID = "another-calendar-project"
+	if _, err := peer.CreateIssueDispatchedRun(f.ctx, command, wrongScope); !errors.Is(err, runstore.ErrRunDispatchConflict) {
+		t.Fatalf("calendar accepted a workflow snapshot from another project: %v", err)
+	}
+	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), bson.D{}, 0)
 	receipt, err := peer.CreateIssueDispatchedRun(f.ctx, command, draft)
 	if err != nil || !receipt.Created || receipt.Task.ScheduleJobID != schedule.ID || receipt.Task.TriggerOrigin != "timer" ||
 		receipt.Run.ExecutionContext.ScheduleJobID != "" || receipt.Task.RunID != receipt.Run.ID {

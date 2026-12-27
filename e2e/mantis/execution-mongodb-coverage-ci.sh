@@ -501,6 +501,7 @@ if suite == "http":
         "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_maintenance_route",
         "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_model_catalog",
         "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/workflow_metrics",
+        "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/WorkflowDeletion",
     })
 elif suite == "http-native-recovery":
     nested = "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt"

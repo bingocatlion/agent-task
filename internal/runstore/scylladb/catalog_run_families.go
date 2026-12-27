@@ -28,6 +28,10 @@ func isRunFamilyCatalogRelease(release executionstorage.Migration) bool {
 	return release.Filename == runFamilyCatalogFilename(release.Version)
 }
 
+func hasRunFamilyCatalogRelease(release executionstorage.Migration) bool {
+	return isRunFamilyCatalogRelease(release) || isRunFamilyChildrenRelease(release)
+}
+
 func extendRunFamilyCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {
 	if len(base) == 0 || !isWorkflowReferenceCatalogRelease(base[len(base)-1].Migration) {
 		return nil, errors.New("unsupported ScyllaDB run family catalog predecessor")

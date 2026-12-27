@@ -23,8 +23,10 @@ const (
 )
 
 type runFamilyAuthority struct {
-	session *gocql.Session
-	table   string
+	session   *gocql.Session
+	table     string
+	children  string
+	workflows *WorkflowsRepo
 }
 
 type runFamilyHead struct {
@@ -46,9 +48,11 @@ func (a runFamilyAttempt) childID() string {
 }
 
 type runFamilyReceipt struct {
-	Attempt   runFamilyAttempt `json:"attempt"`
-	Workflow  string           `json:"workflow"`
-	Operation gocql.UUID       `json:"operation"`
+	Attempt   runFamilyAttempt      `json:"attempt"`
+	Workflow  string                `json:"workflow"`
+	Operation gocql.UUID            `json:"operation"`
+	Reference *familyChildReference `json:"reference,omitempty"`
+	Sealed    bool                  `json:"sealed,omitempty"`
 }
 
 func (s runFamilyAuthority) readHead(ctx context.Context, root string) (runFamilyHead, error) {
@@ -175,7 +179,8 @@ func (s runFamilyAuthority) readReceipt(ctx context.Context, root, child string)
 	}
 	var record runFamilyReceipt
 	if json.Unmarshal(body, &record) != nil || record.Attempt.Parent == "" || record.Attempt.Node == "" ||
-		record.Attempt.Number <= 0 || record.Attempt.childID() != child || record.Workflow == "" || record.Operation == (gocql.UUID{}) {
+		record.Attempt.Number <= 0 || record.Attempt.childID() != child || record.Workflow == "" || record.Operation == (gocql.UUID{}) ||
+		record.Reference != nil && !record.Reference.valid() || record.Sealed && record.Reference == nil {
 		return runFamilyReceipt{}, runstore.ErrRunChildConflict
 	}
 	return record, nil

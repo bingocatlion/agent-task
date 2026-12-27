@@ -89,8 +89,12 @@ func OpenRunsRepo(ctx context.Context, session *gocql.Session, keyspace string) 
 		repo.workflowReferences = &WorkflowsRepo{session: session, authority: qualifiedTable(keyspace, workflowTable),
 			references: workflowReferenceFence{session: session, table: qualifiedTable(keyspace, workflowReferenceFenceTable)}}
 	}
-	if isRunFamilyCatalogRelease(audit.History[audit.Version-1]) {
+	if hasRunFamilyCatalogRelease(audit.History[audit.Version-1]) {
 		repo.families = runFamilyAuthority{session: session, table: qualifiedTable(keyspace, runFamilyTable)}
+	}
+	if isRunFamilyChildrenRelease(audit.History[audit.Version-1]) {
+		repo.families.children = qualifiedTable(keyspace, runFamilyChildrenTable)
+		repo.families.workflows = repo.workflowReferences
 	}
 	return repo, nil
 }

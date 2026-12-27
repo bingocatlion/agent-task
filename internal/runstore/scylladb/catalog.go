@@ -299,7 +299,7 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			plan, err = extendWorkflowReferenceCatalogPlan(plan)
 		}
 	case runFamilyCatalogSuffix:
-		if !isRunFamilyCatalogRelease(plan[len(plan)-1].Migration) {
+		if !hasRunFamilyCatalogRelease(plan[len(plan)-1].Migration) {
 			state, inspectErr := db.inspect(ctx, plan)
 			if inspectErr != nil {
 				return state.audit, inspectErr
@@ -308,6 +308,17 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 				return state.audit, errors.New("ScyllaDB run families require a fully upgraded workflow reference catalog")
 			}
 			plan, err = extendRunFamilyCatalogPlan(plan)
+		}
+	case runFamilyChildrenSuffix:
+		if !isRunFamilyChildrenRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB child lookup requires a fully upgraded run family catalog")
+			}
+			plan, err = extendRunFamilyChildrenPlan(plan)
 		}
 	}
 	if err != nil {
@@ -378,6 +389,8 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			exclusiveUpgrade = "workflow reference fence"
 		} else if isRunFamilyCatalogRelease(step.Migration) {
 			exclusiveUpgrade = "run family authority"
+		} else if isRunFamilyChildrenRelease(step.Migration) {
+			exclusiveUpgrade = "run family child lookup"
 		}
 		if exclusiveUpgrade != "" {
 			if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
@@ -387,6 +400,11 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 		if isBusinessReportRunCatalogRelease(step.Migration) || isNativeMRTrackerCatalogRelease(step.Migration) {
 			if err := RequireMySQLScyllaRuntimeAllowed(ctx, session, keyspace); err != nil {
 				return state.audit, errors.Join(errBusinessReportRunCatalog, err)
+			}
+		}
+		if isRunFamilyChildrenRelease(step.Migration) {
+			if err := db.requireEmptyRunFamilies(ctx); err != nil {
+				return state.audit, err
 			}
 		}
 		row, err := db.prepare(ctx, step)
@@ -408,6 +426,11 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			// A retiring Worker could have registered between preflight and the
 			// prepared receipt. Refuse physical migration while it is still live.
 			if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
+				return state.audit, err
+			}
+		}
+		if isRunFamilyChildrenRelease(step.Migration) {
+			if err := db.requireEmptyRunFamilies(ctx); err != nil {
 				return state.audit, err
 			}
 		}
@@ -694,6 +717,12 @@ func catalogConfiguration(ctx context.Context, session *gocql.Session, keyspace 
 		filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
 		if err == nil && filename == runFamilyCatalogFilename(len(plan)+1) {
 			plan, err = extendRunFamilyCatalogPlan(plan)
+		}
+	}
+	if err == nil && isRunFamilyCatalogRelease(plan[len(plan)-1].Migration) {
+		filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+		if err == nil && filename == runFamilyChildrenFilename(len(plan)+1) {
+			plan, err = extendRunFamilyChildrenPlan(plan)
 		}
 	}
 	return db, plan, newCatalogAudit(plan), err

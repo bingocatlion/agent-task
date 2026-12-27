@@ -73,6 +73,12 @@ func (r *WorkflowsRepo) resumeWorkflowDeletion(ctx context.Context, ticket workf
 					issueAuthorityForCommands(runAuthority.table) == store.authority {
 					return store.recoverWorkflowIssueDispatchReference(ctx, part, receipt.command, runAuthority)
 				}
+			case workflowChildReferenceKind:
+				store, ok := runs.(*RunsRepo)
+				if ok && store.families.children != "" && store.families.workflows != nil && store.session == r.session &&
+					store.families.workflows.references.table == r.references.table {
+					return store.families.recoverChildReference(ctx, part, receipt)
+				}
 			}
 			return errWorkflowDeletePending
 		}); err != nil {
@@ -84,6 +90,9 @@ func (r *WorkflowsRepo) resumeWorkflowDeletion(ctx context.Context, ticket workf
 		}
 		return err
 	}); err != nil {
+		if errors.Is(err, errWorkflowChildInUse) {
+			return r.abortWorkflowDeletion(ctx, ticket)
+		}
 		return record, err
 	}
 	active, err := runs.ActiveWorkflowRunCount(ctx, ticket.id)
@@ -99,6 +108,10 @@ func (r *WorkflowsRepo) resumeWorkflowDeletion(ctx context.Context, ticket workf
 			return r.advanceWorkflowDeletion(ctx, ticket, workflowDeleteCommitted)
 		}
 	}
+	return r.abortWorkflowDeletion(ctx, ticket)
+}
+
+func (r *WorkflowsRepo) abortWorkflowDeletion(ctx context.Context, ticket workflowDeletionTicket) (workflowDeletionRecord, error) {
 	aborting, err := r.advanceWorkflowDeletion(ctx, ticket, workflowDeleteAborting)
 	if err != nil || aborting.terminal() {
 		return aborting, err

@@ -54,7 +54,7 @@ func (s runFamilyAuthority) readFamilyChild(ctx context.Context, head runFamilyH
 	if err != nil {
 		return domain.Run{}, err
 	}
-	if record.Attempt != attempt || record.Workflow != workflow {
+	if record.Sealed || record.Attempt != attempt || record.Workflow != workflow {
 		return domain.Run{}, runstore.ErrRunChildConflict
 	}
 	child, err := s.readGraph(ctx, head, id)
@@ -63,7 +63,8 @@ func (s runFamilyAuthority) readFamilyChild(ctx context.Context, head runFamilyH
 	}
 	if child.WorkflowID != workflow || child.ExecutionContext.ParentNodeID != attempt.Node ||
 		!childFamilyScopeMatches(head, parent, child) || child.ConcurrencyExempt != parent.ConcurrencyExempt ||
-		!slices.Equal(child.RepositoryContexts(), parent.RepositoryContexts()) {
+		!slices.Equal(child.RepositoryContexts(), parent.RepositoryContexts()) ||
+		s.children != "" && (record.Reference == nil) != child.WorkflowSnapshot.Generic {
 		return domain.Run{}, runstore.ErrRunChildConflict
 	}
 	return child, nil
@@ -76,7 +77,7 @@ func (s runFamilyAuthority) lineage(ctx context.Context, head runFamilyHead, id 
 	reversed := make([]domain.Run, 0, runstore.NativeRunnerChildMaxLineage)
 	seen := make(map[string]bool, runstore.NativeRunnerChildMaxLineage)
 	for currentID := id; currentID != ""; {
-		if len(reversed) >= runstore.NativeRunnerChildMaxLineage || seen[currentID] {
+		if len(reversed) > runstore.NativeRunnerChildMaxLineage || seen[currentID] {
 			return nil, runstore.ErrRunChildConflict
 		}
 		seen[currentID] = true
@@ -111,7 +112,7 @@ func (s runFamilyAuthority) lineage(ctx context.Context, head runFamilyHead, id 
 
 func prepareRunFamilyChild(head runFamilyHead, branch []domain.Run, attempt runFamilyAttempt, draft domain.Run) (domain.Run, error) {
 	parent, root := branch[0], branch[len(branch)-1]
-	if len(branch) >= runstore.NativeRunnerChildMaxLineage || !childFamilyScopeMatches(head, parent, draft) ||
+	if len(branch) > runstore.NativeRunnerChildMaxLineage || !childFamilyScopeMatches(head, parent, draft) ||
 		draft.Status != "running" || draft.IsWorkspace() || draft.WorkflowID == "" ||
 		draft.WorkflowID != draft.WorkflowSnapshot.ID || draft.WorkflowSnapshot.Status == "archived" ||
 		!draft.WorkflowSnapshot.Generic && !domain.CatalogVisible(draft.WorkflowSnapshot.ProjectID, draft.WorkflowSnapshot.Shared, head.project) ||
@@ -182,12 +183,16 @@ func (s runFamilyAuthority) attach(ctx context.Context, root string, draft domai
 		if err != nil {
 			return domain.Run{}, false, err
 		}
+		ref, err := s.reserveChildReference(ctx, familyChildLocator{Root: root, Project: head.project, Attempt: attempt}, draft.WorkflowSnapshot)
+		if err != nil {
+			return domain.Run{}, false, err
+		}
 		node.ChildRunID, node.Activity = child.ID, "正在执行子 LOOP "+child.WorkflowID
 		parent.Revision++
 		parent.UpdatedAt = laterTime(parent.UpdatedAt, head.now)
 		parent.Events = append(parent.Events, domain.RunEvent{ID: "sop-started-" + child.ID,
 			RunID: parent.ID, NodeID: node.NodeID, Type: "sop.started", Message: "启动子 LOOP " + child.WorkflowID, Timestamp: parent.UpdatedAt})
-		stored, applied, err := s.publish(ctx, head, parent, child, attempt)
+		stored, applied, err := s.publish(ctx, head, parent, child, attempt, ref)
 		if err != nil {
 			return domain.Run{}, false, err
 		}
@@ -199,7 +204,7 @@ func (s runFamilyAuthority) attach(ctx context.Context, root string, draft domai
 }
 
 func (s runFamilyAuthority) publish(ctx context.Context, head runFamilyHead, parent, child domain.Run,
-	attempt runFamilyAttempt,
+	attempt runFamilyAttempt, ref *familyChildReference,
 ) (domain.Run, bool, error) {
 	parentBody, err := encodeRunGraphPayload(parent, false, true)
 	if err != nil {
@@ -220,7 +225,7 @@ func (s runFamilyAuthority) publish(ctx context.Context, head runFamilyHead, par
 	if err != nil {
 		return domain.Run{}, false, err
 	}
-	receipt, err := json.Marshal(runFamilyReceipt{Attempt: attempt, Workflow: child.WorkflowID, Operation: op})
+	receipt, err := json.Marshal(runFamilyReceipt{Attempt: attempt, Workflow: child.WorkflowID, Operation: op, Reference: ref})
 	if err != nil {
 		return domain.Run{}, false, err
 	}
@@ -239,6 +244,9 @@ func (s runFamilyAuthority) publish(ctx context.Context, head runFamilyHead, par
 	defer cancel()
 	observed, readErr := s.readReceipt(proof, head.root, child.ID)
 	if readErr == nil && observed.Attempt == attempt && observed.Workflow == child.WorkflowID {
+		if observed.Sealed {
+			return domain.Run{}, false, errWorkflowReferenceStale
+		}
 		// If another request won the same attempt, return its graph on the
 		// next iteration instead of returning our uncommitted draft.
 		return stored, observed.Operation == op, nil

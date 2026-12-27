@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -145,6 +146,11 @@ func TestScyllaExecutionRunFamilyAttachesChildrenWithRootLease(t *testing.T) {
 	record, err := first.readReceipt(ctx, root.ID, child.ID)
 	if err != nil || record.Attempt != rootAttempt {
 		t.Fatalf("rework lost the original attempt receipt: %+v, %v", record, err)
+	}
+	upgrade, err := applyCatalog(ctx, session, keyspace, false, runFamilyChildrenSuffix)
+	if err == nil || !strings.Contains(err.Error(), "empty experimental run family catalog") ||
+		upgrade.Version != installed.Version || len(upgrade.Attempts) != 0 {
+		t.Fatalf("child lookup catalog accepted or prepared an unindexed experimental family: %v", err)
 	}
 }
 

@@ -29,7 +29,7 @@ func isWorkflowReferenceCatalogRelease(release executionstorage.Migration) bool 
 }
 
 func hasWorkflowReferenceCatalogRelease(release executionstorage.Migration) bool {
-	return isWorkflowReferenceCatalogRelease(release) || isRunFamilyCatalogRelease(release)
+	return isWorkflowReferenceCatalogRelease(release) || hasRunFamilyCatalogRelease(release)
 }
 
 func extendWorkflowReferenceCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {

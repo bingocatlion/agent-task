@@ -1,0 +1,65 @@
+name: Mantis ScyllaDB catalog fence acceptance
+on:
+  push:
+    branches: [codex/mantis-scylla-catalog-1f64e69d-qa]
+permissions:
+  contents: read
+jobs:
+  scylladb-catalog-fence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_COMMIT: 1f64e69d613109e20448184d05896d15829f4567
+      SOURCE_TREE: ae49292ecad17c388b80f52fe89642c3817c7b81
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Verify source and build native web assets
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify catalog upgrade refusal and unchanged foreign data on real ScyllaDB
+        run: |
+          set -euo pipefail
+          python3 - <<'PY_TARGET'
+          from pathlib import Path
+          source = Path('e2e/mantis/execution-scylladb-coverage-ci.sh')
+          script = source.read_text()
+          test = 'TestScyllaExecutionOptionalCatalogRejectsOutOfOrderUpgrades'
+          anchor = '"target-fence": "TestScyllaExecutionFixedAdmissionSubmitClosesAgainAfterRunnerChange",'
+          assert script.count(anchor) == 1
+          script = script.replace(anchor, f'"target-fence": "{test}",')
+          start = script.index('elif shard == "target-fence":')
+          end = script.index('elif shard == "issue-dispatch-recovery":', start)
+          script = script[:start] + 'elif shard == "target-fence":\n    required = {anchor}\n' + script[end:]
+          source.with_name('.execution-scylladb-catalog-fence-qa.sh').write_text(script)
+          PY_TARGET
+          bash e2e/mantis/.execution-scylladb-catalog-fence-qa.sh "$RUNNER_TEMP/scylla-target-fence-evidence" target-fence
+      - name: Publish native fixture receipt and source identity
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-scylla-catalog-fence-receipt
+          path: |
+            ${{ runner.temp }}/scylla-target-fence-evidence/status.txt
+            ${{ runner.temp }}/scylla-target-fence-evidence/provenance.txt
+            ${{ runner.temp }}/scylla-target-fence-evidence/test-summary.json
+            ${{ runner.temp }}/scylla-target-fence-evidence/test-plan.json
+            ${{ runner.temp }}/scylla-target-fence-evidence/coverage.out
+          if-no-files-found: error
+          retention-days: 14

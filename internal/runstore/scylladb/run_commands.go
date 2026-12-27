@@ -443,7 +443,13 @@ func (r *RunsRepo) readDispatchCommand(ctx context.Context, projectID, key strin
 func (r *RunsRepo) SealRunDispatch(projectID, key string) (domain.Run, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	command, _, err := r.reserveCommand(ctx, runstore.Dispatch{ProjectID: projectID, DispatchKey: key}, nil, nil)
+	dispatch := runstore.Dispatch{ProjectID: projectID, DispatchKey: key}
+	command, _, err := r.reserveCommand(ctx, dispatch, nil, nil)
+	if errors.Is(err, ErrRunFamilyOwnsExecution) {
+		// An accepted dispatch already owns the key. Reconcile with its
+		// authoritative family rather than trying to seal it as unused.
+		return r.replayFamilyDispatch(ctx, dispatch, "")
+	}
 	if err != nil {
 		return domain.Run{}, err
 	}

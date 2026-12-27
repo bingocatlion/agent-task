@@ -426,6 +426,10 @@ func verifyScyllaFamilyTaskCancellation(t *testing.T, ctx context.Context, coord
 			t.Fatalf("root cancellation could not be retried: %v", err)
 		}
 	}
+	observed, err := coordinator.runs.SealRunDispatch(dispatch.ProjectID, dispatch.DispatchKey)
+	if err != nil || observed.ID != held.RunID || !observed.CancelRequested {
+		t.Fatalf("Hub sealing must return the already accepted, cancelling family: %q, %v", observed.ID, err)
+	}
 	control, err := tasks.ControlFamilyTask(ctx, runner, claim)
 	if err != nil || control.DesiredState != domain.RunnerTaskDesiredCancel {
 		t.Fatalf("the original Runner did not observe cancellation: %q, %v", control.DesiredState, err)

@@ -18,10 +18,7 @@ import (
 	"github.com/gocql/gocql"
 )
 
-const (
-	runFamilyTaskKind   = 4
-	runFamilyTaskPrefix = "rt-sc-family-script-"
-)
+const runFamilyTaskKind = 4
 
 type runFamilyTaskNode struct {
 	RunID, NodeID string
@@ -37,7 +34,10 @@ type runFamilyTaskCandidate struct {
 
 type runFamilyTaskReceipt struct {
 	runFamilyTaskCandidate
-	Claim gocql.UUID
+	Claim                                       gocql.UUID
+	LeasedMS, ExpiresMS, StartedMS, CompletedMS int64
+	RenewedFromMS, RenewalTTLMS                 int64
+	Status, Result                              string
 }
 
 // familyScript derives the Runner input from the frozen graph. Queue
@@ -85,13 +85,16 @@ func (s runFamilyAuthority) familyScript(ctx context.Context, head runFamilyHead
 	if err != nil {
 		return domain.RunnerTask{}, "", err
 	}
-	id := runFamilyTaskPrefix + artifactDigest(coordinates)
+	id := domain.RunnerFamilyScriptTaskPrefix + artifactDigest(coordinates)
 	task := domain.RunnerTask{
 		ID: id, RunID: run.ID, NodeID: node.ID, RunnerID: head.runner, Provider: "terminal",
 		Status: domain.RunnerTaskQueued, MaxAttempts: fixedNativeScriptAttempt,
 		Command: node.Script, Workspace: "runs/" + head.root + "/workspace", Sandbox: sandbox,
 		Invocation: &domain.RunnerInvocation{RunID: run.ID, NodeID: node.ID, InvocationID: id,
 			ReportOutputs: true, ArtifactTransfer: true, OutputFiles: paths, RequireWorkspaceIdentity: true},
+	}
+	if run.ID != head.root {
+		task.Invocation.WorkspaceRunID = head.root
 	}
 	body, err := encodeTaskSnapshot(scyllaTaskInput{
 		Command: task.Command, Workspace: task.Workspace, Sandbox: sandbox, Invocation: task.Invocation,
@@ -110,7 +113,14 @@ func familyTaskError(err error) error {
 }
 
 func (s runFamilyAuthority) readFamilyTask(ctx context.Context, candidate runFamilyTaskCandidate) (runFamilyTaskReceipt, []byte, error) {
-	body, err := s.payload(ctx, candidate.Root, runFamilyTaskKind, candidate.TaskID)
+	if !s.requireSource || s.table == "" {
+		return runFamilyTaskReceipt{}, nil, runnertaskstore.ErrTaskConflict
+	}
+	var body []byte
+	var deadline int64
+	q := "SELECT payload,lease_until_ms FROM " + s.table + " WHERE root_id=? AND kind=? AND entry_id=?"
+	err := s.session.Query(q, candidate.Root, runFamilyTaskKind, candidate.TaskID).
+		WithContext(ctx).Consistency(gocql.LocalSerial).Scan(&body, &deadline)
 	if errors.Is(err, gocql.ErrNotFound) {
 		return runFamilyTaskReceipt{}, nil, nil
 	}
@@ -118,14 +128,15 @@ func (s runFamilyAuthority) readFamilyTask(ctx context.Context, candidate runFam
 		return runFamilyTaskReceipt{}, nil, err
 	}
 	var receipt runFamilyTaskReceipt
-	if len(body) > runFamilyHandoffLimit || json.Unmarshal(body, &receipt) != nil || receipt.Generation < 1 ||
-		receipt.Root != candidate.Root || receipt.TaskID != candidate.TaskID {
+	if len(body) > 2*taskSnapshotLimit+runFamilyHandoffLimit || json.Unmarshal(body, &receipt) != nil ||
+		receipt.Generation < 1 || receipt.Root != candidate.Root || receipt.TaskID != candidate.TaskID ||
+		receipt.ExpiresMS != deadline || !receipt.validLifecycle() {
 		return runFamilyTaskReceipt{}, nil, runnertaskstore.ErrTaskConflict
 	}
 	return receipt, body, nil
 }
 
-func (s runFamilyAuthority) writeFamilyTask(ctx context.Context, head runFamilyHead, previous []byte, receipt runFamilyTaskReceipt) (bool, error) {
+func (s runFamilyAuthority) writeFamilyTask(ctx context.Context, head runFamilyHead, previous []byte, receipt runFamilyTaskReceipt, condition leaseCondition) (bool, error) {
 	body, err := json.Marshal(receipt)
 	if err != nil {
 		return false, err
@@ -139,8 +150,8 @@ func (s runFamilyAuthority) writeFamilyTask(ctx context.Context, head runFamilyH
 	if previous == nil {
 		s.insertPayload(batch, head.root, runFamilyTaskKind, receipt.TaskID, body)
 	} else {
-		batch.Query("UPDATE "+s.table+" SET payload=? WHERE root_id=? AND kind=? AND entry_id=? IF payload=?",
-			body, head.root, runFamilyTaskKind, receipt.TaskID, previous)
+		batch.Query("UPDATE "+s.table+" SET payload=?,lease_until_ms=? WHERE root_id=? AND kind=? AND entry_id=? IF payload=?"+string(condition),
+			body, receipt.ExpiresMS, head.root, runFamilyTaskKind, receipt.TaskID, previous)
 	}
 	applied, err := s.apply(batch)
 	if err == nil {
@@ -194,7 +205,7 @@ func (s runFamilyAuthority) stageFamilyTask(ctx context.Context, root string, ta
 				return runFamilyTaskCandidate{}, runnertaskstore.ErrTaskConflict
 			}
 		}
-		applied, err := s.writeFamilyTask(ctx, head, raw, runFamilyTaskReceipt{runFamilyTaskCandidate: candidate})
+		applied, err := s.writeFamilyTask(ctx, head, raw, runFamilyTaskReceipt{runFamilyTaskCandidate: candidate}, noLeaseCondition)
 		if err != nil {
 			return runFamilyTaskCandidate{}, err
 		}
@@ -206,9 +217,10 @@ func (s runFamilyAuthority) stageFamilyTask(ctx context.Context, root string, ta
 }
 
 // claimFamilyTask uses the authenticated Runner identity supplied by its caller.
-// An exact claim can be recovered, but a different claim cannot start the task.
-func (s runFamilyAuthority) claimFamilyTask(ctx context.Context, candidate runFamilyTaskCandidate, runner string, claim gocql.UUID) (domain.RunnerTask, error) {
-	if claim == (gocql.UUID{}) || !validRunnerID(runner) || runner != candidate.Runner {
+// An exact claim can recover a live lease, but cannot extend it.
+func (s runFamilyAuthority) claimFamilyTask(ctx context.Context, candidate runFamilyTaskCandidate, runner string, claim gocql.UUID, ttl time.Duration) (domain.RunnerTask, error) {
+	access := runFamilyTaskAccess{Candidate: candidate, Runner: runner, Claim: claim}
+	if !access.valid() || ttl < time.Millisecond {
 		return domain.RunnerTask{}, runnertaskstore.ErrTaskConflict
 	}
 	for range workerClaimCASAttempts {
@@ -216,18 +228,12 @@ func (s runFamilyAuthority) claimFamilyTask(ctx context.Context, candidate runFa
 		if err != nil {
 			return domain.RunnerTask{}, familyTaskError(err)
 		}
-		if head.project != candidate.Project || head.runner != runner {
-			return domain.RunnerTask{}, runnertaskstore.ErrTaskConflict
-		}
 		if err := runFamilyLive(head, head.lease.Owner, candidate.Generation); err != nil {
 			return domain.RunnerTask{}, err
 		}
-		task, digest, err := s.familyScript(ctx, head, candidate.Node)
+		task, err := s.familyTaskScope(ctx, head, candidate)
 		if err != nil {
 			return domain.RunnerTask{}, err
-		}
-		if task.ID != candidate.TaskID || digest != candidate.Digest {
-			return domain.RunnerTask{}, runnertaskstore.ErrTaskConflict
 		}
 		prior, raw, err := s.readFamilyTask(ctx, candidate)
 		if err != nil {
@@ -237,22 +243,31 @@ func (s runFamilyAuthority) claimFamilyTask(ctx context.Context, candidate runFa
 			return domain.RunnerTask{}, runnertaskstore.ErrTaskConflict
 		}
 		if prior.Claim == claim {
-			stable, err := s.canReplay(ctx, head, head.lease.Owner, candidate.Generation)
-			if stable || err != nil {
-				if err != nil {
-					return domain.RunnerTask{}, err
-				}
-				return task, nil
+			// Claim replay can only recover an undelivered start. A Runner
+			// which already started the command must resume or report it.
+			current, err := s.readHead(ctx, candidate.Root)
+			if err != nil {
+				return domain.RunnerTask{}, err
+			}
+			if err := runFamilyLive(current, head.lease.Owner, candidate.Generation); err != nil {
+				return domain.RunnerTask{}, err
+			}
+			if prior.Status != domain.RunnerTaskLeased || prior.ExpiresMS <= current.now.UnixMilli() {
+				return domain.RunnerTask{}, runnertaskstore.ErrLeaseLost
+			}
+			if current.version == head.version {
+				return prior.taskSnapshot(task)
 			}
 			continue
 		}
-		prior.Claim = claim
-		applied, err := s.writeFamilyTask(ctx, head, raw, prior)
+		prior.Claim, prior.Status = claim, domain.RunnerTaskLeased
+		prior.LeasedMS, prior.ExpiresMS = head.now.UnixMilli(), head.now.Add(ttl).UnixMilli()
+		applied, err := s.writeFamilyTask(ctx, head, raw, prior, noLeaseCondition)
 		if err != nil {
 			return domain.RunnerTask{}, err
 		}
 		if applied {
-			return task, nil
+			return prior.taskSnapshot(task)
 		}
 	}
 	return domain.RunnerTask{}, ErrRunCommitUnknown

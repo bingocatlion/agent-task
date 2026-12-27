@@ -561,7 +561,8 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	releaseGate := func() {}
 	if task.RunID != "" {
 		gate := d.workspaceGate(d.taskGateKey(task))
-		if task.Action == domain.RunnerTaskActionCleanupRun || task.RequiresExistingWorkspace() {
+		if task.Action == domain.RunnerTaskActionCleanupRun || task.RequiresExistingWorkspace() ||
+			strings.HasPrefix(task.ID, domain.RunnerFamilyScriptTaskPrefix) {
 			gate.Lock()
 			releaseGate = onceRelease(gate.Unlock)
 		} else {
@@ -824,8 +825,21 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) (r
 		task.WorkspaceCleanupGeneration != 0 || task.Command == "" || len(task.Invocation.Repositories) != 0) {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: errBoundWorkspaceIdentity.Error()}
 	}
+	workspaceRunID := task.RunID
+	familyScriptTask := strings.HasPrefix(task.ID, domain.RunnerFamilyScriptTaskPrefix)
+	if task.Invocation != nil && task.Invocation.WorkspaceRunID != "" {
+		if !familyScriptTask || !boundWorkspace || task.Action != "" ||
+			task.ExpectedWorkspaceIdentity != "" || len(task.Invocation.Repositories) != 0 || task.Invocation.VerifiedGitHTTPS ||
+			!strings.HasPrefix(task.RunID, "run-sop-") || !strings.HasPrefix(task.Invocation.WorkspaceRunID, "run-sc-") {
+			return execResult{status: domain.RunnerTaskFailed, errMsg: errBoundWorkspaceIdentity.Error()}
+		}
+		workspaceRunID = task.Invocation.WorkspaceRunID
+	}
+	if familyScriptTask && (!boundWorkspace || strings.HasPrefix(task.RunID, "run-sop-") && workspaceRunID == task.RunID) {
+		return execResult{status: domain.RunnerTaskFailed, errMsg: errBoundWorkspaceIdentity.Error()}
+	}
 	if boundWorkspace {
-		if !validBoundRunID(task.RunID) || task.Workspace != "runs/"+task.RunID+"/"+boundWorkspaceChild ||
+		if !validBoundRunID(task.RunID) || !validBoundRunID(workspaceRunID) || task.Workspace != "runs/"+workspaceRunID+"/"+boundWorkspaceChild ||
 			task.Invocation.RunID != task.RunID || task.Invocation.NodeID != task.NodeID || task.Provider != "terminal" ||
 			task.Sandbox == nil || !runtime.NativeSandboxDriver(task.Sandbox.Profile.Driver) {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: errBoundWorkspaceIdentity.Error()}
@@ -833,9 +847,9 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) (r
 		identity := task.ExpectedWorkspaceIdentity
 		var err error
 		if task.RequiresExistingScriptWorkspace() {
-			err = verifyRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID, identity)
+			err = verifyRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, workspaceRunID, identity)
 		} else {
-			identity, err = bindRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID)
+			identity, err = bindRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, workspaceRunID)
 		}
 		if err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("bind Runner workspace: %v", err)}
@@ -849,7 +863,7 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) (r
 			default:
 				return
 			}
-			if err := verifyRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID, identity); err != nil {
+			if err := verifyRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, workspaceRunID, identity); err != nil {
 				result = execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}
 				return
 			}

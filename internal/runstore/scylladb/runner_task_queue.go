@@ -24,7 +24,7 @@ import (
 
 func encodeTaskInput(task domain.RunnerTask) ([]byte, error) {
 	if strings.TrimSpace(task.ID) != task.ID || task.ID == "" || len(task.ID) > 191 ||
-		strings.HasPrefix(task.ID, runFamilyTaskPrefix) ||
+		strings.HasPrefix(task.ID, domain.RunnerFamilyScriptTaskPrefix) ||
 		strings.TrimSpace(task.RunnerID) != task.RunnerID || task.RunnerID == "" || len(task.RunnerID) > 191 ||
 		len(task.RunID) > 191 || len(task.NodeID) > 191 || !domain.SafeWorkspaceRelPath(task.Workspace) ||
 		len(task.Args) != 0 || task.PreviewArchive != nil || !validTaskCredentialBindings(task) ||

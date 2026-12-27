@@ -68,7 +68,7 @@ func (d *Daemon) acquireTaskSandbox(ctx context.Context, task domain.RunnerTask)
 	requirements, resources := taskSandboxSpec(task)
 	requirements.ProtectRunnerWorkspaceIdentity = task.Invocation != nil && task.Invocation.RequireWorkspaceIdentity
 	key, id, shared := runSandboxKey(task, requirements, resources)
-	if !shared || d.cfg.DisableRunSandboxReuse {
+	if !shared || d.cfg.DisableRunSandboxReuse || strings.HasPrefix(task.ID, domain.RunnerFamilyScriptTaskPrefix) {
 		sandbox, err := runtime.OpenRemoteSandbox(ctx, task.ID, d.taskWorkspace(task), task.Sandbox.Profile, requirements, resources)
 		if err != nil {
 			return nil, nil, err

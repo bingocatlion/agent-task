@@ -771,21 +771,28 @@ func publicRunnerRepository(repository RunnerRepository) RunnerRepository {
 	return repository
 }
 
+// RunnerFamilyScriptTaskPrefix identifies bound scripts issued by the native
+// run-family authority. Older execution catalogs never issue this task type.
+const RunnerFamilyScriptTaskPrefix = "rt-sc-family-script-"
+
 // RunnerInvocation is the self-contained package a runner daemon needs to
 // reconstruct one Agent node invocation in its own task workspace. Provider
 // credentials are included only when the runtime selects personal credentials
 // and are scrubbed from durable storage when the task finishes.
 type RunnerInvocation struct {
-	ArchivedFiles   []WorkspaceArtifactFile `json:"archivedFiles,omitempty"`
-	RunID           string                  `json:"runId,omitempty"`
-	NodeID          string                  `json:"nodeId,omitempty"`
-	InvocationID    string                  `json:"invocationId,omitempty"`
-	ResumeSessionID string                  `json:"resumeSessionId,omitempty"`
-	GateResultPath  string                  `json:"gateResultPath,omitempty"`
-	DisableBrowser  bool                    `json:"disableBrowser,omitempty"`
-	Executor        ExecutorDefinition      `json:"executor"`
-	Agent           AgentDefinition         `json:"agent"`
-	Assets          AgentAssetBundle        `json:"assets"`
+	ArchivedFiles []WorkspaceArtifactFile `json:"archivedFiles,omitempty"`
+	RunID         string                  `json:"runId,omitempty"`
+	NodeID        string                  `json:"nodeId,omitempty"`
+	InvocationID  string                  `json:"invocationId,omitempty"`
+	// WorkspaceRunID selects the root workspace for a bound child script.
+	// RunID still names the child receiving the task events and artifacts.
+	WorkspaceRunID  string             `json:"workspaceRunId,omitempty"`
+	ResumeSessionID string             `json:"resumeSessionId,omitempty"`
+	GateResultPath  string             `json:"gateResultPath,omitempty"`
+	DisableBrowser  bool               `json:"disableBrowser,omitempty"`
+	Executor        ExecutorDefinition `json:"executor"`
+	Agent           AgentDefinition    `json:"agent"`
+	Assets          AgentAssetBundle   `json:"assets"`
 	// Artifacts are the node's artifact contracts: the runner uploads the
 	// content of each declared path when it completes, and the engine writes
 	// them into the run workspace so verification and handoff keep working.

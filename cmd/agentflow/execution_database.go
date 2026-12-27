@@ -89,11 +89,15 @@ func (db executionDatabase) reverseRuntimeConfigured() bool {
 }
 
 func (db executionDatabase) administer(ctx context.Context, action string, out io.Writer) error {
+	if action == verifyScyllaCutoverFamilyArchive {
+		return verifyLocalScyllaCutoverFamilyArchive(db.driver, out)
+	}
 	if action == installScyllaCutoverBusinessDomains || action == verifyScyllaCutoverBusinessDomains ||
 		action == installScyllaCutoverBusinessScope || action == verifyScyllaCutoverBusinessScope ||
 		action == installScyllaCutoverInsight || action == verifyScyllaCutoverInsight ||
 		action == installScyllaCutoverNativeReport || action == verifyScyllaCutoverNativeReport ||
-		action == installScyllaCutoverRunFamily || action == verifyScyllaCutoverRunFamily || action == planScyllaCutoverFamilyReturn {
+		action == installScyllaCutoverRunFamily || action == verifyScyllaCutoverRunFamily || action == planScyllaCutoverFamilyReturn ||
+		action == archiveScyllaCutoverFamilyReturn {
 		return writeScyllaCutoverBusinessDomains(ctx, db.driver, action, out)
 	}
 	if isMySQLMongoMigrationAction(action) {

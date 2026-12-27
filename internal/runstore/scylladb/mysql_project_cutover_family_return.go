@@ -41,6 +41,13 @@ type MySQLScyllaCutoverFamilyReturnPlan struct {
 func PlanMySQLScyllaCutoverFamilyReturn(ctx context.Context, candidate MySQLScyllaCandidate, auditorRole, auditorPassword, apiRole,
 	cutoverSHA256, nativeReportSHA256, familySHA256 string, original, returned *sql.DB,
 ) (MySQLScyllaCutoverFamilyReturnPlan, error) {
+	return readMySQLScyllaCutoverFamilyReturn(ctx, candidate, auditorRole, auditorPassword, apiRole, cutoverSHA256,
+		nativeReportSHA256, familySHA256, original, returned, nil)
+}
+
+func readMySQLScyllaCutoverFamilyReturn(ctx context.Context, candidate MySQLScyllaCandidate, auditorRole, auditorPassword, apiRole,
+	cutoverSHA256, nativeReportSHA256, familySHA256 string, original, returned *sql.DB, archive *MySQLScyllaCutoverFamilyArchive,
+) (MySQLScyllaCutoverFamilyReturnPlan, error) {
 	var result MySQLScyllaCutoverFamilyReturnPlan
 	if candidate.Administrator.Password != "" || !validMySQLHistorySHA256(nativeReportSHA256) || !validMySQLHistorySHA256(familySHA256) {
 		return result, errors.New("ScyllaDB family return requires the offline auditor and the verified v42 and v46 receipts")
@@ -52,7 +59,7 @@ func PlanMySQLScyllaCutoverFamilyReturn(ctx context.Context, candidate MySQLScyl
 			if err != nil || observed != familySHA256 {
 				return errors.New("ScyllaDB family return differs from the independently verified v46 receipt")
 			}
-			result, err = target.planCutoverFamilyReturn(ctx, cutoverSHA256, familySHA256)
+			result, err = target.planCutoverFamilyReturn(ctx, cutoverSHA256, familySHA256, archive)
 			return err
 		})
 	if err != nil {
@@ -87,7 +94,9 @@ func cutoverFamilyReturnTables() ([]catalogTable, error) {
 	return tables, nil
 }
 
-func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cutoverSHA256, familySHA256 string) (MySQLScyllaCutoverFamilyReturnPlan, error) {
+func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cutoverSHA256, familySHA256 string,
+	archive *MySQLScyllaCutoverFamilyArchive,
+) (MySQLScyllaCutoverFamilyReturnPlan, error) {
 	var zero MySQLScyllaCutoverFamilyReturnPlan
 	tables, err := cutoverFamilyReturnTables()
 	if err != nil {
@@ -103,10 +112,21 @@ func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cu
 		return zero, err
 	}
 	version := scyllaCutoverRunFamilyVersion
-	header := []any{cutoverFamilyReturnSnapshotFormat, keyspace, version, cutoverSHA256, familySHA256}
+	header := cutoverFamilySnapshotHeader(keyspace, cutoverSHA256, familySHA256)
 	inventory := cutoverFamilyReturnInventory{commands: map[string]bool{}, heads: map[string]bool{}, partitions: map[string]bool{},
 		graphs: map[string]string{}, receipts: map[string]string{}, locators: map[string]familyChildLocator{}}
-	first, err := target.digestReverseSnapshotTables(ctx, version, header, tables, inventory.capture)
+	capture := inventory.capture
+	var observe func(catalogTable, gocql.UUID)
+	if archive != nil {
+		observe = archive.observeTable
+		capture = func(table string, columns []string, cells []reverseSourceCell) error {
+			if err := inventory.capture(table, columns, cells); err != nil {
+				return err
+			}
+			return archive.capture(cells)
+		}
+	}
+	first, err := target.digestReverseSnapshotTables(ctx, version, header, tables, capture, observe)
 	if err != nil {
 		return zero, err
 	}
@@ -117,7 +137,7 @@ func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cu
 	if err != nil {
 		return zero, err
 	}
-	second, err := target.digestReverseSnapshotTables(ctx, version, header, tables, nil)
+	second, err := target.digestReverseSnapshotTables(ctx, version, header, tables, nil, nil)
 	if err != nil || second != first {
 		return zero, errors.New("ScyllaDB family return changed between independent native snapshot scans")
 	}
@@ -254,6 +274,10 @@ func (i cutoverFamilyReturnInventory) verify(ctx context.Context, session *gocql
 		}
 		ticket, found, err := queue.ReadTicket(ctx, head.runner, root)
 		if err != nil || !found || ticket != *cleanup.Released {
+			return 0, 0, errors.Join(errCutoverFamilyReturnLineage, err)
+		}
+		release, found, err := queue.readOperation(ctx, head.runner, ticket.OperationID)
+		if err != nil || !found || release.Ticket != ticket || release.PreviousOperationID != cleanup.Held.OperationID {
 			return 0, 0, errors.Join(errCutoverFamilyReturnLineage, err)
 		}
 		heads[root] = head

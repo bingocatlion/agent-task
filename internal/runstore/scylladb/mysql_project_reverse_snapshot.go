@@ -216,11 +216,11 @@ func (target *mySQLScyllaTarget) digestReverseSnapshotForOperation(ctx context.C
 	if err != nil {
 		return zero, err
 	}
-	return target.digestReverseSnapshotTables(ctx, version, header, tables, capture)
+	return target.digestReverseSnapshotTables(ctx, version, header, tables, capture, nil)
 }
 
 func (target *mySQLScyllaTarget) digestReverseSnapshotTables(ctx context.Context, version int, header any,
-	tables []catalogTable, capture scyllaReverseRowCapture,
+	tables []catalogTable, capture scyllaReverseRowCapture, observeTable func(catalogTable, gocql.UUID),
 ) (reverseSourceSnapshot, error) {
 	keyspace := target.candidate.Administrator.Keyspace
 	var zero reverseSourceSnapshot
@@ -238,6 +238,9 @@ func (target *mySQLScyllaTarget) digestReverseSnapshotTables(ctx context.Context
 		id, err := target.handoffTableID(ctx, keyspace, table.name)
 		if err != nil {
 			return zero, err
+		}
+		if observeTable != nil {
+			observeTable(table, id)
 		}
 		rows, err := target.digestReverseTable(ctx, table, cutoff, reverseSourceMaxRows-result.rows, capture)
 		if err != nil {

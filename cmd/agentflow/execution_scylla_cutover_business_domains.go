@@ -24,7 +24,11 @@ const (
 	installScyllaCutoverRunFamily       = "install-scylladb-cutover-run-family"
 	verifyScyllaCutoverRunFamily        = "verify-scylladb-cutover-run-family"
 	planScyllaCutoverFamilyReturn       = "plan-scylladb-cutover-family-return"
+	archiveScyllaCutoverFamilyReturn    = "archive-scylladb-cutover-family-return"
+	verifyScyllaCutoverFamilyArchive    = "verify-scylladb-cutover-family-archive"
 	scyllaCutoverFamilyReturnDigest     = scyllaCutoverRuntimeEnv + "FAMILY_CATALOG_SHA256"
+	scyllaCutoverFamilyPlanDigest       = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_PLAN_SHA256"
+	scyllaCutoverFamilyArchivePath      = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_ARCHIVE"
 )
 
 func writeScyllaCutoverBusinessDomains(ctx context.Context, driver, action string, out io.Writer) error {
@@ -63,6 +67,17 @@ func writeScyllaCutoverBusinessDomains(ctx context.Context, driver, action strin
 	predecessor := os.Getenv(scyllaCutoverBusinessDigest)
 	var receipt any
 	switch action {
+	case archiveScyllaCutoverFamilyReturn:
+		path, plan := os.Getenv(scyllaCutoverFamilyArchivePath), os.Getenv(scyllaCutoverFamilyPlanDigest)
+		if strings.TrimSpace(path) == "" {
+			return fmt.Errorf("%s requires an explicit private output path via %s", action, scyllaCutoverFamilyArchivePath)
+		}
+		var archive scylladb.MySQLScyllaCutoverFamilyArchive
+		archive, err = scylladb.ArchiveMySQLScyllaCutoverFamilyReturn(ctx, candidate, auditor, auditorPassword, api, cutoverSHA256,
+			predecessor, os.Getenv(scyllaCutoverFamilyReturnDigest), plan, original, returned)
+		if err == nil {
+			receipt, err = writeScyllaCutoverFamilyArchive(path, plan, archive)
+		}
 	case planScyllaCutoverFamilyReturn:
 		receipt, err = scylladb.PlanMySQLScyllaCutoverFamilyReturn(ctx, candidate, auditor, auditorPassword, api, cutoverSHA256,
 			predecessor, os.Getenv(scyllaCutoverFamilyReturnDigest), original, returned)

@@ -981,6 +981,25 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			t.Fatalf("v46 offline family return readback changed: %v: %s", err, redact.Replace(string(replay)))
 		}
 		t.Log("RECOMMISSION_CUTOVER_FAMILY_RETURN_PLAN verified read-only v46 snapshot, original Runner release, exact lineage and replay")
+		archivePath := filepath.Join(t.TempDir(), "v46-family.json")
+		planDigest := scyllaReverseReceiptDigest(plan)
+		archiveCommand := catalogCommand(archiveScyllaCutoverFamilyReturn, "")
+		archiveCommand.Env = append(archiveCommand.Env, scyllaCutoverBusinessDigest+"="+scyllaReverseReceiptDigest(nativeOutput),
+			scyllaCutoverFamilyReturnDigest+"="+scyllaReverseReceiptDigest(familyReceiptRaw), scyllaCutoverFamilyPlanDigest+"="+planDigest,
+			scyllaCutoverFamilyArchivePath+"="+archivePath)
+		archived, err := archiveCommand.CombinedOutput()
+		var archiveReceipt scyllaCutoverFamilyArchiveReceipt
+		if err != nil || json.Unmarshal(archived, &archiveReceipt) != nil || archiveReceipt.PlanSHA256 != planDigest ||
+			archiveReceipt.NativeSHA256 != prepared.NativeSnapshotSHA256 || archiveReceipt.NativeRows != prepared.NativeRows || len(archiveReceipt.ArchiveSHA256) != 64 {
+			t.Fatalf("v46 archive did not preserve the verified family snapshot: %v: %s", err, redact.Replace(string(archived)))
+		}
+		verifyArchive := exec.CommandContext(ctx, f.cli.binary, "-db-driver=scylladb", "-db-action="+verifyScyllaCutoverFamilyArchive)
+		verifyArchive.Dir = filepath.Dir(archivePath)
+		verifyArchive.Env = []string{"PATH=" + os.Getenv("PATH"), scyllaCutoverFamilyArchivePath + "=" + archivePath, scyllaCutoverFamilyPlanDigest + "=" + planDigest}
+		if verified, err := verifyArchive.CombinedOutput(); err != nil || !bytes.Equal(verified, archived) {
+			t.Fatalf("offline v46 archive verification requires no source credentials and must reproduce the same receipt: %v: %s", err, redact.Replace(string(verified)))
+		}
+		t.Log("RECOMMISSION_CUTOVER_FAMILY_RETURN_ARCHIVE verified private native archive and independent offline readback")
 	}
 }
 

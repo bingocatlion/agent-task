@@ -1,0 +1,54 @@
+{
+  "local_source": "2ce0966c71f762f1c1e434ef5722b0b5e6e32436",
+  "local_http": {
+    "runs": 3,
+    "pass_events": 78,
+    "failed": 0,
+    "skipped": 0,
+    "coverage_profile_sha256": "e3ab86cb0e171249645ac8075e849c96526ab43eba451d0aa8a325beed7fbaa0",
+    "cli_fixture": "Claude Code compatible local executable",
+    "cases": [
+      "selected account and selected run evidence",
+      "ungrounded indexes ignored",
+      "invalid model payload",
+      "CLI process error",
+      "changed model configuration and revoked writer leave claim retryable",
+      "same run settles after claim expiry"
+    ]
+  },
+  "baseline_failures": [
+    "TestEvolutionSOPDetectionRechecksAuthorityBeforeNoFindingSettlement/model_configuration_changed",
+    "TestEvolutionSOPDetectionRechecksAuthorityBeforeNoFindingSettlement/project_writer_revoked"
+  ],
+  "local_sql_contract": {
+    "passed": [
+      "TestSQLiteProjectStoreContract/SOP_detection",
+      "TestPostgresProjectStoreContract/SOP_detection"
+    ],
+    "test_exit": 0,
+    "cleanup_exit": 0,
+    "postgres_version": "16.15 (Homebrew)",
+    "tls_protocol": "TLSv1.3",
+    "tls_mode": "verify-full",
+    "auth": "scram-sha-256",
+    "fixture_removed": true
+  },
+  "integrated_relational_repository_artifact": {
+    "source": "dd481d4264963373b1b6c02bea16668b10211e03",
+    "artifact_id": 17957323712,
+    "archive_sha256": "35e6337f0dc8281cf298c7bb5d57ea7fee8c2d972b12f5ac6d34838a0bfbea91",
+    "contracts_by_backend": {
+      "MySQL": 11,
+      "Postgres": 11,
+      "SQLite": 11
+    },
+    "skipped": 0,
+    "failed": 0,
+    "cleanup_exit": 0,
+    "coverage_profile_sha256": "9afea4953bc5b67abee02cec1ceb8aad247468ad9c4f0e7c784deaf27d67c8ca",
+    "covered_statements_verified_in_official_profile": 3447,
+    "run_id": 52064181975,
+    "job_id": 160983879800
+  },
+  "additional_local_unchanged_statement_hits_against_integrated_profile": 17
+}

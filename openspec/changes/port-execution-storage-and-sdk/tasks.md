@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 2ce0966c 在 LOOP 检测结算前复核现行模型配置与项目写权限。旧版在配置变更或写权限撤销后仍会将旧检测写为成功或失败，修复后可在租约到期后按原 Run 和新配置接手。两套 SQLite 及实际 CLI 子进程夹具验证只使用选定账号和选定运行的工具证据，并拒绝无依据的模型索引。定向 HTTP 回归三轮有 78 个通过事件。本机 SQLite 和 PostgreSQL 16.15 TLS 仓储合同均通过。已另核对 dd481d42 同提交的 SQLite、MySQL、PostgreSQL 仓储合同每库 11 项通过，覆盖制品均已由 Platform 纳入。新增 17 条可与该正式明细匹配的本地命中，待下次同提交汇总。 [回执](mantis-sop-detection-2ce0966c-receipt.json) [三库合同作业](https://github.com/bingocatlion/agent-task/actions/runs/52064181975/job/160983879800)
   - dd481d42 的 Platform 99 个上游作业均通过。整仓 Go 覆盖率为 84.4052%（139,358 / 165,106），较 f1e551a3 多命中 80 条语句，距 84.8% 仍差 652 条。已核对制品摘要并独立复算压缩覆盖明细。最终 Platform 门禁因覆盖率未达标而失败。 [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52064181975/job/160996024472) [覆盖率回执](mantis-platform-go-coverage-52064181975-receipt.json)
   - 5729f3b0 让固定执行模式的运行中间件、原生审批及打回复核请求中的 Run ID。选定仓储返回另一条记录时，审批返回 404，且不会调用 Worker。旧版本在中间件和审批复读两处均可复现错误放行。修复后项目只读角色、当前与过期审批、检查点保存冲突及提交前撤权与相关回归连续跑三轮，共 45 个通过事件。此处使用本地 SQLite 授权与受控 Worker，真实 Runner 仍按同提交集成验收。
   - 58ac5078 将对话工作区的 Git HTTPS 主机目录、凭据中继和提交身份接到同一选定仓储，并按选定项目的默认仓库确定身份查询顺序。旧版本基线复现了读取旧库凭据的问题，修复后的 HTTP、运行时和引擎回归连续三轮通过。隔离夹具核对旧库凭据、过期或错域凭据、已变更的账号和已撤销授权均无法继续使用，同时保留命令中只分发主机信息的行为。该候选继续等待同提交 Platform 集成验收。

@@ -1,0 +1,22 @@
+{
+  "source_commit": "7b3c7901ca632e114165b0b054787baf82e458db",
+  "workflow_run": 52044839236,
+  "attempt": 2,
+  "job": 160936459234,
+  "artifact_id": 17951758153,
+  "artifact_sha256": "71ddacecc4e61e4253c44710e0cf9c786324bf892996538a8ba49f151f019173",
+  "coverage_sha256": "6384343e012d77489d4c970f64bf6fe5ec64babf04da1524a1db1b689aa65209",
+  "test_results": {
+    "TestMongoWorkbenchActualRunnerDispatchAndApproval": "pass",
+    "TestMongoHubDispatchActualRunnerApprovalAndTasksWriteback": "pass",
+    "TestMongoRunnerDaemonTerminalAndOutput": "pass"
+  },
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "first_attempt": {
+    "job": 160921864244,
+    "failed_stage": "fixture_drop",
+    "diagnostic": "context_deadline",
+    "cleanup_exit": 0
+  }
+}

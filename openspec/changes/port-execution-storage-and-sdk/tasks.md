@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 7b3c7901 的第二次 Platform 运行完成了 Go 覆盖率汇总。已按制品摘要和压缩覆盖明细独立复算，覆盖 139,091 / 165,058 条语句（84.2680%），距 84.8% 门槛还差 879 条。后续本地回归验证了 Codex 与 Claude 的隔离启动、MCP 事件和临时文件清理，以及 Cursor、Kimi 和 Pi 的会话与终态。两组各连续五次通过，与该明细比对新增 156 条不重叠的语句命中，正式覆盖率待集成 CI 汇总。 [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52044839236/job/160939141624) [覆盖率回执](mantis-platform-go-coverage-52044839236-attempt-2-receipt.json)
   - fb358634 在推进进化提案前核验已持久化的回放记录。写入失败时提案保持验证中，恢复后按同一回放结算。回放记录不可读时比较接口返回 503。双 SQLite 回归覆盖选定库的运行缺失、跨项目、来源不匹配和取消。31 项定向回归通过，另对本机整包日志缺失的区段补跑，167 项通过、24 项跳过。整包仍由 Linux 同提交门禁复验。
   - e6db9a87 将需求澄清作业、CLI 会话、订阅和取消绑定启动时项目。需求迁移后清除旧模型会话，旧作业拒绝写回，新项目可以启动新一轮。双 SQLite 的迁移回归连续五次通过。MySQL 8.4.13 和 PostgreSQL 16.15 校验 TLS 的选定仓储澄清专项通过。本地整包 3,360 项通过。
   - fe177c67 将普通需求的重新打开和审计记入同一次选定存储更新。两个 SQLite 库验证旧库不受影响，写入失败无部分状态，重复请求不重复审计。关系库通用需求补丁在提交时比较原有效载荷，保护其他进程的并发写入。本地 HTTP、仓储和 Tracker 整包共 3,359 项通过，Linux 真库门禁仍待复验。
@@ -104,6 +105,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
 ## 4. MongoDB and ScyllaDB
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
+  - 7b3c7901 的 MongoDB Runner 同提交复跑通过终端输出及产物、执行台派发与审批、Hub 原任务与 `tasks.md` 回写三项。已核对测试、夹具清理和覆盖文件摘要。首次失败发生在删除测试数据库时，该次外层夹具清理成功。 [真库专项](https://github.com/bingocatlion/agent-task/actions/runs/52044839236/job/160936459234) [复跑回执](mantis-mongodb-runner-daemon-contract-52044839236-attempt-2-receipt.json)
   - c66cfbd4 的 MongoDB 8.0.32 Linux 专项通过全部八项，已核验制品摘要、两项私有 Git 的授权 pack 凭据、两份原生构建和 56 份进程计数。相对上次整仓覆盖明细新增 27 条 Linux 匹配语句。 [回执](mantis-storage-checkout-and-settled-precision-5163c8ff-receipt.json) [Linux 专项](https://github.com/bingocatlion/agent-task/actions/runs/51960528886)
   - c66cfbd4 将私有 Git HTTPS 检出纳入原生浏览器覆盖率流程。组合进程经 Chrome 审批，独立 API/Worker 经 HTTP 审批，两项均通过本地 MongoDB 7.0.34 副本集与真实 Runner，核对私有仓库原提交、工作分支、产物及 Hub 原任务回写。两项各取得两次授权 Git pack 请求，新增 30 条匹配的本地语句命中。8.0.32 镜像在本机 Docker 内核启动被拒，发布线 8.0.32 已发起 Linux 复验。 [验收回执](mantis-storage-checkout-and-settled-precision-5163c8ff-receipt.json) [Linux 复验](https://github.com/bingocatlion/agent-task/actions/runs/51960528886)
   - 508d4190 在本地 MongoDB 7.0.34 单成员副本集验证需求手动关闭、重复关闭、跨项目拒绝、写权限撤销与显式重开，原关闭审计和操作者均保留。发布线 MongoDB 8.0.32 和物理容量复验继续开放。 [本地双库回执](mantis-local-storage-regressions-508d4190-receipt.json)
@@ -178,6 +180,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - 7b3c7901 的 Linux amd64 Execution 与 Runner 已核验归档摘要、源码树、内嵌提交和二进制摘要。已通过 WireGuard 确认三台物理主机，并用这些制品进行 RF3 预验。容量和故障结果待完整回执。 [制品回执](mantis-integrated-rf3-build-52044892647-receipt.json) [构建作业](https://github.com/bingocatlion/agent-task/actions/runs/52044892647)
   - 已独立核验 fad0ac52 的 Linux amd64 无覆盖率插桩制品，外层和内层 SHA-256、Execution 与 Runner、源码树和内嵌提交均匹配。可用作集成物理预验，最终发版仍核对实际发布制品和三节点吞吐、时延、真实 Runner、故障恢复及清理记录。 [制品回执](mantis-integrated-rf3-build-52039284493-receipt.json) [构建作业](https://github.com/bingocatlion/agent-task/actions/runs/52039284493)
   - 已核验 8c02ef37 的 Linux amd64 Execution 和 Runner 预验制品。外层制品、内层归档和二进制摘要一致，内嵌提交和源码树匹配，制品未启用覆盖率。当前集成候选 Linux 制品继续构建，物理 RF3 验收继续开放。 [制品回执](mantis-integrated-rf3-build-52035534816-receipt.json) [构建作业](https://github.com/bingocatlion/agent-task/actions/runs/52035534816)
   - a01b9e3c 修复 ScyllaDB 需求移动 HTTP 夹具的所选工作流仓储装配。本机真库复现空指针后验证，目录缺失返回 503，恢复后移动成功并保留附件与权限隔离。修正 SQL 运行详情的请求上下文传递，Go vet 通过。候选 8e80d534 的 MongoDB 8.0.32 原生浏览器验收 8 项全部通过，含独立 Worker 的私有 Git。 [验收回执](mantis-scylla-run-detail-b992dc7b-receipt.json) [正式 MongoDB 浏览器复验](https://github.com/bingocatlion/agent-task/actions/runs/51994608214/job/160760453170)

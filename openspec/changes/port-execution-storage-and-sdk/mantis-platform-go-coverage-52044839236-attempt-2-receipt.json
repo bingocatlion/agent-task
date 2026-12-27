@@ -1,0 +1,24 @@
+{
+  "official_baseline": {
+    "source": "7b3c7901ca632e114165b0b054787baf82e458db",
+    "run": 52044839236,
+    "attempt": 2,
+    "job": 160939141624,
+    "statement_coverage_percent": 84.268,
+    "covered_statements": 139091,
+    "total_statements": 165058,
+    "required_percent": 84.8,
+    "required_additional_statements": 879,
+    "compact_artifact_id": 17952505902,
+    "compact_artifact_sha256": "sha256:b1186ac5ae7021a0f1b9fbb2071b2b5ea48dfa15f185f5598a7d320f94ab6cec",
+    "compact_profile_verified": true
+  },
+  "new_test_commit": "b0bbfcf14cfc90a1051dc052dcf857b0bcbed026",
+  "additional_unique_statements_in_targeted_profiles": 156,
+  "by_file": {
+    "internal/httpapi/assistant_provider.go": 85,
+    "internal/runtime/agent_cli_stream.go": 71
+  },
+  "estimated_remaining_at_same_denominator": 723,
+  "integration_run_verified": false
+}

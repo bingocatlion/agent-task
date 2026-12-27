@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - f9ef5062 的 Platform 99 个前置作业全部通过，上一轮失败的 MongoDB 仓储和 HTTP 分片通过。整仓 Go 覆盖率为 84.4392%（139,725 / 165,474），距 84.8% 仍差 597 条。已核对同提交归档的 SHA-256，并独立复算覆盖明细和逐文件统计。 [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52085173558/job/161065736846) [覆盖率回执](mantis-platform-go-coverage-52085173558-receipt.json)
   - 候选 f9ef5062 已推到验收分支并启动 Platform。前一轮 MongoDB HTTP 依赖的 17 项均通过，新增的 LOOP 删除子用例也通过。清单漏登记导致作业拒绝，现已补入并用原制品核对 18 项均恰好执行并通过一次。整仓结果和 84.8% 门槛仍待本候选。 [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52085173558) [复验回执](mantis-workflow-reference-retests-f9ef5062-receipt.json)
   - 816c4f84 将进化回放的样本筛选和节点选择接到执行引擎的选定资产目录。旧版忽略了只在选定库生效的规则。修复后用当前 LOOP 找到受影响节点，复用其余符合条件的原节点，保存当次节点范围供审批和对照使用。候选资产已解绑时，回放记录为阻断。HTTP 和引擎回归三轮共 324 个通过事件、6 个条件跳过，独立 PostgreSQL 16.15 TLS 专项通过并清理。三种关系库的同提交连续性门禁已加入该专项，MySQL 结果待 CI。相对正式汇总新增 9 条可独立核对的本地语句命中。 [回执](mantis-evolution-rule-replay-816c4f84-receipt.json)
   - 2614414f 修复固定会话在个人默认 Runner 清空或更换后无法保存和续跑的问题。保存、凭据选择和执行均使用仍获项目授权的原机器。原机器离线时保持会话并等待恢复，撤销授权后仅在可用的受权目标上创建新会话。选定库的云端固定会话也继续在原执行池运行。本地 SQLite 和 Runner 协议夹具下，旧版回归复现，修复后连续三轮共 366 个通过事件、6 个环境条件跳过。与 dd481d42 对照，新增 1 条可确认的本地语句命中，待同提交 Platform 汇总。 [回执](mantis-fixed-scheduled-runner-2614414f-receipt.json)

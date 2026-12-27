@@ -1,0 +1,48 @@
+{
+  "source": "816c4f84b8da8a401221c2c0158d7167d26a212b",
+  "baseline": {
+    "source": "d7ba88c5ace98ea9b50d3f5c354ed81a9db57132",
+    "overlay": "previous HTTP replay planning, comparison and trial code",
+    "case": "TestEvolutionRuleReplayUsesSelectedRuntimeScope",
+    "exit_code": 1,
+    "failure": "legacy roles excluded a passing sample that exercised the rule from the selected execution catalog",
+    "log_sha256": "d19f26104d7dfbeb5e03ebfedffd11fd02ec21c861aa56fbb64f439162fff419"
+  },
+  "local_go": {
+    "consecutive_runs": 3,
+    "engine_pass_events": 33,
+    "httpapi_pass_events": 291,
+    "failed": 0,
+    "conditional_skip_events": 6,
+    "conditional_cases": [
+      "TestRelationalExecutionContinuity/MySQL",
+      "TestRelationalExecutionContinuity/Postgres"
+    ],
+    "local_http_and_engine_log_sha256": "fc85df22e17019c99fec6e98ed887ed4d60f3946dcd28e735553e94976f923c8",
+    "cover_profile_sha256": "40f9ba67bc0e7ef53cb399f7212aaab1d35731917933bebe5b97890fa1a9d42f",
+    "additional_unchanged_matching_statements": 9,
+    "coverage_comparison_source": "dd481d4264963373b1b6c02bea16668b10211e03"
+  },
+  "isolated_postgres": {
+    "test_exit": 0,
+    "cleanup_exit": 0,
+    "postgres_version": "16.15 (Homebrew)",
+    "tls_protocol": "TLSv1.3",
+    "tls_mode": "verify-full",
+    "auth": "scram-sha-256",
+    "runtime_read_only_ledger": true,
+    "fixture_removed": true,
+    "case": "TestRelationalExecutionContinuity/Postgres/SelectedRuleReplayScope",
+    "log_sha256": "5defb2c65d0330d56132749b975c9810a146ccfdf749a1715d8de80e767337cf",
+    "schema_setup": "versioned ApplyPostgres migration and audited catalog, followed by installation of the restricted runtime role"
+  },
+  "verified": [
+    "a rule present only in the selected execution catalog contributes the passing regression sample",
+    "a same-ID legacy role cannot bring back a rule absent from the execution catalog",
+    "a selected workflow-wide rule affects every agent node",
+    "the current workflow starts with the current attachment and reuses only unaffected source nodes",
+    "the selected engine records the candidate content digest and the replay comparison keeps the launch scope after a role edit",
+    "removing the last binding prevents an unrelated replay from being counted as validation"
+  ],
+  "hosted_gate": "the existing relational continuity workflow now requires SelectedRuleReplayScope on SQLite, PostgreSQL and MySQL; hosted execution for this patch is pending"
+}

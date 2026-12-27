@@ -1,0 +1,11 @@
+{
+  "status": "linux-preflight-binaries-verified",
+  "source_commit": "fad0ac525ffb4b4a33ff842b138b4b29b160172b",
+  "source_tree": "4258346f4c4b8656504c93b9d330dd242efcf06e",
+  "workflow_run": 52039284493,
+  "artifact_id": 17949535278,
+  "artifact_sha256": "9c2319c53834dab6b2bb2cb7f7f9b64b1552c30c18d13120770152c0d4b22c11",
+  "inner_archive_sha256": "be4412133c0de254e28703d8c13ff85ff70554350838205d02aebd47794e88e0",
+  "execution_sha256": "8abf8b88aa4d8ca7b6af576a711f99bafcd32645fb46018974dce8d14a334a4f",
+  "runner_sha256": "3320ea2604575737d4fdf69187fae74c9de3b0bdf64b94dd14a2ce087bf0a192"
+}

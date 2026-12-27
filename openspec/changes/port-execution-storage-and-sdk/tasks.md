@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - fb358634 在推进进化提案前核验已持久化的回放记录。写入失败时提案保持验证中，恢复后按同一回放结算。回放记录不可读时比较接口返回 503。双 SQLite 回归覆盖选定库的运行缺失、跨项目、来源不匹配和取消。31 项定向回归通过，另对本机整包日志缺失的区段补跑，167 项通过、24 项跳过。整包仍由 Linux 同提交门禁复验。
   - e6db9a87 将需求澄清作业、CLI 会话、订阅和取消绑定启动时项目。需求迁移后清除旧模型会话，旧作业拒绝写回，新项目可以启动新一轮。双 SQLite 的迁移回归连续五次通过。MySQL 8.4.13 和 PostgreSQL 16.15 校验 TLS 的选定仓储澄清专项通过。本地整包 3,360 项通过。
   - fe177c67 将普通需求的重新打开和审计记入同一次选定存储更新。两个 SQLite 库验证旧库不受影响，写入失败无部分状态，重复请求不重复审计。关系库通用需求补丁在提交时比较原有效载荷，保护其他进程的并发写入。本地 HTTP、仓储和 Tracker 整包共 3,359 项通过，Linux 真库门禁仍待复验。
   - 83434f93 的 Linux Platform 第二次运行中，99 项上游全部通过。覆盖率为 84.2549%（138,943 / 164,908），距 84.8% 还差 899 条语句。已用官方压缩明细重新计算总数。 [验收回执](mantis-platform-go-coverage-52006504557-attempt-2-receipt.json) [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52006504557/job/160887610883)
@@ -177,6 +178,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - 已独立核验 fad0ac52 的 Linux amd64 无覆盖率插桩制品，外层和内层 SHA-256、Execution 与 Runner、源码树和内嵌提交均匹配。可用作集成物理预验，最终发版仍核对实际发布制品和三节点吞吐、时延、真实 Runner、故障恢复及清理记录。 [制品回执](mantis-integrated-rf3-build-52039284493-receipt.json) [构建作业](https://github.com/bingocatlion/agent-task/actions/runs/52039284493)
   - 已核验 8c02ef37 的 Linux amd64 Execution 和 Runner 预验制品。外层制品、内层归档和二进制摘要一致，内嵌提交和源码树匹配，制品未启用覆盖率。当前集成候选 Linux 制品继续构建，物理 RF3 验收继续开放。 [制品回执](mantis-integrated-rf3-build-52035534816-receipt.json) [构建作业](https://github.com/bingocatlion/agent-task/actions/runs/52035534816)
   - a01b9e3c 修复 ScyllaDB 需求移动 HTTP 夹具的所选工作流仓储装配。本机真库复现空指针后验证，目录缺失返回 503，恢复后移动成功并保留附件与权限隔离。修正 SQL 运行详情的请求上下文传递，Go vet 通过。候选 8e80d534 的 MongoDB 8.0.32 原生浏览器验收 8 项全部通过，含独立 Worker 的私有 Git。 [验收回执](mantis-scylla-run-detail-b992dc7b-receipt.json) [正式 MongoDB 浏览器复验](https://github.com/bingocatlion/agent-task/actions/runs/51994608214/job/160760453170)
   - b992dc7b 区分运行不存在和详情读取故障。ScyllaDB 详情以已封存的 Runner 回执读取事件游标，当前 Runner 任务不可读时，已结算及待审批的运行仍可读回原审批节点与产物，原始日志仍须通过任务校验。本地单节点 ScyllaDB 2025.1.17 的时间线用例连过三次，待审批场景通过，HTTP 与仓储专项共 16 项通过。前一候选 8e80d534 的正式派发作业已通过，本候选的同提交 Linux 专项也已通过，真实 Runner 完成派发、双 API 并发重放和原任务审批，夹具退出和清理均为 0。 [验收回执](mantis-scylla-run-detail-b992dc7b-receipt.json) [同提交专项](https://github.com/bingocatlion/agent-task/actions/runs/51996799952)

@@ -1,0 +1,65 @@
+{
+  "scope": "authenticated_scylladb_v46_runtime_and_read_only_reverse_preflight",
+  "runs": [
+    {
+      "source_commit": "f60ea5f8b61699b00bf926e8945b96c3f7d28bc1",
+      "source_tree": "442d46c34adfcdf7769a6ea9f60894e61477a0f1",
+      "run_id": 52177870762,
+      "job_id": 161348132327,
+      "artifact_id": 18004890640,
+      "artifact_sha256": "6ddc275a164fb635b4cb3b66f5cff4a5d5ed266bd8d956d90fdbee5b4c2b7a0f",
+      "scylla_image": "scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e",
+      "mysql_image": "mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a",
+      "checks": {
+        "historical_insight": true,
+        "same_runner": true,
+        "ordinary_runtime": true,
+        "report_directory": true,
+        "report_scope": true,
+        "insight": true,
+        "family_plan": true,
+        "family_runtime": true,
+        "native_report": true,
+        "scoped_run_census": true,
+        "original_runs": true,
+        "mixed_insight": true,
+        "business_report": true
+      },
+      "fixture_exit": 0,
+      "owned_resources_removed": true
+    },
+    {
+      "source_commit": "662da9069b890a9a4c50778475ef7942429d63b4",
+      "source_tree": "2a9467811231ebbca6fe5a6a40dc033a1a847952",
+      "run_id": 52179042149,
+      "job_id": 161351847841,
+      "artifact_id": 18003034735,
+      "artifact_sha256": "a1a8a3cca66e02d999e366256b1ecc8b54ff771733470dede4d0f7cb16524cc8",
+      "scylla_image": "scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e",
+      "mysql_image": "mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a",
+      "checks": {
+        "historical_insight": true,
+        "same_runner": true,
+        "ordinary_runtime": true,
+        "report_directory": true,
+        "report_scope": true,
+        "insight": true,
+        "family_plan": true,
+        "family_runtime": true,
+        "family_return_plan": true,
+        "native_report": true,
+        "scoped_run_census": true,
+        "original_runs": true,
+        "mixed_insight": true,
+        "business_report": true
+      },
+      "fixture_exit": 0,
+      "owned_resources_removed": true
+    }
+  ],
+  "archive_native_execution_receipt_pending": {
+    "source_commit": "46b66980ab961485b176b89e577f5e8e1a06dd84",
+    "run_id": 52181328562
+  },
+  "release_complete": false
+}

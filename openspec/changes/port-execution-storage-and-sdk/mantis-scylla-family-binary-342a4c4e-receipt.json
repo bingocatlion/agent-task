@@ -1,0 +1,53 @@
+{
+  "source": "342a4c4edf4a0ff45d6adfbde6c99b4e41b316c8",
+  "status": "isolated_native_scylladb_nested_api_worker_runner_and_hub_verified",
+  "fixture": {
+    "node": "Server2",
+    "transport": "WireGuard",
+    "database": "isolated single node ScyllaDB 2025.4",
+    "image_digest": "sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "compiler": "go1.26.12 linux/amd64",
+    "toolchain_archive_sha256": "625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f",
+    "native_chat_asset_sha256": "4674a8eb82cd9de9cf38f46d6a85ef08e7ab01c08c31ce0797e17b5e8a032f30",
+    "native_chat_asset_boundary": "existing fixture bundle from the unchanged chatbot and SDK source inputs; no browser verification",
+    "binaries_sha256": {
+      "mantis-execution": "d28af6f2a31aa848c9f09395a62cc460188973bfa448c8ff448c280459db145b",
+      "mantis-runner": "59929365ef7ae9da71fdab6e9e8a32f7a7317247dd434a5c0071ee991d9fdeb7",
+      "mantis-hub": "4da85f957652ce28fa0abaeb6d20ae563d79347364de49739f8c79b6d96df853",
+      "httpapi.test": "a61a02fd4d3400b60449883706482763313c436f78af8dd24a568d7752aa278b"
+    },
+    "native_log_sha256": "1db360fb0ff2e1b349265b89d362212c8d89e4d25934698ad451e3621a4fc5ad",
+    "source_patch_sha256": "be7700544d9ded9fbda96f2173d4eacc1ec7cb8f44f7f0308db0f162cc0bed98",
+    "outer_log_sha256": "369aae40d0ed3b27711ad264ba09de768adbad2c42187bc9f0a80617999e76da",
+    "pass_events": 2,
+    "failed": 0,
+    "skipped": 0,
+    "fixture_and_staging_removed": true
+  },
+  "focused_exact_source": {
+    "counts": {
+      "skip": 29,
+      "pass": 20
+    },
+    "log_sha256": "db4f6612def104e197f5e2975176f2e38b109d1b5e8b79fc14886fab942bb30a"
+  },
+  "local_precursor": {
+    "source": "cd5bc0cd28f46177fbb0cbaf05a89fe3ce26ebb4",
+    "pass_events": 18,
+    "environment_skips": 29,
+    "log_sha256": "340123eb9540ed54393e1ab336516e044abf6cd078ce090c5f9de6df30fd6461"
+  },
+  "proof": [
+    "the sealed source remains readable without creating or replacing the family head during handoff",
+    "the Execution command advances and audits v42 before the API and Worker are launched",
+    "running Hub dispatches the original task through the authorized native HTTP endpoint",
+    "an independent peer API opens the original child gate and rejects a view-only actor and a stale duplicate approval",
+    "restarted production Runner and Worker use the same Run and Runner identity, consume the original workspace, and remove it with a durable filesystem witness",
+    "the original Hub dispatch succeeds, and human Hub review and sync check exactly the original tasks.md entry"
+  ],
+  "remaining": [
+    "production browser interactions, full cancellation of active families, broader automatic placement and workflow variants",
+    "final candidate same-source release artifacts and full Platform gate",
+    "authenticated real MySQL migration and rollback and final physical dual RF3"
+  ]
+}

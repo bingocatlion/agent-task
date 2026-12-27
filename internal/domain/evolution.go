@@ -239,17 +239,20 @@ type EvoReplay struct {
 	Outcome      string           `json:"outcome,omitempty"`
 	Error        string           `json:"error,omitempty"`
 	Overrides    EvoAssetOverride `json:"overrides"`
+	// AffectedNodes records where the candidate applied when this replay started.
+	// Older replays have no recorded scope.
+	AffectedNodes []string `json:"affectedNodes,omitempty"`
 	// ReusedNodes are source-run nodes the replay took over instead of
 	// re-executing; empty means the whole SOP was replayed.
-	ReusedNodes        []string                `json:"reusedNodes,omitempty"`
-	SourceMeasurements *EvoReplayMeasurements  `json:"sourceMeasurements,omitempty"`
-	ReplayMeasurements *EvoReplayMeasurements  `json:"replayMeasurements,omitempty"`
-	SourceProcessScore *EvoRunProcessScore     `json:"sourceProcessScore,omitempty"`
-	ReplayProcessScore *EvoRunProcessScore     `json:"replayProcessScore,omitempty"`
-	AssertionReport    *EvoRunAssertionReport  `json:"assertionReport,omitempty"`
-	StartedAt          time.Time               `json:"startedAt,omitempty"`
-	FinishedAt         time.Time               `json:"finishedAt,omitempty"`
-	WaitingSince       time.Time               `json:"waitingSince,omitempty"`
+	ReusedNodes        []string               `json:"reusedNodes,omitempty"`
+	SourceMeasurements *EvoReplayMeasurements `json:"sourceMeasurements,omitempty"`
+	ReplayMeasurements *EvoReplayMeasurements `json:"replayMeasurements,omitempty"`
+	SourceProcessScore *EvoRunProcessScore    `json:"sourceProcessScore,omitempty"`
+	ReplayProcessScore *EvoRunProcessScore    `json:"replayProcessScore,omitempty"`
+	AssertionReport    *EvoRunAssertionReport `json:"assertionReport,omitempty"`
+	StartedAt          time.Time              `json:"startedAt,omitempty"`
+	FinishedAt         time.Time              `json:"finishedAt,omitempty"`
+	WaitingSince       time.Time              `json:"waitingSince,omitempty"`
 }
 
 // EvoReplayMeasurements compare only the executed scope of each side.

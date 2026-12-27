@@ -122,10 +122,7 @@ func (h *evolutionHandlers) replayCompare(c *gin.Context) {
 			shapedRun = run
 		}
 	}
-	shaped := map[string]bool{}
-	if asset, ok := h.loadAsset(p.AssetKind, p.AssetID); ok {
-		shaped = h.assetNodeIDs(shapedRun, asset)
-	}
+	shaped := h.replayAssetNodes(shapedRun, p, replay)
 	reused := map[string]bool{}
 	for _, id := range replay.ReusedNodes {
 		reused[id] = true

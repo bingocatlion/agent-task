@@ -268,20 +268,23 @@ func (h *evolutionHandlers) planReplays(p domain.EvoProposal, finding domain.Evo
 			failing = append(failing, run)
 		}
 	}
+	usesAsset := func(run domain.Run) bool {
+		return len(h.evolutionAssetNodes(run, p.ProjectID, asset.Kind, asset.ID)) > 0
+	}
 	pinned := []domain.Run{}
 	for _, sample := range h.repo.EvoSamples(p.ProjectID) {
 		run, status := h.readEvolutionRun(sample.RunID, p.ProjectID)
 		if status == http.StatusServiceUnavailable {
 			return nil, errEvolutionRunStorageUnavailable
 		}
-		if status == http.StatusOK && !run.ExecutionContext.IsEvolutionReplay() && h.runUsesAsset(run, asset) && evolution.RunScore(run) == 2 {
+		if status == http.StatusOK && !run.ExecutionContext.IsEvolutionReplay() && evolution.RunScore(run) == 2 && usesAsset(run) {
 			pinned = append(pinned, run)
 		}
 	}
 	succeeded := []domain.Run{}
 	seen := map[string]bool{}
 	consider := func(run domain.Run) {
-		if seen[run.ID] || run.ExecutionContext.IsEvolutionReplay() || evolution.RunScore(run) != 2 || !h.runUsesAsset(run, asset) {
+		if seen[run.ID] || run.ExecutionContext.IsEvolutionReplay() || evolution.RunScore(run) != 2 || !usesAsset(run) {
 			return
 		}
 		seen[run.ID] = true
@@ -313,54 +316,21 @@ func (h *evolutionHandlers) planReplays(p domain.EvoProposal, finding domain.Evo
 	return evolution.PlanSamples(failing, succeeded, pinned), nil
 }
 
-func (h *evolutionHandlers) runUsesAsset(run domain.Run, asset evoAsset) bool {
-	if len(h.assetNodeIDs(run, asset)) > 0 {
-		return true
-	}
-	if asset.Kind == domain.EvoAssetRule && asset.rule.Global {
-		for _, id := range asset.rule.WorkflowIDs {
-			if strings.TrimSpace(id) == run.WorkflowID {
-				return true
-			}
-		}
-	}
-	return false
+func (h *evolutionHandlers) evolutionAssetNodes(run domain.Run, projectID, kind, assetID string) map[string]bool {
+	wf := run.WorkflowSnapshot
+	wf.ID = firstNonEmpty(wf.ID, run.WorkflowID)
+	return h.engine.EvolutionAssetNodes(wf, projectID, kind, assetID)
 }
 
-// assetNodeIDs lists the agent nodes of a run whose behavior the asset
-// shapes: nodes running the role, or nodes whose role carries the rule.
-func (h *evolutionHandlers) assetNodeIDs(run domain.Run, asset evoAsset) map[string]bool {
-	out := map[string]bool{}
-	for _, node := range run.WorkflowSnapshot.Nodes {
-		if node.AgentID == "" || node.Type == "script" || node.Type == "command" || node.Type == "approval" || node.Type == "sop" {
-			continue
-		}
-		if asset.Kind == domain.EvoAssetAgent && node.AgentID == asset.ID {
-			out[node.ID] = true
-		}
-		if asset.Kind == domain.EvoAssetRule {
-			if agent, ok := h.repo.Agent(node.AgentID); ok {
-				for _, id := range agent.Rules {
-					if id == asset.ID {
-						out[node.ID] = true
-					}
-				}
-			}
-		}
+func (h *evolutionHandlers) replayAssetNodes(run domain.Run, proposal domain.EvoProposal, replay domain.EvoReplay) map[string]bool {
+	if len(replay.AffectedNodes) == 0 {
+		return h.evolutionAssetNodes(run, proposal.ProjectID, proposal.AssetKind, proposal.AssetID)
 	}
-	if asset.Kind == domain.EvoAssetRule && asset.rule.Global && len(out) == 0 {
-		for _, id := range asset.rule.WorkflowIDs {
-			if strings.TrimSpace(id) != run.WorkflowID {
-				continue
-			}
-			for _, node := range run.WorkflowSnapshot.Nodes {
-				if node.AgentID != "" && node.Type != "approval" && node.Type != "script" && node.Type != "command" && node.Type != "sop" {
-					out[node.ID] = true
-				}
-			}
-		}
+	nodes := make(map[string]bool, len(replay.AffectedNodes))
+	for _, id := range replay.AffectedNodes {
+		nodes[id] = true
 	}
-	return out
+	return nodes
 }
 
 // experienceLines combine released positive lessons with recent failed/rejected
@@ -697,7 +667,7 @@ func (h *evolutionHandlers) startReplay(p domain.EvoProposal, plan evolution.Sam
 		Purpose:           domain.RunPurposeEvolutionReplay,
 		EvolutionReplayID: replay.ID,
 	}
-	run, reused, err := h.engine.StartEvolutionReplay(source, evolution.ReplayRepositories(source, replay.ID), exec, h.assetNodeIDs(source, asset))
+	run, reused, affected, err := h.engine.StartEvolutionAssetReplay(source, evolution.ReplayRepositories(source, replay.ID), exec, asset.Kind, asset.ID)
 	if err != nil {
 		replay.Status = "error"
 		replay.Outcome = domain.EvoOutcomeBlocked
@@ -706,7 +676,7 @@ func (h *evolutionHandlers) startReplay(p domain.EvoProposal, plan evolution.Sam
 	} else {
 		replay.RunID = run.ID
 		replay.Status = firstNonEmpty(run.Status, "running")
-		replay.ReusedNodes = reused
+		replay.ReusedNodes, replay.AffectedNodes = reused, affected
 		replay.SourceMeasurements = evoReplayMeasurements(source, reused)
 		current, exists := h.repo.EvoProposal(p.ID)
 		if !exists || current.Status != domain.EvoProposalValidating {
@@ -783,8 +753,8 @@ func evoNodeName(run domain.Run, id string) string {
 // run by its own decision (submit_gate_result fail / rework), as opposed to
 // crashing or erroring: either the node failed on it, or it is parked on a
 // human gate because its rework budget ran out.
-func (h *evolutionHandlers) deliberateAssetVerdict(run domain.Run, asset evoAsset) (string, string) {
-	for id := range h.assetNodeIDs(run, asset) {
+func deliberateAssetVerdict(run domain.Run, nodes map[string]bool) (string, string) {
+	for id := range nodes {
 		nr := run.Nodes[id]
 		if nr == nil || (nr.Status != "failed" && nr.Status != "waiting_approval") || nr.GateResult == nil {
 			continue
@@ -799,8 +769,8 @@ func (h *evolutionHandlers) deliberateAssetVerdict(run domain.Run, asset evoAsse
 
 // assetRework describes a rework a node shaped by the asset sent upstream,
 // e.g. a reviewer that now rejects design.md once before passing it.
-func (h *evolutionHandlers) assetRework(run domain.Run, asset evoAsset) string {
-	for id := range h.assetNodeIDs(run, asset) {
+func assetRework(run domain.Run, nodes map[string]bool) string {
+	for id := range nodes {
 		node, ok := evoSnapshotNode(run, id)
 		if !ok || node.RejectTo == "" {
 			continue
@@ -818,8 +788,7 @@ func (h *evolutionHandlers) assetRework(run domain.Run, asset evoAsset) string {
 // only answered when the source run continued past the same node. A gate
 // raised by a node the asset shapes stays open: that is the candidate's own
 // behavior and the wait grace turns it into a blocked sample.
-func (h *evolutionHandlers) autoApproveReplayGates(source, run domain.Run, asset evoAsset) bool {
-	shaped := h.assetNodeIDs(run, asset)
+func (h *evolutionHandlers) autoApproveReplayGates(source, run domain.Run, shaped map[string]bool) bool {
 	approved := false
 	for id, nr := range run.Nodes {
 		if nr == nil || nr.Status != "waiting_approval" {
@@ -945,16 +914,17 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 					r.SourceProcessScore = &srcPS
 				}
 				r.Outcome = evolution.Outcome(r.SourceScore, score)
-				if assetOK && r.Outcome == domain.EvoOutcomeRegressed && evoFeedbackSampleGroup(*r) {
+				if (len(r.AffectedNodes) > 0 || assetOK) && r.Outcome == domain.EvoOutcomeRegressed && evoFeedbackSampleGroup(*r) {
+					nodes := h.replayAssetNodes(run, p, *r)
 					// The improved node itself changed the run's course (a
 					// reviewer now REJECTs, or sends work back before passing
 					// it). For a sample raised by feedback that is the behavior
 					// change under test, not a defect; a human judges it from
 					// the replay output.
-					if node, verdict := h.deliberateAssetVerdict(run, asset); node != "" {
+					if node, verdict := deliberateAssetVerdict(run, nodes); node != "" {
 						r.Outcome = domain.EvoOutcomeChanged
 						r.Error = "「" + node + "」按新正文给出阻断结论：" + domain.TrimEvoText(verdict, 160)
-					} else if note := h.assetRework(run, asset); note != "" && run.Status == "succeeded" {
+					} else if note := assetRework(run, nodes); note != "" && run.Status == "succeeded" {
 						r.Outcome = domain.EvoOutcomeChanged
 						r.Error = note
 					}
@@ -971,8 +941,9 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 					blockReplay(r, now, "原运行与提案项目或回放样本不匹配")
 					break
 				}
-				if assetOK && evoFeedbackSampleGroup(*r) {
-					if node, verdict := h.deliberateAssetVerdict(run, asset); node != "" {
+				nodes := h.replayAssetNodes(run, p, *r)
+				if (len(r.AffectedNodes) > 0 || assetOK) && evoFeedbackSampleGroup(*r) {
+					if node, verdict := deliberateAssetVerdict(run, nodes); node != "" {
 						// Rework budget spent and the improved node still
 						// rejects: its verdict is final for this replay.
 						_ = h.engine.Cancel(run.ID)
@@ -985,7 +956,7 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 						break
 					}
 				}
-				if assetOK && sourceStatus == http.StatusOK && h.autoApproveReplayGates(source, run, asset) {
+				if len(nodes) > 0 && sourceStatus == http.StatusOK && h.autoApproveReplayGates(source, run, nodes) {
 					r.Status = "running"
 					r.WaitingSince = time.Time{}
 					break

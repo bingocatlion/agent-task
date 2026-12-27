@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -97,6 +98,48 @@ func (e *Engine) workflowSupportsIsolatedCommandGate(ctx context.Context, wf dom
 	return err == nil && profile.SupportsIsolatedCommandGate()
 }
 
+// EvolutionAssetNodes resolves the roles and rules through the execution
+// catalog that the engine uses when running this workflow.
+func (e *Engine) EvolutionAssetNodes(wf domain.WorkflowDefinition, projectID, kind, assetID string) map[string]bool {
+	out := map[string]bool{}
+	if e == nil || assetID == "" {
+		return out
+	}
+	projectID = firstNonEmptyString(projectID, wf.ProjectID)
+	var globalRule bool
+	switch kind {
+	case domain.EvoAssetRule:
+		assets := e.runtimeAssetReader()
+		workflowID := strings.TrimSpace(wf.ID)
+		if rule, found := assets.Rule(assetID); found {
+			globalRule = workflowID != "" && workflowGlobalRuleApplies(rule, projectID, workflowID)
+		}
+		if !globalRule {
+			preferred, allTemplates := e.runtimeAssetTemplates(wf.ID)
+			if _, found := scopedRuntimeRule(assets, preferred, allTemplates, projectID, assetID); !found {
+				return out
+			}
+		}
+	case domain.EvoAssetAgent:
+	default:
+		return out
+	}
+	for _, node := range wf.Nodes {
+		if node.AgentID == "" || node.Type != "" && node.Type != "agent" {
+			continue
+		}
+		agent, found := e.runtimeWorkflowAgent(wf, node.AgentID, projectID)
+		if !found {
+			continue
+		}
+		if kind == domain.EvoAssetAgent && agent.ID == assetID ||
+			kind == domain.EvoAssetRule && (globalRule || slices.Contains(agent.Rules, assetID)) {
+			out[node.ID] = true
+		}
+	}
+	return out
+}
+
 // Evolution replay runs execute a historical input with candidate asset
 // bodies injected. The catalog is never touched: overrides live on the replay
 // row and apply only while this run (and its child SOPs) resolves assets.
@@ -113,6 +156,25 @@ func (e *Engine) StartEvolutionReplay(source domain.Run, repositories []domain.R
 	if err != nil {
 		return domain.Run{}, nil, err
 	}
+	return e.startEvolutionReplay(wf, source, repositories, exec, startNodes)
+}
+
+// StartEvolutionAssetReplay determines where the candidate actually applies
+// in the same current workflow definition the engine is about to run.
+func (e *Engine) StartEvolutionAssetReplay(source domain.Run, repositories []domain.RepositoryContext, exec domain.TelemetryContext, kind, assetID string) (domain.Run, []string, []string, error) {
+	wf, err := e.evolutionReplayDefinition(source)
+	if err != nil {
+		return domain.Run{}, nil, nil, err
+	}
+	nodes := e.EvolutionAssetNodes(wf, exec.ProjectID, kind, assetID)
+	if len(nodes) == 0 {
+		return domain.Run{}, nil, nil, fmt.Errorf("候选资产已不适用于当前 LOOP 的执行节点")
+	}
+	run, reused, err := e.startEvolutionReplay(wf, source, repositories, exec, nodes)
+	return run, reused, sortedKeys(nodes), err
+}
+
+func (e *Engine) startEvolutionReplay(wf domain.WorkflowDefinition, source domain.Run, repositories []domain.RepositoryContext, exec domain.TelemetryContext, startNodes map[string]bool) (domain.Run, []string, error) {
 	// The replay API always creates a replay, even if its caller omitted the
 	// marker. Otherwise it could acquire business credentials and notifications.
 	exec.Purpose = domain.RunPurposeEvolutionReplay

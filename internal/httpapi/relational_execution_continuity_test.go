@@ -249,6 +249,9 @@ func exerciseExecutionContinuity(t *testing.T, original, reopen func() (*repo.St
 	t.Run("SelectedReplay", func(t *testing.T) {
 		exerciseEvolutionReplayPlanAndMonitor(t, b)
 	})
+	t.Run("SelectedRuleReplayScope", func(t *testing.T) {
+		exerciseEvolutionRuleReplayRuntimeScope(t, b)
+	})
 }
 
 func exerciseExecutionHandover(t *testing.T, a, b runstore.Lifecycle, id string) {

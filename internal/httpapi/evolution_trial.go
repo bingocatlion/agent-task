@@ -97,7 +97,7 @@ func (h *evolutionHandlers) trialSample(projectID, runID string, asset evoAsset)
 	if status != http.StatusOK || run.ExecutionContext.IsEvolutionReplay() {
 		return evoTrialRunSample{}, false, nil
 	}
-	score, ok := evolution.AssetRunScore(run, h.assetNodeIDs(run, asset))
+	score, ok := evolution.AssetRunScore(run, h.evolutionAssetNodes(run, projectID, asset.Kind, asset.ID))
 	out := evoTrialRunSample{
 		score:  score,
 		tokens: evolution.RunTokens(run),

@@ -605,7 +605,7 @@ if mode == "repository-transactions":
 elif mode == "execution-continuity":
     for backend in ("SQLite", "Postgres", "MySQL"):
         continuity = f"TestRelationalExecutionContinuity/{backend}"
-        required_subtests.update((continuity, continuity + "/SelectedReplay"))
+        required_subtests.update((continuity, continuity + "/SelectedReplay", continuity + "/SelectedRuleReplayScope"))
     required_subtests.update(("TestPostgresExecutionRunPages/logs", "TestPostgresExecutionRunPages/telemetry"))
 missing_subtests = sorted(test for test in required_subtests if subtests[test] != 1)
 passed = (status == "0" and package_pass == Counter(packages) and test_pass == Counter(expected)

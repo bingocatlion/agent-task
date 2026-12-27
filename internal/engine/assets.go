@@ -424,21 +424,19 @@ func (e *Engine) appendWorkflowGlobalRules(bundle *domain.AgentAssetBundle, proj
 		have[rule.ID] = struct{}{}
 	}
 	for _, rule := range e.runtimeAssetReader().Rules() {
-		if !rule.Global {
-			continue
-		}
 		if _, ok := have[rule.ID]; ok {
 			continue
 		}
-		if rule.ProjectID != projectID && !rule.Shared {
-			continue
-		}
-		if !ruleTargetsWorkflow(rule, workflowID) {
+		if !workflowGlobalRuleApplies(rule, projectID, workflowID) {
 			continue
 		}
 		bundle.Rules = append(bundle.Rules, rule)
 		have[rule.ID] = struct{}{}
 	}
+}
+
+func workflowGlobalRuleApplies(rule domain.RuleDefinition, projectID, workflowID string) bool {
+	return rule.Global && (rule.ProjectID == projectID || rule.Shared) && ruleTargetsWorkflow(rule, workflowID)
 }
 
 func ruleTargetsWorkflow(rule domain.RuleDefinition, workflowID string) bool {

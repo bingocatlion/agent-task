@@ -77,6 +77,10 @@ func (db catalogDB) populateBusinessReportRunsFor(ctx context.Context, version i
 func (db catalogDB) verifyBusinessReportRunsFor(ctx context.Context, version int, imported cutoverReportRunPartition) error {
 	index := newBusinessReportRunIndex(db.session, db.keyspace)
 	runs := versionedRunsRepo(db.session, db.keyspace, version)
+	if version == scyllaCutoverRunFamilyVersion {
+		runs.familyHandoff = true
+		runs.families = runFamilyAuthority{session: db.session, table: qualifiedTable(db.keyspace, runFamilyTable), requireSource: true}
+	}
 	if err := imported.verifyImported(ctx, runs); err != nil {
 		return errors.Join(errBusinessReportRunCatalog, err)
 	}
@@ -96,7 +100,7 @@ func (db catalogDB) verifyBusinessReportRunsFor(ctx context.Context, version int
 				if proof != nil {
 					return
 				}
-				command, err := runs.readCommandHeader(ctx, address)
+				command, err := runs.readBusinessReportCommandHeader(ctx, address)
 				if err != nil || command.projectID != project || command.mySQLOrigin != nil {
 					proof = errors.Join(errBusinessReportRunCatalog, err)
 				}
@@ -119,7 +123,7 @@ func (db catalogDB) walkBusinessReportRunAuthority(ctx context.Context, runs *Ru
 		if _, err := commandAddress(runIDPrefix + address); err != nil || !validProjectID(project) {
 			return errors.Join(errBusinessReportRunCatalog, rows.Close())
 		}
-		command, err := runs.readCommandHeader(ctx, address)
+		command, err := runs.readBusinessReportCommandHeader(ctx, address)
 		if err != nil || command.projectID != project {
 			return errors.Join(errBusinessReportRunCatalog, err, rows.Close())
 		}

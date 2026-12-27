@@ -175,7 +175,7 @@ func (r *BusinessReportRunCatalogRepo) checkProjectRunAuthority(ctx context.Cont
 
 func (r *BusinessReportRunCatalogRepo) readCommand(ctx context.Context, projectID, address string) (businessReportRunHead, error) {
 	var zero businessReportRunHead
-	command, err := r.runs.readCommandHeader(ctx, address)
+	command, err := r.runs.readBusinessReportCommandHeader(ctx, address)
 	if err != nil || command.projectID != projectID || command.mySQLOrigin != nil || r.cutover != nil && r.cutover.containsImported(projectID, address) {
 		return zero, errors.Join(errBusinessReportRunCatalog, err)
 	}
@@ -188,6 +188,29 @@ func (r *BusinessReportRunCatalogRepo) readCommand(ctx context.Context, projectI
 		RunID: runIDPrefix + address, IssueID: command.run.ExecutionContext.IssueID, Status: command.run.Status, State: command.state,
 		Version: command.version,
 	}}, nil
+}
+
+// A family keeps the original command as an immutable dispatch coordinate.
+// Read the current root through its verified handoff, without treating child
+// Runs or retry attempts as additional dispatch coordinates in the census.
+func (r *RunsRepo) readBusinessReportCommandHeader(ctx context.Context, address string) (runCommand, error) {
+	command, err := r.readCommandHeader(ctx, address)
+	if !r.familyHandoff || !errors.Is(err, ErrRunFamilyOwnsExecution) {
+		return command, err
+	}
+	source, handoff, err := r.readRunFamilyHandoff(ctx, runIDPrefix+address)
+	if err != nil {
+		return runCommand{}, err
+	}
+	run, err := r.readPublicFamilyRoot(ctx, source, handoff)
+	if err != nil {
+		return runCommand{}, err
+	}
+	if run.ExecutionContext.ProjectID != source.project || !validFamilyRoot(run) {
+		return runCommand{}, ErrRunFamilyHandoffConflict
+	}
+	return runCommand{address: address, projectID: source.project, key: source.key, fingerprint: source.fingerprint,
+		state: commandFamily, version: int64(run.Revision), operation: handoff.Handle.Operation, run: projectRunHeader(run)}, nil
 }
 
 func (r *BusinessReportRunCatalogRepo) revalidateProject(ctx context.Context, projectID string, before map[string]businessReportRunHead) error {

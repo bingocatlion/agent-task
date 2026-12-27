@@ -957,6 +957,12 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		if len(heartbeats()) != 0 {
 			t.Fatal("v46 cutover runtime left heartbeat records")
 		}
+		reportControl("cutover-run-family-freeze")
+		verifyFamilyCensus := catalogCommand(verifyScyllaCutoverRunFamily, "")
+		verifyFamilyCensus.Env = append(verifyFamilyCensus.Env, scyllaCutoverBusinessDigest+"="+scyllaReverseReceiptDigest(nativeOutput))
+		if verified, err := verifyFamilyCensus.CombinedOutput(); err != nil || !bytes.Equal(verified, familyReceiptRaw) {
+			t.Fatalf("independent v46 census changed after a settled family: %v: %s", err, redact.Replace(string(verified)))
+		}
 		t.Log("RECOMMISSION_CUTOVER_RUN_FAMILY_RUNTIME verified v46 install, independent receipt, original Runner, nested approval and cleanup")
 	}
 }

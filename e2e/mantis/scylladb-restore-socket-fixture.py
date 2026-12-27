@@ -111,7 +111,8 @@ PREVIOUS = {"catalog": "bootstrap", "apply": "catalog", "verify": "apply",
             "cutover-native-report-reopen": "cutover-native-report-verify",
             "cutover-run-family-install": "cutover-native-report-reopen",
             "cutover-run-family-verify": "cutover-run-family-install",
-            "cutover-run-family-reopen": "cutover-run-family-verify"}
+            "cutover-run-family-reopen": "cutover-run-family-verify",
+            "cutover-run-family-freeze": "cutover-run-family-reopen"}
 JOURNAL = "mantis_execution_mysql_project_restore"
 JOURNAL_SCOPES = {"isolated-settled-project-worker-restore-prepared", "isolated-settled-project-worker-restore-committed"}
 TABLES = ("mantis_execution_projects", JOURNAL)
@@ -801,7 +802,7 @@ client_encryption_options:
                          "cutover-insight-reopen": (offline, active), "cutover-native-report-install": (active, report_installing),
                          "cutover-native-report-verify": (report_installing, offline), "cutover-native-report-reopen": (offline, active),
                          "cutover-run-family-install": (active, report_installing), "cutover-run-family-verify": (report_installing, offline),
-                         "cutover-run-family-reopen": (offline, active)}[phase]
+                         "cutover-run-family-reopen": (offline, active), "cutover-run-family-freeze": (active, offline)}[phase]
         release = 28 if decision or worker else (26 if phase == "catalog" else 27)
         self.ready("product", auditor)
         self.step = "admitting original fixture role and catalog state"
@@ -826,6 +827,9 @@ client_encryption_options:
         if phase.startswith("cutover-run-family-"):
             expected = {**expected, CUTOVER_API: [*expected[CUTOVER_API], *CUTOVER_NATIVE_API_TABLES],
                         CUTOVER_WORKER: [*expected[CUTOVER_WORKER], *CUTOVER_NATIVE_WORKER_TABLES]}
+        if phase == "cutover-run-family-freeze":
+            expected = {**expected, CUTOVER_API: [*expected[CUTOVER_API], *CUTOVER_FAMILY_API_TABLES],
+                        CUTOVER_WORKER: [*expected[CUTOVER_WORKER], *CUTOVER_FAMILY_WORKER_TABLES]}
         if runtime:
             # Keep the negative control separate from the immutable decision.
             # Re-read precisely this one extra grant before revoking it.
@@ -958,7 +962,8 @@ client_encryption_options:
                   "cutover-native-report-reopen": [admin, restorer, worker, signer],
                   "cutover-run-family-install": [restorer, worker, signer, *runtime.items()],
                   "cutover-run-family-verify": [admin, restorer, worker, signer, *runtime.items()],
-                  "cutover-run-family-reopen": [admin, restorer, worker, signer]}
+                  "cutover-run-family-reopen": [admin, restorer, worker, signer],
+                  "cutover-run-family-freeze": [admin, restorer, worker, signer, *runtime.items()]}
         for credentials in denied[phase]:
             require(self.cql("SELECT host_id FROM system.local;", credentials=credentials, allow_failure=True),
                     "retired fixture credential did not return an explicit authentication refusal")

@@ -1,0 +1,56 @@
+{
+  "source": "40182599eace4290334ca3973caa76765e40c7d2",
+  "status": "isolated_run_family_storage_verified",
+  "fixture": {
+    "node": "Server2",
+    "transport": "WireGuard ProxyJump",
+    "scope": "isolated loopback ScyllaDB single node",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "arch": "linux/amd64",
+    "binary_sha256": "4a40922a94f7f2923b681a30f8bf413ed2cb7c9292665a57aa639bab29bd7e46",
+    "native_log_sha256": "1f82f0c11e758664cd0729f1dab4ac728ee78a2f47c08e32e9c3d352ec33b65b",
+    "outer_log_sha256": "e37d3e918119d5c37afe9e8bca7c9be7318889ea390c71d2aa9214bb9be612f2",
+    "events_by_test": {
+      "TestScyllaExecutionRunFamilyAttachesChildrenWithRootLease": 2,
+      "TestScyllaExecutionWorkflowCalendarAuthorizedReservationSettlesDenial": 2,
+      "TestScyllaExecutionWorkflowReferenceFences": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/replay-retains-outcome-through-close-and-reopen": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/concurrent-close-and-reservation-have-one-order": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority/recovery-published-false": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority/recovery-published-true": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/issue-binding-recovery-seals-only-the-original-edit": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/issue-binding-recovery-seals-only-the-original-edit/binding-published-false": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/issue-binding-recovery-seals-only-the-original-edit/binding-published-true": 2
+    },
+    "pass_events": 24,
+    "failed": 0,
+    "skipped": 0,
+    "fixture_and_staging_removed": true
+  },
+  "first_attempt": {
+    "outer_log_sha256": "7838579536b9624bb92f6937f48eae4e5dc12513c936e70339b6a336539ac0f1",
+    "failure": "the successful child publication returned a graph with shared draft nodes",
+    "regression": "mutating the returned graph must not change the submitters pending node"
+  },
+  "local": {
+    "pass_events": 184,
+    "conditional_skips": 231,
+    "failures": 0,
+    "log_sha256": "84a214be2952e5daf678ddb99a30274fe0554561b8c2120108fafea93bb599e3"
+  },
+  "proof": [
+    "install and independently audit the next catalog with its predecessor ledger unchanged",
+    "commit the canonical child, its parent attachment, and the attempt receipt and start event in one root partition",
+    "allow only one of two independent API sessions to publish and replay the original child",
+    "reject cross-project proposals and live lease takeover",
+    "reattach a second-level child to the same execution workspace under the successor lease",
+    "reject stale Worker and detached lineage operations, preserve the original attempt receipt and allocate a distinct child on rework"
+  ],
+  "remaining": [
+    "engine and worker production wiring plus global child ID lookup, queue, approval, and artifact/result authority",
+    "child participation in workflow deletion fencing, production upgrade and guarded deletion",
+    "exact candidate coverage, authenticated migration and rollback, and physical dual RF3 acceptance"
+  ]
+}

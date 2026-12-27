@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 候选 0e7e94db 的 macOS 本地 HTTP 全量运行达到 10 分钟上限。Chromium 启动用例失败，会话工作区清理停在 Docker 调用。独立检查 Docker Server 的版本与状态均未在 6 秒内响应。本地执行存储定向回归通过，完整结果以对应候选的 Platform 作业为准。
   - b2ae51e3 的 Platform 99 个前置作业通过。整仓 Go 覆盖率为 84.4487%（140,048 / 165,838），距 84.8% 还差 583 条语句。同提交覆盖率制品已核对 SHA-256，合并明细与逐文件统计独立复算一致。 [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52091404291/job/161084907727) [覆盖率回执](mantis-platform-go-coverage-52091404291-receipt.json)
   - f9ef5062 的 Platform 99 个前置作业全部通过，上一轮失败的 MongoDB 仓储和 HTTP 分片通过。整仓 Go 覆盖率为 84.4392%（139,725 / 165,474），距 84.8% 仍差 597 条。已核对同提交归档的 SHA-256，并独立复算覆盖明细和逐文件统计。 [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52085173558/job/161065736846) [覆盖率回执](mantis-platform-go-coverage-52085173558-receipt.json)
   - 候选 f9ef5062 已推到验收分支并启动 Platform。前一轮 MongoDB HTTP 依赖的 17 项均通过，新增的 LOOP 删除子用例也通过。清单漏登记导致作业拒绝，现已补入并用原制品核对 18 项均恰好执行并通过一次。整仓结果和 84.8% 门槛仍待本候选。 [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52085173558) [复验回执](mantis-workflow-reference-retests-f9ef5062-receipt.json)
@@ -150,6 +151,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 7c4e3ebf 新增可选的 v2 冻结 Issue 证据，涵盖原项目全部需求，包括没有 Run 和 MR 的历史需求。导出保留原身份、归属、生命周期、完成与澄清事实、操作和可核对 MR 引用。原 v1 回执仍可复验。v2 原生 CLI、冻结源重放及目标只读验证已在候选 83062412 的认证双库通过。完整历史报表继续等待 Insight 去重证明与交付归因。 [认证双库证据](platform-83062412-authenticated-recovery-receipt.json) [Platform 双库复验](https://github.com/bingocatlion/agent-task/actions/runs/51242972723)
   - 已新增可选的冻结 Insight v2 离线导出。它沿用独立批准的冻结归档，校验原范围和两个原始标识，并提供逐条可复算的业务数据摘要。v1 维持原校验。跨来源统计仍需独立的别名授权。有数据的归档在 MySQL 与 MongoDB 双库通过，并核对真实 CLI 执行 v2 导出和摘要生成。空归档也通过同候选双库复验，附带两项参数与审批校验回执。 [空归档复验](https://github.com/bingocatlion/agent-task/actions/runs/51250117133) [专项回执](platform-1196f5ff-domain-and-replay-receipt.json)
 - [ ] 4.2 Implement ScyllaDB conditional writes and partitioned projections.
+  - 40182599 完成 ScyllaDB 根 Run 家族分区的内部目录与子流程挂接存储。隔离真库验证两次并发请求只创建一个子 Run、两层子流程原 ID 接手、旧 Worker 写入和已解除挂接的子流程均被拒绝，以及重试轮次生成不同子 Run。两轮共 24 个通过事件，夹具已清理。真实 Runner、审批与删除入口继续开发。 [真库回执](mantis-scylladb-run-family-authority-40182599-receipt.json)
   - d1db7c62 补齐日历已经登记授权、需求尚未进入可执行状态时的冻结收尾。旧代码在同一真库复现发生项无法结束。修复后原发生项以不符合执行条件结束，无 Run 或 Task 记录，错误终态理由被拒绝。已进入可执行状态的日历仍接回原 Run。两轮共 4 个通过事件，夹具已清理。 [回归回执](mantis-scylladb-calendar-frozen-reservation-d1db7c62-receipt.json)
   - 57009a7a 将原生需求与日历派发加入工作流冻结保护。未提交的派发按原操作封存，已预留未授权执行的需求按原回执拒绝。已授权执行的派发同时核对原 Run 和需求发布，已授权日历发生项只能由新租约完成。Server2 单节点真库两轮共 16 个通过事件，夹具已清理。 [真库回执](mantis-scylladb-workflow-issue-dispatch-57009a7a-receipt.json)
   - 4ef855ea 将需求保存、转移与重开纳入工作流引用保护。需求修改与操作回执在同一分区提交。Server2 隔离真库两轮共 26 个通过事件，核对已发布次级绑定阻止删除、未发布修改被原操作封存、旧修改重放无法覆盖结果以及后续正常编辑可继续。夹具已清理。 [真库回执](mantis-scylladb-workflow-issue-reference-4ef855ea-receipt.json)

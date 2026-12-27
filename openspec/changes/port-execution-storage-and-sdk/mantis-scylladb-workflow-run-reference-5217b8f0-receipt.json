@@ -1,0 +1,48 @@
+{
+  "source": "5217b8f0f434d48fc3f2d513523a75a499c394ad",
+  "status": "scoped_run_writer_and_pending_receipt_recovery_passed",
+  "fixture": {
+    "node": "Server2",
+    "transport": "WireGuard ProxyJump",
+    "scope": "isolated single-node ScyllaDB loopback",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "arch": "linux/amd64",
+    "binary_sha256": "1be93d88ad777e020348ef6379e168855168656a10ed66b685ddea977897bc79",
+    "test_log_sha256": "5a1f85fe259835a496767df2dce0f03c30ea81ba80c2828d456e916772c93fef",
+    "outer_log_sha256": "9ca2acd6117528d1c7ded268b5e764acc26daaed81cdee0c2f07491974b32463",
+    "pass_events": 18,
+    "failed": 0,
+    "skipped": 0,
+    "events_by_test": {
+      "TestScyllaExecutionRunDispatchReplaySealAndScope": 2,
+      "TestScyllaExecutionWorkflowReferenceFences": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/replay-retains-outcome-through-close-and-reopen": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/concurrent-close-and-reservation-have-one-order": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority/recovery-published-false": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority/recovery-published-true": 2,
+      "TestScyllaExecutionWorkflowConcurrentSavePublishRestoreAndRecreate": 2
+    },
+    "fixture_and_staging_removed": true
+  },
+  "local": {
+    "pass_events": 25,
+    "conditional_skips": 12,
+    "failures": 0,
+    "log_sha256": "901ba233eba726b1e534f8b1fb23500ec38e260b828d12f86d22bde85e06c895"
+  },
+  "proof": [
+    "new dispatch denied on a frozen workflow",
+    "exact existing Run replay preserved",
+    "a Run published before interruption remains authoritative and blocks deletion",
+    "a missing original Run is conditionally sealed at its exact command version and late replay remains sealed",
+    "legacy dispatch and workflow behavior still pass"
+  ],
+  "scope": "v39 Run writer hook covers direct, fixed Runner and project-auto Run admission. Real interruption regressions exercised the direct path.",
+  "remaining": [
+    "Issue and child dispatch publication",
+    "producer rollout and explicit guarded HTTP deletion",
+    "same-source CI and final packaged physical RF3 capacity and recovery"
+  ]
+}

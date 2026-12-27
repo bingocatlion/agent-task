@@ -10,9 +10,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"slices"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runnertaskstore"
 	"agentflow/internal/runstore"
 
 	"github.com/gocql/gocql"
@@ -106,6 +108,33 @@ func (r *ArtifactsRepo) SaveArtifactBlob(ctx context.Context, runID, blobID stri
 	if err := r.requireRun(ctx, runID); err != nil {
 		return domain.ArtifactBlob{}, err
 	}
+	return r.saveArtifactBlob(ctx, runID, blobID, source)
+}
+
+// saveFamilyTaskArtifact stages content under the original child and attempt.
+// Only a verified terminal report and a family CAS can expose the staged blob.
+func (r *ArtifactsRepo) saveFamilyTaskArtifact(ctx context.Context, access runFamilyTaskAccess, path string, source io.Reader) (domain.ArtifactBlob, error) {
+	if source == nil || !domain.SafeWorkspaceRelPath(path) {
+		return domain.ArtifactBlob{}, runnertaskstore.ErrTaskConflict
+	}
+	authority := r.runs.families
+	task, err := authority.mutateClaimedFamilyTask(ctx, access, func(_ runFamilyHead, receipt runFamilyTaskReceipt) (runFamilyTaskReceipt, error) {
+		if receipt.Status != domain.RunnerTaskRunning {
+			return runFamilyTaskReceipt{}, runnertaskstore.ErrLeaseLost
+		}
+		return receipt, nil
+	})
+	if err != nil {
+		return domain.ArtifactBlob{}, err
+	}
+	if task.Invocation == nil || !slices.Contains(task.Invocation.OutputFiles, path) {
+		return domain.ArtifactBlob{}, runnertaskstore.ErrTaskConflict
+	}
+	id := domain.RunnerOutputBlobID(task.ID, path, task.Attempt)
+	return r.saveArtifactBlob(ctx, task.RunID, id, source)
+}
+
+func (r *ArtifactsRepo) saveArtifactBlob(ctx context.Context, runID, blobID string, source io.Reader) (domain.ArtifactBlob, error) {
 	prior, err := r.manifest(ctx, runID, blobID, gocql.LocalQuorum)
 	if err == nil {
 		return prior.blob(), nil
@@ -209,6 +238,10 @@ func (r *ArtifactsRepo) ArtifactBlob(ctx context.Context, runID, blobID string) 
 	if err := r.requireRun(ctx, runID); err != nil {
 		return domain.ArtifactBlob{}, err
 	}
+	return r.artifactBlobManifest(ctx, runID, blobID)
+}
+
+func (r *ArtifactsRepo) artifactBlobManifest(ctx context.Context, runID, blobID string) (domain.ArtifactBlob, error) {
 	manifest, err := r.manifest(ctx, runID, blobID, gocql.LocalQuorum)
 	return manifest.blob(), err
 }

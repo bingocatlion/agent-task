@@ -226,6 +226,13 @@ func boundedNativeResult(value string, limit int) string {
 func collectFixedNativeArtifacts(ctx context.Context, artifacts *ArtifactsRepo, runID string, node domain.WorkflowNode,
 	task domain.RunnerTask, nodeAttempt int,
 ) ([]domain.Artifact, string, error) {
+	return collectNativeScriptArtifacts(ctx, artifacts.ArtifactBlob, runID, node, task, nodeAttempt)
+}
+
+func collectNativeScriptArtifacts(ctx context.Context,
+	lookup func(context.Context, string, string) (domain.ArtifactBlob, error), runID string, node domain.WorkflowNode,
+	task domain.RunnerTask, nodeAttempt int,
+) ([]domain.Artifact, string, error) {
 	if len(task.Artifacts) != 0 {
 		return nil, "", ErrFixedNativeScriptConflict
 	}
@@ -250,7 +257,7 @@ func collectFixedNativeArtifacts(ctx context.Context, artifacts *ArtifactsRepo, 
 		if task.Attempt != fixedNativeScriptAttempt || claim.ID != id {
 			return nil, "", ErrFixedNativeScriptConflict
 		}
-		blob, err := artifacts.ArtifactBlob(ctx, runID, id)
+		blob, err := lookup(ctx, runID, id)
 		if errors.Is(err, runstore.ErrArtifactNotFound) || err == nil && blob != claim {
 			return nil, "", fmt.Errorf("%w: output %s does not match its published manifest", ErrFixedNativeScriptConflict, contract.Path)
 		}

@@ -191,7 +191,7 @@ func (s runFamilyAuthority) applyFamilyScriptResult(ctx context.Context, head ru
 	if task.CompletedAt == nil {
 		return false, runnertaskstore.ErrTaskConflict
 	}
-	reported, missing, err := collectFixedNativeArtifacts(ctx, artifacts, run.ID, node, task, state.Attempt)
+	reported, missing, err := collectNativeScriptArtifacts(ctx, artifacts.artifactBlobManifest, run.ID, node, task, state.Attempt)
 	if err != nil {
 		return false, err
 	}

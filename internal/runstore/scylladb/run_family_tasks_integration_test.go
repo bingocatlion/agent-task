@@ -300,12 +300,6 @@ func verifyFamilyRunnerLifecycle(t *testing.T, ctx context.Context, first, secon
 	outcome := claimed
 	outcome.Status, outcome.ExitCode, outcome.Result = domain.RunnerTaskSuccess, &exit, "family output"
 	outcome.Outputs = &domain.RunnerTaskOutputs{WorkspaceIdentity: artifactDigest([]byte("family workspace"))}
-	blobID := domain.RunnerOutputBlobID(claimed.ID, "result.txt", claimed.Attempt)
-	blob, err := artifacts.SaveArtifactBlob(ctx, claimed.RunID, blobID, strings.NewReader("family artifact"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	outcome.Outputs.FileBlobs = map[string]domain.ArtifactBlob{"result.txt": blob}
 	if err := first.finishFamilyTask(ctx, access, outcome); !errors.Is(err, runnertaskstore.ErrLeaseLost) {
 		t.Fatalf("Runner completed without committing start: %v", err)
 	}
@@ -349,6 +343,14 @@ func verifyFamilyRunnerLifecycle(t *testing.T, ctx context.Context, first, secon
 		t.Fatalf("an older renewal survived a later heartbeat: %v", err)
 	}
 
+	if _, err := artifacts.saveFamilyTaskArtifact(ctx, access, "undeclared.txt", strings.NewReader("forged")); !errors.Is(err, runnertaskstore.ErrTaskConflict) {
+		t.Fatalf("a Runner could stage content outside the frozen artifact declaration: %v", err)
+	}
+	blob, err := artifacts.saveFamilyTaskArtifact(ctx, access, "result.txt", strings.NewReader("family artifact"))
+	if err != nil || blob.ID != domain.RunnerOutputBlobID(claimed.ID, "result.txt", claimed.Attempt) {
+		t.Fatalf("could not stage the declared result in the original child: %+v, %v", blob, err)
+	}
+	outcome.Outputs.FileBlobs = map[string]domain.ArtifactBlob{"result.txt": blob}
 	bad := outcome
 	bad.Outputs = nil
 	if err := first.finishFamilyTask(ctx, access, bad); !errors.Is(err, runnertaskstore.ErrTaskConflict) {

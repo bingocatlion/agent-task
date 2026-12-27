@@ -23,6 +23,9 @@ type tasksHandlers struct {
 }
 
 func (d *deps) selectedSQLTaskStores() (*repo.TasksRepo, *repo.RunsRepo) {
+	if d.repo == nil && (d.issueStore == nil || d.runHTTP == nil) {
+		return nil, nil
+	}
 	issues, _ := d.issueStorage().(*repo.IssuesRepo)
 	if issues == nil {
 		return nil, nil

@@ -24,6 +24,7 @@ import (
 	"agentflow/internal/runnerstore"
 	"agentflow/internal/runnertaskstore"
 	"agentflow/internal/runstore"
+	"agentflow/internal/workflowstore"
 	webassets "agentflow/web"
 
 	"github.com/gin-gonic/gin"
@@ -420,6 +421,9 @@ func registerFixedWorkflowRoutes(g *gin.Engine, catalog *catalogHandlers) {
 	g.GET("/api/workflows", catalog.workflows)
 	g.PUT("/api/workflows", catalog.workflows)
 	g.GET("/api/workflows/:id", catalog.workflow)
+	if _, ok := catalog.workflowStore.(workflowstore.SnapshotDeleter); ok {
+		g.DELETE("/api/workflows/:id", catalog.workflow)
+	}
 	g.GET("/api/workflows/:id/revisions", catalog.workflow)
 	g.GET("/api/workflows/:id/revisions/:rev", catalog.workflow)
 	g.POST("/api/workflows/:id/revisions/:rev/restore", catalog.workflow)

@@ -314,6 +314,9 @@ func (r *IssuesRepo) saveIssue(ctx context.Context, issue domain.Issue, previous
 	if !issue.WithoutSOP() {
 		issuestore.BindDefaultWorkflow(&issue, projectWorkflow, "")
 	}
+	if err := r.fenceNewWorkflowBindings(ctx, issue, old); err != nil {
+		return domain.Issue{}, err
+	}
 	if (!exists && issue.Number == 0) || (issue.Number > 0 && (!exists || issue.ProjectID != old.ProjectID || issue.Number != old.Number)) {
 		issue.Number, err = r.reserveIssueNumber(ctx, issue.ProjectID, issue.Number)
 		if err != nil {

@@ -64,6 +64,9 @@ func (r *RunsRepo) prepareAutoDispatch(ctx context.Context, run domain.Run, disp
 	if _, err := r.lockDispatchProject(ctx, dispatch.ProjectID, run.ExecutionContext.ResponsibleUserID); err != nil {
 		return nil, err
 	}
+	if err := r.fenceNewDispatchWorkflow(ctx, run, nil); err != nil {
+		return nil, err
+	}
 	return func(ctx context.Context) (domain.Run, error) {
 		at, err := notificationServerNow(ctx, r.db)
 		if err != nil {

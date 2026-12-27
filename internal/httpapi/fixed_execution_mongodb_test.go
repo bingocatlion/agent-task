@@ -192,6 +192,29 @@ func TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview(t *testing.T) {
 	call(http.MethodGet, "/api/workflows/"+workflowID, nil, viewerCookie, http.StatusOK)
 	call(http.MethodGet, "/api/workflows/"+workflowID, nil, outsiderCookie, http.StatusForbidden)
 
+	t.Run("WorkflowDeletion", func(t *testing.T) {
+		const deleteID = "standalone-workflow-to-delete"
+		path := "/api/workflows/" + deleteID
+		call(http.MethodPut, "/api/workflows", domain.WorkflowDefinition{
+			ID: deleteID, Name: "Retired LOOP", ProjectID: projectID, SandboxProfileID: sandboxID,
+			Nodes: []domain.WorkflowNode{{ID: nodeID, Name: "Review", Type: "approval"}},
+		}, ownerCookie, http.StatusOK)
+		call(http.MethodDelete, path, nil, viewerCookie, http.StatusForbidden)
+		issue := domain.Issue{ID: deleteID, Title: "Bound issue", ProjectID: projectID, AssigneeUserID: owner.ID, WorkflowID: deleteID}
+		if err := stores.Issues.PutIssue(issue); err != nil {
+			t.Fatal(err)
+		}
+		call(http.MethodDelete, path, nil, ownerCookie, http.StatusConflict)
+		if _, err := stores.Issues.PatchIssue(issue.ID, func(current *domain.Issue) error {
+			current.Status = "closed"
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		call(http.MethodDelete, path, nil, ownerCookie, http.StatusNoContent)
+		call(http.MethodGet, path, nil, ownerCookie, http.StatusNotFound)
+	})
+
 	var token struct {
 		Token string `json:"token"`
 	}

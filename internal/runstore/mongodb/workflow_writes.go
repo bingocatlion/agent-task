@@ -77,7 +77,14 @@ func (r *WorkflowsRepo) editWorkflow(ctx context.Context, doc workflowDoc, old, 
 		return domain.WorkflowDefinition{}, workflowstore.RevisionConflict(old.Revision)
 	}
 	next = normalizeRegularWorkflow(next)
-	next.ProjectID = domain.KeepCatalogProjectID(next.ProjectID, old.ProjectID)
+	nextProjectID := domain.KeepCatalogProjectID(next.ProjectID, old.ProjectID)
+	if nextProjectID != old.ProjectID && old.ProjectID != "" {
+		projects := ProjectsRepo{db: r.db}
+		if _, err := projects.lockProject(ctx, old.ProjectID, nil); err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
+			return domain.WorkflowDefinition{}, err
+		}
+	}
+	next.ProjectID = nextProjectID
 	next.CreatedAt = old.CreatedAt
 	if next.Version == 0 {
 		next.Version = old.Version
@@ -130,10 +137,14 @@ func (r *WorkflowsRepo) DeleteWorkflow(id string) error {
 		if err != nil {
 			return struct{}{}, err
 		}
-		doc.Deleted, doc.Payload, doc.UpdatedAtNS = true, nil, time.Now().UnixNano()
-		_, err = r.db.Collection(workflowEntries).ReplaceOne(ctx, idFilter(doc.ID), doc)
-		return struct{}{}, err
+		return struct{}{}, r.tombstoneWorkflow(ctx, doc)
 	})
+	return err
+}
+
+func (r *WorkflowsRepo) tombstoneWorkflow(ctx context.Context, doc workflowDoc) error {
+	doc.Deleted, doc.Payload, doc.UpdatedAtNS = true, nil, time.Now().UnixNano()
+	_, err := r.db.Collection(workflowEntries).ReplaceOne(ctx, idFilter(doc.ID), doc)
 	return err
 }
 

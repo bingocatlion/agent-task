@@ -163,12 +163,13 @@ func (r *RunsRepo) applyFixedDispatchGroup(tx context.Context, group []*fixedDis
 	bucketLocked := false
 	var admission dispatchAdmissionSnapshot
 	var lockedProject domain.Project
+	workflowFences := make(map[dispatchWorkflowFenceKey]bool)
 	for i, request := range group {
 		reservation, err := reservations.forEntry(request.entry)
 		if err != nil {
 			return nil, err
 		}
-		authorize, prepare := r.dispatchActions(request, &bucketLocked, &admission, &lockedProject)
+		authorize, prepare := r.dispatchActions(request, &bucketLocked, &admission, &lockedProject, workflowFences)
 		result, err := r.applyDispatchWithReservations(tx, commands, request.entry, reservation, authorize, prepare)
 		if err != nil {
 			if rejectedFixedDispatch(err) {

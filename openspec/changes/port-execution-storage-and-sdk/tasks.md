@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 候选 8e462f57 的 99 个上游作业通过。独立核对同提交归档 SHA-256，并用合并 profile 逐文件复算。Go 语句覆盖率为 84.3330%（141,913 / 168,277），距 84.8% 还差 786 条语句，发布门禁未通过。 [覆盖率回执](mantis-platform-go-coverage-52126740299-receipt.json) [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52126740299/job/161209142115)
   - 候选 0e7e94db 的 macOS 本地 HTTP 全量运行达到 10 分钟上限。Chromium 启动用例失败，会话工作区清理停在 Docker 调用。独立检查 Docker Server 的版本与状态均未在 6 秒内响应。本地执行存储定向回归通过，完整结果以对应候选的 Platform 作业为准。
   - b2ae51e3 的 Platform 99 个前置作业通过。整仓 Go 覆盖率为 84.4487%（140,048 / 165,838），距 84.8% 还差 583 条语句。同提交覆盖率制品已核对 SHA-256，合并明细与逐文件统计独立复算一致。 [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52091404291/job/161084907727) [覆盖率回执](mantis-platform-go-coverage-52091404291-receipt.json)
   - f9ef5062 的 Platform 99 个前置作业全部通过，上一轮失败的 MongoDB 仓储和 HTTP 分片通过。整仓 Go 覆盖率为 84.4392%（139,725 / 165,474），距 84.8% 仍差 597 条。已核对同提交归档的 SHA-256，并独立复算覆盖明细和逐文件统计。 [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52085173558/job/161065736846) [覆盖率回执](mantis-platform-go-coverage-52085173558-receipt.json)

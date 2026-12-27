@@ -1,0 +1,73 @@
+name: Mantis ScyllaDB balanced coverage acceptance
+on:
+  push:
+    branches: [codex/mantis-scylla-balanced-coverage-qa]
+permissions:
+  contents: read
+jobs:
+  scylladb-balanced-coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 36
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [store-0, store-1, store-2, store-3, store-4]
+    env:
+      SOURCE_COMMIT: 023e30c382121726e805e46acf6c243a0fab4fa1
+      SOURCE_TREE: c4ea8430a6c35c3074960df6ce09be7bf9b6fdb1
+      STORAGE_SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          path: qa-overlay
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: e2e/mantis/execution-scylladb-coverage-ci.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Apply only the checked coverage partition to the frozen source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(git -C qa-overlay rev-parse HEAD)" = "$GITHUB_SHA"
+          harness=e2e/mantis/execution-scylladb-coverage-ci.sh
+          cp "qa-overlay/$harness" "$harness"
+          test "$(git diff --name-only)" = "$harness"
+          printf 'source_commit=%s\nsource_tree=%s\ncoverage_harness_commit=%s\n' "$SOURCE_COMMIT" "$SOURCE_TREE" "$GITHUB_SHA" > "$RUNNER_TEMP/scylla-balanced-checkout.txt"
+          sha256sum "$harness" >> "$RUNNER_TEMP/scylla-balanced-checkout.txt"
+      - name: Build the embedded web assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify one ScyllaDB storage shard
+        run: |
+          set -euo pipefail
+          bash e2e/mantis/execution-scylladb-coverage-ci.sh "$RUNNER_TEMP/scylla-balanced-evidence" "$STORAGE_SHARD"
+      - name: Retain the coverage and partition evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-scylla-balanced-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/scylla-balanced-checkout.txt
+            ${{ runner.temp }}/scylla-balanced-evidence/status.txt
+            ${{ runner.temp }}/scylla-balanced-evidence/provenance.txt
+            ${{ runner.temp }}/scylla-balanced-evidence/test-summary.json
+            ${{ runner.temp }}/scylla-balanced-evidence/test-plan.json
+            ${{ runner.temp }}/scylla-balanced-evidence/coverage.out
+          if-no-files-found: error
+          retention-days: 14

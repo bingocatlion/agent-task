@@ -1,0 +1,62 @@
+{
+  "source_commit": "9b95ad7f432e237b2b3a6e9150306675c1bf31e5",
+  "base_commit": "078ae114806fe48419d08f532b2547ee32005eeb",
+  "source_patch_digest": "sha256:1d3d012f614621443b6faf9239d2251dbd5e550883ac6dae9d328c5c03bda581",
+  "scope": "Server2, isolated single-node ScyllaDB 2025.4 and independent Linux amd64 Execution API, Worker, Runner and Hub processes",
+  "fixture_cleanup_verified": true,
+  "toolchain": "go1.26.12 linux/amd64",
+  "cases_seconds": {
+    "TestScyllaExecutionWorkerCancelsOriginalFamily": 98.49,
+    "TestScyllaExecutionWorkerCancelsOriginalFamily/cancel-active": 30.76,
+    "TestScyllaExecutionWorkerCancelsOriginalFamily/cancel-before-workspace": 33.4,
+    "TestScyllaExecutionWorkerCancelsOriginalFamily/cancel-approval": 34.33,
+    "TestScyllaExecutionBinaryNestedLOOPKeepsWorkspaceAndHubReceipt": 84.17,
+    "TestScyllaExecutionBinaryNestedLOOPCancelsOriginalHubTask": 62.41
+  },
+  "focused_without_db": {
+    "counts": {
+      "skip": 30,
+      "pass": 20
+    },
+    "log_sha256": "3f1bf09c54c366185d97b7f5e0c437af80362d79fdf0ea836ef3d274e2ee0de0"
+  },
+  "programs": [
+    {
+      "binary": "mantis-execution",
+      "digest": "sha256:62bdf9e349d28f127bc2ea2ad27cf6199c7994abf07ab3831809e642db085abe"
+    },
+    {
+      "binary": "mantis-runner",
+      "digest": "sha256:c65feeea039d95e5422d3508306b50fbfd7c539588b35116d07a5a839f6f22c8"
+    },
+    {
+      "binary": "mantis-hub",
+      "digest": "sha256:4da85f957652ce28fa0abaeb6d20ae563d79347364de49739f8c79b6d96df853"
+    },
+    {
+      "binary": "httpapi.test",
+      "digest": "sha256:0e3c9792e6bb1ed9767dd32d8413620176aa0e54069777eaa7b010327bf8f4c3"
+    }
+  ],
+  "fixture_log_digests": [
+    {
+      "file": "store-test.log",
+      "digest": "sha256:72f06af23cdd4031d8ac4576852bf78e92e51da86a62ec07a0bc5d6cad8efa20"
+    },
+    {
+      "file": "test.log",
+      "digest": "sha256:565ec5e91765f6a0ce8bdb07037bfbfef554b6d056e4134eea1395527a3528f7"
+    }
+  ],
+  "combined_log_digest": "sha256:be68ed9b503b57b8119309401bacae071b72e66d00fe341c509ae1e860e48495",
+  "assertions": [
+    "Project viewer cannot cancel and project writer can repeat cancellation.",
+    "The original child shell was already running in the original workspace.",
+    "The dispatch remains unsettled with its original workspace while the Worker is stopped.",
+    "The replacement Worker applies the original Runner stop, verifies a durable cleanup witness and releases its slot.",
+    "An old Runner cannot commit success after takeover and a valid stop can be retried.",
+    "A late child approval cannot win and a claim that never prepared a workspace can settle without a cleanup witness.",
+    "Hub blocks the original task and syncing tasks.md leaves both entries unchanged.",
+    "The prior affirmative approval still checks only its original tasks.md entry."
+  ]
+}

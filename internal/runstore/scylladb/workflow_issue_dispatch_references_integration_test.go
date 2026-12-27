@@ -199,6 +199,54 @@ func TestScyllaExecutionWorkflowCalendarDispatchFences(t *testing.T) {
 	}
 }
 
+func TestScyllaExecutionWorkflowCalendarAuthorizedReservationSettlesDenial(t *testing.T) {
+	f := openTestScyllaIssueCalendar(t, testWorkflowReferenceIssueDispatches(t))
+	lease, original := f.stageScheduledIssue(t)
+	reserved := readWorkflowDispatchFixtureReceipt(t, f.scyllaIssueDispatchFixture, original.Intent, issueDispatchReserved)
+	row, issue, err := f.left.dispatchIssue(f.ctx, original.Intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	denial, err := f.left.checkScheduledIssueReservation(f.ctx, row, issue, reserved, &lease)
+	if err != nil || denial != "" {
+		t.Fatalf("could not persist calendar authorization before the Issue decision: %q, %v", denial, err)
+	}
+	ticket, err := f.successor.workflows.beginWorkflowDeletion(f.ctx, f.workflow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := f.successor.workflows.resumeWorkflowDeletion(f.ctx, ticket.workflowDeletionTicket, f.peer.runs, f.right.issues)
+	if err != nil || result.phase != workflowDeleteAborted {
+		t.Fatalf("open Issue binding did not abort deletion: %v, %v", result.phase, err)
+	}
+	denied := readWorkflowDispatchFixtureReceipt(t, f.scyllaIssueDispatchFixture, original.Intent, issueDispatchDenied)
+	if denied.Denial != "workflow" {
+		t.Fatalf("expected a durable workflow denial, got %q", denied.Denial)
+	}
+	occurrence, found, err := f.successor.readOccurrence(f.ctx, lease.ID, f.job.ProjectID)
+	if err != nil || !found || occurrence.AuthorizedRevision != reserved.HeadRevision || occurrence.Value.Status != "claimed" {
+		t.Fatalf("original calendar authorization was not retained: found=%t err=%v", found, err)
+	}
+	if _, err := f.right.ReplayIssueOccurrence(f.ctx, lease); !errors.Is(err, issuestore.ErrDispatchBlocked) {
+		t.Fatalf("replay did not return the original workflow denial: %v", err)
+	}
+	if err := f.successor.FailIssueOccurrence(f.ctx, lease, "authority_revoked"); !errors.Is(err, ErrIssueCalendarPublicationPending) {
+		t.Fatalf("a different terminal reason overrode the original denial: %v", err)
+	}
+	if err := f.successor.FailIssueOccurrence(f.ctx, lease, "issue_ineligible"); err != nil {
+		t.Fatalf("could not settle the original authorized occurrence as skipped: %v", err)
+	}
+	occurrences, err := f.successor.ListIssueOccurrences(f.ctx, f.job.ProjectID, f.job.ID)
+	if err != nil || len(occurrences) != 1 || occurrences[0].ID != lease.ID || occurrences[0].Status != "skipped" ||
+		occurrences[0].Reason != "issue_ineligible" || occurrences[0].RunID != "" || occurrences[0].TaskID != "" {
+		t.Fatalf("calendar did not record the original terminal skip: %+v, %v", occurrences, err)
+	}
+	if _, err := f.peer.runs.RunForDispatch(original.Intent.ProjectID, original.Intent.RunDispatchKey(),
+		original.Intent.Fingerprint); !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+		t.Fatalf("denied reservation left a native Run: %v", err)
+	}
+}
+
 func readWorkflowDispatchFixtureReceipt(t *testing.T, f scyllaIssueDispatchFixture, intent issuestore.DispatchIntent,
 	state string,
 ) scyllaIssueDispatchReceipt {

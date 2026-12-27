@@ -245,7 +245,8 @@ func (r *IssueCalendar) verifyOccurrenceOutcome(ctx context.Context, occurrence 
 	}
 	if receipt.State == issueDispatchDenied {
 		expected := map[string]string{"started": "already_started", "blocked": "issue_ineligible", "scope": "issue_ineligible",
-			"actor": "authority_revoked", "runner": "authority_revoked", "source": "intent_changed", "principal": "intent_changed"}[receipt.Denial]
+			"workflow": "issue_ineligible", "actor": "authority_revoked", "runner": "authority_revoked",
+			"source": "intent_changed", "principal": "intent_changed"}[receipt.Denial]
 		if reason != "" && expected == reason {
 			return nil
 		}

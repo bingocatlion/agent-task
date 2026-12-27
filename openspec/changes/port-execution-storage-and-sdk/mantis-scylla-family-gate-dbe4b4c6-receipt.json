@@ -1,0 +1,39 @@
+{
+  "source": "dbe4b4c6bc5c737799c2b59a4d3945f2309018d3",
+  "status": "scylladb_family_gate_decision_and_worker_continuation_verified",
+  "fixture": {
+    "node": "Server2",
+    "transport": "WireGuard",
+    "scope": "isolated single-node ScyllaDB, two independent stores and the selected HTTP storage adapters; direct store calls for decisions and Runner tasks",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "arch": "linux/amd64",
+    "binary_sha256": "5063e558dbb0a569118fe0ecc9d012cb2df15aedc40a2840a4fd53ec3ada7b9f",
+    "native_log_sha256": "3901eb29f2db2e23a820df70094339b18cb415dc23f1c56c9aff175e0b1bd6d9",
+    "outer_log_sha256": "d59cdf929c216a96f77faa7d9847844fea19cd401e5e012745d1b10ce64cb833",
+    "events_by_test": {
+      "TestScyllaExecutionWorkerSchedulesOriginalFamilyThroughApproval": 2,
+      "TestScyllaExecutionWorkerSettlesRejectedFamilyGate": 2,
+      "TestScyllaExecutionRunFamilyRunnerIntentAndClaim": 2
+    },
+    "pass_events": 6,
+    "failed": 0,
+    "skipped": 0,
+    "fixture_and_staging_removed": true
+  },
+  "local": {
+    "pass_events": 16,
+    "environment_skips": 27,
+    "log_sha256": "3d09e035074e15fa396560b1f811a114b510d6d66eeefe390aef7c9b23c4312c"
+  },
+  "proof": [
+    "selected HTTP run views expose the original child, gate status and current project scope",
+    "read-only members, mismatched projects, parent IDs, stale attempts, and undeclared rejection targets are denied",
+    "two stores compete with different notes on one gate after the Worker lease expires; exactly one decision and one visible artifact result",
+    "the successor resumes the same parent and workspace after approval; a rejected child fails the original parent before its successor script"
+  ],
+  "remaining": [
+    "browser with selected HTTP service and production Runner executable across restarts in the same nested flow",
+    "public nested dispatch enablement, Runner cleanup and original slot release, original Hub writeback",
+    "exact-source Platform gate, production release binaries, authenticated migration and rollback and physical dual RF3"
+  ]
+}

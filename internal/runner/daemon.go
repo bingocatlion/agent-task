@@ -106,9 +106,6 @@ func New(cfg Config) (*Daemon, error) {
 	if cfg.ServerURL == "" {
 		return nil, errors.New("server URL is required")
 	}
-	if cfg.BootstrapToken == "" {
-		return nil, errors.New("bootstrap token is required")
-	}
 	if cfg.StatePath == "" {
 		path, err := DefaultStatePath()
 		if err != nil {
@@ -136,11 +133,18 @@ func New(cfg Config) (*Daemon, error) {
 		host, _ := os.Hostname()
 		cfg.Name = host
 	}
+	daemon := &Daemon{cfg: cfg, client: NewClient(cfg.ServerURL), executor: runtime.NewExecutorRunner(),
+		controls: map[string]chan string{}, pendingControls: map[string]string{}, heartbeatWake: make(chan struct{}, 1)}
+	if cfg.BootstrapToken == "" {
+		state, err := daemon.loadState()
+		if err != nil || !state.usableSession(time.Now()) {
+			return nil, errors.New("a bootstrap token or a valid saved Runner session is required")
+		}
+	}
 	if err := runtime.SetRepositoryCacheRoot(cfg.DefaultWorkspaceRoot); err != nil {
 		log.Printf("repository cache disabled: %v", err)
 	}
-	return &Daemon{cfg: cfg, client: NewClient(cfg.ServerURL), executor: runtime.NewExecutorRunner(),
-		controls: map[string]chan string{}, pendingControls: map[string]string{}, heartbeatWake: make(chan struct{}, 1)}, nil
+	return daemon, nil
 }
 
 func trimTrailingSlash(s string) string {
@@ -284,14 +288,18 @@ func (d *Daemon) refreshSessionExpiry(expires time.Time) {
 
 // ---------- registration ----------
 
+func (st daemonState) usableSession(now time.Time) bool {
+	return st.RunnerID != "" && st.SessionToken != "" && (st.ExpiresAt.IsZero() || st.ExpiresAt.After(now.Add(5*time.Minute)))
+}
+
 func (d *Daemon) ensureRegistered(ctx context.Context) error {
 	d.registerMu.Lock()
 	defer d.registerMu.Unlock()
-	if d.clientSession() != "" {
+	if d.client.sessionToken() != "" {
 		return nil
 	}
 	st, _ := d.loadState()
-	if st.SessionToken != "" && (st.ExpiresAt.IsZero() || st.ExpiresAt.After(time.Now().Add(5*time.Minute))) {
+	if st.usableSession(time.Now()) {
 		d.client.SetSession(st.SessionToken)
 		return nil
 	}
@@ -299,6 +307,9 @@ func (d *Daemon) ensureRegistered(ctx context.Context) error {
 }
 
 func (d *Daemon) registerLocked(ctx context.Context, runnerID string) error {
+	if d.cfg.BootstrapToken == "" {
+		return errors.New("a bootstrap token is required to register a Runner without a valid session")
+	}
 	d.refreshRuntimes(ctx)
 	name := d.cfg.Name
 	if name == "" {

@@ -27,7 +27,7 @@ func TestScyllaExecutionBinaryNestedLOOPKeepsWorkspaceAndHubReceipt(t *testing.T
 	if executionBin == "" || runnerBin == "" || hubBin == "" {
 		t.Skip("provide built MANTIS_EXECUTION_BIN, MANTIS_RUNNER_BIN and MANTIS_HUB_BIN")
 	}
-	ctx, writer, _, keyspace := newScyllaHTTPFixtureWithin(t, 4*time.Minute)
+	ctx, writer, _, keyspace := newScyllaHTTPFixtureWithDeadlines(t, 4*time.Minute, 30*time.Second)
 	dir := t.TempDir()
 	env := scyllaBinaryEnv(keyspace, "AGENTFLOW_AUTH_REQUIRED=true", "AGENTFLOW_ALLOW_SIGNUP=true", "AGENTFLOW_INSTANCE_ID=family-original-worker")
 	installScyllaFamilyFixtureCatalog(t, ctx, writer, keyspace, executionBin, env)

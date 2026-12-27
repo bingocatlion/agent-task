@@ -388,6 +388,40 @@ func TestEventBatcherAndExecHelpers(t *testing.T) {
 	}
 }
 
+func TestRunnerRestartsWithSavedSessionAndNoBootstrapToken(t *testing.T) {
+	dir := t.TempDir()
+	config := Config{ServerURL: "https://runner.example", StatePath: filepath.Join(dir, "state.json"), DefaultWorkspaceRoot: dir}
+	if _, err := New(config); err == nil {
+		t.Fatal("a new Runner without credentials was accepted")
+	}
+	state := daemonState{RunnerID: "original-runner", SessionToken: "saved-fixture-session", ExpiresAt: time.Now().Add(time.Hour)}
+	record, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.StatePath, record, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	daemon, err := New(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.ensureRegistered(t.Context()); err != nil || daemon.runnerID() != state.RunnerID || daemon.client.sessionToken() != state.SessionToken {
+		t.Fatalf("Runner did not reuse its original session: %v", err)
+	}
+	state.ExpiresAt = time.Now().Add(-time.Minute)
+	record, err = json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.StatePath, record, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(config); err == nil {
+		t.Fatal("a Runner with an expired session and no bootstrap credential was accepted")
+	}
+}
+
 func cvRGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)

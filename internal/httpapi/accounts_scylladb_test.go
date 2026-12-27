@@ -221,6 +221,11 @@ func newScyllaHTTPFixture(t *testing.T) (context.Context, *gocql.Session, *gocql
 
 func newScyllaHTTPFixtureWithin(t *testing.T, timeout time.Duration) (context.Context, *gocql.Session, *gocql.Session, string) {
 	t.Helper()
+	return newScyllaHTTPFixtureWithDeadlines(t, timeout, 6*time.Second)
+}
+
+func newScyllaHTTPFixtureWithDeadlines(t *testing.T, timeout, cleanupTimeout time.Duration) (context.Context, *gocql.Session, *gocql.Session, string) {
+	t.Helper()
 	host := os.Getenv("MANTIS_EXECUTION_TEST_SCYLLADB_HOST")
 	if host == "" {
 		t.Skip("set MANTIS_EXECUTION_TEST_SCYLLADB_HOST to a local ScyllaDB fixture")
@@ -239,6 +244,7 @@ func newScyllaHTTPFixtureWithin(t *testing.T, timeout time.Duration) (context.Co
 	cluster.Port, cluster.ProtoVersion = port, 4
 	cluster.DisableShardAwarePort = true
 	cluster.ConnectTimeout = 5 * time.Second
+	cluster.Timeout = max(cluster.Timeout, cleanupTimeout)
 	cluster.Consistency, cluster.SerialConsistency = gocql.LocalQuorum, gocql.LocalSerial
 	cluster.HostFilter = gocql.HostFilterFunc(func(info *gocql.HostInfo) bool { return info.ConnectAddress().IsLoopback() })
 	admin, err := cluster.CreateSession()
@@ -252,7 +258,7 @@ func newScyllaHTTPFixtureWithin(t *testing.T, timeout time.Duration) (context.Co
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 6*time.Second)
+		cleanup, stop := context.WithTimeout(context.Background(), cleanupTimeout)
 		defer stop()
 		if err := admin.QueryWithContext(cleanup, `DROP KEYSPACE "`+keyspace+`"`).DefaultTimestamp(false).Exec(); err != nil {
 			t.Errorf("remove dedicated ScyllaDB HTTP fixture: %v", err)

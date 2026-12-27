@@ -120,7 +120,8 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
 
 ## 4. MongoDB and ScyllaDB
 
-- [ ] 4.1 Implement MongoDB command transactions and projections.
+- [x] 4.1 Implement MongoDB command transactions and projections.
+  - `023e30c3` 的三个 MongoDB 仓储分片覆盖全部 211 个计划顶层用例，记录 340 个通过事件。核对了派发幂等、写入回滚、投影重建和损坏检测。分片按拓扑声明跳过的三项主节点切换用例均已在同源码的隔离三成员副本集独立复验，包括派发、审批决定和 Runner 结算。物理三节点复验另外验证了主节点选举、多数派不可用和恢复后的原 Run。 [主节点切换复验](https://github.com/bingocatlion/agent-task/actions/runs/52158111635) [物理复验回执](mantis-mongodb-rf3-023e30c3-receipt.json)
   - MongoDB 8.0.32 真库复现两项定时接力失败，测试快照缺少所属项目。修正后，错误项目的调用被拒绝且未留下 Run，原派发继续按原任务和 Run 重放。三轮仓储回归共 102 项通过，真实 HTTP 删除专项另有三轮通过，夹具已清理。共享 LOOP 的外部项目依赖仍阻止删除，网页和助手预检仅显示本项目需求编号。 [复验回执](mantis-workflow-reference-retests-f9ef5062-receipt.json)
   - 1924332a 接入 MongoDB 普通 LOOP 的删除入口。删除事务复核已授权版本、活跃与排队 Run，以及未关闭需求的主绑定和附加绑定。固定派发、项目自动派发与新需求绑定参与同一项目或共享 LOOP 的并发校验。完成的 Run 保留原快照，原派发键仍可重放。MongoDB 8.0.32 本机副本集的 HTTP 和仓储验收三轮共 39 个通过事件，无跳过，夹具已清理。目录兼容回归通过 33 项，2 项条件跳过。ScyllaDB 删除与最终物理容量仍待验收。 [回执](mantis-mongodb-workflow-deletion-1924332a-receipt.json)
   - 9569e0b5 将 MongoDB 的 LOOP 历史列表、版本读取、发布及恢复绑定到 HTTP 已授权的项目和版本。发布与恢复在 MongoDB 事务内复核所选定义。验证项目迁出后旧请求无法读取目标版本、发布或恢复，目标项目也无法读取原项目的私有历史。同名通用模板与普通 LOOP 保持隔离。本地原生 MongoDB 8.0.32 副本集三轮通过 18 项，HTTP 目录回归通过 33 项、2 项环境条件跳过。ScyllaDB 共用相同快照比较逻辑并通过编译。相对正式基线新增 4 条可匹配本地语句命中。 [回执](mantis-mongodb-workflow-snapshot-9569e0b5-receipt.json)
@@ -222,6 +223,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - `023e30c3` 的 MongoDB 8.0.32 认证 TLS 物理 RF3 通过四轮对照。每轮 100 项、并发 20，两轮候选的新派发服务端 p95 为 68.110 和 67.587 ms，重放 p95 为 14.489 和 13.537 ms。停一节点后读回 400 项原运行。失去多数派时四类请求返回结构化 503。恢复后核对原 400 项与新探针，共结算 401 项，并确认凭证撤销和三台夹具清理。首次故障探测沿用了 8 秒客户端超时，复验按工具默认 30 秒取得实际响应。ScyllaDB 物理复验继续开放。 [MongoDB 验收回执](mantis-mongodb-rf3-023e30c3-receipt.json)
   - 集成候选 79f98e03 的 99 个上游作业通过。正式覆盖率制品经摘要校验和独立复算为 84.3683%（141,295 / 167,474），距 84.8% 门槛差 723 条语句。 [覆盖率回执](platform-79f98e03-go-coverage-receipt.json) [GitHub 作业](https://github.com/bingocatlion/agent-task/actions/runs/52117269676/job/161167090518)
   - 集成候选 4dea375d 的 99 个上游作业通过。覆盖率制品经独立核验与复算为 84.3779%（141,003 / 167,109），距 84.8% 门槛差 706 条语句。其中六个新增家族执行文件已覆盖 560 / 772 条语句，仍有 212 条待覆盖。 [覆盖率回执](platform-4dea375d-go-coverage-receipt.json) [GitHub 作业](https://github.com/bingocatlion/agent-task/actions/runs/52110297207/job/161146024620)
   - 集成候选 0e7e94db 的 99 个上游作业通过。独立校验压缩覆盖制品后重算为 84.4330%（140,347 / 166,223），距 84.8% 门槛差 611 条语句。 [覆盖率回执](platform-0e7e94db-go-coverage-receipt.json) [GitHub 作业](https://github.com/bingocatlion/agent-task/actions/runs/52099893256/job/161126368153)

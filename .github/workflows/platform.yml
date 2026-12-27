@@ -1605,8 +1605,13 @@ jobs:
               sys.exit("Required native return PASS, restart and cleanup evidence is incomplete.")
           PY
           jq -e '.test == "TestMySQLScyllaIssueDispatchReportHistory" and .fixture_exit == 0 and
-            .skipped == 0 and .failed == 0 and .cleaned_up and .passed and
-            .checks == {"historical_insight":true,"same_runner":true,"ordinary_runtime":true,"report_directory":true,"report_scope":true,"insight":true,"native_report":true,"scoped_run_census":true,"original_runs":true,"mixed_insight":true,"business_report":true}' \
+            .skipped == 0 and .failed == 0 and .cleaned_up and .owned_resources_removed and
+            .failed_maintenance_transitions == [] and .passed and
+            .checks == {"historical_insight":true,"same_runner":true,"ordinary_runtime":true,
+              "report_directory":true,"report_scope":true,"insight":true,"native_report":true,
+              "scoped_run_census":true,"original_runs":true,"mixed_insight":true,"business_report":true,
+              "family_plan":true,"family_runtime":true,"family_return_plan":true,
+              "family_return_archive":true,"family_mysql_projection":true}' \
             "$native_return/evidence/report-verdict.json"
           grep -Fq 'SCYLLA_REPORT_HISTORY verified original Issue, MR repository anchor and Insight rows through source-free CLI and Make replay' \
             "$native_return/evidence/report-history-test.log"

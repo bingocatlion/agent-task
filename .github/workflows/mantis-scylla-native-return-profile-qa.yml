@@ -228,8 +228,11 @@ jobs:
           status = int(sys.argv[2])
           success = status == 0 and test_passed and skipped == 0 and failed == 0 and cleaned_up and all(checks.values())
           sites = re.findall(r"^\s*(execution_(?:migration_scylladb_[a-z_]+|scylla_cutover_runtime_process)_test\.go:\d+):", log, re.M)
+          transitions = re.findall(r"disposable Scylla maintenance transition (cutover-[a-z-]+) failed \(", log)
+          resources_removed = {"scylla_cleanup=0", "owned_mysql_containers_remaining=0", "owned_mysql_networks_remaining=0"} <= set(cleanup)
           result = {"test": test, "fixture_exit": status, "checks": checks, "skipped": skipped,
-                    "failed": failed, "cleaned_up": cleaned_up, "failure_locations": [] if success else sorted(set(sites)),
+                    "failed": failed, "cleaned_up": cleaned_up, "owned_resources_removed": resources_removed,
+                    "failed_maintenance_transitions": sorted(set(transitions)), "failure_locations": [] if success else sorted(set(sites)),
                     "passed": success}
           (work / "evidence/report-verdict.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
           print(json.dumps(result))

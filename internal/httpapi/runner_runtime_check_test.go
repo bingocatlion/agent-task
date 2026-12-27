@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -20,10 +22,6 @@ func TestRunnerCLITestUsesOwnerLoginAndCleansUp(t *testing.T) {
 	if err := h.repo.PutRunner(runner); err != nil {
 		t.Fatal(err)
 	}
-	h.runnerControls = quietRunnerHub()
-	conn := testRunnerConn(runner.ID)
-	registerTestConn(h.runnerControls, conn)
-	t.Cleanup(conn.close)
 	runners := &runnersHandlers{deps: h.deps, assistant: h}
 	body := `{"runnerId":"test-laptop","provider":"claude-code"}`
 
@@ -33,7 +31,116 @@ func TestRunnerCLITestUsesOwnerLoginAndCleansUp(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("other user could test the runner: %d %s", rec.Code, rec.Body)
 	}
-	c, rec = workbenchContext(owner, http.MethodPost, "/api/runners/runtimes/test", bytes.NewBufferString(body))
+	completeRunnerCLIProbe(t, runners, owner, runner.ID, body, func(command *runtime.ConversationCommand) {
+		if !command.RunnerLogin || command.Credentials.ClaudeCode.APIKey != "" {
+			t.Fatal("probe failed to select runner login without a personal key")
+		}
+	})
+}
+
+func TestRunnerCLIProbeUsesSelectedRegistrationAndAccount(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	h.accountStore, h.runnerStore, h.runnerTeamStore = selected.UsersRepo, selected.RunnersRepo, selected.RunnersRepo
+	if _, err := h.repo.UpdateUserCredentials(owner.ID, repo.UserCredentialUpdate{ClaudeCodeAPIKey: "fixture-primary-claude"}); err != nil {
+		t.Fatal(err)
+	}
+	runner := domain.Runner{
+		ID: "probe-selected", OwnerUserID: owner.ID, Status: domain.RunnerStatusOnline,
+		RunnerVersion: domain.RunnerVersionCLISettings,
+		Runtimes: []domain.RunnerRuntime{{
+			Provider: "claude-code", Status: domain.RuntimeStatusOnline, AuthMode: domain.RuntimeAuthPersonal,
+		}},
+	}
+	if err := h.repo.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	runners := &runnersHandlers{deps: h.deps, assistant: h}
+	const body = `{"runnerId":"probe-selected","provider":"claude-code"}`
+	requireStatus := func(t *testing.T, actor domain.User, payload string, want int, message string) {
+		t.Helper()
+		c, rec := workbenchContext(actor, http.MethodPost, "/api/runners/runtimes/test", bytes.NewBufferString(payload))
+		if actor.ID == 0 {
+			c.Request = httptest.NewRequest(http.MethodPost, c.Request.URL.Path, strings.NewReader(payload))
+		}
+		runners.runnerRuntimeTest(c)
+		if rec.Code != want || !strings.Contains(rec.Body.String(), message) {
+			t.Fatalf("probe got HTTP %d %s, want %d with %q", rec.Code, rec.Body, want, message)
+		}
+	}
+	requireStatus(t, domain.User{}, body, http.StatusUnauthorized, "请先登录")
+	requireStatus(t, owner, `{"runnerId":"probe-selected","provider":"other-provider"}`, http.StatusBadRequest, "不支持的 CLI")
+	requireStatus(t, owner, body, http.StatusNotFound, "执行机器不存在")
+	if err := selected.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	foreign := domain.User{ID: owner.ID + 1, LoginName: "old-runner-owner"}
+	shadow := runner
+	shadow.OwnerUserID = foreign.ID
+	if err := h.repo.PutRunner(shadow); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, foreign, body, http.StatusForbidden, "只能测试自己绑定的执行机器")
+	requireStatus(t, owner, body, http.StatusUnauthorized, "请先登录")
+	if err := selected.PutUser(owner); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, owner, body, http.StatusBadRequest, "Claude Code API Key")
+
+	for _, check := range []struct {
+		name    string
+		setup   func(*domain.Runner)
+		message string
+	}{
+		{"offline", func(r *domain.Runner) { r.Status = domain.RunnerStatusOffline }, "执行机器离线"},
+		{"outdated", func(r *domain.Runner) { r.RunnerVersion = "0.8.0" }, "需升级"},
+		{"CLI disabled", func(r *domain.Runner) {
+			r.Runtimes = []domain.RunnerRuntime{{Provider: "claude-code", Status: domain.RuntimeStatusDisabled}}
+		}, "未安装或已停用"},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			state := runner
+			check.setup(&state)
+			if err := selected.PutRunner(state); err != nil {
+				t.Fatal(err)
+			}
+			requireStatus(t, owner, body, http.StatusConflict, check.message)
+		})
+	}
+	if err := selected.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	models := []domain.CLIModel{{ID: "fixture-selected-model"}}
+	if _, err := selected.UpdateUserCredentials(owner.ID, repo.UserCredentialUpdate{
+		ClaudeCodeAPIKey: "fixture-selected-claude", ClaudeCodeModels: &models,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	completeRunnerCLIProbe(t, runners, owner, runner.ID, body, func(command *runtime.ConversationCommand) {
+		if command.RunnerLogin || command.Credentials.ClaudeCode.APIKey != "fixture-selected-claude" {
+			t.Fatal("probe did not use the selected account credential")
+		}
+		if !strings.Contains(strings.Join(command.Argv, " "), "fixture-selected-model") {
+			t.Fatal("probe did not use the selected account catalog")
+		}
+	})
+}
+
+func completeRunnerCLIProbe(t *testing.T, runners *runnersHandlers, owner domain.User, runnerID, body string, validateStart func(*runtime.ConversationCommand)) {
+	t.Helper()
+	controls := quietRunnerHub()
+	runners.assistant.runnerControls = controls
+	conn := testRunnerConn(runnerID)
+	registerTestConn(controls, conn)
+	defer conn.close()
+	c, rec := workbenchContext(owner, http.MethodPost, "/api/runners/runtimes/test", bytes.NewBufferString(body))
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	defer cancel()
+	c.Request = c.Request.WithContext(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -52,12 +159,10 @@ func TestRunnerCLITestUsesOwnerLoginAndCleansUp(t *testing.T) {
 			result := runtime.ConversationProcessResult{ID: req.ID}
 			switch req.Operation {
 			case "start":
-				if req.Command == nil || !req.Command.RunnerLogin || req.Command.Credentials.ClaudeCode.APIKey != "" {
-					t.Fatal("probe failed to select runner login without a personal key")
-				}
-				if !strings.Contains(strings.Join(req.Command.Argv, " "), "Respond with OK.") {
+				if req.Command == nil || !strings.Contains(strings.Join(req.Command.Argv, " "), "Respond with OK.") {
 					t.Fatal("probe did not launch a model request")
 				}
+				validateStart(req.Command)
 				started = true
 			case "poll":
 				result.Events = []domain.TelemetryEvent{{Name: "process.stdout", Message: `{"type":"result","result":"OK"}`}}
@@ -71,7 +176,7 @@ func TestRunnerCLITestUsesOwnerLoginAndCleansUp(t *testing.T) {
 				t.Fatalf("unexpected runner operation %q", req.Operation)
 			}
 			raw, _ := json.Marshal(result)
-			h.runnerControls.resolveWorkspace(conn, msg.RequestID, domain.RunnerWorkspaceResponse{Status: 200, Payload: raw})
+			controls.resolveWorkspace(conn, msg.RequestID, domain.RunnerWorkspaceResponse{Status: http.StatusOK, Payload: raw})
 		case <-done:
 			t.Fatalf("test ended before runner cleanup: %d %s", rec.Code, rec.Body)
 		case <-time.After(5 * time.Second):

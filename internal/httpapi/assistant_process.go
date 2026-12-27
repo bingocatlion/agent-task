@@ -60,7 +60,7 @@ func (h *assistantHandlers) conversationRunner(ctx context.Context, s *AgentTool
 	if h.runnerControls == nil {
 		return domain.Runner{}, errAssistantExecutionUnavailable
 	}
-	runner, ok := h.repo.Runner(s.ExecutionRunnerID)
+	runner, ok := h.runnerRegistry().Runner(s.ExecutionRunnerID)
 	if !ok {
 		return domain.Runner{}, errAssistantExecutionUnavailable
 	}

@@ -36,13 +36,13 @@ func (h *assistantHandlers) selectSOPSandbox(ctx context.Context, selection engi
 }
 
 func (h *assistantHandlers) runSOPHelper(ctx context.Context, execution domain.TelemetryContext, defaults domain.AssistantDefaults, policy string, prompt func(domain.User) string) (string, error) {
-	user, ok := h.repo.User(execution.ResponsibleUserID)
+	user, ok := h.assistantAccount(execution.ResponsibleUserID, "")
 	if !ok || defaults.Executor == "" {
 		return "", errSOPHelperCredentials
 	}
 	executor, model := defaults.Executor, defaults.Model
 	if executor == assistantEngineCodeBuddy && user.CodeBuddyAPIKey == "" {
-		if shared, ok := h.repo.SharedCodeBuddyKey(); ok && shared.SponsorID != user.ID {
+		if shared, ok := h.assistantSharedKey(); ok && shared.SponsorID != user.ID {
 			var allowed bool
 			if model, allowed = shared.Model(model); !allowed {
 				return "", fmt.Errorf("所选模型未在平台共享 CodeBuddy Key 中启用")
@@ -55,7 +55,7 @@ func (h *assistantHandlers) runSOPHelper(ctx context.Context, execution domain.T
 		Executor: executor, Model: model, Effort: defaults.Effort, SystemPrompt: policy, ReviewOnly: true,
 	}
 	if runnerID := execution.ExecutionRunnerID; runnerID != "" && h.runnerControls != nil {
-		runner, ok := h.repo.Runner(runnerID)
+		runner, ok := h.runnerRegistry().Runner(runnerID)
 		if ok && runner.Status == domain.RunnerStatusOnline && runner.SupportsConversationCLI() && runner.SupportsCLISettings() &&
 			runner.SupportsProvider(executor) && h.canUseBoundRunner(runner, execution.ProjectID, user.ID, true) {
 			login := runner.OwnerUserID == user.ID && runnerUsesLocalLogin(runner, executor)

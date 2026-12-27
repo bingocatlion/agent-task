@@ -8,6 +8,7 @@
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
   - f1e551a3 的 Platform 运行中，99 个上游作业均通过。同次 Go 汇总覆盖 139,278 / 165,097 条语句（84.3613%），较 7b3c7901 增加 187 条命中，距 84.8% 门槛还差 725 条。已核验 GitHub 制品摘要并重新计算覆盖明细。 [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52054580266/job/160965784460) [覆盖率回执](mantis-platform-go-coverage-52054580266-receipt.json)
+  - 个人模型探测、Runner CLI 自检及 LOOP 沙箱选择和分支命名从选定账号仓储读取凭据。远端 CLI 自检和对话分发使用选定 Runner 注册表。双 SQLite 回归核对旧库密钥与同 ID 机器不会被复用，选定库保存的设置与表单暂存值按原顺序生效。受控 CLI 与 Runner 协议夹具验证了调用结果和临时会话清理。三项新增回归在变更前均失败，修复后相关用例连续三次通过。对照 f1e551a3 同源码覆盖块，本批新增 22 条已确认命中，整仓结果待同提交 Platform 汇总。
   - 09816691 将关系库沙箱删除限定在已授权的原负载。删除事务锁定记录并复核摘要。SQLite 和 PostgreSQL 16.15 `verify-full` 验证了只读拒绝、引用保护、并发修改返回 409、重试只删除选定库的目标记录。隔离 PostgreSQL 已关闭。验收提交 f1e551a3 的 MySQL 实库用例和夹具清理均通过。 [MySQL 复验](https://github.com/bingocatlion/agent-task/actions/runs/52054580266/job/160953262992) [关系库回执](mantis-relational-sandbox-delete-09816691-receipt.json)
   - 7b3c7901 的第二次 Platform 运行完成了 Go 覆盖率汇总。已按制品摘要和压缩覆盖明细独立复算，覆盖 139,091 / 165,058 条语句（84.2680%），距 84.8% 门槛还差 879 条。后续本地回归验证了 Codex 与 Claude 的隔离启动、MCP 事件和临时文件清理，以及 Cursor、Kimi 和 Pi 的会话与终态。两组各连续五次通过，与该明细比对新增 156 条不重叠的语句命中，正式覆盖率待集成 CI 汇总。 [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52044839236/job/160939141624) [覆盖率回执](mantis-platform-go-coverage-52044839236-attempt-2-receipt.json)
   - fb358634 在推进进化提案前核验已持久化的回放记录。写入失败时提案保持验证中，恢复后按同一回放结算。回放记录不可读时比较接口返回 503。双 SQLite 回归覆盖选定库的运行缺失、跨项目、来源不匹配和取消。31 项定向回归通过，另对本机整包日志缺失的区段补跑，167 项通过、24 项跳过。整包仍由 Linux 同提交门禁复验。

@@ -70,15 +70,13 @@ func (h *usersHandlers) probeCLIModels(c *gin.Context) {
 		return
 	}
 	apiKey, baseURL, protocol, environment := strings.TrimSpace(req.APIKey), "", "", ""
-	if h.repo != nil {
-		if stored, found := h.repo.User(id); found {
-			storedKey, storedURL := assistantEngineCredential(stored, engine)
-			if apiKey == "" {
-				apiKey = storedKey
-			}
-			baseURL, protocol = storedURL, assistantEngineProtocol(stored, engine)
-			environment = stored.CodeBuddyInternetEnvironment
+	if stored, found := h.assistantAccount(id, current.LoginName); found {
+		storedKey, storedURL := assistantEngineCredential(stored, engine)
+		if apiKey == "" {
+			apiKey = storedKey
 		}
+		baseURL, protocol = storedURL, assistantEngineProtocol(stored, engine)
+		environment = stored.CodeBuddyInternetEnvironment
 	}
 	if req.BaseURL != nil {
 		baseURL = strings.TrimSpace(*req.BaseURL)

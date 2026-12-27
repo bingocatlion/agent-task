@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
@@ -54,6 +55,96 @@ func TestProbeCLIModelsUsesOfficialEndpointWithoutBaseURL(t *testing.T) {
 				t.Fatalf("result %d %s", w.Code, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestCLIModelProbeUsesSelectedAccountAndUnsavedForm(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	selectedURL := "https://models-selected.invalid/v1"
+	legacyURL := "https://models-legacy.invalid/v1"
+	const selectedKey = "fixture-selected-key"
+	const previewKey = "fixture-unsaved-key"
+	if _, err := h.repo.UpdateUserCredentials(owner.ID, repo.UserCredentialUpdate{
+		CodexAPIKey: "fixture-legacy-key", CodexBaseURL: &legacyURL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := selected.PutUser(domain.User{ID: owner.ID, LoginName: owner.LoginName}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := selected.UpdateUserCredentials(owner.ID, repo.UserCredentialUpdate{CodexBaseURL: &selectedURL}); err != nil {
+		t.Fatal(err)
+	}
+	h.accountStore = selected.UsersRepo
+	handlers := &usersHandlers{deps: h.deps}
+	probe := func(t *testing.T, actor domain.User, input string, want int) cliModelProbeResult {
+		t.Helper()
+		c, rec := workbenchContext(actor, http.MethodPost, "/", bytes.NewBufferString(input))
+		c.Params = gin.Params{{Key: "id", Value: strconv.FormatInt(owner.ID, 10)}}
+		handlers.probeCLIModels(c)
+		if rec.Code != want {
+			t.Fatalf("probe returned HTTP %d, want %d", rec.Code, want)
+		}
+		for _, key := range []string{selectedKey, previewKey, "fixture-legacy-key"} {
+			if strings.Contains(rec.Body.String(), key) {
+				t.Fatal("probe response exposed a fixture credential")
+			}
+		}
+		var result cliModelProbeResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	original := assistantEngineDiscover
+	t.Cleanup(func() { assistantEngineDiscover = original })
+	assistantEngineDiscover = func(context.Context, bool, string, string) ([]assistantDiscoveredModel, error) {
+		t.Fatal("probe contacted a provider without an authorized selected credential")
+		return nil, nil
+	}
+	foreign := domain.User{ID: owner.ID + 1, LoginName: "other-user"}
+	probe(t, foreign, `{"engine":"codex"}`, http.StatusForbidden)
+	if result := probe(t, owner, `{"engine":"codex"}`, http.StatusOK); !strings.Contains(result.Error, "Codex API Key") || result.Connected {
+		t.Fatalf("probe with revoked credentials returned %+v", result)
+	}
+	if _, err := selected.UpdateUserCredentials(owner.ID, repo.UserCredentialUpdate{CodexAPIKey: selectedKey}); err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		name   string
+		input  string
+		key    string
+		url    string
+		source string
+	}{
+		{"saved", `{"engine":"codex"}`, selectedKey, selectedURL, "remote"},
+		{"unsaved key", `{"engine":"codex","apiKey":" fixture-unsaved-key "}`, previewKey, selectedURL, "remote"},
+		{"explicit official endpoint", `{"engine":"codex","baseUrl":""}`, selectedKey, "https://api.openai.com/v1", "official"},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			calls := 0
+			assistantEngineDiscover = func(_ context.Context, anthropic bool, key, url string) ([]assistantDiscoveredModel, error) {
+				calls++
+				if key != check.key || url != check.url || anthropic {
+					t.Fatal("probe sent unexpected endpoint, protocol, or credential")
+				}
+				return []assistantDiscoveredModel{{ID: "selected-model"}}, nil
+			}
+			result := probe(t, owner, check.input, http.StatusOK)
+			if calls != 1 || result.Source != check.source || !result.Connected || result.Error != "" ||
+				len(result.Models) != 1 || result.Models[0].ID != "selected-model" {
+				t.Fatalf("probe returned %+v after %d provider requests", result, calls)
+			}
+		})
+	}
+	saved, found := selected.User(owner.ID)
+	if !found || saved.CodexAPIKey != selectedKey || saved.CodexBaseURL != selectedURL {
+		t.Fatal("unsaved probe changed the selected account")
 	}
 }
 

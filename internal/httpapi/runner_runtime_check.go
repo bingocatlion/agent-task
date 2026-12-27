@@ -33,7 +33,7 @@ func (h *runnersHandlers) runnerRuntimeTest(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的 CLI"})
 		return
 	}
-	runner, found := h.repo.Runner(strings.TrimSpace(input.RunnerID))
+	runner, found := h.runnerRegistry().Runner(strings.TrimSpace(input.RunnerID))
 	if !found {
 		c.JSON(http.StatusNotFound, gin.H{"error": "执行机器不存在"})
 		return
@@ -54,7 +54,7 @@ func (h *runnersHandlers) runnerRuntimeTest(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "该 CLI 未安装或已停用"})
 		return
 	}
-	user, found := h.repo.User(current.ID)
+	user, found := h.assistantAccount(current.ID, current.LoginName)
 	if !found {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录后测试执行机器"})
 		return

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,6 +14,48 @@ import (
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
 )
+
+func TestSOPPreparationUsesSelectedResponsibleAccount(t *testing.T) {
+	t.Setenv(assistantSponsorLoginEnv, "")
+	h, owner := workbenchFixture(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	if err := selected.PutUser(domain.User{ID: owner.ID, LoginName: owner.LoginName}); err != nil {
+		t.Fatal(err)
+	}
+	h.accountStore = selected.UsersRepo
+	bin := filepath.Join(t.TempDir(), "codebuddy")
+	fixture := `#!/bin/sh
+test "$CODEBUDDY_API_KEY" = sop-fixture-selected-key || exit 2
+printf '%s\n' '{"type":"result","result":"{\"sandboxProfileId\":\"selected-toolchain\",\"branch\":\"task-check-toolchain\"}"}'
+`
+	if err := os.WriteFile(bin, []byte(fixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTFLOW_CODEBUDDY_BIN", bin)
+	execution := domain.TelemetryContext{ProjectID: "workbench", ResponsibleUserID: owner.ID}
+	defaults := domain.AssistantDefaults{Executor: "codebuddy", Model: "hy4std"}
+	branch := engine.SOPWorkBranchRequest{Execution: execution, Executor: defaults}
+	selection := engine.SOPSandboxSelection{Execution: execution, Executor: defaults}
+	if got, err := h.generateSOPWorkBranch(t.Context(), branch); got != "" || !errors.Is(err, errSOPHelperCredentials) {
+		t.Fatalf("branch preparation with missing selected credentials returned %q (%v)", got, err)
+	}
+	if got := h.selectSOPSandbox(t.Context(), selection); got != "" {
+		t.Fatalf("sandbox preparation used the primary account and selected %q", got)
+	}
+	if _, err := selected.UpdateUserCredentials(owner.ID, repo.UserCredentialUpdate{CodeBuddyAPIKey: "sop-fixture-selected-key"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := h.generateSOPWorkBranch(t.Context(), branch); err != nil || got != "task-check-toolchain" {
+		t.Fatalf("branch preparation using the selected account returned %q (%v)", got, err)
+	}
+	if got := h.selectSOPSandbox(t.Context(), selection); got != "selected-toolchain" {
+		t.Fatalf("sandbox preparation selected %q, want selected-toolchain", got)
+	}
+}
 
 func TestAutomaticSOPSandboxUsesEachProjectsToolchain(t *testing.T) {
 	store, err := repo.OpenTest()

@@ -177,9 +177,17 @@ func exerciseScyllaFamilyLifecycle(t *testing.T, scenario string) {
 		t.Fatalf("the successor did not stage the child shell in the original root: %+v, %v", offer, err)
 	}
 	request := runnertaskstore.FamilyClaim{FamilyOffer: offer, Operation: newFixedRunTestOp(t).String()}
-	leased, err := tasks.ClaimFamilyTask(ctx, runner, request, 350*time.Millisecond)
+	firstLease := 350 * time.Millisecond
+	if scenario == "cancel-before-workspace" {
+		firstLease = time.Minute
+	}
+	leased, err := tasks.ClaimFamilyTask(ctx, runner, request, firstLease)
 	if err != nil || leased.LeaseUntil == nil || leased.RunID != childID || leased.NodeID != "shell" {
 		t.Fatalf("the Runner could not pick up the staged child: %q, %v", leased.RunID, err)
+	}
+	if scenario == "cancel-before-workspace" {
+		verifyScyllaFamilyTaskCancellation(t, ctx, recovery, tasks, artifacts, held, runner, request, scope.ProjectID, dispatch, false)
+		return
 	}
 	select {
 	case <-time.After(time.Until(*leased.LeaseUntil) + 80*time.Millisecond):
@@ -199,10 +207,6 @@ func exerciseScyllaFamilyLifecycle(t *testing.T, scenario string) {
 	leased, err = tasks.ClaimFamilyTask(ctx, runner, current, time.Minute)
 	if err != nil || leased.RunID != childID || leased.NodeID != "shell" || leased.Invocation.WorkspaceRunID != root.ID {
 		t.Fatalf("fresh attempt changed the root workspace or child: %+v, %v", leased, err)
-	}
-	if scenario == "cancel-before-workspace" {
-		verifyScyllaFamilyTaskCancellation(t, ctx, recovery, tasks, artifacts, held, runner, current, scope.ProjectID, dispatch, false)
-		return
 	}
 	if err := tasks.StartFamilyTask(ctx, runner, current); err != nil {
 		t.Fatal(err)

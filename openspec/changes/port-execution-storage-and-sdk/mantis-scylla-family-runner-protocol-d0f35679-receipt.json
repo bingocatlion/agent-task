@@ -1,0 +1,42 @@
+{
+  "source": "d0f35679e8c20cb3eacc35d166f06e543c78c2c8",
+  "status": "session_bound_family_runner_routes_and_authority_verified",
+  "fixture": {
+    "node": "Server2",
+    "transport": "WireGuard ProxyJump",
+    "scope": "isolated loopback ScyllaDB single node, two Runner repositories and the production admission coordinator",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "arch": "linux/amd64",
+    "binary_sha256": "275af28d0427f18621c28a537be88d8b82ab0f97d0eaa676577268b8d9d9be50",
+    "native_log_sha256": "fc5eb53c468307baad1493df8521008dd17503eb0ccf92743eeb2374b6da84ef",
+    "outer_log_sha256": "ec81e5159b5fc4e094c08cb53374875ba95099df6e269bde027459531034b4c9",
+    "events_by_test": {
+      "TestScyllaExecutionRunFamilyRunnerIntentAndClaim": 2
+    },
+    "pass_events": 2,
+    "failed": 0,
+    "skipped": 0,
+    "fixture_and_staging_removed": true
+  },
+  "local": {
+    "storage_pass_events": 192,
+    "storage_environment_skips": 234,
+    "storage_log_sha256": "c03cbbfea7bb0cade1890707867aa9d1f8d8014a71bfa3d21cd2f0004d793d8d",
+    "http_pass_events": 8,
+    "http_log_sha256": "25dae97d69b22b3977ede839f30793c87bed15e3ebffceec27be3e69b741ba6c",
+    "http_scope": "fixed Runner route auth and DTOs against an isolated repository probe"
+  },
+  "proof": [
+    "the ordinary polling queue does not advertise the new task",
+    "only the original Runner and current session discover and claim the family task",
+    "the same request read through another API repository returns the same command and independent lease deadline",
+    "claim removes the ready index entry atomically; another operation cannot start that task",
+    "start, renew, control and exact completion replay preserve the task and Run identities",
+    "the fixed HTTP handler authenticates the Runner before using root/task/generation coordinates and serves no family route for ordinary storage"
+  ],
+  "remaining": [
+    "real Runner daemon polling and durable task events through these endpoints",
+    "fresh nested run admission, automatic handoff, generation-safe recovery of an uncommitted Runner, approval and original Hub writeback",
+    "authenticated migration and rollback, physical dual RF3, exact-source Platform gate and main publication"
+  ]
+}

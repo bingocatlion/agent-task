@@ -1,0 +1,36 @@
+{
+  "source": "d1db7c620f8147c2877eac989042626989057faa",
+  "fixture": {
+    "node": "Server2",
+    "transport": "WireGuard ProxyJump",
+    "scope": "isolated single-node ScyllaDB loopback",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "arch": "linux/amd64",
+    "fixture_and_staging_removed": true
+  },
+  "baseline": {
+    "source": "bf4d5ad20acfe56cf41ff7a3a3f5e3c1495d05a4",
+    "overlay": "Baseline calendar implementation, same new regression test",
+    "binary_sha256": "e1949edb3d4b6847958da748d46ec1683ab4a997cfc1541deb264346a5457513",
+    "log_sha256": "5d6303d7005fa76151cf70f859d602d4b7f510dd9669120bfb0d565f18894ad0",
+    "failure": "could not settle the original authorized occurrence as skipped: ScyllaDB Issue calendar publication is still being reconciled"
+  },
+  "fixed": {
+    "binary_sha256": "c567491db54ec6124bba6a50763bbb53c78e88b3ec6771677ba447b8f52b2889",
+    "log_sha256": "13283fa0c29f0ce9543a030d46cc6bdf492a7c765cf1915b5b8e8246d55dc38e",
+    "outer_log_sha256": "48b2c03c09b07238961bfb0ad5665d104b12e33fbb5b74ff8a4debc7f293f417",
+    "pass_events": 4,
+    "failed": 0,
+    "skipped": 0,
+    "events_by_test": {
+      "TestScyllaExecutionWorkflowCalendarDispatchFences": 2,
+      "TestScyllaExecutionWorkflowCalendarAuthorizedReservationSettlesDenial": 2
+    }
+  },
+  "proof": [
+    "authorization without an armed Issue cannot allocate a native Run during a workflow freeze",
+    "the original occurrence can record the exact terminal skip after an authoritative workflow denial",
+    "a different terminal reason is refused",
+    "the already armed authorized occurrence still publishes its original Run and requires the current lease to complete"
+  ]
+}

@@ -54,6 +54,7 @@ type RunsRepo struct {
 	projectAutoQueue           string
 	reportRuns                 *businessReportRunIndex
 	nativeMRTracker            bool
+	workflowReferences         *WorkflowsRepo
 	mySQLRunAliases            string
 	mySQLRunPublications       string
 	mySQLStageRows             string
@@ -82,6 +83,10 @@ func OpenRunsRepo(ctx context.Context, session *gocql.Session, keyspace string) 
 	if hasBusinessReportRunCatalog(audit) {
 		repo.reportRuns = newBusinessReportRunIndex(session, keyspace)
 		repo.nativeMRTracker = hasNativeMRTrackerCatalogRelease(audit.History[audit.Version-1])
+	}
+	if isWorkflowReferenceCatalogRelease(audit.History[audit.Version-1]) {
+		repo.workflowReferences = &WorkflowsRepo{session: session, authority: qualifiedTable(keyspace, workflowTable),
+			references: workflowReferenceFence{session: session, table: qualifiedTable(keyspace, workflowReferenceFenceTable)}}
 	}
 	return repo, nil
 }
@@ -463,7 +468,7 @@ func (r *RunsRepo) reserveAuthorizedCommand(ctx context.Context, dispatch runsto
 	admission *fixedRunAdmissionEvidence,
 ) (runCommand, bool, error) {
 	for range 4 {
-		command, created, err := r.reserveAuthorizedCommandOnce(ctx, dispatch, proposed, admission)
+		command, created, err := r.reserveAuthorizedCommandOnce(ctx, dispatch, proposed, admission, 0)
 		if err != nil || command.state != commandAbandoned {
 			return command, created, err
 		}
@@ -472,7 +477,7 @@ func (r *RunsRepo) reserveAuthorizedCommand(ctx context.Context, dispatch runsto
 }
 
 func (r *RunsRepo) reserveAuthorizedCommandOnce(ctx context.Context, dispatch runstore.Dispatch, proposed *domain.Run,
-	admission *fixedRunAdmissionEvidence,
+	admission *fixedRunAdmissionEvidence, sealVersion int64,
 ) (runCommand, bool, error) {
 	id, err := runIDForCommand(dispatch.ProjectID, dispatch.DispatchKey)
 	if err != nil {
@@ -498,6 +503,9 @@ func (r *RunsRepo) reserveAuthorizedCommandOnce(ctx context.Context, dispatch ru
 			return runCommand{}, false, ErrRunCommitUnknown
 		}
 		next.version = current.version + 1
+	}
+	if sealVersion != 0 && (proposed != nil || next.version != sealVersion) {
+		return runCommand{}, false, errWorkflowReferenceStale
 	}
 	payload := []byte{}
 	if proposed != nil {
@@ -566,6 +574,20 @@ func (r *RunsRepo) reserveAuthorizedCommandOnce(ctx context.Context, dispatch ru
 			" WHERE command_id = ? IF command_version = ? AND command_state = ?"
 		values = append(values[1:], address, current.version, commandAbandoned)
 	}
+	var reference *runWorkflowReference
+	if r.workflowReferences != nil && proposed != nil && dispatchKeyPattern.MatchString(dispatch.DispatchKey) {
+		reference, err = r.reserveWorkflowRunReference(ctx, next)
+		if err != nil {
+			return runCommand{}, false, err
+		}
+		if reference != nil && reference.receipt.settled {
+			observed, err := r.readCommand(ctx, address)
+			if err != nil || observed.version < reference.version {
+				return runCommand{}, false, errors.Join(ErrRunCommitUnknown, err)
+			}
+			return observed, false, r.requireMySQLDispatchVisibility(ctx, observed)
+		}
+	}
 	applied, err := r.cas(ctx, query, values...)
 	if err != nil {
 		if recovered := r.confirmOperation(ctx, next, err); recovered != nil {
@@ -574,11 +596,14 @@ func (r *RunsRepo) reserveAuthorizedCommandOnce(ctx context.Context, dispatch ru
 		applied = true
 	}
 	if applied {
-		return next, true, nil
+		return next, true, r.settleWorkflowRunReference(ctx, reference, next)
 	}
 	current, err = r.readCommand(ctx, address)
 	if err == nil {
 		err = r.requireMySQLDispatchVisibility(ctx, current)
+	}
+	if err == nil {
+		err = r.settleWorkflowRunReference(ctx, reference, current)
 	}
 	return current, false, err
 }

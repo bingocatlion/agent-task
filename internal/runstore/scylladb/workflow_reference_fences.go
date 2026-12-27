@@ -216,11 +216,7 @@ func (f workflowReferenceFence) resolveReceipt(ctx context.Context, p workflowRe
 ) (workflowReferenceReceipt, error) {
 	proof, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	var receipt workflowReferenceReceipt
-	err := f.session.QueryWithContext(proof, "SELECT operation_id,command_kind,command_key,fingerprint,settled FROM "+f.table+
-		" WHERE workflow_id=? AND generation=? AND shard=? AND kind=? AND entry_key=?",
-		p.workflow, p.generation, p.shard, workflowReferenceReceiptKind, key).Consistency(gocql.LocalSerial).
-		Scan(&receipt.command.op, &receipt.command.kind, &receipt.command.key, &receipt.command.fingerprint, &receipt.settled)
+	receipt, err := f.readReceipt(proof, p, key)
 	if err == nil {
 		if receipt.command != expected {
 			return workflowReferenceReceipt{}, errWorkflowReferenceInvalid
@@ -231,6 +227,21 @@ func (f workflowReferenceFence) resolveReceipt(ctx context.Context, p workflowRe
 		return workflowReferenceReceipt{}, errWorkflowReferenceStale
 	}
 	return workflowReferenceReceipt{}, errors.Join(errWorkflowReferenceUnknown, writeErr, err)
+}
+
+func (f workflowReferenceFence) readReceipt(ctx context.Context, p workflowReferencePartition, key string) (workflowReferenceReceipt, error) {
+	var receipt workflowReferenceReceipt
+	err := f.session.QueryWithContext(ctx, "SELECT operation_id,command_kind,command_key,fingerprint,settled FROM "+f.table+
+		" WHERE workflow_id=? AND generation=? AND shard=? AND kind=? AND entry_key=?",
+		p.workflow, p.generation, p.shard, workflowReferenceReceiptKind, key).Consistency(gocql.LocalSerial).
+		Scan(&receipt.command.op, &receipt.command.kind, &receipt.command.key, &receipt.command.fingerprint, &receipt.settled)
+	if err == nil {
+		address, shard := receipt.command.address()
+		if !receipt.command.valid() || address != key || shard != p.shard {
+			return workflowReferenceReceipt{}, errWorkflowReferenceInvalid
+		}
+	}
+	return receipt, err
 }
 
 // drained checks the same frozen epoch on both sides of the pending lookup.

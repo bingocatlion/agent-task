@@ -178,6 +178,10 @@ func testWorkflowDeletionCoordinator(t *testing.T, ctx context.Context, session,
 	if err != nil {
 		t.Fatal(err)
 	}
+	peerRuns, err := OpenRunsRepo(ctx, peer, keyspace)
+	if err != nil {
+		t.Fatal(err)
+	}
 	accounts, err := OpenAccountsRepo(ctx, session, keyspace)
 	if err != nil {
 		t.Fatal(err)
@@ -198,10 +202,10 @@ func testWorkflowDeletionCoordinator(t *testing.T, ctx context.Context, session,
 	if err := projects.PutProject(project); err != nil {
 		t.Fatal(err)
 	}
-	definition := saveScyllaWorkflow(t, first, domain.WorkflowDefinition{ID: "delete-coordinator-loop",
-		Name: "Delete coordinator", ProjectID: project.ID, AutoSelectSandbox: true})
 	proposal := scyllaRunFixture(project.ID)
-	proposal.WorkflowID, proposal.WorkflowSnapshot.ID = definition.ID, definition.ID
+	definition := saveScyllaWorkflow(t, first, domain.WorkflowDefinition{ID: "delete-coordinator-loop",
+		Name: "Delete coordinator", ProjectID: project.ID, AutoSelectSandbox: true, Nodes: proposal.WorkflowSnapshot.Nodes})
+	proposal.WorkflowID, proposal.WorkflowSnapshot = definition.ID, definition
 	dispatch := runstore.Dispatch{ProjectID: project.ID, DispatchKey: "delete-blocking-run", Fingerprint: strings.Repeat("b", 64)}
 	active, created, err := runs.CreateDispatchedRunContext(ctx, proposal, dispatch)
 	if err != nil || !created {
@@ -213,6 +217,14 @@ func testWorkflowDeletionCoordinator(t *testing.T, ctx context.Context, session,
 	}
 	if replay, err := second.beginWorkflowDeletion(ctx, definition); err != nil || replay != initial {
 		t.Fatalf("a second API did not adopt the original workflow freeze: %+v %v", replay, err)
+	}
+	if replay, created, err := peerRuns.CreateDispatchedRunContext(ctx, proposal, dispatch); err != nil || created || replay.ID != active.ID {
+		t.Fatalf("exact replay crossed into new admission after freeze: %s %t %v", replay.ID, created, err)
+	}
+	newDispatch := dispatch
+	newDispatch.DispatchKey = "delete-blocked-new-run"
+	if _, _, err := peerRuns.CreateDispatchedRunContext(ctx, proposal, newDispatch); !errors.Is(err, errWorkflowReferenceStale) {
+		t.Fatalf("a new Run was accepted after the primary freeze: %v", err)
 	}
 	edit := definition
 	edit.Description = "must wait for the deletion attempt"
@@ -232,13 +244,13 @@ func testWorkflowDeletionCoordinator(t *testing.T, ctx context.Context, session,
 	if _, err := first.references.reserve(ctx, part, 0, command); err != nil {
 		t.Fatal(err)
 	}
-	if record, err := second.resumeWorkflowDeletion(ctx, initial.workflowDeletionTicket, runs, issues); !errors.Is(err, errWorkflowDeletePending) || record != initial {
+	if record, err := second.resumeWorkflowDeletion(ctx, initial.workflowDeletionTicket, peerRuns, issues); !errors.Is(err, errWorkflowDeletePending) || record != initial {
 		t.Fatalf("pending work did not preserve the original freeze: %+v %v", record, err)
 	}
 	if err := second.references.settleConfirmed(ctx, part, command); err != nil {
 		t.Fatal(err)
 	}
-	if record, err := second.resumeWorkflowDeletion(ctx, initial.workflowDeletionTicket, runs, issues); err != nil || record.phase != workflowDeleteAborted {
+	if record, err := second.resumeWorkflowDeletion(ctx, initial.workflowDeletionTicket, peerRuns, issues); err != nil || record.phase != workflowDeleteAborted {
 		t.Fatalf("the real Run reference did not abort the deletion: %+v %v", record, err)
 	}
 	if err := first.references.freezeWorkflowShard(ctx, initial.workflowDeletionTicket, part); !errors.Is(err, errWorkflowDeleteStale) {
@@ -281,7 +293,7 @@ func testWorkflowDeletionCoordinator(t *testing.T, ctx context.Context, session,
 	if err := first.references.freezeWorkflowShard(ctx, final.workflowDeletionTicket, part); err != nil {
 		t.Fatal(err)
 	}
-	result, err := second.resumeWorkflowDeletion(ctx, final.workflowDeletionTicket, runs, issues)
+	result, err := second.resumeWorkflowDeletion(ctx, final.workflowDeletionTicket, peerRuns, issues)
 	if err != nil || result.phase != workflowDeleteCommitted {
 		t.Fatalf("a different API could not resume and complete the deletion: %+v %v", result, err)
 	}
@@ -299,6 +311,56 @@ func testWorkflowDeletionCoordinator(t *testing.T, ctx context.Context, session,
 	if current, found := second.Workflow(recreated.ID); !found || current.Revision != recreated.Revision || current.Name != recreated.Name {
 		t.Fatal("replaying a deleted generation touched its replacement")
 	}
+
+	t.Run("lost-run-acknowledgement-is-reconciled-from-primary-authority", func(t *testing.T) {
+		for _, published := range []bool{false, true} {
+			name := fmt.Sprintf("recovery-published-%t", published)
+			t.Run(name, func(t *testing.T) {
+				proposal := scyllaRunFixture(project.ID)
+				wf := saveScyllaWorkflow(t, first, domain.WorkflowDefinition{ID: name, Name: name, ProjectID: project.ID,
+					AutoSelectSandbox: true, Nodes: proposal.WorkflowSnapshot.Nodes})
+				proposal.WorkflowID, proposal.WorkflowSnapshot = wf.ID, wf
+				dispatch := runstore.Dispatch{ProjectID: project.ID, DispatchKey: name, Fingerprint: strings.Repeat("a", 64)}
+				ref, err := runs.reserveWorkflowRunReference(ctx, runCommand{run: proposal, version: 1,
+					projectID: dispatch.ProjectID, key: dispatch.DispatchKey, fingerprint: dispatch.Fingerprint})
+				if err != nil || ref == nil || ref.receipt.settled {
+					t.Fatalf("could not prepare the original unresolved Run reference: %+v %v", ref, err)
+				}
+				var runID string
+				if published {
+					// Use the same primary writer while simulating interruption
+					// after its CAS and before it confirms the reference receipt.
+					writer := *runs
+					writer.workflowReferences = nil
+					run, created, err := writer.CreateDispatchedRunContext(ctx, proposal, dispatch)
+					if err != nil || !created {
+						t.Fatalf("could not publish the original primary Run: %s %v", run.ID, err)
+					}
+					runID = run.ID
+				}
+				frozen, err := first.beginWorkflowDeletion(ctx, wf)
+				if err != nil {
+					t.Fatal(err)
+				}
+				decision, err := second.resumeWorkflowDeletion(ctx, frozen.workflowDeletionTicket, peerRuns, issues)
+				want := workflowDeleteCommitted
+				if published {
+					want = workflowDeleteAborted
+				}
+				if err != nil || decision.phase != want {
+					t.Fatalf("the primary Run did not determine the deletion outcome: %+v %v", decision, err)
+				}
+				key, _ := ref.receipt.command.address()
+				if receipt, err := second.references.readReceipt(ctx, ref.partition, key); err != nil || !receipt.settled {
+					t.Fatalf("the recovered receipt remained pending: %+v %v", receipt, err)
+				}
+				replay, _, err := peerRuns.CreateDispatchedRunContext(ctx, proposal, dispatch)
+				if published && (err != nil || replay.ID != runID) || !published && !errors.Is(err, runstore.ErrRunDispatchSealed) {
+					t.Fatalf("the original request did not replay its durable outcome: %s %v", replay.ID, err)
+				}
+			})
+		}
+	})
 }
 
 func referenceFenceCommand(prefix string, shard int) workflowReferenceCommand {

@@ -50,6 +50,17 @@ func (r *WorkflowsRepo) resumeWorkflowDeletion(ctx context.Context, ticket workf
 	frozen := ticket.frozenHead()
 	if err := walkWorkflowReferenceShards(ctx, ticket, func(ctx context.Context, part workflowReferencePartition) error {
 		drained, err := r.references.drained(ctx, part, frozen)
+		if err != nil || drained {
+			return err
+		}
+		store, ok := runs.(*RunsRepo)
+		if !ok || store.workflowReferences == nil || store.session != r.session || store.workflowReferences.references.table != r.references.table {
+			return errWorkflowDeletePending
+		}
+		if err := r.references.recoverPendingRunReferences(ctx, part, frozen, store); err != nil {
+			return err
+		}
+		drained, err = r.references.drained(ctx, part, frozen)
 		if err == nil && !drained {
 			return errWorkflowDeletePending
 		}

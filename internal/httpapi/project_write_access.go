@@ -236,10 +236,10 @@ func (d deps) runWriteGuard() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		if !found {
+		if !found || d.fixedExecution && run.ID != id {
 			if d.fixedExecution {
 				// A dispatch may publish this ID between the access probe and
-				// the handler read. A miss cannot authorize that new run.
+				// the handler read. Only access to the exact ID may proceed.
 				c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "run not found"})
 				return
 			}

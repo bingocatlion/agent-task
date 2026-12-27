@@ -324,7 +324,7 @@ func (h *runsHandlers) nativeApprove(c *gin.Context) {
 		respondDispatchRun(c, err)
 		return
 	}
-	if !found || access.ProjectID == "" || access.PersonalWorkspace {
+	if !found || access.ID != runID || access.ProjectID == "" || access.PersonalWorkspace {
 		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
 		return
 	}
@@ -332,7 +332,7 @@ func (h *runsHandlers) nativeApprove(c *gin.Context) {
 		return
 	}
 	actor, ok := h.requestUser(c.Request, true)
-	if !ok || actor.ID <= 0 {
+	if !ok || actor == nil || actor.IsGuest || actor.ID <= 0 {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
 		return
 	}
@@ -370,7 +370,7 @@ func (h *runsHandlers) nativeReject(c *gin.Context) {
 		respondDispatchRun(c, err)
 		return
 	}
-	if !found || access.ProjectID == "" || access.PersonalWorkspace {
+	if !found || access.ID != runID || access.ProjectID == "" || access.PersonalWorkspace {
 		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
 		return
 	}

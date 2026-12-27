@@ -56,10 +56,10 @@ func conversationIssueFixture(t *testing.T) (*agentToolGateway, *AgentToolSessio
 func TestConversationRequirementCreatedAndLinked(t *testing.T) {
 	h, s, st := conversationIssueFixture(t)
 	run, _ := st.RunState("ws-1")
-	if issue, created, err := h.linkConversationRequirement(s, run, conversationRequirement{}, false); err != nil || created || issue.ID != "" {
+	if issue, created, err := h.linkConversationRequirement(t.Context(), s, run, conversationRequirement{}, false); err != nil || created || issue.ID != "" {
 		t.Fatalf("without a requirement nothing may be created: %+v %v %v", issue, created, err)
 	}
-	issue, created, err := h.linkConversationRequirement(s, run, conversationRequirement{Title: "修复登录页文案", Description: "按钮文案错了"}, false)
+	issue, created, err := h.linkConversationRequirement(t.Context(), s, run, conversationRequirement{Title: "修复登录页文案", Description: "按钮文案错了"}, false)
 	if err != nil || !created || issue.ID == "" {
 		t.Fatalf("create = %+v %v %v", issue, created, err)
 	}
@@ -76,7 +76,7 @@ func TestConversationRequirementCreatedAndLinked(t *testing.T) {
 		t.Fatalf("conversation not linked: %q", conv.IssueID)
 	}
 	// A linked workspace keeps its requirement.
-	again, created, err := h.linkConversationRequirement(s, run, conversationRequirement{Title: "另一个"}, false)
+	again, created, err := h.linkConversationRequirement(t.Context(), s, run, conversationRequirement{Title: "另一个"}, false)
 	if err != nil || created || again.ID != issue.ID {
 		t.Fatalf("relink = %+v %v %v", again, created, err)
 	}
@@ -118,7 +118,7 @@ func TestConversationRequirementCreatedAndLinked(t *testing.T) {
 func TestConversationRequirementRecordsGitHubPullRequest(t *testing.T) {
 	h, s, st := conversationIssueFixture(t)
 	run, _ := st.RunState("ws-1")
-	issue, _, err := h.linkConversationRequirement(s, run, conversationRequirement{Title: "修复登录页文案"}, false)
+	issue, _, err := h.linkConversationRequirement(t.Context(), s, run, conversationRequirement{Title: "修复登录页文案"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestConversationRequirementPrefersSessionIssue(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, _ := st.RunState("ws-1")
-	issue, created, err := h.linkConversationRequirement(s, run, conversationRequirement{Title: "MR 标题"}, true)
+	issue, created, err := h.linkConversationRequirement(t.Context(), s, run, conversationRequirement{Title: "MR 标题"}, true)
 	if err != nil || created || issue.ID != "iss-open" {
 		t.Fatalf("session requirement must be reused: %+v %v %v", issue, created, err)
 	}
@@ -172,7 +172,7 @@ func TestConversationRequirementPrefersSessionIssue(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, _ = st.RunState("ws-1")
-	issue, created, err = h.linkConversationRequirement(s, run, conversationRequirement{Title: "MR 标题"}, true)
+	issue, created, err = h.linkConversationRequirement(t.Context(), s, run, conversationRequirement{Title: "MR 标题"}, true)
 	if err != nil || !created || issue.ID == "iss-done" || issue.Title != "MR 标题" {
 		t.Fatalf("new work after a finished requirement = %+v %v %v", issue, created, err)
 	}
@@ -182,7 +182,7 @@ func TestConversationRequirementPrefersSessionIssue(t *testing.T) {
 
 	// LOOP runs are never relinked from a conversation.
 	sop, _ := st.RunState("sop-1")
-	if issue, created, err := h.linkConversationRequirement(s, sop, conversationRequirement{Title: "x"}, false); err != nil || created || issue.ID != "" {
+	if issue, created, err := h.linkConversationRequirement(t.Context(), s, sop, conversationRequirement{Title: "x"}, false); err != nil || created || issue.ID != "" {
 		t.Fatalf("LOOP run relinked: %+v %v %v", issue, created, err)
 	}
 	if got, _ := st.RunState("sop-1"); got.ExecutionContext.IssueID != "" {
@@ -190,7 +190,7 @@ func TestConversationRequirementPrefersSessionIssue(t *testing.T) {
 	}
 	// Another project's workspace is out of scope.
 	other := &AgentToolSession{Mode: AgentToolAssistant, ProjectID: "q", UserID: s.UserID, User: s.User, ChatSessionID: "chat-1", ChatOwnerID: s.UserID}
-	if issue, created, err := h.linkConversationRequirement(other, run, conversationRequirement{Title: "x"}, false); err != nil || created || issue.ID != "" {
+	if issue, created, err := h.linkConversationRequirement(t.Context(), other, run, conversationRequirement{Title: "x"}, false); err != nil || created || issue.ID != "" {
 		t.Fatalf("cross-project link: %+v %v %v", issue, created, err)
 	}
 }
@@ -225,7 +225,7 @@ func TestConversationFirstTurnLinksRequirementAfterSave(t *testing.T) {
 	s.ChatSessionID = "chat-new"
 	s.workspaceRunID = "ws-1"
 	run, _ := st.RunState("ws-1")
-	issue, created, err := h.linkConversationRequirement(s, run, conversationRequirement{Title: "新会话里的需求"}, false)
+	issue, created, err := h.linkConversationRequirement(t.Context(), s, run, conversationRequirement{Title: "新会话里的需求"}, false)
 	if err != nil || !created || issue.ConversationSessionID != "chat-new" {
 		t.Fatalf("create = %+v %v %v", issue, created, err)
 	}

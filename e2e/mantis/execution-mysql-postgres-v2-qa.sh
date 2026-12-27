@@ -438,7 +438,7 @@ if [[ -n $relational_contract ]]; then
     tests+=(TestPostgresArtifactBlobInterruptedUpload TestPostgresExecutionRunPages TestPostgresWorkspaceCheckpointChunks)
     tests+=(TestIssueHistoryUsesSelectedPostgres TestCatalogApprovalUsesSelectedPostgres
       TestSOPSelectionUsesSelectedPostgres TestTAPDUsesSelectedPostgres TestTaskViewsUseSelectedPostgres
-      TestIssueDispatchUsesSelectedPostgres)
+      TestIssueDispatchUsesSelectedPostgres TestConversationDeliveryUsesSelectedPostgres)
     lease_db=mantis_test_mysql_continuity_lease
     audit_db=mantis_test_mysql_continuity_audit
     mysql_root_query "$(<"$scratch/source.cid")" >"$scratch/continuity-databases.log" 2>&1 <<SQL

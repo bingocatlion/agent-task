@@ -983,6 +983,7 @@ jobs:
             .verified == true and .failed == [] and .skipped == [] and .missing_subtests == [] and
             .replay_failures == {} and .passed == [
               "TestCatalogApprovalUsesSelectedPostgres",
+              "TestConversationDeliveryUsesSelectedPostgres",
               "TestIssueDispatchUsesSelectedPostgres",
               "TestIssueHistoryUsesSelectedPostgres",
               "TestMySQLExecutionReleaseLifecycle",
@@ -1126,6 +1127,7 @@ jobs:
               index("TestIssueHistoryUsesSelectedMySQL") != null and
               index("TestIssueDispatchUsesSelectedMySQL") != null and
               index("TestCatalogApprovalUsesSelectedMySQL") != null and
+              index("TestConversationDeliveryUsesSelectedMySQL") != null and
               index("TestSOPSelectionUsesSelectedMySQL") != null and
               index("TestTAPDUsesSelectedMySQL") != null and
               index("TestTaskViewsUseSelectedMySQL") != null' \

@@ -101,7 +101,7 @@ func (p workspacePull) link() string {
 // left alone. It returns a note for the reply, empty when nothing was
 // registered.
 func (h *assistantHandlers) registerTurnDeliveries(ctx context.Context, s *AgentToolSession) string {
-	if s == nil || s.ProjectID == "" || s.RunID != "" || h.engine == nil {
+	if s == nil || s.ProjectID == "" || s.RunID != "" || h.engine == nil || h.conversationDeliveries == nil {
 		return ""
 	}
 	hosts := s.requestedGitHosts()
@@ -109,7 +109,7 @@ func (h *assistantHandlers) registerTurnDeliveries(ctx context.Context, s *Agent
 		return ""
 	}
 	runID := s.conversationWorkspace()
-	run, ok := h.repo.RunState(runID)
+	run, ok := h.executionRunState(runID)
 	if runID == "" || !ok || run.ExecutionContext.ProjectID != s.ProjectID || (!run.IsWorkspace() && run.ExecutionContext.IssueID == "") {
 		return ""
 	}
@@ -189,7 +189,7 @@ func (h *assistantHandlers) registerTurnDeliveries(ctx context.Context, s *Agent
 		return ""
 	}
 	gateway := &agentToolGateway{deps: h.deps}
-	issue, created, err := gateway.linkConversationRequirement(s, run, conversationRequirement{Title: strings.TrimSpace(fresh[0].Title), Description: strings.TrimSpace(fresh[0].Body)}, true)
+	issue, created, err := gateway.linkConversationRequirement(ctx, s, run, conversationRequirement{Title: strings.TrimSpace(fresh[0].Title), Description: strings.TrimSpace(fresh[0].Body)}, true)
 	if err != nil || issue.ID == "" {
 		log.Printf("link conversation workspace %s requirement for its pull requests: %v", run.ID, err)
 		return ""

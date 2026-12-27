@@ -95,6 +95,11 @@ func (stores ExecutionHTTPStorage) configure(d *deps) {
 	}
 	if stores.ConversationDeliveries != nil {
 		d.conversationDeliveries = stores.ConversationDeliveries
+	} else if !d.fixedExecution && (stores.Runs != nil || stores.Issues != nil) {
+		d.conversationDeliveries = nil
+		if _, runs := d.selectedSQLTaskStores(); runs != nil {
+			d.conversationDeliveries = runs.DeliveryRecords()
+		}
 	}
 	if stores.Repositories != nil {
 		d.repositoryStore = stores.Repositories

@@ -19,6 +19,11 @@ import (
 
 var _ deliverystore.Conversation = (*DeliveryRepo)(nil)
 
+// DeliveryRecords binds delivery reads and writes to this execution store.
+func (r *RunsRepo) DeliveryRecords() *DeliveryRepo {
+	return &DeliveryRepo{deps: r.deps, issues: r.issues, tasks: r.issues.tasks, catalog: r.catalog, runs: r}
+}
+
 func (r *DeliveryRepo) RegisterConversationMRs(ctx context.Context, projectID, issueID string, mrs []deliverystore.ConversationMR) ([]domain.MRDeliveryKey, error) {
 	if len(mrs) == 0 {
 		return nil, nil

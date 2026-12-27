@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -99,12 +101,16 @@ func (r *RunsRepo) updateConversationWorkspaceRun(runID string, mutate func(tx *
 		if err != nil || values == nil {
 			return err
 		}
-		values["revision"] = gorm.Expr("revision + 1")
-		values["updated_at"] = time.Now().UTC()
 		changed = true
-		return tx.Model(&runRow{}).Where("id = ?", runID).Updates(values).Error
+		return writeConversationWorkspaceRun(tx, runID, values)
 	})
 	return changed, err
+}
+
+func writeConversationWorkspaceRun(tx *gorm.DB, runID string, values map[string]any) error {
+	values["revision"] = gorm.Expr("revision + 1")
+	values["updated_at"] = time.Now().UTC()
+	return tx.Model(&runRow{}).Where("id = ?", runID).Updates(values).Error
 }
 
 // keepConversationRunFields stops a full-row write made from an older copy of
@@ -130,11 +136,24 @@ func keepConversationRunFields(run *domain.Run, current runRow) {
 // so analytics attributes the conversation's tokens and cost to that
 // workspace's project, user and requirement.
 func (r *RunsRepo) AddConversationRunUsage(runID, model string, usage domain.TokenUsage) error {
+	return r.addConversationRunUsage(runID, nil, model, usage)
+}
+
+// AddProjectConversationRunUsage attributes the turn only while the
+// workspace still belongs to the session's project.
+func (r *RunsRepo) AddProjectConversationRunUsage(runID, projectID, model string, usage domain.TokenUsage) error {
+	return r.addConversationRunUsage(runID, &projectID, model, usage)
+}
+
+func (r *RunsRepo) addConversationRunUsage(runID string, projectID *string, model string, usage domain.TokenUsage) error {
 	if usage.TotalTokens == 0 && usage.InputTokens == 0 && usage.OutputTokens == 0 && usage.CacheReadTokens == 0 && usage.CacheWriteTokens == 0 && usage.ReasoningTokens == 0 && usage.CostUSD == 0 {
 		return nil
 	}
 	usage = domain.PriceScheduleExecutionUsage(model, usage)
 	_, err := r.updateConversationWorkspaceRun(runID, func(_ *gorm.DB, row *runRow) (map[string]any, error) {
+		if projectID != nil && runFromRow(*row).ExecutionContext.ProjectID != *projectID {
+			return nil, issuestore.ErrIssueScopeChanged
+		}
 		var total domain.TokenUsage
 		if len(row.UsageJSON) > 0 {
 			_ = json.Unmarshal(row.UsageJSON, &total)
@@ -162,6 +181,99 @@ func (r *RunsRepo) AddConversationRunUsage(runID, model string, usage domain.Tok
 		return map[string]any{"usage_json": jsonBytes(total)}, nil
 	})
 	return err
+}
+
+// LinkOrCreateConversationIssue chooses the existing workspace requirement,
+// an open session requirement, or a new issue in that order. A new issue and
+// its workspace link are committed together.
+func (r *RunsRepo) LinkOrCreateConversationIssue(ctx context.Context, runID, projectID, preferredID string, candidate domain.Issue) (domain.Issue, bool, error) {
+	var issue domain.Issue
+	var created bool
+	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		active, err := readLockedProjectForWork(r.locking(tx), projectID)
+		if err != nil {
+			return err
+		}
+		if !active {
+			return issuestore.ErrIssueScopeChanged
+		}
+		row, err := r.takeRunForUpdate(tx, runID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return issuestore.ErrIssueScopeChanged
+		}
+		if err != nil {
+			return err
+		}
+		run := runFromRow(row)
+		if !run.IsWorkspace() || run.ExecutionContext.ProjectID != projectID {
+			return issuestore.ErrIssueScopeChanged
+		}
+		if id := strings.TrimSpace(run.ExecutionContext.IssueID); id != "" {
+			issue, err = r.readConversationIssue(tx, projectID, id)
+			if err == nil && issue.ID == "" {
+				err = issuestore.ErrIssueScopeChanged
+			}
+			return err
+		}
+		if preferredID = strings.TrimSpace(preferredID); preferredID != "" {
+			issue, err = r.readConversationIssue(tx, projectID, preferredID)
+			if err != nil {
+				return err
+			}
+			if issue.Completed() || strings.EqualFold(issue.Status, "cancelled") {
+				issue = domain.Issue{}
+			}
+		}
+		if issue.ID == "" {
+			if candidate.ID == "" {
+				return nil
+			}
+			if candidate.ProjectID != projectID {
+				return issuestore.ErrIssueScopeChanged
+			}
+			candidate.RepositoryIDs, candidate.RepositoryID = nil, ""
+			for _, rc := range run.RepositoryContexts() {
+				if rc.RepositoryID != "" {
+					candidate.RepositoryIDs = append(candidate.RepositoryIDs, rc.RepositoryID)
+				}
+			}
+			if len(candidate.RepositoryIDs) > 0 {
+				candidate.RepositoryID = candidate.RepositoryIDs[0]
+			}
+			txDeps := &deps{DB: tx}
+			issues := &IssuesRepo{deps: txDeps, projects: &ProjectsRepo{deps: txDeps}}
+			issue, err = issues.prepareIssueForSaveFrom(candidate, domain.Issue{}, false, false)
+			if err != nil {
+				return err
+			}
+			if err := r.issues.writeIssueInScope(tx, issue, issueWriteScope{}); err != nil {
+				return err
+			}
+			created = true
+		}
+		run.ExecutionContext.IssueID = issue.ID
+		return writeConversationWorkspaceRun(tx, run.ID, map[string]any{"execution_context": jsonBytes(run.ExecutionContext)})
+	}, r.admissionTxOptions()...)
+	if err != nil {
+		return domain.Issue{}, false, err
+	}
+	return issue, created, nil
+}
+
+func (r *RunsRepo) readConversationIssue(tx *gorm.DB, projectID, issueID string) (domain.Issue, error) {
+	var row issueRow
+	err := r.locking(tx).Where("id = ?", issueID).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.Issue{}, nil
+	}
+	if err != nil {
+		return domain.Issue{}, err
+	}
+	project, err := row.executionProjectID()
+	if err != nil || project != projectID {
+		return domain.Issue{}, err
+	}
+	return row.toIssue()
 }
 
 // LinkConversationRunIssue records the requirement a conversation workspace

@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -10,8 +9,7 @@ import (
 
 func TestConversationRequirementIssueDefaults(t *testing.T) {
 	s := &AgentToolSession{ProjectID: "p", UserID: 7, User: domain.User{LoginName: "alice", ChineseName: " 爱丽丝 "}, ChatSessionID: "chat-1"}
-	run := domain.Run{ID: "ws-1", Repositories: []domain.RepositoryContext{{RepositoryID: "repo-web"}, {Name: "no-id"}, {RepositoryID: "repo-api"}}}
-	issue := conversationRequirementIssue(s, run, domain.AssistantSession{Title: "修登录页"}, conversationRequirement{Title: "修复登录页文案", Description: "按钮文案错了"})
+	issue := conversationRequirementIssue(s, "ws-1", domain.AssistantSession{Title: "修登录页"}, conversationRequirement{Title: "修复登录页文案", Description: "按钮文案错了"})
 
 	if !strings.HasPrefix(issue.ID, "issue-") || issue.ProjectID != "p" || issue.Title != "修复登录页文案" || issue.Description != "按钮文案错了" {
 		t.Fatalf("identity fields = %+v", issue)
@@ -21,9 +19,6 @@ func TestConversationRequirementIssueDefaults(t *testing.T) {
 	}
 	if issue.AssigneeUserID != 7 || issue.ConversationSessionID != "chat-1" {
 		t.Fatalf("owner fields = %+v", issue)
-	}
-	if !slices.Equal(issue.RepositoryIDs, []string{"repo-web", "repo-api"}) || issue.RepositoryID != "repo-web" {
-		t.Fatalf("repositories = %v / %q", issue.RepositoryIDs, issue.RepositoryID)
 	}
 	if len(issue.Operations) != 1 {
 		t.Fatalf("operations = %+v", issue.Operations)
@@ -40,7 +35,7 @@ func TestConversationRequirementIssueDefaults(t *testing.T) {
 func TestConversationRequirementIssueFallbacks(t *testing.T) {
 	s := &AgentToolSession{ProjectID: "p", UserID: 7, User: domain.User{LoginName: "alice", ChineseName: "  "}}
 	long := strings.Repeat("长", 250)
-	issue := conversationRequirementIssue(s, domain.Run{ID: "ws-2"}, domain.AssistantSession{Title: "  "}, conversationRequirement{Title: long})
+	issue := conversationRequirementIssue(s, "ws-2", domain.AssistantSession{Title: "  "}, conversationRequirement{Title: long})
 
 	if issue.Title != truncateRunes(long, 200) {
 		t.Fatalf("title must be truncated to 200 runes, got %d", len([]rune(issue.Title)))
@@ -56,7 +51,7 @@ func TestConversationRequirementIssueFallbacks(t *testing.T) {
 		t.Fatalf("detail = %q", op.Detail)
 	}
 
-	titled := conversationRequirementIssue(s, domain.Run{ID: "ws-3"}, domain.AssistantSession{Title: strings.Repeat("题", 50)}, conversationRequirement{Title: "t"})
+	titled := conversationRequirementIssue(s, "ws-3", domain.AssistantSession{Title: strings.Repeat("题", 50)}, conversationRequirement{Title: "t"})
 	want := "对话「" + truncateRunes(strings.Repeat("题", 50), 40) + "」中识别为需求并创建，在对话工作区 ws-3 直接改代码"
 	if got := titled.Operations[0].Detail; got != want {
 		t.Fatalf("detail = %q, want %q", got, want)

@@ -18,20 +18,6 @@ type conversationRequirement struct {
 	Description string
 }
 
-// openConversationIssue returns the requirement in the project that a
-// conversation workspace may keep working on.
-func (h *agentToolGateway) openConversationIssue(projectID, issueID string) (domain.Issue, bool) {
-	issueID = strings.TrimSpace(issueID)
-	if issueID == "" {
-		return domain.Issue{}, false
-	}
-	issue, ok := h.repo.Issue(issueID)
-	if !ok || issue.ProjectID != projectID || issue.Completed() || strings.EqualFold(issue.Status, "cancelled") {
-		return domain.Issue{}, false
-	}
-	return issue, true
-}
-
 // linkConversationRequirement ties a conversation workspace to the
 // requirement it works on, so it shows up in the requirement list, delivery
 // and analytics instead of as an anonymous workspace. A workspace keeps the
@@ -39,57 +25,55 @@ func (h *agentToolGateway) openConversationIssue(projectID, issueID string) (dom
 // is created; with preferSession the conversation's own open requirement is
 // reused first. Without a title nothing is created. LOOP runs are never
 // relinked: their requirement is set when they are dispatched.
-func (h *agentToolGateway) linkConversationRequirement(s *AgentToolSession, run domain.Run, req conversationRequirement, preferSession bool) (domain.Issue, bool, error) {
-	if !run.IsWorkspace() || run.ExecutionContext.ProjectID != s.ProjectID {
-		issue, _ := h.repo.Issue(run.ExecutionContext.IssueID)
-		return issue, false, nil
+func (h *agentToolGateway) linkConversationRequirement(ctx context.Context, s *AgentToolSession, run domain.Run, req conversationRequirement, preferSession bool) (domain.Issue, bool, error) {
+	if s.ProjectID == "" || run.ExecutionContext.ProjectID != "" && run.ExecutionContext.ProjectID != s.ProjectID {
+		return domain.Issue{}, false, nil
+	}
+	if !run.IsWorkspace() {
+		issue, found := h.issueStorage().Issue(run.ExecutionContext.IssueID)
+		if found && issue.ProjectID == s.ProjectID {
+			return issue, false, nil
+		}
+		return domain.Issue{}, false, nil
+	}
+	_, runs := h.selectedSQLTaskStores()
+	if runs == nil {
+		return domain.Issue{}, false, fmt.Errorf("对话工作区和需求需要同一套执行仓储")
 	}
 	s.workspaceMu.Lock()
 	defer s.workspaceMu.Unlock()
-	if current, ok := h.repo.RunState(run.ID); ok {
-		run = current
-	}
-	if issue, ok := h.repo.Issue(run.ExecutionContext.IssueID); ok && run.ExecutionContext.IssueID != "" {
-		return issue, false, nil
-	}
 	var conv domain.AssistantSession
-	if s.ChatSessionID != "" {
+	if s.ChatSessionID != "" && s.ChatOwnerID != 0 {
 		conv, _ = h.historyStorage().AssistantSession(s.ChatOwnerID, s.ChatSessionID)
-	}
-	if req.Title == "" || preferSession {
-		if issue, ok := h.openConversationIssue(s.ProjectID, conv.IssueID); ok {
-			if linked, err := h.repo.LinkConversationRunIssue(run.ID, issue.ID); err != nil || !linked {
-				return issue, false, err
-			}
-			return issue, false, nil
+		if conv.ProjectID != "" && conv.ProjectID != s.ProjectID {
+			conv = domain.AssistantSession{}
 		}
 	}
-	if req.Title == "" {
-		return domain.Issue{}, false, nil
+	var preferredID string
+	if req.Title == "" || preferSession {
+		preferredID = conv.IssueID
 	}
-	issue := conversationRequirementIssue(s, run, conv, req)
-	if err := h.repo.PutIssue(issue); err != nil {
-		return domain.Issue{}, false, err
+	var candidate domain.Issue
+	if req.Title != "" {
+		candidate = conversationRequirementIssue(s, run.ID, conv, req)
 	}
-	if _, err := h.repo.LinkConversationRunIssue(run.ID, issue.ID); err != nil {
-		return issue, true, err
+	issue, created, err := runs.LinkOrCreateConversationIssue(ctx, run.ID, s.ProjectID, preferredID, candidate)
+	if err != nil || issue.ID == "" {
+		return issue, created, err
 	}
-	if s.ChatSessionID != "" && s.ChatOwnerID != 0 {
+	if s.ChatSessionID != "" && s.ChatOwnerID != 0 && conv.IssueID == "" {
 		// A new conversation is saved only when its first turn ends;
 		// attributeConversationUsage links it then.
 		_, _ = h.historyStorage().LinkAssistantSessionIssue(s.ChatOwnerID, s.ChatSessionID, s.ProjectID, issue.ID)
 	}
-	stored, ok := h.repo.Issue(issue.ID)
-	if !ok {
-		stored = issue
-	}
-	return stored, true, nil
+	return issue, created, nil
 }
 
 // conversationRequirementIssue builds the requirement a conversation
 // workspace creates for req: the default status, source and assignee, the
-// run's repositories, and the create operation naming the conversation.
-func conversationRequirementIssue(s *AgentToolSession, run domain.Run, conv domain.AssistantSession, req conversationRequirement) domain.Issue {
+// create operation naming the conversation. The repository binding is
+// copied from the workspace's current snapshot in the storage transaction.
+func conversationRequirementIssue(s *AgentToolSession, runID string, conv domain.AssistantSession, req conversationRequirement) domain.Issue {
 	issue := domain.Issue{
 		ID:                    fmt.Sprintf("issue-%d", time.Now().UnixNano()),
 		ProjectID:             s.ProjectID,
@@ -103,21 +87,13 @@ func conversationRequirementIssue(s *AgentToolSession, run domain.Run, conv doma
 		AssigneeUserID:        s.UserID,
 		ConversationSessionID: s.ChatSessionID,
 	}
-	for _, rc := range run.RepositoryContexts() {
-		if rc.RepositoryID != "" {
-			issue.RepositoryIDs = append(issue.RepositoryIDs, rc.RepositoryID)
-		}
-	}
-	if len(issue.RepositoryIDs) > 0 {
-		issue.RepositoryID = issue.RepositoryIDs[0]
-	}
 	actor := strings.TrimSpace(s.User.ChineseName)
 	if actor == "" {
 		actor = s.User.LoginName
 	}
-	detail := "对话中识别为需求并创建，在对话工作区 " + run.ID + " 直接改代码"
+	detail := "对话中识别为需求并创建，在对话工作区 " + runID + " 直接改代码"
 	if title := strings.TrimSpace(conv.Title); title != "" {
-		detail = "对话「" + truncateRunes(title, 40) + "」中识别为需求并创建，在对话工作区 " + run.ID + " 直接改代码"
+		detail = "对话「" + truncateRunes(title, 40) + "」中识别为需求并创建，在对话工作区 " + runID + " 直接改代码"
 	}
 	issue.AppendOperation(domain.IssueOperation{Actor: actor, ActorUserID: s.UserID, Action: "create", Detail: detail})
 	return issue
@@ -151,6 +127,9 @@ func (h *agentToolGateway) recordConversationMRs(ctx context.Context, projectID,
 	if len(mrs) == 0 {
 		return nil, nil
 	}
+	if h.conversationDeliveries == nil {
+		return nil, fmt.Errorf("对话交付仓储暂不可用")
+	}
 	return h.conversationDeliveries.RegisterConversationMRs(ctx, projectID, issueID, mrs)
 }
 
@@ -180,16 +159,23 @@ func attributeConversationUsage(d *deps, s *AgentToolSession, model string, usag
 	if runID == "" {
 		return
 	}
+	_, runs := d.selectedSQLTaskStores()
+	if runs == nil {
+		return
+	}
 	if usage != nil {
-		if err := d.repo.AddConversationRunUsage(runID, model, *usage); err != nil {
+		if err := runs.AddProjectConversationRunUsage(runID, s.ProjectID, model, *usage); err != nil {
 			log.Printf("add conversation usage to workspace %s: %v", runID, err)
 		}
 	}
 	if s.ChatSessionID == "" || s.ChatOwnerID == 0 {
 		return
 	}
-	run, ok := d.executionRunState(runID)
+	run, ok := runs.RunState(runID)
 	if !ok || !run.IsWorkspace() || run.ExecutionContext.ProjectID != s.ProjectID || strings.TrimSpace(run.ExecutionContext.IssueID) == "" {
+		return
+	}
+	if issue, found := d.issueStorage().Issue(run.ExecutionContext.IssueID); !found || issue.ProjectID != s.ProjectID {
 		return
 	}
 	history := d.historyStorage()

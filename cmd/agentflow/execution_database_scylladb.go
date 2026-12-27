@@ -30,6 +30,7 @@ const executionScyllaNativeMRUpgrade = "upgrade-scylladb-native-mr-observations"
 const executionScyllaNativeMRDiscoveryUpgrade = "upgrade-scylladb-native-mr-discovery"
 const executionScyllaBusinessReportRunUpgrade = "upgrade-scylladb-business-report-run-catalog"
 const executionScyllaNativeMRTrackerUpgrade = "upgrade-scylladb-native-mr-tracker"
+const executionScyllaRunFamilyUpgrade = "upgrade-scylladb-run-family"
 const executionScyllaCutoverBusinessReportPlan = "plan-scylladb-cutover-business-report"
 
 func administerScyllaDB(ctx context.Context, action string) (executionstorage.Audit, error) {
@@ -51,9 +52,9 @@ func administerScyllaDB(ctx context.Context, action string) (executionstorage.Au
 		}
 		session.Close()
 		return plan, nil
-	case "status", "init", "upgrade", executionScyllaIssueDispatchUpgrade, executionScyllaBusinessDomainUpgrade, executionScyllaBusinessDomainAssignmentUpgrade, executionScyllaBusinessReportProjectUpgrade, executionScyllaBusinessReportIssueUpgrade, executionScyllaInsightSourcesUpgrade, executionScyllaInsightExecutionWriteUpgrade, executionScyllaInsightSourceHistoryUpgrade, executionScyllaInsightProjectHistoryUpgrade, executionScyllaInsightManagementUpgrade, executionScyllaNativeMRUpgrade, executionScyllaNativeMRDiscoveryUpgrade, executionScyllaBusinessReportRunUpgrade, executionScyllaNativeMRTrackerUpgrade:
+	case "status", "init", "upgrade", executionScyllaIssueDispatchUpgrade, executionScyllaBusinessDomainUpgrade, executionScyllaBusinessDomainAssignmentUpgrade, executionScyllaBusinessReportProjectUpgrade, executionScyllaBusinessReportIssueUpgrade, executionScyllaInsightSourcesUpgrade, executionScyllaInsightExecutionWriteUpgrade, executionScyllaInsightSourceHistoryUpgrade, executionScyllaInsightProjectHistoryUpgrade, executionScyllaInsightManagementUpgrade, executionScyllaNativeMRUpgrade, executionScyllaNativeMRDiscoveryUpgrade, executionScyllaBusinessReportRunUpgrade, executionScyllaNativeMRTrackerUpgrade, executionScyllaRunFamilyUpgrade:
 	default:
-		return status, errors.New("unknown ScyllaDB execution database action; use status, init, upgrade, " + executionScyllaCutoverBusinessReportPlan + ", " + executionScyllaIssueDispatchUpgrade + ", " + executionScyllaBusinessDomainUpgrade + ", " + executionScyllaBusinessDomainAssignmentUpgrade + ", " + executionScyllaBusinessReportProjectUpgrade + ", " + executionScyllaBusinessReportIssueUpgrade + ", " + executionScyllaInsightSourcesUpgrade + ", " + executionScyllaInsightExecutionWriteUpgrade + ", " + executionScyllaInsightSourceHistoryUpgrade + ", " + executionScyllaInsightProjectHistoryUpgrade + ", " + executionScyllaInsightManagementUpgrade + ", " + executionScyllaNativeMRUpgrade + ", " + executionScyllaNativeMRDiscoveryUpgrade + ", " + executionScyllaBusinessReportRunUpgrade + ", or " + executionScyllaNativeMRTrackerUpgrade)
+		return status, errors.New("unknown ScyllaDB execution database action; use status, init, upgrade, " + executionScyllaCutoverBusinessReportPlan + ", " + executionScyllaIssueDispatchUpgrade + ", " + executionScyllaBusinessDomainUpgrade + ", " + executionScyllaBusinessDomainAssignmentUpgrade + ", " + executionScyllaBusinessReportProjectUpgrade + ", " + executionScyllaBusinessReportIssueUpgrade + ", " + executionScyllaInsightSourcesUpgrade + ", " + executionScyllaInsightExecutionWriteUpgrade + ", " + executionScyllaInsightSourceHistoryUpgrade + ", " + executionScyllaInsightProjectHistoryUpgrade + ", " + executionScyllaInsightManagementUpgrade + ", " + executionScyllaNativeMRUpgrade + ", " + executionScyllaNativeMRDiscoveryUpgrade + ", " + executionScyllaBusinessReportRunUpgrade + ", " + executionScyllaNativeMRTrackerUpgrade + ", or " + executionScyllaRunFamilyUpgrade)
 	}
 	config, err := executionScyllaConfig(action != "status")
 	if err != nil {
@@ -108,6 +109,9 @@ func administerScyllaDB(ctx context.Context, action string) (executionstorage.Au
 	}
 	if action == executionScyllaNativeMRTrackerUpgrade {
 		return scylladb.ApplyNativeMRTrackerCatalog(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaRunFamilyUpgrade {
+		return scylladb.ApplyRunFamilyExecutionCatalog(ctx, session, config.Keyspace)
 	}
 	return scylladb.ApplyCatalog(ctx, session, config.Keyspace, action == "init")
 }

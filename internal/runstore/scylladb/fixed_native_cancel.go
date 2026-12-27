@@ -17,6 +17,9 @@ import (
 // checks on the same version it uses to arbitrate with Start and completion.
 func (c *FixedAdmissionCoordinator) CanCancel(ctx context.Context, runID string) (bool, error) {
 	cmd, found, err := c.runs.readFixedRunCommand(ctx, runID)
+	if errors.Is(err, ErrRunFamilyOwnsExecution) {
+		return false, nil
+	}
 	if err != nil || !found {
 		return false, err
 	}
@@ -72,6 +75,9 @@ func (c *FixedAdmissionCoordinator) CancelForProject(ctx context.Context, runID,
 		return runstore.ErrRunDispatchForbidden
 	}
 	cmd, found, err := c.runs.readFixedRunCommand(ctx, runID)
+	if errors.Is(err, ErrRunFamilyOwnsExecution) {
+		return ErrFixedRunAdmissionConflict
+	}
 	if err != nil {
 		return err
 	}

@@ -131,6 +131,20 @@ func ApplyNativeMRTrackerCatalog(ctx context.Context, session *gocql.Session, ke
 	return applyCatalog(ctx, session, keyspace, false, nativeMRTrackerCatalogSuffix)
 }
 
+// ApplyRunFamilyExecutionCatalog advances the audited native MR Tracker catalog
+// to root-owned nested execution. Stop all execution writers during the upgrade.
+func ApplyRunFamilyExecutionCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	var audit executionstorage.Audit
+	for _, phase := range []string{workflowReferenceCatalogSuffix, runFamilyCatalogSuffix, runFamilyChildrenSuffix, runFamilyHandoffSuffix} {
+		var err error
+		audit, err = applyCatalog(ctx, session, keyspace, false, phase)
+		if err != nil {
+			return audit, err
+		}
+	}
+	return audit, nil
+}
+
 func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize bool, extension string) (executionstorage.Audit, error) {
 	db, plan, audit, err := catalogConfiguration(ctx, session, keyspace)
 	if err != nil {

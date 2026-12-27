@@ -65,7 +65,7 @@ func (a *scyllaFixedRunCommands) submit(ctx context.Context, run domain.Run, dis
 		return domain.Run{}, err
 	}
 	run.ID, run.ExecutionContext.RunID, run.ExecutionContext.TraceID = id, id, id
-	if err := scylladb.ValidateFixedNativeWorkflow(run); err != nil {
+	if err := a.runs.ValidateNativeSubmission(ctx, run); err != nil {
 		return domain.Run{}, err
 	}
 	if err := a.tasks.AuthorizeNativeAgentRunner(ctx, run); err != nil {

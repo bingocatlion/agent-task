@@ -29,14 +29,33 @@ func (r *RunsRepo) UsesRunFamily(ctx context.Context, run domain.Run) (bool, err
 	if !r.familyHandoff || !hasFamilySOP(run) {
 		return false, nil
 	}
-	if !validFamilyRoot(run) || run.ExecutionContext.ExecutionPool != "" {
+	if !validFamilyRoot(run) {
 		return false, ErrFixedNativeScriptUnsupported
 	}
-	left := maxFamilyWorkflowNodes
-	if err := r.families.validateFamilyTree(ctx, run, make(map[string]bool), &left); err != nil {
+	if err := r.validateRunFamily(ctx, run); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// ValidateNativeSubmission checks the unpersisted graph before allocating its
+// queue position. Its database revision is assigned by the command store.
+func (r *RunsRepo) ValidateNativeSubmission(ctx context.Context, run domain.Run) error {
+	if !hasFamilySOP(run) {
+		return ValidateFixedNativeWorkflow(run)
+	}
+	if !r.familyHandoff || !validFamilyRunScope(run) || run.WorkflowSnapshot.Status != "published" {
+		return ErrFixedNativeScriptUnsupported
+	}
+	return r.validateRunFamily(ctx, run)
+}
+
+func (r *RunsRepo) validateRunFamily(ctx context.Context, run domain.Run) error {
+	if run.ExecutionContext.ExecutionPool != "" {
+		return ErrFixedNativeScriptUnsupported
+	}
+	left := maxFamilyWorkflowNodes
+	return r.families.validateFamilyTree(ctx, run, make(map[string]bool), &left)
 }
 
 func (s runFamilyAuthority) validateFamilyTree(ctx context.Context, run domain.Run, active map[string]bool, left *int) error {

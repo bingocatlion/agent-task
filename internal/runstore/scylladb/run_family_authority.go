@@ -193,9 +193,13 @@ func (s runFamilyAuthority) readHandoffRoot(ctx context.Context, source runFamil
 }
 
 func validFamilyRoot(run domain.Run) bool {
+	return run.Revision > 0 && validFamilyRunScope(run)
+}
+
+func validFamilyRunScope(run domain.Run) bool {
 	ec := run.ExecutionContext
 	_, err := commandAddress(run.ID)
-	return err == nil && !run.IsWorkspace() && run.Revision > 0 && run.WorkflowID != "" &&
+	return err == nil && !run.IsWorkspace() && run.WorkflowID != "" &&
 		run.WorkflowSnapshot.ID == run.WorkflowID && ec.RunID == run.ID && ec.TraceID != "" && ec.ResponsibleUserID > 0 &&
 		validProjectID(ec.ProjectID) && validProjectID(ec.ExecutionRunnerID) && ec.ExecutionMode == domain.ExecutionModeRunner &&
 		ec.ExecutionPinned && ec.RunnerWorkspaceLayout == domain.RunnerWorkspaceLayoutShared &&

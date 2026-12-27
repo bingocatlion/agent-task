@@ -1,0 +1,53 @@
+{
+  "source": "087167de820ca697e3c2f307e2c6c883dd48f1d3",
+  "status": "scoped_child_lookup_and_workflow_reference_verified",
+  "fixture": {
+    "node": "Server2",
+    "transport": "WireGuard ProxyJump",
+    "scope": "isolated loopback ScyllaDB single node",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "arch": "linux/amd64",
+    "binary_sha256": "658db43c2102140f1e87d79e5b7eb0d32e8346fc5e7adaa689679b84d0004db9",
+    "native_log_sha256": "80d411d9b59c5679d528f92a36094186a5b3ee64833b204000e534e4c6802325",
+    "outer_log_sha256": "0257aa90f4396fa6a29f6734089e25ea70ceb5dbf57913b929f646588f470823",
+    "events_by_test": {
+      "TestScyllaExecutionRunFamilyAttachesChildrenWithRootLease": 2,
+      "TestScyllaExecutionRunFamilyLookupAndWorkflowDeletion": 2,
+      "TestScyllaExecutionRunFamilyLookupAndWorkflowDeletion/published": 2,
+      "TestScyllaExecutionRunFamilyLookupAndWorkflowDeletion/unpublished": 2,
+      "TestScyllaExecutionWorkflowReferenceFences": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/replay-retains-outcome-through-close-and-reopen": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/concurrent-close-and-reservation-have-one-order": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority/recovery-published-false": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority/recovery-published-true": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/issue-binding-recovery-seals-only-the-original-edit": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/issue-binding-recovery-seals-only-the-original-edit/binding-published-false": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/issue-binding-recovery-seals-only-the-original-edit/binding-published-true": 2
+    },
+    "pass_events": 28,
+    "failed": 0,
+    "skipped": 0,
+    "fixture_and_staging_removed": true
+  },
+  "local": {
+    "pass_events": 184,
+    "conditional_skips": 232,
+    "failures": 0,
+    "log_sha256": "06a36f1e9646a419e5c5d995d04ef7af94958bb2d0bd0f0ccba98418be3657e3"
+  },
+  "proof": [
+    "audit the empty experimental-family to child-lookup upgrade and refuse an unaudited populated predecessor",
+    "an indexed candidate alone or a sealed attempt does not expose a child Run",
+    "published child lookup rechecks the immutable attachment and original project",
+    "an active child aborts workflow deletion and allows reopening in a new epoch",
+    "the later workflow deletion succeeds once the original child is terminal and preserves scoped child history",
+    "seal the exact unpublished child attempt and reject its delayed same-partition publication"
+  ],
+  "remaining": [
+    "production root command authority transfer and native Runner queue and approval wiring",
+    "guarded workflow deletion deployment and authenticated migration and rollback",
+    "exact source coverage gate and dual physical RF3 acceptance"
+  ]
+}

@@ -1,0 +1,67 @@
+name: Mantis ScyllaDB family lease acceptance
+on:
+  push:
+    branches: [codex/mantis-scylla-family-lease-qa]
+permissions:
+  contents: read
+jobs:
+  scylladb-family-lease:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_COMMIT: d62aeb6f075633f3c3bcaf37ae103f5ffb0764cd
+      SOURCE_TREE: bce2a08141f7f1bbebf7594a7709bad816d5d92a
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Verify source and build web assets
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify stale Runner operations, exact replay, and cancellation against real ScyllaDB
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          original = Path('e2e/mantis/execution-scylladb-coverage-ci.sh')
+          script = original.read_text()
+          anchor = 'TestScyllaExecutionRunFamilyRunnerIntentAndClaim'
+          assert script.count('"enqueue": "TestScyllaExecutionFixedAdmissionEnqueueBatchReusesConfirmedHead",') == 1
+          script = script.replace('"enqueue": "TestScyllaExecutionFixedAdmissionEnqueueBatchReusesConfirmedHead",', f'"enqueue": "{anchor}",')
+          head = 'if shard == "enqueue":\n    required = {'
+          tail = 'elif shard == "target-fence":'
+          start = script.index(head)
+          stop = script.index(tail, start)
+          cases = (anchor, 'TestScyllaExecutionWorkerAutomaticallyPlacesOriginalFamily', 'TestScyllaExecutionWorkerCancelsOriginalFamily')
+          script = script[:start] + f'if shard == "enqueue":\n    required = {set(cases)!r}\n' + script[stop:]
+          original.with_name('.execution-scylla-family-lease-qa.sh').write_text(script)
+          PY
+          bash e2e/mantis/.execution-scylla-family-lease-qa.sh "$RUNNER_TEMP/scylla-family-lease-evidence" enqueue
+      - name: Retain the real database receipt
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-scylla-family-lease-evidence
+          path: |
+            ${{ runner.temp }}/scylla-family-lease-evidence/status.txt
+            ${{ runner.temp }}/scylla-family-lease-evidence/provenance.txt
+            ${{ runner.temp }}/scylla-family-lease-evidence/test-summary.json
+            ${{ runner.temp }}/scylla-family-lease-evidence/test-plan.json
+            ${{ runner.temp }}/scylla-family-lease-evidence/coverage.out
+          if-no-files-found: error
+          retention-days: 14

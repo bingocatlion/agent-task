@@ -1,0 +1,84 @@
+{
+  "status": "scoped_workflow_authority_and_fixture_regressions_passed",
+  "authority_commit": "3db9e0bee154174ecaf7a52e04db96db4c839442",
+  "fixture_commit": "9c5fb7a4ae4a83de6df566c9d8b3f6957e641b98",
+  "fixture": {
+    "server": "Server2",
+    "transport": "WireGuard ProxyJump",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "scope": "isolated native CQL on one Linux amd64 node",
+    "combined_attempt": {
+      "binary_sha256": "f2b90e7cbaa4325a405b0fc5253adca4c22e43426ac17ed25e8791b2fb724882",
+      "passes": {
+        "TestScyllaExecutionWorkflowReferencesIncludeSecondaryOpenBindings": 2,
+        "TestScyllaExecutionWorkflowReferencesIncludeQueuedAndOldRuns": 2,
+        "TestScyllaExecutionWorkflowReferenceFences": 2,
+        "TestScyllaExecutionWorkflowReferenceFences/replay-retains-outcome-through-close-and-reopen": 2,
+        "TestScyllaExecutionWorkflowReferenceFences/concurrent-close-and-reservation-have-one-order": 2,
+        "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion": 2
+      },
+      "legacy_keyspace_setup_timeouts": 2,
+      "remote_test_log_sha256": "b41303a49339eb262726a369fba72f63ea1dd7663dcf38524ad53d073e3d8b53",
+      "outer_log_sha256": "11156c74155e23d296abc5535402bbb06c536590b240db203fd9955c78043fa8"
+    },
+    "isolated_legacy_recheck": {
+      "same_binary": true,
+      "passed": 1,
+      "remote_test_log_sha256": "c5b30c9abd0d94d2b632db274968cf61b2a38b1653b9995dfc6791918f8afc4e",
+      "outer_log_sha256": "7bd8300c424605d8993b69f13651eafccc3393ed2b28950ed997496014c965e9"
+    },
+    "combined_recheck": {
+      "binary_sha256": "8c837648c42697e493f5c23dba73ec700747792f598310270edb9842cee7cc51",
+      "passes": {
+        "TestScyllaExecutionWorkflowReferencesIncludeSecondaryOpenBindings": 2,
+        "TestScyllaExecutionWorkflowReferencesIncludeQueuedAndOldRuns": 2,
+        "TestScyllaExecutionWorkflowReferenceFences": 2,
+        "TestScyllaExecutionWorkflowReferenceFences/replay-retains-outcome-through-close-and-reopen": 2,
+        "TestScyllaExecutionWorkflowReferenceFences/concurrent-close-and-reservation-have-one-order": 2,
+        "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion": 2,
+        "TestScyllaExecutionWorkflowConcurrentSavePublishRestoreAndRecreate": 2
+      },
+      "pass_events": 14,
+      "fail_events": 0,
+      "skip_events": 0,
+      "remote_test_log_sha256": "9b6c47d624db637cf9845df6ecfd36a401f1ff0b423e9f87658a06892f2f4aef",
+      "outer_log_sha256": "67b2c7626c0b8d7b370022028bb85b6a01a08da5da1075364275fc54cf2e3620",
+      "transfer_metadata_cleanup_log_sha256": "f1c7f9ded4779caf3de2ac1bd19d104395f4ad8c3d0d08af60f89e463c8458a1"
+    },
+    "fixtures_and_staging_removed": true,
+    "interrupted_upload": {
+      "node": "Server3",
+      "container_started": false,
+      "temporary_directory_removed": true,
+      "cleanup_log_sha256": "fd8ba24a9ffb14648b6d33f36bf9e7b90c2d1da71d7c36e6e301383ecfb2bbc9"
+    },
+    "fixture_statement_budget": "Only CREATE KEYSPACE gets a 15 second request timeout. Product CQL and capacity thresholds are unchanged."
+  },
+  "local_http_and_store": {
+    "passes": 25,
+    "skips": 11,
+    "failures": 0,
+    "log_sha256": "01efaee2a7abc2ec641b73b7bd5b84b82e6b6ea42c302377f7a56e72d003e83a"
+  },
+  "verified_behaviors": [
+    "edits and generic import fenced during deletion",
+    "pending receipts defer deletion",
+    "authoritative active Run and open Issue each prevent deletion",
+    "a different API resumes the same partial freeze",
+    "tombstone and final receipt are applied together",
+    "terminal receipt and last revision survive recreation under the same ID"
+  ],
+  "formal_previous_platform": {
+    "source": "f9ef50621af421d88d2ab643b19a3cd71162669c",
+    "run": 52085173558,
+    "job": 161065736846,
+    "statement_coverage_percent": 84.4392,
+    "required_additional_statements": 597
+  },
+  "remaining": [
+    "real producers and pending receipt reconciliation",
+    "production catalog activation and guarded HTTP DELETE",
+    "same-source Go coverage gate and packaged dual database RF3 acceptance",
+    "authenticated migration and rollback"
+  ]
+}

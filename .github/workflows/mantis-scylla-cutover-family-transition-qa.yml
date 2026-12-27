@@ -1,0 +1,159 @@
+name: Mantis ScyllaDB post-cutover nested execution after MySQL cutover
+on:
+  push:
+    branches: [codex/mantis-scylla-cutover-family-transition-f60ea5f8-qa]
+permissions:
+  contents: read
+jobs:
+  authenticated-return:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 50
+    env:
+      SOURCE_COMMIT: f60ea5f8b61699b00bf926e8945b96c3f7d28bc1
+      SOURCE_TREE: 442d46c34adfcdf7769a6ea9f60894e61477a0f1
+      SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
+      MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded frontend with the pinned WASM toolchain
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          tools="$RUNNER_TEMP/mantis-wasm-tools"
+          mkdir -p "$tools"
+          (
+            cd "$tools"
+            archive=wasm-bindgen-0.2.130-aarch64-unknown-linux-musl.tar.gz
+            curl --fail --silent --show-error --location --retry 3 \
+              "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$archive" -o "$archive"
+            printf '%s  %s\n' 99ffc93ce80081b91632e2b539b782821a8f3439ab0fddc645287462b2f55d3d "$archive" | sha256sum -c -
+            tar -xzf "$archive" --strip-components=1
+            test "$("$tools/wasm-bindgen" --version)" = 'wasm-bindgen 0.2.130'
+          )
+          export PATH="$tools:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Prepare the native Runner and authenticated database fixtures
+        run: |
+          test "$(go env GOOS)/$(go env GOARCH)" = linux/arm64
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          docker pull --platform linux/arm64 "$SCYLLA_IMAGE"
+          docker pull --platform linux/arm64 "$MYSQL_IMAGE"
+      - name: Build the measured test, Execution and Runner binaries
+        run: |
+          work="$RUNNER_TEMP/scylla-native-return"
+          umask 077
+          mkdir -p "$work/evidence" "$work/native" "$work/process-counters"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          {
+            printf 'commit=%s\nscylla_image=%s\nmysql_image=%s\n' "$SOURCE_COMMIT" "$SCYLLA_IMAGE" "$MYSQL_IMAGE"
+            go version
+          } > "$work/evidence/provenance.txt"
+          go build -mod=readonly -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \
+            -o "$work/native/mantis-execution" ./cmd/agentflow
+          go build -mod=readonly -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner \
+            -o "$work/native/mantis-runner" ./cmd/agentflow-runner
+          go test -mod=readonly -p=2 -c -covermode=set -coverpkg=agentflow/internal/... \
+            -o "$work/agentflow-restore.test" ./cmd/agentflow
+          go test -mod=readonly -p=2 -c -o "$work/scylla-workload.test" ./internal/runstore/scylladb
+          for binary in mantis-execution mantis-runner; do
+            cat > "$work/$binary" <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          work=${0%/*}
+          export GOCOVERDIR="$work/process-counters"
+          exec "$work/native/${0##*/}" "$@"
+          SH
+            chmod 700 "$work/$binary"
+          done
+          for profile in test report-test; do
+            cat > "$work/$profile-with-coverage" <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          work=${0%/*}
+          profile=${0##*/}
+          exec "$work/agentflow-restore.test" "$@" -test.coverprofile="$work/${profile%-with-coverage}.cover"
+          SH
+            chmod 700 "$work/$profile-with-coverage"
+          done
+          (cd "$work" && sha256sum native/mantis-execution native/mantis-runner agentflow-restore.test scylla-workload.test) \
+            > "$work/evidence/binaries.sha256"
+      - name: Verify the report history return with instrumented native binaries
+        run: |
+          work="$RUNNER_TEMP/scylla-native-return"
+          fixture_status=0
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_RUNNER_BINARY="$work/mantis-runner" \
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_WORKLOAD_BINARY="$work/scylla-workload.test" \
+            bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --report-history-authorize \
+              "$work/mantis-execution" "$work/report-test-with-coverage" "$work/report-fixture" > "$work/report-fixture.log" 2>&1 || fixture_status=$?
+          python3 - "$work" "$fixture_status" <<'PY'
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          work = Path(sys.argv[1])
+          test = "TestMySQLScyllaIssueDispatchReportHistory"
+          fixture = work / "report-fixture"
+          log = (fixture / "test.log").read_text(errors="replace") if (fixture / "test.log").is_file() else ""
+          cleanup = (fixture / "cleanup.log").read_text().splitlines() if (fixture / "cleanup.log").is_file() else []
+          markers = {
+              "historical_insight": "SCYLLA_REPORT_REVERSE_INSIGHT verified original and unused Insight sources",
+              "same_runner": "SCYLLA_REPORT_RETURN_RECOMMISSION verified restored history, authorized Worker restart and real Runner settlement",
+              "ordinary_runtime": "SCYLLA_REPORT_RETURN_RUNTIME verified original report Run, normal API approvals, native Runner and fenced restart",
+              "report_directory": "RECOMMISSION_CUTOVER_REPORT_DIRECTORY verified v30 offline install, independent receipt and pinned API and Worker restart",
+              "report_scope": "RECOMMISSION_CUTOVER_REPORT_SCOPE verified v33 backfill, independent readback, scoped assignment and live project and Issue projections",
+              "insight": "RECOMMISSION_CUTOVER_INSIGHT verified v38 scoped source issuance, accepted observation, idempotent replay, durable revocation and archived Run readback",
+              "family_plan": "RECOMMISSION_CUTOVER_RUN_FAMILY_PLAN verified exact v42 history and four pending releases with no heartbeat",
+              "family_runtime": "RECOMMISSION_CUTOVER_RUN_FAMILY_RUNTIME verified v46 install, independent receipt, original Runner, nested approval and cleanup",
+              "native_report": "RECOMMISSION_CUTOVER_NATIVE_REPORT verified v42 MR catalogs, imported alias exclusion and native Run census backfill and live settlement",
+              "scoped_run_census": "RECOMMISSION_CUTOVER_SCOPED_RUN_CENSUS verified authorized Run readback, original archive separation and denial outside the selected business domain",
+              "original_runs": "RECOMMISSION_CUTOVER_ORIGINAL_RUNS verified original and native Run identities in one authorized project without counting the internal alias",
+              "mixed_insight": "RECOMMISSION_CUTOVER_MIXED_INSIGHT verified archived and live observations once, retained revoked source history and isolated viewer scope",
+              "business_report": "RECOMMISSION_CUTOVER_BUSINESS_REPORT verified authenticated HTTP aggregation, original merge and run counts, viewer isolation and restart",
+          }
+          checks = {name: marker in log for name, marker in markers.items()}
+          required_cleanup = {"test_exit=0 harness_exit=0 cleanup_exit=0", "scylla_cleanup=0",
+                              "owned_mysql_containers_remaining=0", "owned_mysql_networks_remaining=0"}
+          test_passed = len(re.findall(r"^--- PASS: " + re.escape(test) + r" \(", log, re.M)) == 1
+          skipped = len(re.findall(r"^\s*--- SKIP:", log, re.M))
+          failed = len(re.findall(r"^\s*--- FAIL:", log, re.M))
+          cleaned_up = required_cleanup <= set(cleanup)
+          status = int(sys.argv[2])
+          success = status == 0 and test_passed and skipped == 0 and failed == 0 and cleaned_up and all(checks.values())
+          sites = re.findall(r"^\s*(execution_(?:migration_scylladb_[a-z_]+|scylla_cutover_runtime_process)_test\.go:\d+):", log, re.M)
+          transitions = re.findall(r"disposable Scylla maintenance transition (cutover-[a-z-]+) failed \(", log)
+          resources_removed = {"scylla_cleanup=0", "owned_mysql_containers_remaining=0", "owned_mysql_networks_remaining=0"} <= set(cleanup)
+          result = {"test": test, "fixture_exit": status, "checks": checks, "skipped": skipped,
+                    "failed": failed, "cleaned_up": cleaned_up, "owned_resources_removed": resources_removed,
+                    "failed_maintenance_transitions": sorted(set(transitions)), "failure_locations": [] if success else sorted(set(sites)),
+                    "passed": success}
+          (work / "evidence/report-verdict.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(result))
+          sys.exit(0 if success else 1)
+          PY
+      - name: Preserve the actual process proof and fixture cleanup receipt
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-scylla-cutover-family-transition-receipt
+          path: |
+            ${{ runner.temp }}/scylla-native-return/evidence/provenance.txt
+            ${{ runner.temp }}/scylla-native-return/evidence/report-verdict.json
+            ${{ runner.temp }}/scylla-native-return/report-fixture/cleanup.log
+            ${{ runner.temp }}/scylla-native-return/report-test.cover
+          if-no-files-found: error
+          retention-days: 14

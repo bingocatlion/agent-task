@@ -1,0 +1,14 @@
+{
+  "source": "0e7e94dbae773457385efd516deb215892992c35",
+  "run": 52099893256,
+  "job": 161126368153,
+  "statement_coverage_percent": 84.433,
+  "covered_statements": 140347,
+  "total_statements": 166223,
+  "required_percent": 84.8,
+  "required_additional_statements": 611,
+  "upstream_jobs_successful": true,
+  "compact_artifact_id": 17976116260,
+  "compact_artifact_sha256": "sha256:5787795d8fc0d69991e230a14bdc5270b345f5faf96e78801496fb22a04149f4",
+  "compact_profile_verified": true
+}

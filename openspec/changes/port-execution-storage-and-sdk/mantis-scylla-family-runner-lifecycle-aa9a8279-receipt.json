@@ -1,0 +1,58 @@
+{
+  "source": "aa9a8279a004db7ef84acafff51578629a98b231",
+  "status": "scoped_scylla_runner_lifecycle_and_runner_root_workspace_verified",
+  "fixture": {
+    "node": "Server2",
+    "transport": "WireGuard ProxyJump",
+    "scope": "isolated loopback ScyllaDB single node",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "arch": "linux/amd64",
+    "binary_sha256": "ad7775fddbecc9081372c732679509de0e112e0a404531b8b98c6a1c7cebd002",
+    "native_log_sha256": "a3fc962fd03da2427272fad2e75bcb955105c3ad89df6221efd78784e6698ee5",
+    "outer_log_sha256": "8def96bdd2d25606d5d478a572c3618d1e6969de420d20b1f7254062a5faceec",
+    "events_by_test": {
+      "TestScyllaExecutionRunFamilyHandoffFreezesOriginalLease": 2,
+      "TestScyllaExecutionRunFamilyRunnerIntentAndClaim": 2
+    },
+    "pass_events": 4,
+    "failed": 0,
+    "skipped": 0,
+    "fixture_and_staging_removed": true
+  },
+  "local": {
+    "runner_scope": "actual native shell through the Runner daemon with isolated HTTP fixture",
+    "runner_pass_events": 21,
+    "runner_log_sha256": "af3ff644531fc65ef22435b954e4f95cc2b415c32a96af5c3b11f4f7ebc6d31d",
+    "storage_pass_events": 192,
+    "storage_environment_skips": 234,
+    "storage_log_sha256": "1dacc71070843317cbdbc88e24602ff91f22081ad722db4a5adc8ff07221570b",
+    "overall_runner_package": "full local attempt stopped at the panel browser test with its Docker CLI unresponsive",
+    "full_runner_browser_test": "stopped own runner.test and its unresponsive docker CLI; Docker service was untouched",
+    "short_suite": "failed four existing Runner scenarios and reached the three-minute package timeout in a repository-cache test",
+    "baseline": {
+      "source": "4dea375d4726c1048bcd6172ecf63232ec974d7e",
+      "immediate_workspace_cleanup_timeouts_reproduced": 2,
+      "pause_retry_busy_reproduced_on_one_of_three_repeats": true,
+      "pool_run_timeout_reproduced": true,
+      "log_sha256": {
+        "cleanup": "e99059d3555fc70639304f86deb5c365920c5046495c62778162a179a9f83a5d",
+        "pause_retry": "ab2488a0f62f43625beb584f7053f5c236f14ec1059b31d32298a93bec7052ad",
+        "pool": "25f349d6ddd9a4494c7fd1b1c98a348382910023d0832b917d5347a11bbe0037"
+      }
+    }
+  },
+  "proof": [
+    "root family handoff preserves the original slot and fenced Worker authority",
+    "ScyllaDB checks both deadlines on each live Runner mutation",
+    "renewals work during preparation and execution, replay the original deadline, and reject stale or changed heartbeats",
+    "workspace preparation can fail before start; successful completion requires a start, zero exit code, and a valid workspace identity",
+    "terminal result can be acknowledged exactly after takeover; late replacement is refused and the successor can recover the original result",
+    "expired Runner lease and detached child deny execution under a live root Worker",
+    "real shell through the local Runner daemon reads the shared root workspace and reports a child output under the same workspace identity"
+  ],
+  "remaining": [
+    "route from production Worker and authenticated Runner APIs and recover a lost claim response across process restarts",
+    "settle node state and validated artifacts, send for approval and write back the original task",
+    "final authenticated migration and rollback, physical dual RF3 and exact-source Platform gate"
+  ]
+}

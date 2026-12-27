@@ -1,0 +1,105 @@
+{
+  "source_commit": "dd481d4264963373b1b6c02bea16668b10211e03",
+  "platform_run": 52064181975,
+  "job": 160983879783,
+  "artifacts": {
+    "execution-scylla-native-return-evidence": {
+      "id": 17959590089,
+      "digest": "sha256:4c0a4cf371f97168348cafdd1e3d1492eeb20dd8fddfb004c7d03cf6d91f38ba",
+      "size_in_bytes": 10062
+    },
+    "execution-scylla-native-return-go-coverage-arm64": {
+      "id": 17958618728,
+      "digest": "sha256:6433113e3a938d1dd0c2c6486be844b81821ba2d1800e4fbe29aa2ab654cf2b4",
+      "size_in_bytes": 2669235
+    }
+  },
+  "go_version": "go1.26.12 linux/arm64",
+  "native_return": {
+    "test": "TestMySQLScyllaReverseNativeIssueDispatch",
+    "fixture_exit": 0,
+    "required_passes": [
+      "TestMySQLScyllaReverseNativeIssueDispatch",
+      "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority",
+      "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority/ordinary_runtime",
+      "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority/overgrant_refusal"
+    ],
+    "skipped": 0,
+    "checks": {
+      "runner_http": true,
+      "cutover_authority": true,
+      "cutover_overgrant": true,
+      "cutover_restart": true
+    },
+    "cleaned_up": true,
+    "cleanup_receipts": [
+      "owned_mysql_containers_remaining=0",
+      "owned_mysql_networks_remaining=0",
+      "scylla_cleanup=0",
+      "test_exit=0 harness_exit=0 cleanup_exit=0"
+    ],
+    "fixture_locations": [],
+    "passed": true
+  },
+  "report_history": {
+    "test": "TestMySQLScyllaIssueDispatchReportHistory",
+    "fixture_exit": 0,
+    "checks": {
+      "historical_insight": true,
+      "same_runner": true,
+      "ordinary_runtime": true,
+      "report_directory": true,
+      "report_scope": true,
+      "insight": true,
+      "native_report": true,
+      "scoped_run_census": true,
+      "original_runs": true,
+      "mixed_insight": true,
+      "business_report": true
+    },
+    "skipped": 0,
+    "failed": 0,
+    "cleaned_up": true,
+    "passed": true
+  },
+  "additional_fixture_pass_and_cleanup_verified": [
+    "report-history",
+    "report-history-v2",
+    "cancelled-unclaimed",
+    "reverse-rows-settled",
+    "reverse-rows-unsettled",
+    "reverse-rows-wrong-index",
+    "reverse-rows-changed-prior-task",
+    "reverse-rows-shell-chain"
+  ],
+  "required_process_coverage_covered_statements": {
+    "internal/executionstorage/mysql_migration_scylla_return_post_write.go": 149,
+    "internal/executionstorage/mysql_migration_scylla_reverse_insight.go": 38,
+    "internal/httpapi/business_historical_mr.go": 36,
+    "internal/runstore/scylladb/business_frozen_historical_mr.go": 64,
+    "internal/runstore/scylladb/business_report.go": 67,
+    "internal/runstore/scylladb/business_report_evidence.go": 98,
+    "internal/runstore/scylladb/catalog_business_report_issues.go": 33,
+    "internal/runstore/scylladb/catalog_business_report_projects.go": 31,
+    "internal/runstore/scylladb/catalog_business_report_runs.go": 44,
+    "internal/runstore/scylladb/catalog_cutover_business_domains.go": 127,
+    "internal/runstore/scylladb/cutover_business_insight.go": 23,
+    "internal/runstore/scylladb/cutover_business_report_archive.go": 48,
+    "internal/runstore/scylladb/cutover_report_original_runs.go": 23,
+    "internal/runstore/scylladb/cutover_report_run_partition.go": 26,
+    "internal/runstore/scylladb/insight_execution_write.go": 121,
+    "internal/runstore/scylladb/insight_management.go": 93,
+    "internal/runstore/scylladb/mysql_project_cutover_business_domains.go": 129,
+    "internal/runstore/scylladb/mysql_project_cutover_runtime.go": 227,
+    "internal/runstore/scylladb/mysql_project_handoff.go": 169,
+    "internal/runstore/scylladb/mysql_project_report_reverse.go": 84,
+    "internal/runstore/scylladb/mysql_project_restore.go": 178,
+    "internal/runstore/scylladb/mysql_project_reverse_chain.go": 41,
+    "internal/runstore/scylladb/mysql_project_reverse_indexes.go": 30,
+    "internal/runstore/scylladb/mysql_project_reverse_reconciliation.go": 341,
+    "internal/runstore/scylladb/mysql_project_reverse_runs.go": 183,
+    "internal/runstore/scylladb/mysql_project_reverse_tasks.go": 169,
+    "internal/runstore/scylladb/mysql_project_stage.go": 184
+  },
+  "scope": "Authenticated ScyllaDB and MySQL migration fixtures on Linux ARM64."
+}

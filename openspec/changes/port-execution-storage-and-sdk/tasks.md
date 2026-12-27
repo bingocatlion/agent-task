@@ -316,7 +316,8 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 容量脚本 7ea1d8e7 为新建和重放写入记录服务端 p95、p99 对应的实际请求和阶段耗时。客户端往返单列。达到门槛的样本单独计数，证据不足沿用原判定。容量与多数派恢复脚本的 21 项本地合约测试通过。 [诊断提交](https://github.com/bingocatlion/agent-task/commit/7ea1d8e7594d0f08d0d127952f65e30d008a901e)
   - 进化策略的 2 项托管回归均通过。成员降权后系统保留失败回放并停止继续修正。平台管理员无法强制发布正在执行的灰度。 [灰度回归](https://github.com/bingocatlion/agent-task/actions/runs/51208459257) [降权回归](https://github.com/bingocatlion/agent-task/actions/runs/51211587029)
 - [ ] 4.4 Validate export, import, audit and rollback with real MySQL source data.
-  - ScyllaDB v42 嵌套 Run 回切仍需验收。离线回迁目前只接收经审计的 v25 或 v26 源目录，v42 运行后新增的家族状态必须使用新的封存格式。验收需要从原派发键核对根 Run、子 Run、Runner 尝试、审批和清理凭证，并拒绝分离的子索引和未结算家族。使用真实 MySQL 在隔离候选库验证一次性暂存、故障回滚和断开源库后的独立读回。
+  - ScyllaDB 嵌套 Run 回切仍需验收。普通运行目录在 v42 已具备嵌套执行能力，MySQL 切换路径的 v42 是原生报表目录。候选 `855a502e` 增加读取后者精确审计并规划 v43 至 v46 的只读命令。本地通过目录前缀、作用域及版本错配测试，认证双库专项正在运行。嵌套运行的离线封存与 SQL 暂存仍需实现和验证。 [切换目录专项](https://github.com/bingocatlion/agent-task/actions/runs/52171360662)
+  - 离线回迁目前只接收经审计的 v25 或 v26 源目录。新的封存格式需要从原派发键核对根 Run、子 Run、Runner 尝试、审批和清理凭证，并拒绝分离的子索引和未结算家族。使用真实 MySQL 在隔离候选库验证一次性暂存、故障回滚和断开源库后的独立读回。
   - dd481d42 的 Linux 同提交专项通过 MongoDB 原生需求写入后的 MySQL 回迁授权，核对了受限 Worker 的接管证据。已按摘要独立复核测试回执和实际 CLI 覆盖制品，确认源端回迁、运行时授权和回迁写入三处代码命中，夹具及清理退出码均为 0。 [回迁验收](https://github.com/bingocatlion/agent-task/actions/runs/52064181975/job/160983879995) [回执](mongodb-mysql-native-issue-roundtrip-verification-receipt.json)
   - 728100ea 的 Linux amd64 认证专项已通过 MongoDB 原生需求反向封存、暂存、重放和独立读回，夹具与清理均退出 0。83434f93 整仓第二次运行的 MongoDB 暂存和回切授权也通过。fad0ac52 使用原生 macOS ARM64 的 MongoDB 8.0.32 单成员副本集及两套 MySQL 8.4.13 补跑同一回迁，耗时 6.84 秒，三套夹具均停止。最终集成证据待同提交 CI。 [Linux 专项](https://github.com/bingocatlion/agent-task/actions/runs/52037312049) [Linux 授权复跑](https://github.com/bingocatlion/agent-task/actions/runs/52006504557/job/160885325569)
   - 728100ea 为 MongoDB 原生需求回迁的封存拒绝增加固定原因码。测试确认回执保留失败状态并过滤附加输出。本地夹具未执行完整认证回迁。 [认证真库回迁专项](https://github.com/bingocatlion/agent-task/actions/runs/52037312049)

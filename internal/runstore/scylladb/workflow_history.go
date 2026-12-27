@@ -12,6 +12,7 @@ import (
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/workflowstore"
 
 	"github.com/gocql/gocql"
 )
@@ -187,7 +188,7 @@ func (r *WorkflowsRepo) workflowHistoryHead(ctx context.Context, id string, expe
 	if err != nil {
 		return workflowRow{}, err
 	}
-	if err := checkWorkflowSnapshot(expected, definition); err != nil {
+	if err := workflowstore.CheckSnapshot(expected, definition); err != nil {
 		return workflowRow{}, err
 	}
 	return head, nil
@@ -231,7 +232,7 @@ func (r *WorkflowsRepo) restoreWorkflowRevision(revisionID string, expected *dom
 		if err != nil {
 			return domain.WorkflowDefinition{}, err
 		}
-		if err := checkWorkflowSnapshot(expected, old); err != nil {
+		if err := workflowstore.CheckSnapshot(expected, old); err != nil {
 			return domain.WorkflowDefinition{}, err
 		}
 		saved, err := r.row(ctx, address.id, address.generic, address.revision)

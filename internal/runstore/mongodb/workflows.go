@@ -22,6 +22,7 @@ const (
 )
 
 var _ workflowstore.Store = (*WorkflowsRepo)(nil)
+var _ workflowstore.SnapshotStore = (*WorkflowsRepo)(nil)
 var _ workflowstore.ContextReader = (*WorkflowsRepo)(nil)
 var _ workflowstore.Templates = (*WorkflowsRepo)(nil)
 var _ workflowstore.BundleReader = (*WorkflowsRepo)(nil)

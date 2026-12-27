@@ -138,14 +138,52 @@ func (r *WorkflowsRepo) DeleteWorkflow(id string) error {
 }
 
 func (r *WorkflowsRepo) PublishWorkflow(id string) (domain.WorkflowDefinition, error) {
+	return r.publishWorkflow(workflowKey{ID: id}, nil)
+}
+
+func (r *WorkflowsRepo) PublishWorkflowForSnapshot(expected domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
+	return r.publishWorkflow(workflowKey{ID: expected.ID, Generic: expected.Generic}, &expected)
+}
+
+func (r *WorkflowsRepo) publishWorkflow(key workflowKey, expected *domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
 	return transaction(context.Background(), r.db.Client(), func(ctx context.Context) (domain.WorkflowDefinition, error) {
-		doc, old, err := r.lockLiveWorkflow(ctx, workflowKey{ID: id})
-		if err != nil || !workflowstore.NeedsPublish(old) {
-			return old, err
+		selected := key
+		if expected != nil {
+			doc, err := r.resolveWorkflowDoc(ctx, key.ID)
+			if errors.Is(err, mongo.ErrNoDocuments) {
+				return domain.WorkflowDefinition{}, apperr.New(apperr.NotFound, "workflow not found")
+			}
+			if err != nil {
+				return domain.WorkflowDefinition{}, err
+			}
+			selected = doc.ID
+		}
+		doc, old, err := r.lockLiveWorkflow(ctx, selected)
+		if err != nil {
+			return domain.WorkflowDefinition{}, err
+		}
+		if err := workflowstore.CheckSnapshot(expected, old); err != nil {
+			return domain.WorkflowDefinition{}, err
+		}
+		if !workflowstore.NeedsPublish(old) {
+			return old, nil
 		}
 		next := old
 		next.Version, next.Status = workflowstore.NextVersion(old), "published"
-		return r.editWorkflow(ctx, doc, old, next, true)
+		if !selected.Generic {
+			return r.editWorkflow(ctx, doc, old, next, true)
+		}
+		template, err := doc.template()
+		if err != nil {
+			return domain.WorkflowDefinition{}, err
+		}
+		next.Revision, next.PublishedRevision = old.Revision+1, old.Revision+1
+		next.UpdatedAt = time.Now().UTC()
+		if err := r.validateWorkflow(ctx, next); err != nil {
+			return domain.WorkflowDefinition{}, err
+		}
+		template.Workflow = next
+		return next, r.writeWorkflowDoc(ctx, doc, next, template, true)
 	})
 }
 
@@ -280,23 +318,5 @@ func (r *WorkflowsRepo) editGenericWorkflow(ctx context.Context, doc workflowDoc
 }
 
 func (r *WorkflowsRepo) PublishGenericWorkflow(id string) (domain.WorkflowDefinition, error) {
-	return transaction(context.Background(), r.db.Client(), func(ctx context.Context) (domain.WorkflowDefinition, error) {
-		doc, old, err := r.lockLiveWorkflow(ctx, workflowKey{ID: strings.TrimSpace(id), Generic: true})
-		if err != nil || !workflowstore.NeedsPublish(old) {
-			return old, err
-		}
-		template, err := doc.template()
-		if err != nil {
-			return domain.WorkflowDefinition{}, err
-		}
-		next := old
-		next.Version, next.Status = workflowstore.NextVersion(old), "published"
-		next.Revision, next.PublishedRevision = old.Revision+1, old.Revision+1
-		next.UpdatedAt = time.Now().UTC()
-		if err := r.validateWorkflow(ctx, next); err != nil {
-			return domain.WorkflowDefinition{}, err
-		}
-		template.Workflow = next
-		return next, r.writeWorkflowDoc(ctx, doc, next, template, true)
-	})
+	return r.publishWorkflow(workflowKey{ID: strings.TrimSpace(id), Generic: true}, nil)
 }

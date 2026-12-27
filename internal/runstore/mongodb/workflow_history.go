@@ -12,6 +12,7 @@ import (
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/workflowstore"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -68,13 +69,33 @@ func workflowHistoryScope(doc workflowDoc, projectID string) bson.D {
 		{Key: "generation", Value: doc.Generation}, {Key: "project_id", Value: projectID}}
 }
 
+func (r *WorkflowsRepo) workflowHistoryHead(ctx context.Context, id string, expected *domain.WorkflowDefinition) (workflowDoc, domain.WorkflowDefinition, error) {
+	doc, err := r.resolveWorkflowDoc(ctx, id)
+	if err != nil {
+		return workflowDoc{}, domain.WorkflowDefinition{}, err
+	}
+	wf, err := doc.definition()
+	if err != nil {
+		return workflowDoc{}, domain.WorkflowDefinition{}, err
+	}
+	return doc, wf, workflowstore.CheckSnapshot(expected, wf)
+}
+
 func (r *WorkflowsRepo) WorkflowRevisions(workflowID string) []domain.DefinitionRevision {
+	revisions, err := r.workflowRevisions(workflowID, nil)
+	if err != nil {
+		return []domain.DefinitionRevision{}
+	}
+	return revisions
+}
+
+func (r *WorkflowsRepo) WorkflowRevisionsForSnapshot(expected domain.WorkflowDefinition) ([]domain.DefinitionRevision, error) {
+	return r.workflowRevisions(expected.ID, &expected)
+}
+
+func (r *WorkflowsRepo) workflowRevisions(workflowID string, expected *domain.WorkflowDefinition) ([]domain.DefinitionRevision, error) {
 	revisions, err := transaction(context.Background(), r.db.Client(), func(ctx context.Context) ([]domain.DefinitionRevision, error) {
-		doc, err := r.resolveWorkflowDoc(ctx, workflowID)
-		if err != nil {
-			return nil, err
-		}
-		wf, err := doc.definition()
+		doc, wf, err := r.workflowHistoryHead(ctx, workflowID, expected)
 		if err != nil {
 			return nil, err
 		}
@@ -90,28 +111,37 @@ func (r *WorkflowsRepo) WorkflowRevisions(workflowID string) []domain.Definition
 		}
 		out := make([]domain.DefinitionRevision, 0, len(docs))
 		for _, doc := range docs {
-			if _, err := doc.definition(); err == nil {
-				out = append(out, doc.revision())
+			if _, err := doc.definition(); err != nil {
+				if expected != nil {
+					return nil, err
+				}
+				continue
 			}
+			out = append(out, doc.revision())
 		}
 		return out, nil
 	})
-	if err != nil {
-		return []domain.DefinitionRevision{}
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, apperr.New(apperr.NotFound, "workflow not found")
 	}
-	return revisions
+	return revisions, err
 }
 
 func (r *WorkflowsRepo) WorkflowRevision(workflowID, revisionID string) (domain.DefinitionRevision, bool) {
+	revision, found, err := r.workflowRevision(workflowID, revisionID, nil)
+	return revision, found && err == nil
+}
+
+func (r *WorkflowsRepo) WorkflowRevisionForSnapshot(expected domain.WorkflowDefinition, revisionID string) (domain.DefinitionRevision, bool, error) {
+	return r.workflowRevision(expected.ID, revisionID, &expected)
+}
+
+func (r *WorkflowsRepo) workflowRevision(workflowID, revisionID string, expected *domain.WorkflowDefinition) (domain.DefinitionRevision, bool, error) {
 	if strings.TrimSpace(revisionID) == "" {
-		return domain.DefinitionRevision{}, false
+		return domain.DefinitionRevision{}, false, nil
 	}
 	revision, err := transaction(context.Background(), r.db.Client(), func(ctx context.Context) (domain.DefinitionRevision, error) {
-		doc, err := r.resolveWorkflowDoc(ctx, workflowID)
-		if err != nil {
-			return domain.DefinitionRevision{}, err
-		}
-		wf, err := doc.definition()
+		doc, wf, err := r.workflowHistoryHead(ctx, workflowID, expected)
 		if err != nil {
 			return domain.DefinitionRevision{}, err
 		}
@@ -125,10 +155,21 @@ func (r *WorkflowsRepo) WorkflowRevision(workflowID, revisionID string) (domain.
 		}
 		return saved.revision(), nil
 	})
-	return revision, err == nil
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return domain.DefinitionRevision{}, false, nil
+	}
+	return revision, err == nil, err
 }
 
 func (r *WorkflowsRepo) RestoreWorkflowRevision(revisionID string) (domain.WorkflowDefinition, error) {
+	return r.restoreWorkflowRevision(revisionID, nil)
+}
+
+func (r *WorkflowsRepo) RestoreWorkflowRevisionForSnapshot(expected domain.WorkflowDefinition, revisionID string) (domain.WorkflowDefinition, error) {
+	return r.restoreWorkflowRevision(revisionID, &expected)
+}
+
+func (r *WorkflowsRepo) restoreWorkflowRevision(revisionID string, expected *domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
 	notFound := apperr.New(apperr.NotFound, "revision not found")
 	if strings.TrimSpace(revisionID) == "" {
 		return domain.WorkflowDefinition{}, notFound
@@ -142,6 +183,9 @@ func (r *WorkflowsRepo) RestoreWorkflowRevision(revisionID string) (domain.Workf
 		if err != nil {
 			return domain.WorkflowDefinition{}, err
 		}
+		if expected != nil && (expected.ID != saved.WorkflowID || expected.Generic != saved.Generic) {
+			return domain.WorkflowDefinition{}, notFound
+		}
 		effective, err := r.resolveWorkflowDoc(ctx, saved.WorkflowID)
 		if errors.Is(err, mongo.ErrNoDocuments) || err == nil && (effective.ID.Generic != saved.Generic || effective.Generation != saved.Generation || effective.Deleted) {
 			return domain.WorkflowDefinition{}, notFound
@@ -151,6 +195,9 @@ func (r *WorkflowsRepo) RestoreWorkflowRevision(revisionID string) (domain.Workf
 		}
 		doc, old, err := r.lockLiveWorkflow(ctx, effective.ID)
 		if err != nil {
+			return domain.WorkflowDefinition{}, err
+		}
+		if err := workflowstore.CheckSnapshot(expected, old); err != nil {
 			return domain.WorkflowDefinition{}, err
 		}
 		if doc.Generation != saved.Generation || old.ProjectID != saved.ProjectID {

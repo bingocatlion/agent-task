@@ -380,7 +380,7 @@ func (r *WorkflowsRepo) publishWorkflow(id string, generic bool, expected *domai
 		if err != nil {
 			return domain.WorkflowDefinition{}, err
 		}
-		if err := checkWorkflowSnapshot(expected, old); err != nil {
+		if err := workflowstore.CheckSnapshot(expected, old); err != nil {
 			return domain.WorkflowDefinition{}, err
 		}
 		if !workflowstore.NeedsPublish(old) {
@@ -393,14 +393,6 @@ func (r *WorkflowsRepo) publishWorkflow(id string, generic bool, expected *domai
 		next.Version, next.Status = workflowstore.NextVersion(old), "published"
 		return r.editWorkflow(ctx, current, next, nil, false, true, fence)
 	})
-}
-
-func checkWorkflowSnapshot(expected *domain.WorkflowDefinition, current domain.WorkflowDefinition) error {
-	if expected != nil && (expected.ID != current.ID || expected.ProjectID != current.ProjectID ||
-		expected.Generic != current.Generic || expected.Shared != current.Shared || expected.Revision != current.Revision) {
-		return workflowstore.RevisionConflict(current.Revision)
-	}
-	return nil
 }
 
 func mutateWorkflow[T any](mutate func(context.Context) (T, error)) (T, error) {

@@ -44,6 +44,16 @@ type SnapshotStore interface {
 	PublishWorkflowForSnapshot(workflow domain.WorkflowDefinition) (domain.WorkflowDefinition, error)
 }
 
+// CheckSnapshot rejects a workflow whose identity, authorization scope, or
+// revision no longer matches the definition used for authorization.
+func CheckSnapshot(expected *domain.WorkflowDefinition, current domain.WorkflowDefinition) error {
+	if expected != nil && (expected.ID != current.ID || expected.ProjectID != current.ProjectID ||
+		expected.Generic != current.Generic || expected.Shared != current.Shared || expected.Revision != current.Revision) {
+		return RevisionConflict(current.Revision)
+	}
+	return nil
+}
+
 // SnapshotDeleter removes only the definition the caller authorized.
 type SnapshotDeleter interface {
 	DeleteWorkflowForSnapshot(ctx context.Context, workflow domain.WorkflowDefinition) error

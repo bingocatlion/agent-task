@@ -83,6 +83,83 @@ func TestMongoWorkflowConcurrentSavePublishAndRestore(t *testing.T) {
 	requireCount(t, ctx, store.db.Collection(workflowRevisions), bson.D{{Key: "workflow_id", Value: id}}, 3)
 }
 
+func TestMongoWorkflowHistoryAndReleaseRequireAuthorizedSnapshot(t *testing.T) {
+	ctx, store := newMongoWorkflowFixture(t, WorkflowLookups{})
+	const id, previousProject, nextProject = "mongo-workflow-authorized-snapshot", "workflow-source", "workflow-destination"
+	initial := saveMongoWorkflow(t, store, domain.WorkflowDefinition{
+		ID: id, ProjectID: previousProject, Name: "Original project workflow", AutoSelectSandbox: true,
+	})
+	firstDraft := initial
+	firstDraft.Description = "Authorized draft"
+	authorized := saveMongoWorkflow(t, store, firstDraft)
+	originalHistory, err := store.WorkflowRevisionsForSnapshot(authorized)
+	if err != nil || len(originalHistory) != 1 || originalHistory[0].Revision != initial.Revision {
+		t.Fatalf("read authorized history: %v, entries = %d", err, len(originalHistory))
+	}
+
+	moving := authorized
+	moving.ProjectID, moving.Description = nextProject, "Moved draft"
+	moved := saveMongoWorkflow(t, store, moving)
+	editing := moved
+	editing.Description = "Destination draft"
+	current := saveMongoWorkflow(t, store, editing)
+	destinationHistory, err := store.WorkflowRevisionsForSnapshot(current)
+	if err != nil || len(destinationHistory) != 1 || destinationHistory[0].Revision != moved.Revision {
+		t.Fatalf("destination history included a source-project revision: %v, entries = %d", err, len(destinationHistory))
+	}
+	revisionID := destinationHistory[0].ID
+	if _, found, err := store.WorkflowRevisionForSnapshot(current, originalHistory[0].ID); err != nil || found {
+		t.Fatalf("destination could read private source history: %v, found = %t", err, found)
+	}
+	if _, err := store.WorkflowRevisionsForSnapshot(authorized); err == nil {
+		t.Fatal("history listing accepted the source authorization after the move")
+	} else {
+		mustMongoProjectError(t, err, apperr.Conflict)
+	}
+	if _, found, err := store.WorkflowRevisionForSnapshot(authorized, revisionID); found {
+		t.Fatal("read returned destination history under source authorization")
+	} else {
+		mustMongoProjectError(t, err, apperr.Conflict)
+	}
+	_, err = store.PublishWorkflowForSnapshot(authorized)
+	mustMongoProjectError(t, err, apperr.Conflict)
+	_, err = store.RestoreWorkflowRevisionForSnapshot(authorized, revisionID)
+	mustMongoProjectError(t, err, apperr.Conflict)
+	_, err = store.RestoreWorkflowRevisionForSnapshot(current, originalHistory[0].ID)
+	mustMongoProjectError(t, err, apperr.NotFound)
+	requireCount(t, ctx, store.db.Collection(workflowRevisions), bson.D{{Key: "workflow_id", Value: id}}, 3)
+	still, found := store.Workflow(id)
+	if !found || still.ProjectID != nextProject || still.Revision != current.Revision || still.Status != "draft" {
+		t.Fatalf("denied operations changed the destination workflow: %+v", still)
+	}
+	published, err := store.PublishWorkflowForSnapshot(current)
+	if err != nil || published.ProjectID != nextProject || published.PublishedRevision != current.Revision+1 {
+		t.Fatalf("publish current authorized snapshot: %+v, %v", published, err)
+	}
+	_, err = store.RestoreWorkflowRevisionForSnapshot(current, revisionID)
+	mustMongoProjectError(t, err, apperr.Conflict)
+	restored, err := store.RestoreWorkflowRevisionForSnapshot(published, revisionID)
+	if err != nil || restored.ProjectID != nextProject || restored.Revision != published.Revision+1 || restored.Description != moved.Description {
+		t.Fatalf("restore current authorized snapshot: %+v, %v", restored, err)
+	}
+
+	if err := store.PutGenericTemplate(workflowstore.GenericTemplate{Workflow: domain.WorkflowDefinition{
+		ID: id, Name: "Reserved template", AutoSelectSandbox: true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.PublishWorkflowForSnapshot(restored)
+	mustMongoProjectError(t, err, apperr.Conflict)
+	generic, found := store.Workflow(id)
+	if !found || !generic.Generic {
+		t.Fatal("the generic catalog did not become authoritative")
+	}
+	generic, err = store.PublishWorkflowForSnapshot(generic)
+	if err != nil || !generic.Generic || generic.Status != "published" {
+		t.Fatalf("publish authorized generic template: %+v, %v", generic, err)
+	}
+}
+
 func TestMongoWorkflowGenericBundleLegacyCollisionAndHistory(t *testing.T) {
 	ctx, store := newMongoWorkflowFixture(t, WorkflowLookups{})
 	const id = "mongo-reserved-template"

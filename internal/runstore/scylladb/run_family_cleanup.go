@@ -55,49 +55,67 @@ func (r *RunsRepo) readFamilyCleanup(ctx context.Context, runID string) (runFami
 	if err != nil {
 		return runFamilyHead{}, domain.Run{}, nil, err
 	}
-	head, err := r.families.readHead(ctx, runID)
-	if err != nil {
-		return head, domain.Run{}, nil, err
+	for range workerClaimCASAttempts {
+		head, err := r.families.readHead(ctx, runID)
+		if err != nil {
+			return head, domain.Run{}, nil, err
+		}
+		run, err := r.families.readGraph(ctx, head, runID)
+		if err != nil {
+			return head, run, nil, err
+		}
+		if !validFamilyRoot(run) || head.runner != handoff.Slot.RunnerID || head.project != source.project {
+			return head, run, nil, ErrRunFamilyHandoffConflict
+		}
+		body, err := r.families.payload(ctx, head.root, runFamilyCleanupKind, runFamilyCleanupKey)
+		if errors.Is(err, gocql.ErrNotFound) {
+			return head, run, nil, nil
+		}
+		if err != nil {
+			return head, run, nil, err
+		}
+		// The release acknowledgement and graph change in the same CAS.
+		// A serial read of either row can still straddle that CAS with a
+		// subsequent read of the other row. Validate only one version.
+		current, err := r.families.readHead(ctx, runID)
+		if err != nil {
+			return head, run, nil, err
+		}
+		if current.version != head.version {
+			continue
+		}
+		cleanup, err := decodeFamilyCleanup(head, run, handoff.Slot, body)
+		return head, run, cleanup, err
 	}
-	run, err := r.families.readGraph(ctx, head, runID)
-	if err != nil {
-		return head, run, nil, err
-	}
-	if !validFamilyRoot(run) || head.runner != handoff.Slot.RunnerID || head.project != source.project {
-		return head, run, nil, ErrRunFamilyHandoffConflict
-	}
-	body, err := r.families.payload(ctx, head.root, runFamilyCleanupKind, runFamilyCleanupKey)
-	if errors.Is(err, gocql.ErrNotFound) {
-		return head, run, nil, nil
-	}
-	if err != nil {
-		return head, run, nil, err
-	}
+	return runFamilyHead{}, domain.Run{}, nil, ErrRunCommitUnknown
+}
+
+func decodeFamilyCleanup(head runFamilyHead, run domain.Run, ticket FixedAdmissionTicket, body []byte) (*runFamilyCleanup, error) {
 	var cleanup runFamilyCleanup
-	if len(body) > 4096 || json.Unmarshal(body, &cleanup) != nil || cleanup.Held != handoff.Slot ||
+	if len(body) > 4096 || json.Unmarshal(body, &cleanup) != nil || cleanup.Held != ticket ||
 		cleanup.RunRevision <= 0 || cleanup.Generation <= 0 || cleanup.Generation > head.lease.Generation ||
 		cleanup.PreparedMS <= 0 || !domain.TerminalRunStatus(run.Status) || run.HasActiveNode() ||
 		cleanup.Identity != "" && !domain.ValidRunnerWorkspaceIdentity(cleanup.Identity) {
-		return head, run, nil, ErrFixedAdmissionCleanupRequired
+		return nil, ErrFixedAdmissionCleanupRequired
 	}
 	if receipt := cleanup.Receipt; receipt != nil {
 		if cleanup.Identity == "" || receipt.TaskVersion <= 0 || receipt.TaskOperation == (gocql.UUID{}) ||
 			receipt.CompletedMS <= 0 || !domain.ValidRunnerWorkspaceIdentity(receipt.WorkspaceCleanupWitness) ||
 			receipt.ReleaseOperation != cleanup.releaseOperation() {
-			return head, run, nil, ErrFixedAdmissionCleanupRequired
+			return nil, ErrFixedAdmissionCleanupRequired
 		}
 	}
 	if cleanup.Released == nil {
 		if run.Revision != cleanup.RunRevision || run.AdmissionState != FixedAdmissionHeld || !run.WorkspaceCleanedAt.IsZero() {
-			return head, run, nil, ErrFixedAdmissionCleanupRequired
+			return nil, ErrFixedAdmissionCleanupRequired
 		}
 	} else if !cleanup.authorizes(*cleanup.Released) || run.Revision <= cleanup.RunRevision ||
 		run.AdmissionState != FixedAdmissionReleased ||
 		cleanup.Receipt != nil && run.WorkspaceCleanedAt.UnixMilli() != cleanup.Receipt.CompletedMS ||
 		cleanup.Receipt == nil && !run.WorkspaceCleanedAt.IsZero() {
-		return head, run, nil, ErrFixedAdmissionCleanupRequired
+		return nil, ErrFixedAdmissionCleanupRequired
 	}
-	return head, run, &cleanup, nil
+	return &cleanup, nil
 }
 
 // familyCleanupWorkspace checks the full root partition, including old task

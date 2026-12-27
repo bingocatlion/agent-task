@@ -625,8 +625,27 @@ func verifyScyllaFamilyCleanup(t *testing.T, ctx context.Context, coordinator *F
 		if _, err := coordinator.PromoteNativeRunner(ctx, held.RunnerID); err != nil {
 			t.Fatalf("a successor did not acknowledge the original release: %v", err)
 		}
-	} else if err := reconcile(); err != nil {
-		t.Fatal(err)
+	} else {
+		// Exercise dispatch reads while the cleanup acknowledgement changes
+		// both the graph revision and the Runner release proof.
+		terminal := read()
+		started := make(chan struct{})
+		polled := make(chan error, 1)
+		go func() {
+			close(started)
+			for range 20 {
+				if _, err := coordinator.FamilyDispatchSettled(ctx, terminal); err != nil {
+					polled <- err
+					return
+				}
+			}
+			polled <- nil
+		}()
+		<-started
+		releaseErr := reconcile()
+		if err := errors.Join(releaseErr, <-polled); err != nil {
+			t.Fatalf("release or concurrent dispatch lookup failed: %v", err)
+		}
 	}
 	checkSettled(true)
 	settled := read()

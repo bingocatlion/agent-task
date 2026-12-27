@@ -43,7 +43,7 @@ func (h *assistantHandlers) workspaceRepositoryPrompt(s *AgentToolSession, root,
 	if s.ProjectID == "" {
 		return "", "", nil
 	}
-	repositories := workspaceRepositoryHints(h.repo, s.ProjectID)
+	repositories := h.workspaceRepositoryHints(s.ProjectID)
 	catalog := jsonObject(repositories)
 	sum := sha256.Sum256([]byte(s.ProjectID + "\n" + s.workspaceRun() + "\n" + catalog))
 	hash := hex.EncodeToString(sum[:])

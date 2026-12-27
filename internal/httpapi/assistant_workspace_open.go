@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"agentflow/internal/assetstore"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/repo"
@@ -57,7 +58,7 @@ func (h *agentToolGateway) workspaceOpenDescriptorFor(s *AgentToolSession) agent
 	}
 	if s.ProjectID == "" {
 		b.WriteString("\n\n个人对话可直接打开可写工作区，使用共享运行环境。workspaceRunId 只可切回本对话开过的工作区。")
-	} else if repos := workspaceRepositoryHints(h.repo, s.ProjectID); len(repos) > 0 {
+	} else if repos := h.workspaceRepositoryHints(s.ProjectID); len(repos) > 0 {
 		catalog := jsonObject(repos)
 		if len(catalog) <= workspaceRepositoryInlineBytes {
 			b.WriteString("\n\n当前项目登记的仓库（JSON 数据，供 git clone 参考）\n" + catalog)
@@ -84,10 +85,10 @@ func conversationSandboxKind(profile domain.SandboxProfile) string {
 // one it should use by default: empty without a preference or a sandbox of
 // that kind.
 func (h *agentToolGateway) conversationSandboxChoices(s *AgentToolSession) ([]domain.SandboxProfile, string) {
-	choices := h.repo.ConversationSandboxes(s.ProjectID)
+	choices := assetstore.ConversationSandboxes(h.sandboxStorage().Sandboxes(), s.ProjectID)
 	nativeAvailable := runtime.NativeSandboxAvailable
 	if s.ExecutionRunnerID != "" {
-		runner, _ := h.repo.Runner(s.ExecutionRunnerID)
+		runner, _ := h.runnerRegistry().Runner(s.ExecutionRunnerID)
 		nativeAvailable = runner.SupportsNativeSandbox
 	}
 	choices = slices.DeleteFunc(choices, func(profile domain.SandboxProfile) bool {
@@ -135,9 +136,12 @@ type workspaceRepositoryHint struct {
 	ProjectDefault bool   `json:"projectDefault,omitempty"`
 }
 
-func workspaceRepositoryHints(store *repo.Store, projectID string) []workspaceRepositoryHint {
-	project, _ := store.Project(projectID)
-	return projectRepositoryHints(store.Repositories(), projectID, strings.TrimSpace(project.DefaultRepositoryID))
+func (d deps) workspaceRepositoryHints(projectID string) []workspaceRepositoryHint {
+	project, ok := d.executionProject(projectID)
+	if !ok {
+		return []workspaceRepositoryHint{}
+	}
+	return projectRepositoryHints(d.repositoryStorage().Repositories(), projectID, strings.TrimSpace(project.DefaultRepositoryID))
 }
 
 func projectRepositoryHints(all []domain.Repository, projectID, defaultRepositoryID string) []workspaceRepositoryHint {
@@ -372,7 +376,7 @@ func (h *agentToolGateway) executionMachineLabel(runnerID string) string {
 	if runnerID == "" {
 		return "平台内置环境（cloud）"
 	}
-	if r, ok := h.repo.Runner(runnerID); ok && strings.TrimSpace(r.Name) != "" && r.Name != runnerID {
+	if r, ok := h.runnerRegistry().Runner(runnerID); ok && strings.TrimSpace(r.Name) != "" && r.Name != runnerID {
 		return fmt.Sprintf("执行机器 %s（%s）", r.Name, runnerID)
 	}
 	return fmt.Sprintf("执行机器 %s", runnerID)
@@ -497,7 +501,7 @@ func (h *agentToolGateway) bindConversationWorkspace(ctx context.Context, s *Age
 			}
 		}
 		if !reuse {
-			run, err := h.startConversationWorkspace(s, conv, wanted)
+			run, err := h.startConversationWorkspace(ctx, s, conv, wanted)
 			if err != nil {
 				return binding, err
 			}
@@ -573,15 +577,19 @@ func (h *agentToolGateway) workspaceSandboxIDsMatch(a, b string) bool {
 		return true
 	}
 	for _, id := range []string{a, b} {
-		if reserved, err := h.repo.IsReservedSandboxID(id); err != nil || !reserved {
+		if reserved, err := h.sandboxStorage().IsReservedSandboxID(id); err != nil || !reserved {
 			return false
 		}
 	}
 	return true
 }
 
-func (h *agentToolGateway) startConversationWorkspace(s *AgentToolSession, conv domain.AssistantSession, sandboxID string) (domain.Run, error) {
-	sandbox, err := h.repo.ResolveConversationSandbox(s.ProjectID, sandboxID)
+func (h *agentToolGateway) startConversationWorkspace(ctx context.Context, s *AgentToolSession, conv domain.AssistantSession, sandboxID string) (domain.Run, error) {
+	sandboxID = strings.TrimSpace(sandboxID)
+	if sandboxID == "" {
+		sandboxID = repo.GenericDockerSandboxID
+	}
+	sandbox, err := assetstore.LookupConversationSandbox(ctx, h.sandboxStorage(), s.ProjectID, sandboxID)
 	if err != nil {
 		return domain.Run{}, err
 	}

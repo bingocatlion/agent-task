@@ -984,6 +984,7 @@ jobs:
             .replay_failures == {} and .passed == [
               "TestCatalogApprovalUsesSelectedPostgres",
               "TestConversationDeliveryUsesSelectedPostgres",
+              "TestConversationWorkspaceUsesSelectedPostgres",
               "TestIssueClarifyUsesSelectedPostgres",
               "TestIssueDispatchUsesSelectedPostgres",
               "TestIssueHistoryUsesSelectedPostgres",
@@ -1129,6 +1130,7 @@ jobs:
               index("TestIssueDispatchUsesSelectedMySQL") != null and
               index("TestCatalogApprovalUsesSelectedMySQL") != null and
               index("TestConversationDeliveryUsesSelectedMySQL") != null and
+              index("TestConversationWorkspaceUsesSelectedMySQL") != null and
               index("TestIssueClarifyUsesSelectedMySQL") != null and
               index("TestSOPSelectionUsesSelectedMySQL") != null and
               index("TestTAPDUsesSelectedMySQL") != null and

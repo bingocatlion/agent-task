@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"agentflow/internal/assetstore"
 	"agentflow/internal/domain"
 )
 
@@ -19,10 +20,10 @@ func (e *Engine) StartConversationWorkspace(input string, actor domain.Telemetry
 		if actor.ResponsibleUserID <= 0 {
 			return domain.Run{}, fmt.Errorf("个人工作区需要登录用户")
 		}
-	} else if _, ok := e.repo.Project(actor.ProjectID); !ok {
+	} else if _, ok := e.executionProject(actor.ProjectID); !ok {
 		return domain.Run{}, fmt.Errorf("项目不存在")
 	}
-	if _, err := e.repo.ConversationSandbox(actor.ProjectID, sandboxID); err != nil {
+	if _, err := assetstore.LookupConversationSandbox(context.Background(), e.runtimeAssetReader(), actor.ProjectID, sandboxID); err != nil {
 		return domain.Run{}, err
 	}
 	wf := domain.WorkflowDefinition{ID: domain.ConversationWorkspaceWorkflowID, Name: "对话工作区", Version: 1, ProjectID: actor.ProjectID, SandboxProfileID: sandboxID, Nodes: []domain.WorkflowNode{}, Edges: []domain.WorkflowEdge{}}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentflow/internal/apperr"
+	"agentflow/internal/assetstore"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 	"agentflow/internal/runstore"
@@ -283,7 +284,7 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		sandbox = parent.WorkflowSnapshot.SandboxSnapshot
 		profile = sandbox.Profile
 	case workspace:
-		profile, err = e.repo.ConversationSandbox(executionContext.ProjectID, wf.SandboxProfileID)
+		profile, err = assetstore.LookupConversationSandbox(ctx, e.runtimeAssetReader(), executionContext.ProjectID, wf.SandboxProfileID)
 	case autoAssign && !fixedProjectAuto:
 		candidates, profile, sandboxSelection, err = e.prepareAutoAssign(ctx, wf, executionContext, repositories, input)
 	case wf.AutoSelectSandbox:

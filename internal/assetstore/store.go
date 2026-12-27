@@ -11,10 +11,14 @@ import (
 	"agentflow/internal/domain"
 )
 
+type SandboxLookup interface {
+	LookupWorkflowSandbox(ctx context.Context, id string) (domain.SandboxProfile, bool, error)
+}
+
 type SandboxCatalog interface {
+	SandboxLookup
 	Sandbox(id string) (domain.SandboxProfile, bool)
 	Sandboxes() []domain.SandboxProfile
-	LookupWorkflowSandbox(ctx context.Context, id string) (domain.SandboxProfile, bool, error)
 	IsReservedSandboxID(id string) (bool, error)
 	PutSandbox(profile domain.SandboxProfile) error
 	DeleteSandbox(id string) error
@@ -65,6 +69,7 @@ func ValidateWorkflowSandbox(ctx context.Context, workflow domain.WorkflowDefini
 }
 
 type RuntimeReader interface {
+	SandboxLookup
 	Agent(id string) (domain.AgentDefinition, bool)
 	Rules() []domain.RuleDefinition
 	Rule(id string) (domain.RuleDefinition, bool)
@@ -73,7 +78,6 @@ type RuntimeReader interface {
 	MCPServers() []domain.MCPServerDefinition
 	SkillFileContents(id string) map[string][]byte
 	MCPFileContents(id string) map[string][]byte
-	LookupWorkflowSandbox(ctx context.Context, id string) (domain.SandboxProfile, bool, error)
 }
 
 // RuntimeSnapshotFiles checks the scope and manifest of an already authorized

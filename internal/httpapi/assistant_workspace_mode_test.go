@@ -187,7 +187,7 @@ func TestLargeWorkspaceRepositoryCatalogReachableOnResumeAndRebuild(t *testing.T
 	if err := h.repo.PutProject(project); err != nil {
 		t.Fatal(err)
 	}
-	if size := len(jsonObject(workspaceRepositoryHints(h.repo, "workbench"))); size < 128<<10 {
+	if size := len(jsonObject(h.workspaceRepositoryHints("workbench"))); size < 128<<10 {
 		t.Fatalf("fixture is too small to exercise the Linux argument limit: %d", size)
 	}
 	root := t.TempDir()

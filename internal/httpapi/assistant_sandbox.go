@@ -3,6 +3,8 @@ package httpapi
 import (
 	"strings"
 
+	"agentflow/internal/assetstore"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -36,9 +38,9 @@ func (h *assistantHandlers) sessionSandbox(c *gin.Context) {
 	}
 	id := strings.TrimSpace(*body.SandboxProfileID)
 	if id != "" {
-		profile, err := h.repo.ConversationSandbox(s.ProjectID, id)
+		profile, err := assetstore.LookupConversationSandbox(c.Request.Context(), h.sandboxStorage(), s.ProjectID, id)
 		if err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
+			respond(c, err)
 			return
 		}
 		id = profile.ID

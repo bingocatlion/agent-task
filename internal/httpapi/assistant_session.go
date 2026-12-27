@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"agentflow/internal/assetstore"
 	"agentflow/internal/assistantstore"
 	"agentflow/internal/domain"
 
@@ -462,9 +463,9 @@ func (h *assistantHandlers) session(c *gin.Context) {
 			conv.SandboxProfileID = existing.SandboxProfileID
 		}
 		if existing.ID == "" && conv.SandboxProfileID != "" {
-			profile, err := h.repo.ConversationSandbox(conv.ProjectID, conv.SandboxProfileID)
+			profile, err := assetstore.LookupConversationSandbox(c.Request.Context(), h.sandboxStorage(), conv.ProjectID, conv.SandboxProfileID)
 			if err != nil {
-				c.JSON(400, gin.H{"error": err.Error()})
+				respond(c, err)
 				return
 			}
 			conv.SandboxProfileID = profile.ID

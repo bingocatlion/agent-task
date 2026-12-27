@@ -441,6 +441,7 @@ func registerFixedRunnerMachineRoutes(g *gin.Engine, runner *runnersHandlers, he
 		g.PUT(prefix+"/tasks/:id/output-file", runner.runnerTaskOutputFile)
 		g.GET(prefix+"/tasks/:id/input-file", runner.runnerTaskInputFile)
 	}
+	registerFixedRunnerFamilyRoutes(g, runner)
 	g.GET("/runners/health", health)
 	g.GET("/runners/connect", runner.runnerControlConnect)
 	g.GET("/runners/tasks/:id", runner.runnerTaskGet)
@@ -462,6 +463,7 @@ func NewFixedRunnerLeaseHandler(registry runnerstore.Registry, tasks runnertasks
 	_ = g.SetTrustedProxies(nil)
 	g.Use(gin.Recovery(), securityHeaders())
 	registerFixedRunnerLeaseRoutes(g, "/runners", runner)
+	registerFixedRunnerFamilyRoutes(g, runner)
 	return g
 }
 

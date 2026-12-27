@@ -39,6 +39,7 @@ type RunnerTasksRepo struct {
 	registry                                 *RunnersRepo
 	cleanupRuns                              *RunsRepo
 	nativeRuns                               *RunsRepo
+	family                                   *runnerFamilyStores
 	authority, queue, byRun, catalog, active string
 	reaper                                   sync.Mutex
 	nextBucket                               int
@@ -68,6 +69,18 @@ func OpenRunnerTasksRepo(ctx context.Context, session *gocql.Session, keyspace s
 		repo.nativeRuns.nativeScripts = true
 		repo.nativeRuns.nativeCleanup = audit.Version >= catalogNativeCleanupVersion
 		repo.nativeRuns.nativeApprovals = audit.Version >= catalogNativeApprovalVersion
+	}
+	if isRunFamilyHandoffRelease(audit.History[audit.Version-1]) {
+		runs, err := OpenRunsRepo(ctx, session, keyspace)
+		if err != nil {
+			return nil, err
+		}
+		queue, err := OpenFixedAdmissionQueue(ctx, session, keyspace)
+		if err != nil {
+			return nil, err
+		}
+		repo.family = &runnerFamilyStores{runs: runs, admission: queue,
+			artifacts: &ArtifactsRepo{runs: runs, blobs: qualifiedTable(keyspace, artifactBlobTable), chunks: qualifiedTable(keyspace, artifactChunkTable)}}
 	}
 	registry.SetRunnerQueueRevoker(repo)
 	return repo, nil

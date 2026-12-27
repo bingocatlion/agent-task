@@ -775,6 +775,12 @@ func publicRunnerRepository(repository RunnerRepository) RunnerRepository {
 // run-family authority. Older execution catalogs never issue this task type.
 const RunnerFamilyScriptTaskPrefix = "rt-sc-family-script-"
 
+const (
+	RunnerFamilyRootHeader       = "X-Mantis-Family-Root"
+	RunnerFamilyGenerationHeader = "X-Mantis-Family-Generation"
+	RunnerFamilyOperationHeader  = "X-Mantis-Family-Operation"
+)
+
 // RunnerInvocation is the self-contained package a runner daemon needs to
 // reconstruct one Agent node invocation in its own task workspace. Provider
 // credentials are included only when the runtime selects personal credentials

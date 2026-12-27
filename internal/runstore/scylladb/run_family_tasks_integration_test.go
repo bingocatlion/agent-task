@@ -65,6 +65,7 @@ func TestScyllaExecutionRunFamilyRunnerIntentAndClaim(t *testing.T) {
 	retry := runFamilyTaskNode{RunID: child.ID, NodeID: "verify", Attempt: 1}
 	coords := worker.families
 	claims := runner.families
+	verifyFamilyRunnerProtocol(t, ctx, session, other, keyspace, root, child.ID, held.RunnerID, coords)
 
 	if _, err := coords.stageFamilyTask(ctx, root.ID, work, "wrong-owner", root.Generation); !errors.Is(err, runstore.ErrRunLeaseLost) {
 		t.Fatalf("wrong Worker staged a Runner intent: %v", err)
@@ -387,6 +388,7 @@ func prepareFamilyRunnerScriptChild(t *testing.T, ctx context.Context, worker *R
 			{ID: "verify", Type: "script", ScriptLanguage: "shell", Script: "printf family-verify"},
 			{ID: "prepare", Type: "script", ScriptLanguage: "shell", Script: "printf family-prepare"},
 			{ID: "replace", Type: "script", ScriptLanguage: "shell", Script: "printf replacement"},
+			{ID: "session", Type: "script", ScriptLanguage: "shell", Script: "printf session"},
 		},
 	})
 	definition, err = workflows.PublishWorkflow(definition.ID)
@@ -399,6 +401,7 @@ func prepareFamilyRunnerScriptChild(t *testing.T, ctx context.Context, worker *R
 	draft.Nodes["verify"] = &domain.NodeRun{NodeID: "verify", Status: "pending"}
 	draft.Nodes["prepare"] = &domain.NodeRun{NodeID: "prepare", Status: "pending"}
 	draft.Nodes["replace"] = &domain.NodeRun{NodeID: "replace", Status: "pending"}
+	draft.Nodes["session"] = &domain.NodeRun{NodeID: "session", Status: "pending"}
 	child, created, err := worker.families.attach(ctx, root.ID, draft, root.OwnerInstanceID, root.Generation, 1)
 	if err != nil || !created {
 		t.Fatalf("attach script child to the transferred root: %t, %v", created, err)

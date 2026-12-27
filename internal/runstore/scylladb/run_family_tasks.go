@@ -18,7 +18,10 @@ import (
 	"github.com/gocql/gocql"
 )
 
-const runFamilyTaskKind = 4
+const (
+	runFamilyTaskKind      = 4
+	runFamilyReadyTaskKind = 6
+)
 
 type runFamilyTaskNode struct {
 	RunID, NodeID string
@@ -160,6 +163,16 @@ func (s runFamilyAuthority) writeFamilyTask(ctx context.Context, head runFamilyH
 	} else {
 		batch.Query("UPDATE "+s.table+" SET payload=?,lease_until_ms=? WHERE root_id=? AND kind=? AND entry_id=? IF payload=?"+string(condition),
 			body, receipt.ExpiresMS, head.root, runFamilyTaskKind, receipt.TaskID, previous)
+	}
+	if receipt.Claim == (gocql.UUID{}) {
+		candidate, err := json.Marshal(receipt.runFamilyTaskCandidate)
+		if err != nil {
+			return false, err
+		}
+		batch.Query("INSERT INTO "+s.table+" (root_id,kind,entry_id,payload) VALUES (?,?,?,?)",
+			head.root, runFamilyReadyTaskKind, receipt.TaskID, candidate)
+	} else if condition == noLeaseCondition && receipt.Status == domain.RunnerTaskLeased {
+		batch.Query("DELETE FROM "+s.table+" WHERE root_id=? AND kind=? AND entry_id=?", head.root, runFamilyReadyTaskKind, receipt.TaskID)
 	}
 	applied, err := s.apply(batch)
 	if err == nil {

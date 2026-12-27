@@ -57,7 +57,7 @@ func OpenNativeMRObservationsRepo(ctx context.Context, session *gocql.Session, k
 	}
 	repo := &NativeMRObservationsRepo{native: native, repositories: repositories, artifacts: artifacts, session: session,
 		table: qualifiedTable(keyspace, nativeMRObservationTable)}
-	if isNativeMRTrackerCatalogRelease(audit.History[audit.Version-1]) {
+	if hasNativeMRTrackerCatalogRelease(audit.History[audit.Version-1]) {
 		repo.trackerTable = qualifiedTable(keyspace, nativeMRTrackerTable)
 	}
 	return repo, nil

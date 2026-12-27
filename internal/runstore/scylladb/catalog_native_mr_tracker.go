@@ -28,6 +28,10 @@ func isNativeMRTrackerCatalogRelease(release executionstorage.Migration) bool {
 	return release.Filename == nativeMRTrackerCatalogFilename(release.Version)
 }
 
+func hasNativeMRTrackerCatalogRelease(release executionstorage.Migration) bool {
+	return isNativeMRTrackerCatalogRelease(release) || isWorkflowReferenceCatalogRelease(release)
+}
+
 func extendNativeMRTrackerCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {
 	if len(base) == 0 || !isBusinessReportRunCatalogRelease(base[len(base)-1].Migration) {
 		return nil, errors.New("unsupported ScyllaDB native MR tracker catalog predecessor")

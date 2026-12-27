@@ -81,7 +81,7 @@ func OpenRunsRepo(ctx context.Context, session *gocql.Session, keyspace string) 
 	repo := versionedRunsRepo(session, keyspace, audit.Version)
 	if hasBusinessReportRunCatalog(audit) {
 		repo.reportRuns = newBusinessReportRunIndex(session, keyspace)
-		repo.nativeMRTracker = isNativeMRTrackerCatalogRelease(audit.History[audit.Version-1])
+		repo.nativeMRTracker = hasNativeMRTrackerCatalogRelease(audit.History[audit.Version-1])
 	}
 	return repo, nil
 }

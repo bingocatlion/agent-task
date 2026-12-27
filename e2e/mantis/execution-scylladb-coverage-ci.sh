@@ -5,12 +5,12 @@ set -euo pipefail
 umask 077
 
 if (( $# != 2 )); then
-  printf 'usage: %s evidence-directory {store-0|store-1|store-2|http|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker|historical-catalogs}\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory {store-0|store-1|store-2|store-3|store-4|http|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker|historical-catalogs}\n' "${0##*/}" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
-  store-0|store-1|store-2|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker|historical-catalogs) package=agentflow/internal/runstore/scylladb ;;
+  store-[0-4]|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker|historical-catalogs) package=agentflow/internal/runstore/scylladb ;;
   http) package=agentflow/internal/httpapi ;;
   *) printf 'Unknown ScyllaDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
 esac
@@ -135,6 +135,8 @@ storage_anchors = {
     "store-0": "TestScyllaExecutionFixedNativeIntermediateApprovalFencesResume",
     "store-1": "TestScyllaExecutionAccountsConcurrentBootstrapAndPrivacy",
     "store-2": "TestScyllaExecutionWorkflowGenericBundlePrecedenceAndHistory",
+    "store-3": "TestScyllaExecutionRunnerTasksCancelAndDeregisterFencesCandidates",
+    "store-4": "TestScyllaExecutionFixedWorkerClaimRecoversExpiryAndFencesOldEpoch",
 }
 historical_catalog_tests = {
     "TestMySQLScyllaRuntimeRestoreConditionalWireInsert",

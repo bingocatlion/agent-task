@@ -58,6 +58,14 @@ jobs:
             shard: store-2
             runner: ubuntu-latest
           - backend: scylladb
+            profile: scylladb-store-3
+            shard: store-3
+            runner: ubuntu-latest
+          - backend: scylladb
+            profile: scylladb-store-4
+            shard: store-4
+            runner: ubuntu-latest
+          - backend: scylladb
             profile: scylladb-http
             shard: http
             runner: ubuntu-latest
@@ -866,7 +874,7 @@ jobs:
           profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover"
             --profile "$RUNNER_TEMP/go-binary.cover" --profile "$RUNNER_TEMP/go-native-cli.cover"
             --profile "$mysql_adapter/mysql-adapter.cover" --profile "$docker_workspace/docker-workspace.cover")
-          for profile in mongodb-runstore-{0..2} mongodb-http mongodb-http-notifications mongodb-http-native-recovery mongodb-runner-election mongodb-child-authority scylladb-store-{0..2} scylladb-http scylladb-workspace scylladb-insight-boundary scylladb-native-mr-{discovery,report,tracker} scylladb-business-{run-catalog,report-evidence}; do
+          for profile in mongodb-runstore-{0..2} mongodb-http mongodb-http-notifications mongodb-http-native-recovery mongodb-runner-election mongodb-child-authority scylladb-store-{0..4} scylladb-http scylladb-workspace scylladb-insight-boundary scylladb-native-mr-{discovery,report,tracker} scylladb-business-{run-catalog,report-evidence}; do
             evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
             if [[ ! -s "$evidence/candidate-sha.txt" || "$(<"$evidence/candidate-sha.txt")" != "$GITHUB_SHA" ]]; then
               echo "Required coverage is missing matching candidate provenance for $profile." >&2

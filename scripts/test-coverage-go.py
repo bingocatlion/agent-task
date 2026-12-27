@@ -261,34 +261,38 @@ class CoverageGateTests(unittest.TestCase):
                               capture_output=True, text=True, timeout=10)
 
     def test_scylla_plans_cover_each_eligible_test_once(self):
-        store = ['TestDispatch', 'TestRetry', 'TestWorkflowHistory', 'TestWorkspace']
+        store = ['TestCancelTask', 'TestDispatch', 'TestLeaseRecovery', 'TestRetry', 'TestWorkflowHistory', 'TestWorkspace']
         http = ['TestHTTPApproval', 'TestHTTPDispatch']
         self.scylla_plan('store-0', store, ['TestDispatch', 'TestWorkspace'])
         self.scylla_plan('store-1', store, ['TestRetry'])
         self.scylla_plan('store-2', store, ['TestWorkflowHistory'])
+        self.scylla_plan('store-3', store, ['TestCancelTask'])
+        self.scylla_plan('store-4', store, ['TestLeaseRecovery'])
         self.scylla_plan('http', http, http)
         result = self.check_scylla_plans()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('4 storage and 2 HTTP tests', result.stdout)
+        self.assertIn('6 storage and 2 HTTP tests', result.stdout)
 
     def test_scylla_plans_reject_duplicates_omissions_and_drift(self):
-        store = ['TestDispatch', 'TestRetry', 'TestWorkflowHistory', 'TestWorkspace']
+        store = ['TestCancelTask', 'TestDispatch', 'TestLeaseRecovery', 'TestRetry', 'TestWorkflowHistory', 'TestWorkspace']
         http = ['TestHTTPApproval', 'TestHTTPDispatch']
         self.scylla_plan('store-0', store, ['TestDispatch'])
         self.scylla_plan('store-1', store, ['TestRetry'])
+        self.scylla_plan('store-2', store, ['TestWorkflowHistory'])
+        self.scylla_plan('store-3', store, ['TestCancelTask'])
         self.scylla_plan('http', http, http)
-        self.assertIn('execution-storage-go-coverage-scylladb-store-2', self.check_scylla_plans().stderr)
+        self.assertIn('execution-storage-go-coverage-scylladb-store-4', self.check_scylla_plans().stderr)
         for eligible, selected in (
-            (store, ['TestDispatch', 'TestWorkflowHistory', 'TestWorkspace']),
-            (store, ['TestWorkflowHistory']),
-            (['TestDispatch', 'TestRetry', 'TestWorkflowHistory'], ['TestWorkflowHistory']),
+            (store, ['TestDispatch', 'TestLeaseRecovery', 'TestWorkspace']),
+            (store, ['TestLeaseRecovery']),
+            (store[:-1], ['TestLeaseRecovery']),
         ):
-            self.scylla_plan('store-2', eligible, selected)
+            self.scylla_plan('store-4', eligible, selected)
             with self.subTest(eligible=eligible, selected=selected):
                 result = self.check_scylla_plans()
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('Invalid ScyllaDB coverage plan', result.stderr)
-        self.scylla_plan('store-2', store, ['TestWorkflowHistory', 'TestWorkspace'])
+        self.scylla_plan('store-4', store, ['TestLeaseRecovery', 'TestWorkspace'])
         self.scylla_plan('http', http, ['TestHTTPApproval'])
         self.assertIn('HTTP shard must include every eligible test', self.check_scylla_plans().stderr)
 

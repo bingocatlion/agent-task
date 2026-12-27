@@ -34,7 +34,7 @@ def main(root):
     package = "agentflow/internal/runstore/scylladb"
     inventory = None
     accounted = set()
-    for offset in range(3):
+    for offset in range(5):
         eligible, selected = read_plan(root, f"store-{offset}", package)
         if inventory is None:
             inventory = eligible

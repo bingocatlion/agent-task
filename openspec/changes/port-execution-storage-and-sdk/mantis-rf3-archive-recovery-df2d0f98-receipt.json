@@ -1,0 +1,55 @@
+{
+  "verifier_source": "df2d0f985b46b16f19016effc7f940ea76028ec8",
+  "python_test_cases_passed": 11,
+  "scope": "Local verifier replay of previously collected package and three-host recovery evidence",
+  "full_current_candidate_release_acceptance": false,
+  "artifact_preflights": {
+    "control": {
+      "source_commit": "aacca503c99c6b5989d72fb8a25cfa25252158af",
+      "source_tree": "bf9b0dab70f0e4790680918596597e68cefebe3e",
+      "inner_archive_sha256": "fedaf4f8b1272a4bc341927c4685533dc53013a10d9c923113cdabdcf7cff5e6",
+      "execution_sha256": "f6210e65e003215c227bb7e1615a4189564733bc3843c097c0a9b933a080c1fc",
+      "runner_sha256": "86a5aafd037b73963c2fa79b7b1693e56b93c532d6d242d973e3ef87b69367dc"
+    },
+    "candidate": {
+      "source_commit": "7b3c7901ca632e114165b0b054787baf82e458db",
+      "source_tree": "64947ad66f8914eb10bbcb20a6ffcf0379cf6004",
+      "inner_archive_sha256": "8ffe30dcda74e004685b55a67f9a1cd43e6391b79a26d97f76e48729128eecd8",
+      "execution_sha256": "42609e20532ae9baf4b9ded6441b7e84354dbb5f61f0050a53ace87e1585d0e8",
+      "runner_sha256": "4571d31245ece4a9c1a9a68e513b0d343b3c644e275e50ad4a5279d3a99d4af4"
+    }
+  },
+  "historical_physical_recovery": {
+    "mongodb": {
+      "original_runs": 400,
+      "recovery_probe": 1,
+      "workload_digests": [
+        "89ebc8a44ce333b2c80c4f165d3e853d601a49c378c2236d4709b6974adaf0c8",
+        "5ba8b88a706605f3ba039529218bab4e426ae89e4018f86d924610d04cc3b18f",
+        "76c3db939d87b455742ab20b6f69acc5c757494eda1883bdd5168e7e13a984f6",
+        "05d6b3fd6933b3c4b42651e81ff7a4a4d8ab8df4b6c50cdc8c48e87e4c254860"
+      ],
+      "phase_digests": {
+        "degraded": "b3b851a4ae4a4bf1328f30607d3e788b4d1df4552866376b2666145db1f4387e",
+        "quorum-lost": "ef91015d5d6ffdeff9c13a248366613cc811ebf20202d38bd2bb44a404f03714",
+        "recovered": "25a1b9de4e626ef0f1d4ce0343494afba392e764db28697dc580c490c2c3e8d1"
+      }
+    },
+    "scylladb": {
+      "original_runs": 400,
+      "recovery_probe": 1,
+      "workload_digests": [
+        "674e0f6673a5576f9fc32326c9e5e37ed83c720ebbb280cff3ffa2c4329865de",
+        "bb35b7b1f5444dacddedba929c96cf4fea799ea3bfe4a76e67ccbdf082f1d717",
+        "d6df5f4071407e3e140259b20744a5fb908e00316cbf217a635de2f1d5fc22df",
+        "bebe5e0c1462c02c0f87f2fd1d29724e19e3245605ed1e9c49d2f285674f70d0"
+      ],
+      "phase_digests": {
+        "degraded": "20567f655a9413fb26a1951568747e8ca4f7bd6a34cb9dec938802325a4ae44a",
+        "quorum-lost": "8d61adf36561eba982bc6431afda0bc4defa1a1fb8e7ae77f8f10ac11fa97a6d",
+        "recovered": "ddd9d7f60682123f958ca15b4e9bcbd6ff639e76fc3f50d0e398a8a6d35a2745"
+      }
+    }
+  },
+  "wrong_package_rejected": true
+}

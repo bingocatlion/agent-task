@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,6 +58,30 @@ func testScyllaIssues(t *testing.T) (context.Context, *IssuesRepo, *IssuesRepo, 
 		}
 	}
 	return ctx, first, second, owner.ID
+}
+
+func TestScyllaExecutionWorkflowReferencesIncludeSecondaryOpenBindings(t *testing.T) {
+	ctx, first, peer, _ := testScyllaIssues(t)
+	const workflow = "reference-loop"
+	for _, issue := range []domain.Issue{
+		{ID: "primary", ProjectID: issueProjectA, Title: "Primary", WorkflowID: workflow},
+		{ID: "secondary", ProjectID: issueProjectB, Title: "Secondary", WorkflowID: "other-loop",
+			SOPBindings: []domain.IssueSOPBinding{{WorkflowID: "other-loop"}, {WorkflowID: workflow}}},
+		{ID: "closed-reference", ProjectID: issueProjectA, Title: "Closed", Status: "closed", WorkflowID: workflow},
+		{ID: "unrelated", ProjectID: issueProjectA, Title: "Unrelated", WorkflowID: "other-loop"},
+	} {
+		if err := first.PutIssueForScope(ctx, issue, "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids, err := peer.OpenWorkflowIssueIDs(ctx, workflow)
+	if err != nil || !slices.Equal(ids, []string{"primary", "secondary"}) {
+		t.Fatalf("expected only open primary and alternate bindings, got %v, %v", ids, err)
+	}
+	ids, err = peer.OpenWorkflowIssueIDs(ctx, "closed-reference")
+	if err != nil || len(ids) != 0 {
+		t.Fatalf("expected no match for an unused workflow, got %v, %v", ids, err)
+	}
 }
 
 func TestScyllaExecutionIssueContentScopesCommentsAgainstConcurrentMove(t *testing.T) {

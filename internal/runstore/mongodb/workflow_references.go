@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
@@ -55,23 +54,6 @@ func (r *RunsRepo) ActiveWorkflowRunCount(ctx context.Context, id string) (int, 
 	return count, rows.Err()
 }
 
-func openIssueWorkflowIDs(issue domain.Issue) []string {
-	if issue.Status == "closed" {
-		return nil
-	}
-	ids := make([]string, 0, len(issue.SOPBindings)+1)
-	if id := strings.TrimSpace(issue.WorkflowID); id != "" {
-		ids = append(ids, id)
-	}
-	for _, binding := range issue.SOPBindings {
-		if id := strings.TrimSpace(binding.WorkflowID); id != "" && !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
-	}
-	slices.Sort(ids)
-	return ids
-}
-
 func (r *IssuesRepo) OpenWorkflowIssueIDs(ctx context.Context, workflowID string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
@@ -91,7 +73,7 @@ func (r *IssuesRepo) OpenWorkflowIssueIDs(ctx context.Context, workflowID string
 		if err != nil {
 			return nil, err
 		}
-		if slices.Contains(openIssueWorkflowIDs(issue), workflowID) {
+		if slices.Contains(issuestore.OpenWorkflowIDs(issue), workflowID) {
 			ids = append(ids, doc.ID)
 		}
 	}
@@ -174,12 +156,12 @@ func (r *WorkflowsRepo) workflowForReference(ctx context.Context, id, projectID 
 }
 
 func (r *IssuesRepo) fenceNewWorkflowBindings(ctx context.Context, issue, previous domain.Issue) error {
-	ids := openIssueWorkflowIDs(issue)
+	ids := issuestore.OpenWorkflowIDs(issue)
 	if len(ids) == 0 {
 		return nil
 	}
 	if issue.ProjectID == previous.ProjectID {
-		old := openIssueWorkflowIDs(previous)
+		old := issuestore.OpenWorkflowIDs(previous)
 		ids = slices.DeleteFunc(ids, func(id string) bool { return slices.Contains(old, id) })
 	}
 	if len(ids) == 0 {

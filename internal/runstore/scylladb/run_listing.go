@@ -143,18 +143,9 @@ func (r *RunsRepo) listRunIndex(ctx context.Context, partitions []*runIndexParti
 		return nil, err
 	}
 	for len(out) < fixedRunIndexLimit {
-		latest := 0
-		for _, partition := range partitions {
-			latest = max(latest, partition.month)
-		}
-		if latest == 0 {
+		active := latestRunIndexPartitions(partitions)
+		if len(active) == 0 {
 			break
-		}
-		var active []*runIndexPartition
-		for _, partition := range partitions {
-			if partition.month == latest {
-				active = append(active, partition)
-			}
 		}
 		page, err := r.readRunIndexMonth(ctx, active, responsibleID, fixedRunIndexLimit-len(out))
 		if err != nil {
@@ -169,6 +160,23 @@ func (r *RunsRepo) listRunIndex(ctx context.Context, partitions []*runIndexParti
 		}
 	}
 	return out, nil
+}
+
+func latestRunIndexPartitions(partitions []*runIndexPartition) []*runIndexPartition {
+	latest := 0
+	for _, partition := range partitions {
+		latest = max(latest, partition.month)
+	}
+	if latest == 0 {
+		return nil
+	}
+	var active []*runIndexPartition
+	for _, partition := range partitions {
+		if partition.month == latest {
+			active = append(active, partition)
+		}
+	}
+	return active
 }
 
 func (r *RunsRepo) advanceRunIndexMonths(ctx context.Context, partitions []*runIndexPartition) error {
@@ -258,7 +266,7 @@ func (r *RunsRepo) readRunIndexMonth(ctx context.Context, partitions []*runIndex
 	limit int,
 ) (result []domain.Run, err error) {
 	err = r.walkRunIndexMonth(ctx, partitions, limit, func(batch []runIndexCandidate) (int, error) {
-		verified, err := r.readIndexedRuns(ctx, batch, responsibleID, r.readCommandHeader)
+		verified, err := r.readIndexedRuns(ctx, batch, responsibleID, r.readCommandHeader, false)
 		result = append(result, verified...)
 		return limit - len(result), err
 	})
@@ -336,7 +344,7 @@ func (r *RunsRepo) walkRunIndexMonth(ctx context.Context, partitions []*runIndex
 type indexedRunProjection func(context.Context, string) (runCommand, error)
 
 func (r *RunsRepo) readIndexedRuns(ctx context.Context, candidates []runIndexCandidate,
-	responsibleID int64, read indexedRunProjection,
+	responsibleID int64, read indexedRunProjection, workflowReferences bool,
 ) ([]domain.Run, error) {
 	verified := make([]domain.Run, len(candidates))
 	group, reads := errgroup.WithContext(ctx)
@@ -344,7 +352,7 @@ func (r *RunsRepo) readIndexedRuns(ctx context.Context, candidates []runIndexCan
 	for i, candidate := range candidates {
 		group.Go(func() error {
 			var err error
-			verified[i], err = r.readIndexedRun(reads, candidate, responsibleID, read)
+			verified[i], err = r.readIndexedRun(reads, candidate, responsibleID, read, workflowReferences)
 			return err
 		})
 	}
@@ -361,7 +369,7 @@ func (r *RunsRepo) readIndexedRuns(ctx context.Context, candidates []runIndexCan
 }
 
 func (r *RunsRepo) readIndexedRun(ctx context.Context, candidate runIndexCandidate,
-	responsibleID int64, read indexedRunProjection,
+	responsibleID int64, read indexedRunProjection, workflowReferences bool,
 ) (domain.Run, error) {
 	partition := candidate.partition
 	shards := runIndexGlobalShards
@@ -370,6 +378,9 @@ func (r *RunsRepo) readIndexedRun(ctx context.Context, candidate runIndexCandida
 	}
 	shard, valid := runIndexShard(candidate.address, shards)
 	if !valid || shard != partition.shard || candidate.created <= 0 || runIndexMonth(candidate.created) != partition.month {
+		if workflowReferences {
+			return domain.Run{}, errors.New("invalid ScyllaDB candidate for workflow reference lookup")
+		}
 		return domain.Run{}, nil
 	}
 	command, err := read(ctx, candidate.address)
@@ -381,7 +392,14 @@ func (r *RunsRepo) readIndexedRun(ctx context.Context, candidate runIndexCandida
 	}
 	run := command.run
 	created, valid := runCreatedAtNS(run)
-	if !valid || created != candidate.created || !runIndexScopeMatches(partition.scope, command) ||
+	if workflowReferences && (!valid || created != candidate.created) {
+		return domain.Run{}, errors.New("ScyllaDB workflow reference candidate differs from the Run's creation time")
+	}
+	matchesScope := runIndexScopeMatches(partition.scope, command)
+	if workflowReferences && partition.scope == runIndexRecovery && run.Status == "queued" {
+		matchesScope = true
+	}
+	if !valid || created != candidate.created || !matchesScope ||
 		responsibleID > 0 && run.ExecutionContext.ResponsibleUserID != responsibleID {
 		return domain.Run{}, nil
 	}

@@ -3,6 +3,7 @@
 package issuestore
 
 import (
+	"slices"
 	"strings"
 
 	"agentflow/internal/domain"
@@ -72,4 +73,22 @@ func BindRequirementPlaybook(issue *domain.Issue, project domain.Project) {
 	if strings.TrimSpace(issue.WorkflowID) == "" {
 		issue.WorkflowID = book.Bindings[0].WorkflowID
 	}
+}
+
+// OpenWorkflowIDs includes the primary and alternate bindings of an open issue.
+func OpenWorkflowIDs(issue domain.Issue) []string {
+	if issue.Status == "closed" {
+		return nil
+	}
+	ids := make([]string, 0, len(issue.SOPBindings)+1)
+	if id := strings.TrimSpace(issue.WorkflowID); id != "" {
+		ids = append(ids, id)
+	}
+	for _, binding := range issue.SOPBindings {
+		if id := strings.TrimSpace(binding.WorkflowID); id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }

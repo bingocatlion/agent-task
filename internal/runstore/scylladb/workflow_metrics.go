@@ -61,7 +61,7 @@ func (r *RunsRepo) foldWorkflowScope(ctx context.Context, scope string, shards i
 			break
 		}
 		err := r.walkRunIndexMonth(ctx, active, runReadParallelism, func(batch []runIndexCandidate) (int, error) {
-			runs, err := r.readIndexedRuns(ctx, batch, 0, r.readCommand)
+			runs, err := r.readIndexedRuns(ctx, batch, 0, r.readCommand, false)
 			if err != nil {
 				return 0, err
 			}

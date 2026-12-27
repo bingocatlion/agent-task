@@ -5,6 +5,7 @@ package scylladb
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"agentflow/internal/runstore"
 
 	"github.com/gocql/gocql"
+	"golang.org/x/sync/errgroup"
 )
 
 func testScyllaRunIndex(t *testing.T) (context.Context, *RunsRepo, *RunsRepo) {
@@ -66,6 +68,65 @@ func checkListRunIDs(t *testing.T, runs []domain.Run, err error, ids ...string) 
 	}
 	if !slices.Equal(got, ids) {
 		t.Fatalf("run order and scope got %v, want %v", got, ids)
+	}
+}
+
+func TestScyllaExecutionWorkflowReferencesIncludeQueuedAndOldRuns(t *testing.T) {
+	_, first, peer := testScyllaRunIndex(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	const wanted = "reference-loop"
+	create := func(ctx context.Context, project, key, workflow, status string) (domain.Run, error) {
+		proposal := scyllaRunFixture(project)
+		proposal.WorkflowID, proposal.WorkflowSnapshot.ID = workflow, workflow
+		proposal.Status = status
+		dispatch := runstore.Dispatch{ProjectID: project, DispatchKey: key, Fingerprint: strings.Repeat("b", 64)}
+		run, saved, err := first.CreateDispatchedRunContext(ctx, proposal, dispatch)
+		if err != nil {
+			return domain.Run{}, err
+		}
+		if !saved {
+			return domain.Run{}, fmt.Errorf("workflow reference fixture %q was not created", key)
+		}
+		return run, nil
+	}
+	oldest, err := create(ctx, "reference-project-a", "old-queued", wanted, "queued")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, seed := range []struct{ project, key, status string }{
+		{"reference-project-a", "old-running", "running"},
+		{"reference-project-b", "foreign-reference", "waiting"},
+		{"reference-project-b", "completed-reference", "succeeded"},
+	} {
+		if _, err := create(ctx, seed.project, seed.key, wanted, seed.status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// More recent eligible runs must not hide older references behind the
+	// normal API's fixed-size run listing.
+	group, batch := errgroup.WithContext(ctx)
+	group.SetLimit(6)
+	for i := 0; i < fixedRunIndexLimit; i++ {
+		group.Go(func() error {
+			_, err := create(batch, "reference-project-b", fmt.Sprintf("recent-%04d", i), "other-loop", "running")
+			return err
+		})
+	}
+	if err := group.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	visible, err := peer.ListExecutionRunHeaders(ctx, nil, 0)
+	if err != nil || len(visible) != fixedRunIndexLimit || slices.ContainsFunc(visible, func(run domain.Run) bool { return run.ID == oldest.ID }) {
+		t.Fatalf("fixture does not exercise history beyond the run listing: %d, %v", len(visible), err)
+	}
+	count, err := peer.ActiveWorkflowRunCount(ctx, wanted)
+	if err != nil || count != 3 {
+		t.Fatalf("expected the queued and two active references across both projects, got %d, %v", count, err)
+	}
+	count, err = peer.ActiveWorkflowRunCount(ctx, "missing-workflow")
+	if err != nil || count != 0 {
+		t.Fatalf("a different workflow was reported as a reference: %d, %v", count, err)
 	}
 }
 

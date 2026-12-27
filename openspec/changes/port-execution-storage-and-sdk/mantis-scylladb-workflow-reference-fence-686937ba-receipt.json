@@ -1,0 +1,60 @@
+{
+  "commit": "686937ba8c7ce0cbae7b171158a9e1fffaf7c2d9",
+  "status": "scoped_reference_fence_and_migration_passed",
+  "catalog": {
+    "version": 39,
+    "predecessor": 38,
+    "cql_sha256": "195d2225edadd61c67f173dcdbc1637fafe4abc23aac77b7a9921c1b91aa61f1",
+    "checked_predecessor_refusal": true,
+    "preserved_earlier_ledger": true,
+    "native_mr_tracker_still_open": true,
+    "schema_activation": "internal migration only, no production install command or DELETE route"
+  },
+  "database": {
+    "node": "Server2",
+    "transport": "WireGuard ProxyJump",
+    "fixture": "single node loopback RF1",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "arch": "linux/amd64",
+    "binary_sha256": "414408537f9e4724add909b06b4ca01833636703cabf6be27a604ed735dba64d",
+    "stdout_sha256": "ea35bc30f33bc3c091cac341a0b25e94b444a44b67bced0d5edc30809e56af73",
+    "remote_test_log_sha256": "2959caf15d60e9f78c38c79acf7fb605126394f6a4071ae8dac3e6a09c2ba885",
+    "passes": {
+      "TestScyllaExecutionWorkflowReferencesIncludeSecondaryOpenBindings": 2,
+      "TestScyllaExecutionWorkflowReferencesIncludeQueuedAndOldRuns": 2,
+      "TestScyllaExecutionWorkflowReferenceFences": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/replay-retains-outcome-through-close-and-reopen": 2,
+      "TestScyllaExecutionWorkflowReferenceFences/concurrent-close-and-reservation-have-one-order": 2
+    },
+    "pass_events": 10,
+    "failed": 0,
+    "skipped": 0,
+    "concurrent_freeze_admission_contests": 24,
+    "cleanup": {
+      "docker_fixture_removed": true,
+      "staging_directory_removed": true
+    }
+  },
+  "local": {
+    "passed": 25,
+    "skipped": 5,
+    "failed": 0,
+    "log_sha256": "647fec1ed9bab005059691c4ebb152fc3648be16f18c7c3010ae3c7d5eb21b3c"
+  },
+  "previous_platform": {
+    "run": 52085173558,
+    "commit": "f9ef50621af421d88d2ab643b19a3cd71162669c",
+    "observed_status": "queued",
+    "jobs": {
+      "completed/success": 39,
+      "in_progress/": 20,
+      "queued/": 39
+    }
+  },
+  "remaining": [
+    "workflow authority coordinator and trigger integration",
+    "reconciliation from original Run, Issue and child dispatch receipts",
+    "production migration and guarded HTTP deletion activation",
+    "exact integrated Platform coverage, Linux release archives, authenticated migrations and RF3 recovery"
+  ]
+}

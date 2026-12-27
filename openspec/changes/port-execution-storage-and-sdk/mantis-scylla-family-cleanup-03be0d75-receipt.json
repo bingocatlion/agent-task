@@ -1,0 +1,39 @@
+{
+  "source": "03be0d75f7b73e2be20056989c170964380cd0b5",
+  "status": "scylladb_family_cleanup_witness_and_exact_slot_release_verified",
+  "fixture": {
+    "node": "Server2",
+    "transport": "WireGuard",
+    "scope": "isolated single-node ScyllaDB, two independent stores, production reconciliation and ordinary Runner task storage; Runner witness supplied by test fixture",
+    "image": "scylladb/scylla:2025.4@sha256:d7e7028b0ab92f5801f455d9c0b1355e0b5d9787468392e30d47152fdafc23ad",
+    "arch": "linux/amd64",
+    "binary_sha256": "ac8b0bbe7c2f7eb05cb95827d1488d2f8386e45a919ee68be917cb0d9ceabdaf",
+    "native_log_sha256": "c9343fb3361e8522c400bdf1a31da4b0e664a2a986a2a45ccb1ad71a4d2aafe5",
+    "outer_log_sha256": "55645f57a3e6ec7b9eb5c3cb437df667f262920a28111b9cb5297196ed234227",
+    "events_by_test": {
+      "TestScyllaExecutionWorkerSchedulesOriginalFamilyThroughApproval": 2,
+      "TestScyllaExecutionWorkerSettlesRejectedFamilyGate": 2,
+      "TestScyllaExecutionRunFamilyRunnerIntentAndClaim": 2
+    },
+    "pass_events": 6,
+    "failed": 0,
+    "skipped": 0,
+    "fixture_and_staging_removed": true
+  },
+  "local": {
+    "pass_events": 17,
+    "environment_skips": 35,
+    "log_sha256": "1f4be090ad4e80871eb0299d34533fc8eb870417c4293383f1b30e2d3252564d"
+  },
+  "proof": [
+    "approve and reject settle the original nested Run before a recoverable cleanup task is published to the original Runner",
+    "cleanup confirmation requires both the frozen workspace identity and a durable Runner witness; responses missing either proof cannot release capacity",
+    "normal completion releases the original slot exactly once, with a stable graph and cleanup timestamp",
+    "loss of the acknowledgement after queue release leaves the Hub-facing settlement false until the successor reconciles the same release"
+  ],
+  "remaining": [
+    "browser with selected HTTP service and production Runner executable across restarts in the same nested flow",
+    "public nested dispatch enablement and original Hub writeback with a genuine Runner filesystem witness",
+    "exact-source Platform gate, production release binaries, authenticated migration and rollback and physical dual RF3"
+  ]
+}

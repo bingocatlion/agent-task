@@ -208,7 +208,7 @@ func (s runFamilyAuthority) applyFamilyScriptResult(ctx context.Context, head ru
 	if err != nil {
 		return false, err
 	}
-	identity, err := s.pendingFamilyWorkspace(ctx, head, task)
+	identity, err := s.pendingFamilyWorkspace(ctx, head, task, cancelling)
 	if err != nil {
 		return false, err
 	}
@@ -234,10 +234,11 @@ func (s runFamilyAuthority) applyFamilyScriptResult(ctx context.Context, head ru
 	return s.commitFamilyResult(ctx, head, run, receipt, raw, identity)
 }
 
-// pendingFamilyWorkspace relies on the frozen Runner workspace marker. Once
-// a successful report establishes the family identity, a later result from
-// a replacement workspace cannot advance the graph.
-func (s runFamilyAuthority) pendingFamilyWorkspace(ctx context.Context, head runFamilyHead, task domain.RunnerTask) (string, error) {
+// A successful shell or the stop receipt of a cancelling family can bind
+// the original workspace. A later report cannot replace that identity.
+func (s runFamilyAuthority) pendingFamilyWorkspace(ctx context.Context, head runFamilyHead, task domain.RunnerTask,
+	cancelling bool,
+) (string, error) {
 	if task.Outputs == nil || task.Outputs.WorkspaceIdentity == "" {
 		if task.Status == domain.RunnerTaskSuccess {
 			return "", ErrFixedAdmissionCleanupRequired
@@ -250,7 +251,7 @@ func (s runFamilyAuthority) pendingFamilyWorkspace(ctx context.Context, head run
 	}
 	stored, err := s.payload(ctx, head.root, runFamilyWorkspaceKind, runFamilyWorkspaceKey)
 	if errors.Is(err, gocql.ErrNotFound) {
-		if task.Status == domain.RunnerTaskSuccess {
+		if task.Status == domain.RunnerTaskSuccess || cancelling {
 			return identity, nil
 		}
 		return "", nil

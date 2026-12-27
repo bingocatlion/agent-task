@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 93479f0d 将对话工作区的沙箱选择、草稿与设置校验、仓库清单及执行机器能力统一从选定仓储读取。双库回归核对同 ID 旧配置和跨项目资产被拒绝，工作区仅写入选定库，重开仍沿用原运行和冻结配置。独立 PostgreSQL 16.15 `verify-full` 的受限运行角色通过三轮验证，SQL 版本为 6，夹具已停止并清理。移除测试进程对本机 Docker CLI 的依赖后，工作区相关回归连续三轮通过，共 222 个通过事件、18 个条件跳过、零失败。MySQL 与 PostgreSQL 的 Linux 真库用例已登记为 Platform 必需验收。 [本地真库回执](mantis-conversation-workspace-selected-postgres-receipt.json)
   - f1e551a3 的 Platform 运行中，99 个上游作业均通过。同次 Go 汇总覆盖 139,278 / 165,097 条语句（84.3613%），较 7b3c7901 增加 187 条命中，距 84.8% 门槛还差 725 条。已核验 GitHub 制品摘要并重新计算覆盖明细。 [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52054580266/job/160965784460) [覆盖率回执](mantis-platform-go-coverage-52054580266-receipt.json)
   - 个人模型探测、Runner CLI 自检及 LOOP 沙箱选择和分支命名从选定账号仓储读取凭据。远端 CLI 自检和对话分发使用选定 Runner 注册表。双 SQLite 回归核对旧库密钥与同 ID 机器不会被复用，选定库保存的设置与表单暂存值按原顺序生效。受控 CLI 与 Runner 协议夹具验证了调用结果和临时会话清理。三项新增回归在变更前均失败，修复后相关用例连续三次通过。对照 f1e551a3 同源码覆盖块，本批新增 22 条已确认命中，整仓结果待同提交 Platform 汇总。
   - 09816691 将关系库沙箱删除限定在已授权的原负载。删除事务锁定记录并复核摘要。SQLite 和 PostgreSQL 16.15 `verify-full` 验证了只读拒绝、引用保护、并发修改返回 409、重试只删除选定库的目标记录。隔离 PostgreSQL 已关闭。验收提交 f1e551a3 的 MySQL 实库用例和夹具清理均通过。 [MySQL 复验](https://github.com/bingocatlion/agent-task/actions/runs/52054580266/job/160953262992) [关系库回执](mantis-relational-sandbox-delete-09816691-receipt.json)

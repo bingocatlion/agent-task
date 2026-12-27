@@ -1,0 +1,33 @@
+{
+  "candidate_source_commit": "93479f0dc2f492e369c8585b5d59bd78825b7db5",
+  "scope": "selected workspace catalogs, workspace binding, and frozen sandbox snapshot",
+  "local": {
+    "docker_cli_on_test_path": false,
+    "repeats": 3,
+    "passing_test_and_subtest_events": 222,
+    "skips": 18,
+    "failures": 0,
+    "event_log_sha256": "6ed7111e2c6cfed8f52acb6bbb9cbe1f72c9c5940e3b9dfbde5ed23aac8c3fcf"
+  },
+  "postgres_fixture": {
+    "server_version": "16.15",
+    "execution_schema_version": 6,
+    "tls": "verify-full",
+    "dedicated_runtime_role": true,
+    "runtime_can_create_schema_objects": false,
+    "runtime_can_update_migration_ledger": false,
+    "test": "TestConversationWorkspaceUsesSelectedPostgres",
+    "passes": 3,
+    "failures": 0,
+    "skips": 0,
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "sha256": {
+      "database.txt": "9e8eb5e3aa208c9e0ba1efc0a8d714db920263fb0722dd9595032f0c42f1d88c",
+      "schema.log": "586d36cce31ae8cd0781099a1bb60e97e84938fbe2afab963b7d42a10581988c",
+      "status.txt": "921a6a10110f8977a963a07f1ce2bfe391aac00feaba34e1126e2eb85e3ca346",
+      "test.jsonl": "0decd29dd60921a7f75683064b81f51697c7c1c9d30505703ae9e9767cb69afe",
+      "workspace.cover": "174cd168d29043da3ac9cf17d27c794430faf64879cc4301cd3ba0275c2d6193"
+    }
+  }
+}

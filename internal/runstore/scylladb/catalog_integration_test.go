@@ -62,10 +62,13 @@ func testScyllaCatalogWithReplication(t *testing.T, replication int) (context.Co
 	t.Cleanup(cancel)
 	ddl := fmt.Sprintf(`CREATE KEYSPACE "%s" WITH replication = {'class':'NetworkTopologyStrategy','%s':%d}
 		AND durable_writes = true AND tablets = {'enabled':false}`, keyspace, cfg.DataCenter, replication)
-	if err := session.QueryWithContext(ctx, ddl).DefaultTimestamp(false).Exec(); err != nil {
+	// Schema creation can be queued behind a previous test's large keyspace
+	// teardown. Give this setup statement its own budget and clean up even if
+	// ScyllaDB applies the request after the client stops waiting for it.
+	t.Cleanup(func() { dropScyllaTestKeyspace(t, session, keyspace) })
+	if err := session.QueryWithContext(ctx, ddl).DefaultTimestamp(false).SetRequestTimeout(15 * time.Second).Exec(); err != nil {
 		t.Fatalf("provision dedicated ScyllaDB execution fixture: %v", err)
 	}
-	t.Cleanup(func() { dropScyllaTestKeyspace(t, session, keyspace) })
 	if err := session.AwaitSchemaAgreement(ctx); err != nil {
 		t.Fatal(err)
 	}

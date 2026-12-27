@@ -15,8 +15,16 @@
     "isolated_server_stopped": true
   },
   "mysql": {
-    "status": "waiting_for_integration_ci",
-    "test": "TestCatalogApprovalUsesSelectedMySQL"
+    "status": "passed",
+    "source_commit": "f1e551a397e5b9cab0067e08354d97c88ef52266",
+    "workflow_run": 52054580266,
+    "job": 160953262992,
+    "artifact_id": 17954127739,
+    "archive_sha256": "sha256:a54dcbcf3f08c2785f46b3dae4f887f478e1031360cc99159acfdfead22e0e83",
+    "test": "TestCatalogApprovalUsesSelectedMySQL",
+    "verified_result": "pass",
+    "fixture_exit": 0,
+    "cleanup_exit": 0
   },
   "checks": [
     "selected store only",

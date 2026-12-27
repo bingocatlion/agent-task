@@ -125,7 +125,7 @@ func TestMySQLMongoReverseCandidateCLI(t *testing.T) {
 	}
 	sealed, err := f.reverseFence(t, migrationMongoReverseFence, fence, "", f.client.source)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("mongo_reverse_seal_refused=%s", mongoReverseSealRefusal(err))
 	}
 	f.dropReverseFixtureUser(t, f.intent.Candidate.Stager)
 	fenceSHA := mongoReverseFixtureSHA(sealed)

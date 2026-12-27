@@ -548,6 +548,11 @@ others, build_locations = set(), set()
 build_location = re.compile(
     r"(?:^|\s)(?:(?:cmd/agentflow|internal/[a-z0-9_/]+)/)?([a-zA-Z0-9_]+\.go:[0-9]+:[0-9]+):"
 )
+reverse_seal_refusals = []
+reverse_seal_refusal = re.compile(
+    r"\s*execution_migration_mongodb_reverse_stage_test\.go:\d+: mongo_reverse_seal_refused="
+    r"(majority|primary|drain|runtime|account|catalog|mysql_fence|source_proof|handoff|snapshot|database|deadline|interrupted|output|other)\s*"
+)
 worker_witnesses = family_witnesses = family_stage_witnesses = family_return_witnesses = 0
 family_handoff_preflight_witnesses = 0
 native_family_return_witnesses = 0
@@ -651,6 +656,8 @@ with (directory / "test.jsonl").open() as stream:
         test, action = event.get("Test"), event.get("Action")
         if action == "output" and test == selector:
             output = event.get("Output", "")
+            if reverse_stage and (match := reverse_seal_refusal.fullmatch(output)):
+                reverse_seal_refusals.append(match[1])
             if re.fullmatch(r"\s*execution_migration_mongodb_reverse_(?:stage|handoff)_test\.go:\d+: mongo_reverse_guarded_worker_handoff=verified\s*", output):
                 worker_witnesses += 1
             if re.fullmatch(r"\s*execution_migration_mysql_mongodb_test\.go:\d+: mongo_forward_settled_family=refused_without_writes\s*", output):
@@ -1073,6 +1080,8 @@ if http_case:
     summary["historical_http_case"] = http_case
     if passed:
         summary["http_fixture_result"] = "older_archive_startup_refused" if http_case == "older" else "route_assertions_passed"
+if reverse_stage and reverse_seal_refusals:
+    summary["reverse_seal_refusals"] = reverse_seal_refusals
 if reverse_stage in {"native-issue-dispatch", "mr-original-delivery"}:
     summary["reverse_stage"] = reverse_stage
 if reverse_stage == "mr-original-delivery":

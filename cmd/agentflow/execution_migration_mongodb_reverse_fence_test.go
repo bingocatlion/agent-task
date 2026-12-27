@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"os/exec"
@@ -195,6 +196,67 @@ func (f mysqlMongoHandoffFixture) reverseFence(t *testing.T, action string, inte
 	cmd.Env = []string{"MANTIS_MONGODB_URI=", "MANTIS_MONGODB_DATABASE=", mongoMigrationSourceEnv + "=" + source,
 		mongoMigrationFenceEnv + "=" + f.client.stager, mongoMigrationReaderEnv + "=" + f.client.reader}
 	return f.client.output(cmd)
+}
+
+// mongoReverseSealRefusal exposes a fixed category without publishing CLI output.
+func mongoReverseSealRefusal(err error) string {
+	for _, failure := range []struct{ message, code string }{
+		{"all applied account and source changes to be majority committed", "majority"},
+		{"exact replica-set ID", "primary"},
+		{"could not pin the replica-set primary", "primary"},
+		{"primary changed during", "primary"},
+		{"active writes and open transactions", "drain"},
+		{"undrained transaction", "drain"},
+		{"no live API or Worker", "runtime"},
+		{"authorized runtime account", "account"},
+		{"declared offline principals", "account"},
+		{"dedicated operation login", "account"},
+		{"verifier account privileges", "account"},
+		{"privileges outside", "account"},
+		{"execution catalog", "catalog"},
+		{"execution collection", "catalog"},
+		{"TTL index", "catalog"},
+		{"TTL-managed records", "catalog"},
+		{"global read lock", "mysql_fence"},
+		{"super_read_only", "mysql_fence"},
+		{"frozen original MySQL proof", "source_proof"},
+		{"original frozen MySQL source", "source_proof"},
+		{"authorized repository BSON", "source_proof"},
+		{"exact authorized handoff receipt", "handoff"},
+		{"runtime fence records", "snapshot"},
+		{"reverse source project", "snapshot"},
+		{"reverse source snapshot", "snapshot"},
+		{"database connection or request failed", "database"},
+		{"original MySQL request failed", "database"},
+		{"context deadline exceeded", "deadline"},
+		{"signal: killed", "interrupted"},
+		{"printed a", "output"},
+		{"stdout must contain", "output"},
+	} {
+		if strings.Contains(err.Error(), failure.message) {
+			return failure.code
+		}
+	}
+	return "other"
+}
+
+func TestMongoReverseSealRefusalKeepsCLIOutputPrivate(t *testing.T) {
+	for _, tc := range []struct{ message, want string }{
+		{"MongoDB reverse source requires all applied account and source changes to be majority committed", "majority"},
+		{"MongoDB reverse source has a writer or an undrained transaction", "drain"},
+		{"MongoDB reverse forward stage coverage differs from the frozen original MySQL proof", "source_proof"},
+		{"MongoDB migration command printed a fixture credential", "output"},
+		{"context deadline exceeded", "deadline"},
+		{"signal: killed", "interrupted"},
+		{"unknown database error", "other"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			err := errors.New(tc.message + " (unpublished fixture detail)")
+			if got := mongoReverseSealRefusal(err); got != tc.want {
+				t.Fatalf("refusal code = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }
 
 func (f mysqlMongoHandoffFixture) rejectReverseFence(t *testing.T, action string, intent executionmongo.MySQLMongoReverseFenceIntent,

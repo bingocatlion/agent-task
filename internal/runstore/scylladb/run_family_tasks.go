@@ -135,13 +135,18 @@ func (s runFamilyAuthority) readFamilyTask(ctx context.Context, candidate runFam
 	if err != nil {
 		return runFamilyTaskReceipt{}, nil, err
 	}
+	receipt, err := decodeFamilyTaskRow(body, deadline, candidate.Root, candidate.TaskID)
+	return receipt, body, err
+}
+
+func decodeFamilyTaskRow(body []byte, deadline int64, root, taskID string) (runFamilyTaskReceipt, error) {
 	var receipt runFamilyTaskReceipt
 	if len(body) > 2*taskSnapshotLimit+runFamilyHandoffLimit || json.Unmarshal(body, &receipt) != nil ||
-		receipt.Generation < 1 || receipt.Root != candidate.Root || receipt.TaskID != candidate.TaskID ||
+		receipt.Generation < 1 || receipt.Root != root || receipt.TaskID != taskID ||
 		receipt.ExpiresMS != deadline || !receipt.validLifecycle() {
-		return runFamilyTaskReceipt{}, nil, runnertaskstore.ErrTaskConflict
+		return runFamilyTaskReceipt{}, runnertaskstore.ErrTaskConflict
 	}
-	return receipt, body, nil
+	return receipt, nil
 }
 
 func (s runFamilyAuthority) writeFamilyTask(ctx context.Context, head runFamilyHead, previous []byte, receipt runFamilyTaskReceipt, condition leaseCondition) (bool, error) {

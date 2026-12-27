@@ -154,7 +154,7 @@ func exerciseScyllaFamilyGate(t *testing.T, reject bool) {
 	const successor = "new-family-worker"
 	reconcile := func() {
 		t.Helper()
-		if err := recovery.ReconcileHeldRunFamily(ctx, held, successor, time.Minute, artifacts); err != nil {
+		if err := recovery.ReconcileHeldRunFamily(ctx, held, successor, time.Minute, artifacts, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -323,10 +323,15 @@ func exerciseScyllaFamilyGate(t *testing.T, reject bool) {
 			t.Fatalf("the losing decision was visible as a child artifact: %v", err)
 		}
 	}
-	for range 4 {
-		if err := recovery.ReconcileHeldRunFamily(ctx, held, "after-human-gate-worker", time.Minute, peerArtifacts); err != nil {
+	const finalWorker = "after-human-gate-worker"
+	advance := func() {
+		t.Helper()
+		if err := recovery.ReconcileHeldRunFamily(ctx, held, finalWorker, time.Minute, peerArtifacts, nil); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for range 4 {
+		advance()
 	}
 	currentRoot, err = other.RunForDispatch(dispatch.ProjectID, dispatch.DispatchKey, dispatch.Fingerprint)
 	if err != nil || currentRoot.ID != root.ID || currentRoot.Nodes["call-child"].ChildRunID != childID {
@@ -336,13 +341,124 @@ func exerciseScyllaFamilyGate(t *testing.T, reject bool) {
 		if currentRoot.Status != "failed" || currentRoot.Nodes["verify"].Status != "pending" {
 			t.Fatalf("rejected child did not fail the parent before its next script: %s", currentRoot.Status)
 		}
-		return
+	} else {
+		if currentRoot.Nodes["call-child"].Status != "succeeded" || currentRoot.Nodes["verify"].Status != "running" {
+			t.Fatal("the replacement Worker did not advance the original parent after approval")
+		}
+		for _, node := range []string{"verify", "package"} {
+			resumed, _, err := tasks.OfferFamilyTask(ctx, runner, 0)
+			if err != nil || resumed.RootID != root.ID || resumed.Generation != next.Generation+1 {
+				t.Fatalf("the replacement Worker did not publish the original next script: %+v, %v", resumed, err)
+			}
+			claim := runnertaskstore.FamilyClaim{FamilyOffer: resumed, Operation: newFixedRunTestOp(t).String()}
+			leased, err := tasks.ClaimFamilyTask(ctx, runner, claim, time.Minute)
+			if err != nil || leased.RunID != root.ID || leased.NodeID != node {
+				t.Fatalf("cannot execute following node %q on original Run: %v", node, err)
+			}
+			if err := tasks.StartFamilyTask(ctx, runner, claim); err != nil {
+				t.Fatal(err)
+			}
+			if err := tasks.CompleteFamilyTask(ctx, runner, claim, domain.RunnerTask{
+				Status: domain.RunnerTaskSuccess, ExitCode: new(int), Result: node,
+				Outputs: &domain.RunnerTaskOutputs{WorkspaceIdentity: artifactDigest([]byte("family workspace"))},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			for range 3 {
+				advance()
+			}
+		}
 	}
-	if currentRoot.Nodes["call-child"].Status != "succeeded" || currentRoot.Nodes["verify"].Status != "running" {
-		t.Fatal("the replacement Worker did not advance the original parent after approval")
+	verifyScyllaFamilyCleanup(t, ctx, recovery, tasks, peerArtifacts, held, finalWorker, dispatch, reject)
+}
+
+func verifyScyllaFamilyCleanup(t *testing.T, ctx context.Context, coordinator *FixedAdmissionCoordinator, tasks *RunnerTasksRepo,
+	artifacts *ArtifactsRepo, held FixedAdmissionTicket, worker string, dispatch runstore.Dispatch, loseReleaseAck bool,
+) {
+	t.Helper()
+	reconcile := func() error {
+		return coordinator.ReconcileHeldRunFamily(ctx, held, worker, time.Minute, artifacts, tasks)
 	}
-	resumed, _, err := tasks.OfferFamilyTask(ctx, runner, 0)
-	if err != nil || resumed.RootID != root.ID || resumed.Generation != next.Generation+1 {
-		t.Fatalf("the replacement Worker did not publish the original next script: %+v, %v", resumed, err)
+	read := func() domain.Run {
+		t.Helper()
+		run, err := coordinator.runs.RunForDispatch(dispatch.ProjectID, dispatch.DispatchKey, dispatch.Fingerprint)
+		if err != nil || run.ID != held.RunID || !domain.TerminalRunStatus(run.Status) {
+			t.Fatalf("expected the original terminal Run: %q %q, %v", run.ID, run.Status, err)
+		}
+		return run
+	}
+	checkSettled := func(expected bool) {
+		t.Helper()
+		if settled, err := coordinator.FamilyDispatchSettled(ctx, read()); err != nil || settled != expected {
+			t.Fatalf("family dispatch eligibility = %t, want %t: %v", settled, expected, err)
+		}
+	}
+	checkSettled(false)
+	if err := reconcile(); !errors.Is(err, ErrFixedNativeCleanupPending) {
+		t.Fatalf("a terminal family must wait for cleanup evidence: %v", err)
+	}
+	if load, err := coordinator.queue.Load(ctx, held.RunnerID); err != nil || load.OccupiedRuns != 1 {
+		t.Fatalf("the original slot was released before cleanup: %+v, %v", load, err)
+	}
+	job, found, err := tasks.ClaimRunnerTask(held.RunnerID, []string{"terminal"}, time.Now(), time.Minute, true)
+	identity := artifactDigest([]byte("family workspace"))
+	if err != nil || !found || job.ID != nativeCleanupTaskID(held, "run-family") || job.Action != domain.RunnerTaskActionCleanupRun ||
+		job.RunID != held.RunID || job.Workspace != "runs/"+held.RunID || job.ExpectedWorkspaceIdentity != identity || job.WorkspaceCleanupGeneration <= 0 {
+		t.Fatalf("cleanup was not bound to the original workspace and Runner: %+v, %v", job, err)
+	}
+	if err := tasks.StartRunnerTask(job.ID, held.RunnerID, job.Attempt, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	finish := func(outputs *domain.RunnerTaskOutputs) error {
+		return tasks.CompleteRunnerTask(job.ID, job.RunnerID, job.Attempt, domain.RunnerTaskSuccess, new(int), "workspace cleaned", "", nil, outputs, time.Now())
+	}
+	if err := finish(&domain.RunnerTaskOutputs{WorkspaceIdentity: identity}); !errors.Is(err, runnertaskstore.ErrLeaseLost) {
+		t.Fatalf("Runner cleanup completion lacked a durable witness: %v", err)
+	}
+	witness := artifactDigest([]byte("family workspace cleanup witness"))
+	if err := finish(&domain.RunnerTaskOutputs{WorkspaceIdentity: strings.Repeat("f", 64), WorkspaceCleanupWitness: witness}); !errors.Is(err, runnertaskstore.ErrLeaseLost) {
+		t.Fatalf("the cleanup of a replacement workspace was accepted: %v", err)
+	}
+	if err := finish(&domain.RunnerTaskOutputs{WorkspaceIdentity: identity, WorkspaceCleanupWitness: witness}); err != nil {
+		t.Fatal(err)
+	}
+	checkSettled(false)
+	if loseReleaseAck {
+		head, _, cleanup, err := coordinator.runs.readFamilyCleanup(ctx, held.RunID)
+		if err != nil || cleanup == nil || cleanup.canRelease() {
+			t.Fatalf("expected original prepared cleanup: %v", err)
+		}
+		proof, err := tasks.workspaceCleanupTaskReceipt(ctx, cleanup.task())
+		if err != nil {
+			t.Fatal(err)
+		}
+		cleanup.Receipt = &proof
+		proof.ReleaseOperation = cleanup.releaseOperation()
+		if committed, err := coordinator.runs.families.writeFamilyCleanup(ctx, head, *cleanup, nil); err != nil || !committed {
+			t.Fatalf("could not establish the interrupted release: %t, %v", committed, err)
+		}
+		if _, err := coordinator.queue.Release(ctx, held, cleanup.releaseOperation()); err != nil {
+			t.Fatal(err)
+		}
+		checkSettled(false)
+		if _, err := coordinator.PromoteNativeRunner(ctx, held.RunnerID); err != nil {
+			t.Fatalf("a successor did not acknowledge the original release: %v", err)
+		}
+	} else if err := reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	checkSettled(true)
+	settled := read()
+	if settled.AdmissionState != FixedAdmissionReleased || settled.WorkspaceCleanedAt.IsZero() {
+		t.Fatal("original Run did not record cleaned workspace and released slot")
+	}
+	if _, err := coordinator.PromoteNativeRunner(ctx, held.RunnerID); err != nil {
+		t.Fatal(err)
+	}
+	if replay := read(); replay.Revision != settled.Revision || !replay.WorkspaceCleanedAt.Equal(settled.WorkspaceCleanedAt) {
+		t.Fatal("release replay changed the finished Run or cleanup timestamp")
+	}
+	if load, err := coordinator.queue.Load(ctx, held.RunnerID); err != nil || load.OccupiedRuns != 0 {
+		t.Fatalf("Runner admission was not released exactly once: %+v, %v", load, err)
 	}
 }

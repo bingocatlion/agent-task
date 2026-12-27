@@ -191,6 +191,9 @@ func (r *RunnerTasksRepo) authorizeFixedRunnerCleanup(ctx context.Context, task 
 	if errors.Is(err, runstore.ErrRunDispatchNotFound) {
 		return errCleanupTaskNotEligible
 	}
+	if errors.Is(err, ErrRunFamilyOwnsExecution) && r.family != nil {
+		return r.authorizeFamilyRunnerCleanup(ctx, task)
+	}
 	if err != nil {
 		return err
 	}

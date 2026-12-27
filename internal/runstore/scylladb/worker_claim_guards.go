@@ -188,7 +188,7 @@ func (g *WorkerClaimGuards) acquireRunner(ctx context.Context, guard WorkerClaim
 		runner := row.runner()
 		if row.status != domain.RunnerStatusOnline || !row.authorizedSession(row.hash) ||
 			autoSession != 0 && (row.sessionGeneration != autoSession || !runner.SupportsBoundWorkspaceIdentity()) ||
-			hasFamilySOP(run) && !runner.SupportsFamilyTasks ||
+			hasFamilySOP(run) && (!runner.SupportsFamilyTasks || !runner.SupportsRecoverableWorkspaceCleanup()) ||
 			!workerClaimTerminalOnline(runner) || !runner.SupportsNativeSandbox(sandbox.Profile.Driver) ||
 			len(run.WorkflowSnapshot.ProjectCredentialIDs) > 0 && !runner.SupportsProjectCredentials() {
 			return time.Time{}, runstore.ErrRunTargetUnavailable

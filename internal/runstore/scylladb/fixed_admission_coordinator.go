@@ -466,7 +466,17 @@ func (c *FixedAdmissionCoordinator) applyFixedAdmissionTicketInScope(ctx context
 		return domain.Run{}, FixedAdmissionTicket{}, err
 	}
 	current, found, err := c.runs.readFixedRunCommand(ctx, actual.RunID)
-	if errors.Is(err, ErrRunFamilyOwnsExecution) && scope != promoteBoundedNative && actual.State == FixedAdmissionHeld {
+	if errors.Is(err, ErrRunFamilyOwnsExecution) && scope != promoteBoundedNative {
+		if actual.State == FixedAdmissionReleased {
+			run, err := c.settleFamilyCleanupRelease(ctx, actual)
+			if err != nil {
+				return domain.Run{}, FixedAdmissionTicket{}, err
+			}
+			return run, actual, c.queue.AckPending(ctx, actual)
+		}
+		if actual.State != FixedAdmissionHeld {
+			return domain.Run{}, FixedAdmissionTicket{}, ErrRunFamilyHandoffConflict
+		}
 		_, receipt, err := c.runs.readRunFamilyHandoff(ctx, actual.RunID)
 		if err != nil {
 			return domain.Run{}, FixedAdmissionTicket{}, err
@@ -739,7 +749,7 @@ func (c *FixedAdmissionCoordinator) targetLimitWithReads(ctx context.Context, ru
 			return 0, runstore.ErrRunTargetUnavailable
 		}
 		if c.runs.familyHandoff && hasFamilySOP(run) {
-			if !runner.SupportsFamilyTasks {
+			if !runner.SupportsFamilyTasks || !runner.SupportsRecoverableWorkspaceCleanup() {
 				return 0, runstore.ErrRunTargetUnavailable
 			}
 		} else if isNativeChain(run) {

@@ -164,14 +164,14 @@ func TestScyllaExecutionRunFamilyRunnerIntentAndClaim(t *testing.T) {
 	}
 
 	const successor = "next-family-worker"
-	if err := coordinator.ReconcileHeldRunFamily(ctx, held, successor, time.Minute, artifacts); err != nil {
+	if err := coordinator.ReconcileHeldRunFamily(ctx, held, successor, time.Minute, artifacts, nil); err != nil {
 		t.Fatal(err)
 	}
 	if receipt, _, err := claims.readFamilyTask(ctx, candidate); err != nil || receipt.AppliedRevision != 0 {
 		t.Fatalf("a foreign Worker projected the result under the original live lease: %+v, %v", receipt, err)
 	}
 	expireScyllaFamilyFixtureLease(t, ctx, coords, root.ID)
-	if err := coordinator.ReconcileHeldRunFamily(ctx, held, successor, time.Minute, artifacts); err != nil {
+	if err := coordinator.ReconcileHeldRunFamily(ctx, held, successor, time.Minute, artifacts, nil); err != nil {
 		t.Fatalf("the production recovery coordinator could not apply the original result: %v", err)
 	}
 	head, err := claims.readHead(ctx, root.ID)
@@ -256,7 +256,7 @@ func TestScyllaExecutionRunFamilyRunnerIntentAndClaim(t *testing.T) {
 		t.Fatalf("replaying an expired Runner claim reopened its lease: %v", err)
 	}
 
-	if err := coordinator.ReconcileHeldRunFamily(ctx, held, successor, 4*time.Minute, artifacts); err != nil {
+	if err := coordinator.ReconcileHeldRunFamily(ctx, held, successor, 4*time.Minute, artifacts, nil); err != nil {
 		t.Fatal(err)
 	}
 	head, err = claims.readHead(ctx, root.ID)
@@ -437,7 +437,7 @@ func verifyFamilyReplacementRejected(t *testing.T, ctx context.Context, coordina
 	if err := authority.finishFamilyTask(ctx, access, task); err != nil {
 		t.Fatal(err)
 	}
-	if err := coordinator.ReconcileHeldRunFamily(ctx, held, lease.Owner, time.Minute, artifacts); !errors.Is(err, ErrFixedAdmissionCleanupRequired) {
+	if err := coordinator.ReconcileHeldRunFamily(ctx, held, lease.Owner, time.Minute, artifacts, nil); !errors.Is(err, ErrFixedAdmissionCleanupRequired) {
 		t.Fatalf("result from a replacement workspace advanced the family: %v", err)
 	}
 	head, err := authority.readHead(ctx, root)

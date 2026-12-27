@@ -262,6 +262,11 @@ func (s runFamilyAuthority) guard(batch *gocql.Batch, head runFamilyHead, op goc
 		head.lease.Owner, head.lease.Generation)
 }
 
+func (s runFamilyAuthority) guardFamilyVersion(batch *gocql.Batch, head runFamilyHead, op gocql.UUID) {
+	batch.Query("UPDATE "+s.table+" SET version=?,operation_id=? WHERE root_id=? AND kind=? AND entry_id=? IF version=?",
+		head.version+1, op, head.root, runFamilyHeadKind, runFamilyHeadKey, head.version)
+}
+
 func (s runFamilyAuthority) canReplay(ctx context.Context, head runFamilyHead, owner string, generation int) (bool, error) {
 	observed, err := s.readHead(ctx, head.root)
 	if err != nil {

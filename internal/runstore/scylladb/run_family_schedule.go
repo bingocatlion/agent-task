@@ -186,7 +186,7 @@ func (c *FixedAdmissionCoordinator) StartHeldRunFamily(ctx context.Context, tick
 	if _, err := c.runs.BeginRunFamilyHandoff(ctx, lease.Fence, op); err != nil {
 		return err
 	}
-	return c.ReconcileHeldRunFamily(ctx, ticket, lease.Fence.WorkerID, ttl, artifacts)
+	return c.ReconcileHeldRunFamily(ctx, ticket, lease.Fence.WorkerID, ttl, artifacts, nil)
 }
 
 func (s runFamilyAuthority) advanceFamilyGraph(ctx context.Context, head runFamilyHead, run domain.Run, depth int) (bool, error) {

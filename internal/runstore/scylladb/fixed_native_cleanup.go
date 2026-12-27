@@ -55,16 +55,20 @@ func nativeCleanupReleaseOperation(evidence fixedNativeCleanupEvidence, operatio
 }
 
 func (e fixedNativeCleanupEvidence) runnerTask() domain.RunnerTask {
+	return boundNativeCleanupTask(e.Held, e.TaskID, e.WorkspaceIdentity, e.RecoveryGeneration, e.PreparedMS)
+}
+
+func boundNativeCleanupTask(held FixedAdmissionTicket, taskID, identity string, generation int, preparedMS int64) domain.RunnerTask {
 	attempts := 1
-	if e.RecoveryGeneration != 0 {
+	if generation != 0 {
 		attempts = fixedRecoverableCleanupAttempts
 	}
 	return domain.RunnerTask{
-		ID: e.TaskID, RunID: e.Held.RunID, RunnerID: e.Held.RunnerID, Provider: "terminal",
-		Action: domain.RunnerTaskActionCleanupRun, Workspace: "runs/" + e.Held.RunID,
-		ExpectedWorkspaceIdentity: e.WorkspaceIdentity, WorkspaceCleanupGeneration: e.RecoveryGeneration,
+		ID: taskID, RunID: held.RunID, RunnerID: held.RunnerID, Provider: "terminal",
+		Action: domain.RunnerTaskActionCleanupRun, Workspace: "runs/" + held.RunID,
+		ExpectedWorkspaceIdentity: identity, WorkspaceCleanupGeneration: generation,
 		Status: domain.RunnerTaskQueued, MaxAttempts: attempts,
-		CreatedAt: time.UnixMilli(e.PreparedMS).UTC(),
+		CreatedAt: time.UnixMilli(preparedMS).UTC(),
 	}
 }
 
@@ -266,14 +270,21 @@ func (r *RunsRepo) confirmNativeCleanup(ctx context.Context, runID string, tasks
 }
 
 func (r *RunnerTasksRepo) nativeWorkspaceCleanupReceipt(ctx context.Context, intent fixedNativeCleanupEvidence) (fixedNativeCleanupReceipt, error) {
-	row, err := r.readTask(ctx, intent.TaskID, true)
+	receipt, err := r.workspaceCleanupTaskReceipt(ctx, intent.runnerTask())
+	if err == nil {
+		receipt.ReleaseOperation = nativeCleanupReleaseOperation(intent, receipt.TaskOperation)
+	}
+	return receipt, err
+}
+
+func (r *RunnerTasksRepo) workspaceCleanupTaskReceipt(ctx context.Context, expected domain.RunnerTask) (fixedNativeCleanupReceipt, error) {
+	row, err := r.readTask(ctx, expected.ID, true)
 	if err != nil {
 		return fixedNativeCleanupReceipt{}, err
 	}
 	if !row.terminal() {
 		return fixedNativeCleanupReceipt{}, ErrFixedNativeCleanupPending
 	}
-	expected := intent.runnerTask()
 	payload, err := encodeTaskInput(expected)
 	if err != nil {
 		return fixedNativeCleanupReceipt{}, err
@@ -292,7 +303,7 @@ func (r *RunnerTasksRepo) nativeWorkspaceCleanupReceipt(ctx context.Context, int
 		return fixedNativeCleanupReceipt{}, ErrFixedAdmissionCleanupRequired
 	}
 	return fixedNativeCleanupReceipt{TaskVersion: row.version, TaskOperation: row.operation, CompletedMS: row.completed,
-		ReleaseOperation: nativeCleanupReleaseOperation(intent, row.operation), WorkspaceCleanupWitness: task.Outputs.WorkspaceCleanupWitness}, nil
+		WorkspaceCleanupWitness: task.Outputs.WorkspaceCleanupWitness}, nil
 }
 
 func validNativeCleanupSuccess(task domain.RunnerTask, exitCode *int, outputs *domain.RunnerTaskOutputs) bool {

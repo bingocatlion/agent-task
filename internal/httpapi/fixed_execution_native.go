@@ -108,7 +108,12 @@ func (a *scyllaFixedRunCommands) DispatchSettled(ctx context.Context, run domain
 		return settled, err
 	}
 	proof, found, err := a.runs.ReadFixedRunAdmission(ctx, run.ID)
-	if err != nil || !found || proof.State != scylladb.FixedAdmissionReleased && proof.State != scylladb.FixedAdmissionRejected {
+	if errors.Is(err, scylladb.ErrRunFamilyOwnsExecution) {
+		settled, err := a.coordinator.FamilyDispatchSettled(ctx, run)
+		if !settled || err != nil {
+			return false, err
+		}
+	} else if err != nil || !found || proof.State != scylladb.FixedAdmissionReleased && proof.State != scylladb.FixedAdmissionRejected {
 		return false, err
 	}
 	outstanding, err := a.tasks.OutstandingDispatchRunnerWork(run.ID)

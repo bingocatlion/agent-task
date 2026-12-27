@@ -115,8 +115,7 @@ func (r *RunsRepo) decideFamilyGate(ctx context.Context, runID, projectID string
 			return domain.Run{}, err
 		}
 		batch := r.families.batch(ctx)
-		batch.Query("UPDATE "+r.families.table+" SET version=?,operation_id=? WHERE root_id=? AND kind=? AND entry_id=? IF version=?",
-			head.version+1, op, head.root, runFamilyHeadKind, runFamilyHeadKey, head.version)
+		r.families.guardFamilyVersion(batch, head, op)
 		r.families.updateGraph(batch, root, run.ID, payload)
 		applied, err := r.families.apply(batch)
 		if err != nil {

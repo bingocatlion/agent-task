@@ -22,10 +22,10 @@ const (
 )
 
 // ReconcileHeldRunFamily resumes an already transferred command under its
-// original Held ticket. It applies one ready script result and leaves terminal
-// Run cleanup and admission release to the family lifecycle.
+// original Held ticket. It advances execution or runs terminal cleanup when
+// bound to the current Worker's task store.
 func (c *FixedAdmissionCoordinator) ReconcileHeldRunFamily(ctx context.Context, ticket FixedAdmissionTicket,
-	worker string, ttl time.Duration, artifacts *ArtifactsRepo,
+	worker string, ttl time.Duration, artifacts *ArtifactsRepo, tasks *RunnerTasksRepo,
 ) error {
 	if artifacts == nil || !verifyRunTicket(ticket, FixedAdmissionHeld) || !validWorkerClaimOwner(worker) || ttl < time.Millisecond {
 		return ErrRunFamilyHandoffConflict
@@ -46,6 +46,9 @@ func (c *FixedAdmissionCoordinator) ReconcileHeldRunFamily(ctx context.Context, 
 	root, err := c.runs.ResumeRunFamilyHandoff(ctx, receipt.Handle)
 	if err != nil {
 		return err
+	}
+	if domain.TerminalRunStatus(root.Status) && tasks != nil {
+		return c.reconcileFamilyCleanup(ctx, ticket, tasks)
 	}
 	if root.Status != "running" || root.CancelRequested || root.PauseRequested {
 		return nil

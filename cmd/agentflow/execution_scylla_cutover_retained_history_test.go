@@ -9,6 +9,7 @@ import (
 	"errors"
 	"maps"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +19,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-func testScyllaCutoverRetainedHistoryCommands(t *testing.T, target reverseCandidateFixture, predecessorDSN string,
+func testScyllaCutoverRetainedHistoryCommands(t *testing.T, target reverseCandidateFixture, predecessorDSN, historicalRunID string,
 	command func(string, string, string) *exec.Cmd, stageSHA, appliedSHA string, run func(string, string) []byte,
 ) map[string]int {
 	t.Helper()
@@ -33,7 +34,7 @@ func testScyllaCutoverRetainedHistoryCommands(t *testing.T, target reverseCandid
 	rejectHistory()
 	t.Log("RECOMMISSION_CUTOVER_EXECUTION_HISTORY_GUARD verified rejection of the missing predecessor")
 
-	retained := restoreScyllaPredecessorFixture(t, target, predecessorDSN)
+	retained := restoreScyllaPredecessorFixture(t, target, predecessorDSN, historicalRunID)
 	receipt := run(verifyScyllaCutoverRetainedHistory, appliedSHA)
 	var proof executionstorage.ScyllaMySQLRetainedExecutionHistoryReceipt
 	if err := json.Unmarshal(receipt, &proof); err != nil || proof.Kind != "scylladb-mysql-retained-execution-history" ||
@@ -55,7 +56,7 @@ func testScyllaCutoverRetainedHistoryCommands(t *testing.T, target reverseCandid
 
 // The fixture copies execution data from the actual frozen predecessor, using
 // a separate connection from the subprocess that independently verifies it.
-func restoreScyllaPredecessorFixture(t *testing.T, target reverseCandidateFixture, predecessorDSN string) map[string]int {
+func restoreScyllaPredecessorFixture(t *testing.T, target reverseCandidateFixture, predecessorDSN, historicalRunID string) map[string]int {
 	t.Helper()
 	ctx := t.Context()
 	sourceDB := openReverseCandidateFixture(t, predecessorDSN)
@@ -88,6 +89,7 @@ func restoreScyllaPredecessorFixture(t *testing.T, target reverseCandidateFixtur
 			rows.Close()
 			t.Fatalf("could not read predecessor fixture columns for %s", table)
 		}
+		idColumn := slices.Index(columns, "id")
 		columnTypes, err := rows.ColumnTypes()
 		if err != nil {
 			rows.Close()
@@ -123,6 +125,10 @@ func restoreScyllaPredecessorFixture(t *testing.T, target reverseCandidateFixtur
 				rows.Close()
 				var serverError *mysql.MySQLError
 				if errors.As(err, &serverError) {
+					if table == "runs" && serverError.Number == 1062 && idColumn >= 0 {
+						kind := classifyScyllaPredecessorRunCollision(t, destination, values[idColumn], historicalRunID)
+						t.Fatalf("could not restore predecessor fixture relation runs (MySQL error 1062, %s)", kind)
+					}
 					t.Fatalf("could not restore predecessor fixture relation %s (MySQL error %d)", table, serverError.Number)
 				}
 				t.Fatalf("could not restore predecessor fixture relation %s: %T", table, err)
@@ -145,4 +151,24 @@ func restoreScyllaPredecessorFixture(t *testing.T, target reverseCandidateFixtur
 		t.Fatal("could not commit restored predecessor fixture rows")
 	}
 	return counts
+}
+
+func classifyScyllaPredecessorRunCollision(t *testing.T, destination *sql.Tx, id any, historicalRunID string) string {
+	t.Helper()
+	var existing, source string
+	if err := destination.QueryRowContext(t.Context(), "SELECT id, CAST(? AS CHAR) FROM runs WHERE id=?", id, id).Scan(&existing, &source); err != nil {
+		return "run key lookup unavailable"
+	}
+	switch {
+	case existing != source:
+		return "run identity differs under target collation"
+	case source == historicalRunID:
+		return "workload before v29 already materialized"
+	case source == myScyllaFixtureRun:
+		return "original SQL Run already materialized"
+	case strings.HasPrefix(source, "run-sc-"):
+		return "another ScyllaDB Run already materialized"
+	default:
+		return "another SQL Run already materialized"
+	}
 }

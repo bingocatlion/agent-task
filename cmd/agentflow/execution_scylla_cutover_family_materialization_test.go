@@ -399,7 +399,7 @@ func scyllaFamilyMySQLFixtureRows(t *testing.T) []executionstorage.MySQLReverseS
 }
 
 func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverseCandidateFixture, command func(string, string, string) *exec.Cmd,
-	stage, stageSHA string, projection scylladb.MySQLScyllaCutoverFamilyProjectionReceipt, predecessorDSN string,
+	stage, stageSHA string, projection scylladb.MySQLScyllaCutoverFamilyProjectionReceipt, predecessorDSN, historicalRunID string,
 ) {
 	t.Helper()
 	const reader = "'reverse_e2e_reader'@'%'"
@@ -504,7 +504,7 @@ func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverse
 	}
 	var retained map[string]int
 	if os.Getenv("MANTIS_EXECUTION_TEST_SCYLLA_RETENTION_PROOF") == "1" {
-		retained = testScyllaCutoverRetainedHistoryCommands(t, target, predecessorDSN, command, stageSHA, pin, run)
+		retained = testScyllaCutoverRetainedHistoryCommands(t, target, predecessorDSN, historicalRunID, command, stageSHA, pin, run)
 	}
 	t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_REPOSITORY verified ordinary dispatch replay, child lineage, approvals, Runner history and artifacts")
 	useWriter()

@@ -1311,7 +1311,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 				}
 				return cmd
 			}
-			testScyllaCutoverFamilyStageCommands(t, target, stageCommand, fenceDigest, archiveReceipt.ArchiveSHA256, expectedRows, candidate.readerDSN)
+			testScyllaCutoverFamilyStageCommands(t, target, stageCommand, fenceDigest, archiveReceipt.ArchiveSHA256, expectedRows, candidate.readerDSN, historicalRunID)
 			if combinedMaterialization {
 				t.Log("RECOMMISSION_CUTOVER_EXECUTION_MYSQL_ROWS verified combined physical ordinary and family rows, repository readback and rollback")
 			}

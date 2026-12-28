@@ -316,8 +316,97 @@
     "source_tree": "7c413f01a6058898f071b358dc012d90b12bbf1b",
     "workflow_control_fix_commit": "dffe5df3d0af4144b89cf9417a864c56924c4d06",
     "run_id": 52225189659,
-    "authenticated_isolated_mysql": "in_progress",
-    "authenticated_archive_to_mysql": "in_progress",
-    "production_rollback_verified": false
+    "authenticated_isolated_mysql": "passed",
+    "authenticated_archive_to_mysql": "failed_at_target_archive_stage_command",
+    "production_rollback_verified": false,
+    "isolated_archive_stage": {
+      "job_id": 161500072524,
+      "artifact_id": 18021379237,
+      "artifact_sha256": "aacc4eb6158d76e1ba710074f710aba02abd0a34e994fbcab36549cd1a8eab5a",
+      "tests": {
+        "TestScyllaFamilyMySQLAuthorityCommandInputs": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate": {
+          "run": 1,
+          "pass": 1
+        }
+      },
+      "authority_witness": 1,
+      "stage_witness": 1,
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "scope": "Real disposable MySQL 8.4 transactions, source recheck error injected. Includes byte readback, atomic rollback, abort and ordinary startup refusal."
+    },
+    "combined_archive_stage": {
+      "job_id": 161500072820,
+      "artifact_id": 18023400814,
+      "artifact_sha256": "26d96471d5656a5aabb10cbcb8ccfb597b33fe5f07e08de06d6be5d8afba15cb",
+      "checks": {
+        "historical_insight": true,
+        "same_runner": true,
+        "ordinary_runtime": true,
+        "report_directory": true,
+        "report_scope": true,
+        "insight": true,
+        "family_plan": true,
+        "family_runtime": true,
+        "family_return_plan": true,
+        "family_return_archive": true,
+        "family_mysql_authority": true,
+        "family_mysql_stage": false,
+        "family_source_fence": true,
+        "family_runner_history": true,
+        "family_mysql_projection": true,
+        "native_report": true,
+        "scoped_run_census": true,
+        "original_runs": true,
+        "mixed_insight": true,
+        "business_report": true
+      },
+      "family_failure_categories": [
+        "archive command stage-scylladb-cutover-family-mysql failed"
+      ],
+      "fixture_exit": 1,
+      "cleanup_exit": 0,
+      "owned_resources_removed": true,
+      "failure_detail": "The public receipt reports a nonzero stage command without a deeper cause. The source fence and independent target authority both passed."
+    }
+  },
+  "sql_family_materialization_candidate": {
+    "source_commit": "d400560473827f8d5c04232f0fa2f1bec336ecda",
+    "source_tree": "56c5f75b4b22f578fca24e1d139c42c67498857d",
+    "run_id": 52227837669,
+    "release": 67,
+    "isolated_mysql": "passed",
+    "sealed_scylla_archive_business_rows_verified": false,
+    "ordinary_runtime_admitted": false,
+    "production_rollback_verified": false,
+    "combined_test_source_commit": "84212e1cbf3de9adeb43b8ee375011a340216da9",
+    "combined_test_source_tree": "57b94e2448adf34a19257984e77a5c0bb718ef09",
+    "isolated_my_sql_verdict": {
+      "job_id": 161508494595,
+      "artifact_id": 18023540828,
+      "artifact_sha256": "e7b814ada332c4ad677613905bc716c0d33d17d103bf31ae905b08cba78bd3a8",
+      "tests": {
+        "TestScyllaFamilyMySQLAuthorityCommandInputs": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate": {
+          "run": 1,
+          "pass": 1
+        }
+      },
+      "authority_witness": 1,
+      "stage_witness": 1,
+      "rows_witness": 1,
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "scope": "Independent readback, exact business row rollback, refusal after tampering and preservation of unrelated rows on MySQL 8.4. Source pre-commit failure uses a controlled callback."
+    },
+    "combined_test_run_id": 52228709133,
+    "combined_test_status": "in_progress"
   }
 }

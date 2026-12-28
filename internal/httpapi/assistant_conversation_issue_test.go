@@ -398,6 +398,7 @@ func TestTurnEndUsesSelectedGitCredentialAndHostTrust(t *testing.T) {
 	key := domain.MRDeliveryKey{Project: project, IID: 18}
 
 	var requests atomic.Int32
+	var revokeWhileReading atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		if r.Header.Get("PRIVATE-TOKEN") != selectedCredential.Token {
@@ -411,6 +412,13 @@ func TestTurnEndUsesSelectedGitCredentialAndHostTrust(t *testing.T) {
 		case "/projects/group/web/merge_requests":
 			if r.URL.Query().Get("author_id") != "42" {
 				t.Error("provider request did not use the authenticated account")
+			}
+			if revokeWhileReading.Load() {
+				if err := primary.PutProject(domain.Project{ID: "p", Name: "P", Key: "P", OwnerID: other.ID}); err != nil {
+					t.Errorf("revoke project access while reading: %v", err)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
 			}
 			// The selected host trust authorizes canonicalizing the provider's
 			// alternate link to the endpoint attached to the workspace.
@@ -460,6 +468,21 @@ func TestTurnEndUsesSelectedGitCredentialAndHostTrust(t *testing.T) {
 	}
 	fixture.credential, fixture.err = selectedCredential, nil
 	session.User.LoginName = "alice"
+	t.Run("lost project access while reading", func(t *testing.T) {
+		revokeWhileReading.Store(true)
+		t.Cleanup(func() {
+			revokeWhileReading.Store(false)
+			putOwner(t, session.UserID)
+		})
+		before := requests.Load()
+		if note := handler.registerTurnDeliveries(t.Context(), session); note != "" || requests.Load() != before+2 {
+			t.Errorf("an in-flight response was not fenced after project access changed: %q", note)
+		}
+		run, found := primary.RunState("ws-1")
+		if !found || run.ExecutionContext.IssueID != "" {
+			t.Errorf("an in-flight response changed the workspace requirement: %+v", run.ExecutionContext)
+		}
+	})
 	link := "https://" + host + "/group/web/-/merge_requests/18"
 	if note := handler.registerTurnDeliveries(t.Context(), session); !strings.Contains(note, "[MR !18]("+link+")") {
 		t.Fatalf("selected delivery was not registered with its canonical link: %q", note)

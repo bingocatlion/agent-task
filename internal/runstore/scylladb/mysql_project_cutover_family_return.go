@@ -55,7 +55,7 @@ func readMySQLScyllaCutoverFamilyReturn(ctx context.Context, candidate MySQLScyl
 	}
 	_, err := maintainMySQLScyllaCutoverBusinessReport(ctx, candidate, auditorRole, auditorPassword, apiRole, cutoverSHA256,
 		nativeReportSHA256, scyllaCutoverRunFamilyVersion, original, returned,
-		func(ctx context.Context, target *mySQLScyllaTarget, state scyllaCutoverCatalogExtension) error {
+		func(ctx context.Context, target *mySQLScyllaTarget, state scyllaCutoverCatalogExtension, _ func(context.Context, scyllaCutoverCatalogExtension) error) error {
 			observed, err := hashMySQLScyllaReport(state.runFamilyReceipt(cutoverSHA256, nativeReportSHA256))
 			if err != nil || observed != familySHA256 {
 				return errors.New("ScyllaDB family return differs from the independently verified v46 receipt")

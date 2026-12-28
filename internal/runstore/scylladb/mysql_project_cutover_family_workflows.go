@@ -62,7 +62,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) MySQLFamilyWorkflowRevisions(plan
 		runs[run.ID] = run
 	}
 	if len(runs) != archive.Plan.RootRuns+archive.Plan.ChildRuns {
-		return nil, errCutoverFamilyWorkflow
+		return nil, fmt.Errorf("%w: Run workflow census", errCutoverFamilyWorkflow)
 	}
 	workflowIDs := make(map[string]bool, len(required))
 	for key := range required {
@@ -75,12 +75,12 @@ func (archive MySQLScyllaCutoverFamilyArchive) MySQLFamilyWorkflowRevisions(plan
 		}
 		var attempt runFamilyReceipt
 		if err := json.Unmarshal(row.cell("payload"), &attempt); err != nil || attempt.Sealed && attempt.Reference == nil {
-			return nil, errCutoverFamilyWorkflow
+			return nil, fmt.Errorf("%w: child workflow attempt receipt", errCutoverFamilyWorkflow)
 		}
 		child := row.text("entry_id")
 		locator := inventory.locators[child]
 		if attempt.Attempt != locator.Attempt || !validProjectID(attempt.Workflow) {
-			return nil, errCutoverFamilyWorkflow
+			return nil, fmt.Errorf("%w: child workflow attempt coordinates", errCutoverFamilyWorkflow)
 		}
 		if !attempt.Sealed {
 			run, found := runs[child]
@@ -94,7 +94,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) MySQLFamilyWorkflowRevisions(plan
 			continue
 		}
 		if !attempt.Reference.valid() {
-			return nil, errCutoverFamilyWorkflow
+			return nil, fmt.Errorf("%w: invalid child workflow revision reference", errCutoverFamilyWorkflow)
 		}
 		workflowIDs[attempt.Workflow] = true
 		key := cutoverFamilyWorkflowReference{id: attempt.Workflow, familyChildReference: *attempt.Reference}
@@ -121,7 +121,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) MySQLFamilyWorkflowRevisions(plan
 			continue
 		}
 		if existing, found := definitions[key]; found && !workflowstore.SameRevision(existing, definition) {
-			return nil, errCutoverFamilyWorkflow
+			return nil, fmt.Errorf("%w: conflicting copies of exact workflow revision", errCutoverFamilyWorkflow)
 		}
 		definitions[key] = definition
 		if referenced {
@@ -135,7 +135,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) MySQLFamilyWorkflowRevisions(plan
 		}
 		for _, project := range projects {
 			if !domain.CatalogVisible(definition.ProjectID, definition.Shared, project) {
-				return nil, errCutoverFamilyWorkflow
+				return nil, fmt.Errorf("%w: workflow reference project scope", errCutoverFamilyWorkflow)
 			}
 		}
 	}
@@ -174,20 +174,20 @@ func cutoverFamilyWorkflowDefinition(row ScyllaMySQLReverseNativeRow) (domain.Wo
 	var zero domain.WorkflowDefinition
 	generic, deleted, operation := row.cell("generic"), row.cell("deleted"), row.cell("operation_id")
 	if len(generic) != 1 || generic[0] > 1 || len(deleted) != 1 || deleted[0] > 1 || len(operation) != 16 {
-		return zero, false, errCutoverFamilyWorkflow
+		return zero, false, fmt.Errorf("%w: workflow row CQL flags", errCutoverFamilyWorkflow)
 	}
 	record := workflowRow{id: row.text("workflow_id"), generic: generic[0] == 1, deleted: deleted[0] == 1,
 		key: int(row.number("revision_key")), version: row.number("row_version"), generation: row.number("generation"),
 		revision: int(row.number("revision")), project: row.text("project_id"), op: gocql.UUID(operation), payload: row.cell("payload")}
 	if err := record.check(); err != nil {
-		return zero, false, errCutoverFamilyWorkflow
+		return zero, false, fmt.Errorf("%w: workflow row metadata", errCutoverFamilyWorkflow)
 	}
 	if record.deleted {
 		return zero, false, nil
 	}
 	definition, err := record.definition()
 	if err != nil {
-		return zero, false, errCutoverFamilyWorkflow
+		return zero, false, fmt.Errorf("%w: workflow row definition payload", errCutoverFamilyWorkflow)
 	}
 	return definition, true, nil
 }

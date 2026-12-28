@@ -97,6 +97,9 @@ func OpenMySQLScyllaCutoverRuntime(ctx context.Context, candidate MySQLScyllaCan
 	if err != nil {
 		return nil, errors.New("ScyllaDB cutover catalog verification failed")
 	}
+	if err := target.requireCutoverFamilyReturnUnsealed(ctx); err != nil {
+		return nil, err
+	}
 	evidence, err := target.loadCutoverEvidence(ctx, catalog, auditorRole, auditorPassword, verifiedCutoverSHA256, runtimeRole, service)
 	if err != nil {
 		return nil, err

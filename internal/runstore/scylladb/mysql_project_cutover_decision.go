@@ -117,14 +117,32 @@ func (target *mySQLScyllaTarget) readCutoverDecision(ctx context.Context) ([]byt
 
 func (target *mySQLScyllaTarget) checkCutoverDecisionJournal(ctx context.Context, expected []byte) error {
 	table := qualifiedTable(target.candidate.Administrator.Keyspace, scyllaProjectCutoverTable)
-	rows := target.runs.query(ctx, "SELECT scope,receipt,TTL(receipt) FROM "+table+" LIMIT 2").Consistency(gocql.LocalQuorum).Iter()
+	rows := target.runs.query(ctx, "SELECT scope,receipt,TTL(receipt) FROM "+table+" LIMIT 3").Consistency(gocql.LocalQuorum).Iter()
 	var scope string
 	var raw []byte
 	var ttl reverseSourceCell
-	valid := rows.Scan(&scope, &raw, &ttl) && scope == scyllaCutoverDecisionScope && ttl.data == nil &&
-		bytes.Equal(raw, expected) && !rows.Scan(&scope, &raw, &ttl)
-	if err := rows.Close(); err != nil || !valid {
-		return errors.New("ScyllaDB runtime cutover journal has missing, extra, changed or TTL-managed records")
+	var decision, family bool
+	const invalid = "ScyllaDB runtime cutover journal has missing, extra, changed or TTL-managed records"
+	for rows.Scan(&scope, &raw, &ttl) {
+		if ttl.data != nil {
+			return errors.Join(errors.New(invalid), rows.Close())
+		}
+		switch {
+		case scope == scyllaCutoverDecisionScope && !decision && bytes.Equal(raw, expected):
+			decision = true
+		case scope == cutoverFamilyReturnFenceScope && target.allowFamilyReturnFence && !family:
+			fence, err := decodeCutoverFamilyReturnFence(raw)
+			if err != nil || fence.Keyspace != target.candidate.Administrator.Keyspace || fence.SourceIdentitySHA256 != target.identity ||
+				fence.Plan.VerifiedCutoverSHA256 != artifactDigest(append(bytes.Clone(expected), '\n')) {
+				return errors.Join(errors.New(invalid), rows.Close())
+			}
+			family = true
+		default:
+			return errors.Join(errors.New(invalid), rows.Close())
+		}
+	}
+	if err := rows.Close(); err != nil || !decision {
+		return errors.New(invalid)
 	}
 	return nil
 }

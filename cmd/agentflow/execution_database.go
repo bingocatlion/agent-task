@@ -100,7 +100,7 @@ func (db executionDatabase) administer(ctx context.Context, action string, out i
 		action == installScyllaCutoverInsight || action == verifyScyllaCutoverInsight ||
 		action == installScyllaCutoverNativeReport || action == verifyScyllaCutoverNativeReport ||
 		action == installScyllaCutoverRunFamily || action == verifyScyllaCutoverRunFamily || action == planScyllaCutoverFamilyReturn ||
-		action == archiveScyllaCutoverFamilyReturn {
+		action == archiveScyllaCutoverFamilyReturn || action == sealScyllaCutoverFamilyReturn || action == verifyScyllaCutoverFamilyFence {
 		return writeScyllaCutoverBusinessDomains(ctx, db.driver, action, out)
 	}
 	if isMySQLMongoMigrationAction(action) {

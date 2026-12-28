@@ -89,9 +89,19 @@ func MaintainMySQLScyllaCutoverRunFamily(ctx context.Context, candidate MySQLScy
 	return state.runFamilyReceipt(verifiedCutoverSHA256, verifiedNativeReportSHA256), nil
 }
 
+type cutoverOfflineCatalogCheck func(context.Context, *mySQLScyllaTarget, scyllaCutoverCatalogExtension, func(context.Context, scyllaCutoverCatalogExtension) error) error
+
 func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MySQLScyllaCandidate,
 	auditorRole, auditorPassword, apiRole, cutoverSHA256, predecessorSHA256 string, version int, original, returned *sql.DB,
-	readOffline func(context.Context, *mySQLScyllaTarget, scyllaCutoverCatalogExtension) error,
+	readOffline cutoverOfflineCatalogCheck,
+) (scyllaCutoverCatalogExtension, error) {
+	return withCutoverBusinessReportMaintenance(ctx, candidate, auditorRole, auditorPassword, apiRole, cutoverSHA256,
+		predecessorSHA256, version, original, returned, false, readOffline)
+}
+
+func withCutoverBusinessReportMaintenance(ctx context.Context, candidate MySQLScyllaCandidate,
+	auditorRole, auditorPassword, apiRole, cutoverSHA256, predecessorSHA256 string, version int, original, returned *sql.DB,
+	allowFamilyReturnFence bool, readOffline cutoverOfflineCatalogCheck,
 ) (scyllaCutoverCatalogExtension, error) {
 	var none scyllaCutoverCatalogExtension
 	if candidate.validateIdentity() != nil || original == nil || returned == nil || original == returned ||
@@ -114,7 +124,7 @@ func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MyS
 		return none, errors.New("ScyllaDB report catalog maintenance connection failed")
 	}
 	defer session.Close()
-	target := &mySQLScyllaTarget{candidate: candidate, admin: session, runs: versionedRunsRepo(session, cfg.Keyspace, catalogMySQLIssueDispatchVersion)}
+	target := &mySQLScyllaTarget{candidate: candidate, admin: session, runs: versionedRunsRepo(session, cfg.Keyspace, catalogMySQLIssueDispatchVersion), allowFamilyReturnFence: allowFamilyReturnFence}
 	catalog, state, err := target.readCutoverBusinessReportState(ctx, plan)
 	if err != nil {
 		return none, err
@@ -139,7 +149,7 @@ func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MyS
 		if err := recheck(ctx, state); err != nil {
 			return err
 		}
-		if !install && state.appliedVersion() != len(plan) {
+		if (!install || allowFamilyReturnFence) && state.appliedVersion() != len(plan) {
 			return errors.New("ScyllaDB report catalog verification requires every planned release applied")
 		}
 		for _, step := range plan[state.appliedVersion():] {
@@ -177,7 +187,7 @@ func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MyS
 			}
 		}
 		if readOffline != nil {
-			if err := readOffline(ctx, target, state); err != nil {
+			if err := readOffline(ctx, target, state, recheck); err != nil {
 				return err
 			}
 		}

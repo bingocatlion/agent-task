@@ -112,7 +112,9 @@ PREVIOUS = {"catalog": "bootstrap", "apply": "catalog", "verify": "apply",
             "cutover-run-family-install": "cutover-native-report-reopen",
             "cutover-run-family-verify": "cutover-run-family-install",
             "cutover-run-family-reopen": "cutover-run-family-verify",
-            "cutover-run-family-freeze": "cutover-run-family-reopen"}
+            "cutover-run-family-freeze": "cutover-run-family-reopen",
+            "cutover-run-family-return-seal": "cutover-run-family-freeze",
+            "cutover-run-family-return-verify": "cutover-run-family-return-seal"}
 JOURNAL = "mantis_execution_mysql_project_restore"
 JOURNAL_SCOPES = {"isolated-settled-project-worker-restore-prepared", "isolated-settled-project-worker-restore-committed"}
 TABLES = ("mantis_execution_projects", JOURNAL)
@@ -684,11 +686,26 @@ client_encryption_options:
         batch, journal_id = history[0][3], physical[0][0]
         evidence = {"cutover_plan_sha256": batch, "cutover_journal_id": journal_id}
         output = self.cql(f"SELECT scope,receipt,ttl(receipt) AS expires FROM {KEYSPACE}.{CUTOVER_TABLE};", credentials=credentials)
+        if phase == "cutover-run-family-return-verify":
+            fence_scope = "isolated-v46-family-return-source-fence"
+            rows = table_rows(output, ("scope", "receipt", "expires"))
+            fence_rows = [row for row in rows if row[0] == fence_scope]
+            require(len(rows) == 2 and len(fence_rows) == 1 and fence_rows[0][2] == "null"
+                    and re.fullmatch(r"0x(?:[a-f0-9]{2})+", fence_rows[0][1]), "fixture family source fence is missing or temporary")
+            fence_raw = bytes.fromhex(fence_rows[0][1][2:])
+            fence = json.loads(fence_raw)
+            require(fence.get("kind") == "scylladb-mysql-cutover-family-source-fence" and fence.get("keyspace") == KEYSPACE
+                    and fence.get("plan", {}).get("catalogVersion") == 46 and report_digest(fence) == sha(fence_raw + b"\n"),
+                    "fixture family source fence is not the expected permanent seal")
+            evidence["family_source_fence_sha256"] = sha(fence_raw + b"\n")
+            output = self.cql(f"SELECT scope,receipt,ttl(receipt) AS expires FROM {KEYSPACE}.{CUTOVER_TABLE} "
+                              f"WHERE scope='{CUTOVER_SCOPE}';", credentials=credentials)
         if phase == "cutover-authorize":
             require(not table_rows(output, ("scope", "receipt", "expires")) and re.search(r"(?m)^\s*\(0 rows?\)\s*$", output),
                     "fixture v29 decision journal is not explicitly empty")
         else:
-            require(all(self.state[key] == value for key, value in evidence.items()), "fixture v29 installation changed")
+            require(all(self.state[key] == evidence[key] for key in ("cutover_plan_sha256", "cutover_journal_id")),
+                    "fixture v29 installation changed")
             evidence["cutover_sha256"], plan = check_cutover(output, journal_id, batch, previous)
             if phase in ("cutover-overgrant", "cutover-runtime") or phase.startswith(CUTOVER_CATALOG_PREFIXES):
                 require(evidence["cutover_sha256"] == self.state.get("cutover_sha256"),
@@ -802,7 +819,9 @@ client_encryption_options:
                          "cutover-insight-reopen": (offline, active), "cutover-native-report-install": (active, report_installing),
                          "cutover-native-report-verify": (report_installing, offline), "cutover-native-report-reopen": (offline, active),
                          "cutover-run-family-install": (active, report_installing), "cutover-run-family-verify": (report_installing, offline),
-                         "cutover-run-family-reopen": (offline, active), "cutover-run-family-freeze": (active, offline)}[phase]
+                         "cutover-run-family-reopen": (offline, active), "cutover-run-family-freeze": (active, offline),
+                         "cutover-run-family-return-seal": (offline, report_installing),
+                         "cutover-run-family-return-verify": (report_installing, offline)}[phase]
         release = 28 if decision or worker else (26 if phase == "catalog" else 27)
         self.ready("product", auditor)
         self.step = "admitting original fixture role and catalog state"
@@ -827,7 +846,7 @@ client_encryption_options:
         if phase.startswith("cutover-run-family-"):
             expected = {**expected, CUTOVER_API: [*expected[CUTOVER_API], *CUTOVER_NATIVE_API_TABLES],
                         CUTOVER_WORKER: [*expected[CUTOVER_WORKER], *CUTOVER_NATIVE_WORKER_TABLES]}
-        if phase == "cutover-run-family-freeze":
+        if phase in ("cutover-run-family-freeze", "cutover-run-family-return-seal", "cutover-run-family-return-verify"):
             expected = {**expected, CUTOVER_API: [*expected[CUTOVER_API], *CUTOVER_FAMILY_API_TABLES],
                         CUTOVER_WORKER: [*expected[CUTOVER_WORKER], *CUTOVER_FAMILY_WORKER_TABLES]}
         if runtime:
@@ -927,7 +946,8 @@ client_encryption_options:
                  "recommission-authorize": decision, "recommission-worker-check": worker,
                  "recommission-stage-work": admin, "cutover-catalog": admin, "cutover-authorize": signer,
                  "cutover-report-install": admin, "cutover-scope-install": admin, "cutover-insight-install": admin,
-                 "cutover-native-report-install": admin, "cutover-run-family-install": admin}.get(phase)
+                 "cutover-native-report-install": admin, "cutover-run-family-install": admin,
+                 "cutover-run-family-return-seal": admin}.get(phase)
         if login is not None:
             self.identity(login)
         if worker and not cutover:
@@ -963,7 +983,9 @@ client_encryption_options:
                   "cutover-run-family-install": [restorer, worker, signer, *runtime.items()],
                   "cutover-run-family-verify": [admin, restorer, worker, signer, *runtime.items()],
                   "cutover-run-family-reopen": [admin, restorer, worker, signer],
-                  "cutover-run-family-freeze": [admin, restorer, worker, signer, *runtime.items()]}
+                  "cutover-run-family-freeze": [admin, restorer, worker, signer, *runtime.items()],
+                  "cutover-run-family-return-seal": [restorer, worker, signer, *runtime.items()],
+                  "cutover-run-family-return-verify": [admin, restorer, worker, signer, *runtime.items()]}
         for credentials in denied[phase]:
             require(self.cql("SELECT host_id FROM system.local;", credentials=credentials, allow_failure=True),
                     "retired fixture credential did not return an explicit authentication refusal")

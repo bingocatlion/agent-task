@@ -31,19 +31,20 @@ type MySQLScyllaCandidate struct {
 }
 
 type mySQLScyllaTarget struct {
-	candidate          MySQLScyllaCandidate
-	admin              *gocql.Session
-	runs               *RunsRepo
-	identity           string
-	write              bool
-	handoff            *mySQLScyllaHandoffRoles
-	returnBinding      *mySQLScyllaReturnExpectation
-	restoreRecords     map[string][]byte
-	restoreCatalog     *scyllaProjectRestoreCatalog
-	recommission       *scyllaWorkerRecommission
-	cutoverCatalog     *scyllaProjectCutoverCatalog
-	cutoverMaintenance *scyllaCutoverMaintenance
-	reportReverse      *MySQLScyllaReportAuthority
+	candidate              MySQLScyllaCandidate
+	admin                  *gocql.Session
+	runs                   *RunsRepo
+	identity               string
+	write                  bool
+	handoff                *mySQLScyllaHandoffRoles
+	returnBinding          *mySQLScyllaReturnExpectation
+	restoreRecords         map[string][]byte
+	restoreCatalog         *scyllaProjectRestoreCatalog
+	recommission           *scyllaWorkerRecommission
+	cutoverCatalog         *scyllaProjectCutoverCatalog
+	allowFamilyReturnFence bool
+	cutoverMaintenance     *scyllaCutoverMaintenance
+	reportReverse          *MySQLScyllaReportAuthority
 }
 
 func (candidate MySQLScyllaCandidate) validate() error {

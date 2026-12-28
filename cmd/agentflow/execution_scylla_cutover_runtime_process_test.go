@@ -1040,6 +1040,37 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			testScyllaFamilyArchiveMySQLAuthority(t, f.cli.binary, dsn, candidate.binding.ServerUUID, archivePath,
 				archiveReceipt, prepared.DependencySHA256)
 		}
+		fenceCommand := func(action, password, projection, fence string) *exec.Cmd {
+			cmd := catalogCommand(action, password)
+			cmd.Env = append(cmd.Env, scyllaCutoverBusinessDigest+"="+scyllaReverseReceiptDigest(nativeOutput),
+				scyllaCutoverFamilyReturnDigest+"="+scyllaReverseReceiptDigest(familyReceiptRaw),
+				scyllaCutoverFamilyArchivePath+"="+archivePath, scyllaCutoverFamilyPlanDigest+"="+planDigest,
+				scyllaCutoverFamilyArchiveDigest+"="+archiveReceipt.ArchiveSHA256,
+				scyllaCutoverFamilyProjectionDigest+"="+projection, scyllaCutoverFamilyFenceDigest+"="+fence)
+			return cmd
+		}
+		projectionDigest := scyllaReverseReceiptDigest(mysqlPlan)
+		reportControl("cutover-run-family-return-seal")
+		reject(fenceCommand(sealScyllaCutoverFamilyReturn, adminPassword, strings.Repeat("0", 64), ""), "source fence differs")
+		sealed, err := fenceCommand(sealScyllaCutoverFamilyReturn, adminPassword, projectionDigest, "").CombinedOutput()
+		var fence scylladb.MySQLScyllaCutoverFamilyFenceReceipt
+		if err != nil || json.Unmarshal(sealed, &fence) != nil || fence.Kind != "scylladb-mysql-cutover-family-source-fence" ||
+			fence.Plan != prepared || fence.PlanSHA256 != planDigest || fence.ArchiveSHA256 != archiveReceipt.ArchiveSHA256 ||
+			fence.ProjectionSHA256 != projectionDigest || len(fence.SourceIdentitySHA256) != 64 || fence.SealedAt.IsZero() {
+			t.Fatalf("v46 source fence did not seal the exact reviewed return: %v: %s", err, redact.Replace(string(sealed)))
+		}
+		if replay, err := fenceCommand(sealScyllaCutoverFamilyReturn, adminPassword, projectionDigest, "").CombinedOutput(); err != nil || !bytes.Equal(replay, sealed) {
+			t.Fatalf("v46 source fence writer replay changed: %v: %s", err, redact.Replace(string(replay)))
+		}
+		reportControl("cutover-run-family-return-verify")
+		reject(fenceCommand(verifyScyllaCutoverFamilyFence, "", projectionDigest, strings.Repeat("0", 64)), "source fence differs")
+		fenceDigest := scyllaReverseReceiptDigest(sealed)
+		if verified, err := fenceCommand(verifyScyllaCutoverFamilyFence, "", projectionDigest, fenceDigest).CombinedOutput(); err != nil || !bytes.Equal(verified, sealed) {
+			t.Fatalf("read-only auditor did not independently verify the permanent v46 source fence: %v: %s", err, redact.Replace(string(verified)))
+		}
+		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr), "closed by its family return source fence")
+		reject(command("worker", cutoverFixtureWorkerRole, workerPassword, authorization, addr), "closed by its family return source fence")
+		t.Log("RECOMMISSION_CUTOVER_FAMILY_SOURCE_FENCE verified permanent source seal, independent receipt and runtime refusal")
 	}
 }
 

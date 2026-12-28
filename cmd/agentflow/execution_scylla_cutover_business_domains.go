@@ -25,6 +25,8 @@ const (
 	verifyScyllaCutoverRunFamily        = "verify-scylladb-cutover-run-family"
 	planScyllaCutoverFamilyReturn       = "plan-scylladb-cutover-family-return"
 	archiveScyllaCutoverFamilyReturn    = "archive-scylladb-cutover-family-return"
+	sealScyllaCutoverFamilyReturn       = "seal-scylladb-cutover-family-return"
+	verifyScyllaCutoverFamilyFence      = "verify-scylladb-cutover-family-fence"
 	verifyScyllaCutoverFamilyArchive    = "verify-scylladb-cutover-family-archive"
 	planScyllaCutoverFamilyMySQL        = "plan-scylladb-cutover-family-mysql"
 	verifyScyllaCutoverFamilyMySQLACL   = "verify-scylladb-cutover-family-mysql-authority"
@@ -32,6 +34,8 @@ const (
 	scyllaCutoverFamilyPlanDigest       = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_PLAN_SHA256"
 	scyllaCutoverFamilyArchivePath      = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_ARCHIVE"
 	scyllaCutoverFamilyArchiveDigest    = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_ARCHIVE_SHA256"
+	scyllaCutoverFamilyProjectionDigest = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_PROJECTION_SHA256"
+	scyllaCutoverFamilyFenceDigest      = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_FENCE_SHA256"
 )
 
 func writeScyllaCutoverBusinessDomains(ctx context.Context, driver, action string, out io.Writer) error {
@@ -45,9 +49,9 @@ func writeScyllaCutoverBusinessDomains(ctx context.Context, driver, action strin
 	const adminEnv = scyllaOfflineEnv + "ADMIN_PASSWORD"
 	adminPassword := os.Getenv(adminEnv)
 	install := action == installScyllaCutoverBusinessDomains || action == installScyllaCutoverBusinessScope ||
-		action == installScyllaCutoverInsight || action == installScyllaCutoverNativeReport || action == installScyllaCutoverRunFamily
+		action == installScyllaCutoverInsight || action == installScyllaCutoverNativeReport || action == installScyllaCutoverRunFamily || action == sealScyllaCutoverFamilyReturn
 	if install != (adminPassword != "") {
-		return fmt.Errorf("%s permits %s only for installation", action, adminEnv)
+		return fmt.Errorf("%s requires separate offline writer credentials via %s for write actions and forbids them for verification", action, adminEnv)
 	}
 	if cfg.Username != "" || cfg.Password != "" || os.Getenv(scyllaCutoverRuntimeEnv+"PASSWORD") != "" ||
 		os.Getenv(executionScyllaEnv+"MIGRATION_PASSWORD") != "" || os.Getenv(scyllaCutoverDecisionPasswordEnv) != "" {
@@ -70,6 +74,19 @@ func writeScyllaCutoverBusinessDomains(ctx context.Context, driver, action strin
 	predecessor := os.Getenv(scyllaCutoverBusinessDigest)
 	var receipt any
 	switch action {
+	case sealScyllaCutoverFamilyReturn, verifyScyllaCutoverFamilyFence:
+		path, plan := os.Getenv(scyllaCutoverFamilyArchivePath), os.Getenv(scyllaCutoverFamilyPlanDigest)
+		if strings.TrimSpace(path) == "" {
+			return fmt.Errorf("%s requires an explicit private archive path via %s", action, scyllaCutoverFamilyArchivePath)
+		}
+		archiveSHA := os.Getenv(scyllaCutoverFamilyArchiveDigest)
+		err = visitApprovedScyllaFamilyArchive(path, plan, archiveSHA, func(archive scylladb.MySQLScyllaCutoverFamilyArchive) error {
+			var fenceErr error
+			receipt, fenceErr = scylladb.CheckMySQLScyllaCutoverFamilyFence(ctx, candidate, auditor, auditorPassword, api, cutoverSHA256,
+				predecessor, os.Getenv(scyllaCutoverFamilyReturnDigest), plan, archiveSHA, os.Getenv(scyllaCutoverFamilyProjectionDigest),
+				os.Getenv(scyllaCutoverFamilyFenceDigest), archive, original, returned)
+			return fenceErr
+		})
 	case archiveScyllaCutoverFamilyReturn:
 		path, plan := os.Getenv(scyllaCutoverFamilyArchivePath), os.Getenv(scyllaCutoverFamilyPlanDigest)
 		if strings.TrimSpace(path) == "" {

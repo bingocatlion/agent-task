@@ -871,9 +871,11 @@ jobs:
           cmp -s "$docker_workspace/containers-before.txt" "$docker_workspace/containers-clean.txt"
           jq -e --arg source "$GITHUB_SHA" --arg profile "$docker_workspace_sha" '
             .status == "passed" and .source_commit == $source and .coverage_sha256 == $profile and
-            .cases == ["TestDockerSandboxResourceLimitsOnLiveDaemon", "TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount",
-              "TestSOPReusesConversationCheckoutInDocker", "TestSOPReusesRunnerConversationCheckoutInDocker",
-              "TestWorkspacePreparationRefreshesIdleLegacyDocker",
+            .cases == ["TestConversationWorkspaceOpenPreparesRunnerCheckout", "TestConversationWorkspaceOpensBindsAndIsReused",
+              "TestDeletingConversationRemovesItsWorkspace", "TestDockerSandboxResourceLimitsOnLiveDaemon",
+              "TestPersonalWorkspaceDockerWritesAndPublishes", "TestRoleDeliverablesAreCollectedWhenTheDispatchEnds",
+              "TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount", "TestSOPReusesConversationCheckoutInDocker",
+              "TestSOPReusesRunnerConversationCheckoutInDocker", "TestWorkspacePreparationRefreshesIdleLegacyDocker",
               "TestWorkspaceTerminalDockerBashPromptAndTabCompletion", "TestWorkspaceTerminalDockerRealPTY"]
           ' "$docker_workspace/docker-workspace-proof.json"
           profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover"

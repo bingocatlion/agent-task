@@ -1,6 +1,8 @@
 name: Mantis real Docker workspace acceptance
 on:
   workflow_call:
+  push:
+    branches: [codex/mantis-execution-docker-workspace-qa]
 permissions:
   contents: read
 jobs:
@@ -67,8 +69,8 @@ jobs:
           docker info --format '{{.CgroupVersion}}' > "$output/cgroup-version.txt"
           grep -Fxq 2 "$output/cgroup-version.txt"
           status=0
-          go test -mod=readonly -p=1 ./internal/engine ./internal/runner ./internal/runtime -count=1 -timeout=4m -json \
-            -run '^(TestSOPReusesConversationCheckoutInDocker|TestWorkspacePreparationRefreshesIdleLegacyDocker|TestSOPReusesRunnerConversationCheckoutInDocker|TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount|TestWorkspaceTerminalDockerBashPromptAndTabCompletion|TestWorkspaceTerminalDockerRealPTY|TestDockerSandboxResourceLimitsOnLiveDaemon)$' \
+          go test -mod=readonly -p=1 ./internal/engine ./internal/httpapi ./internal/runner ./internal/runtime -count=1 -timeout=7m -json \
+            -run '^(TestSOPReusesConversationCheckoutInDocker|TestWorkspacePreparationRefreshesIdleLegacyDocker|TestSOPReusesRunnerConversationCheckoutInDocker|TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount|TestWorkspaceTerminalDockerBashPromptAndTabCompletion|TestWorkspaceTerminalDockerRealPTY|TestDockerSandboxResourceLimitsOnLiveDaemon|TestConversationWorkspaceOpenPreparesRunnerCheckout|TestConversationWorkspaceOpensBindsAndIsReused|TestDeletingConversationRemovesItsWorkspace|TestPersonalWorkspaceDockerWritesAndPublishes|TestRoleDeliverablesAreCollectedWhenTheDispatchEnds)$' \
             -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$output/docker-workspace.cover" >"$output/tests.jsonl" || status=$?
           python3 -B - "$output" "$status" <<'PYTHON'
           from collections import Counter
@@ -81,6 +83,13 @@ jobs:
           root = Path(sys.argv[1])
           spec = {
               "agentflow/internal/engine": {"TestSOPReusesConversationCheckoutInDocker", "TestWorkspacePreparationRefreshesIdleLegacyDocker"},
+              "agentflow/internal/httpapi": {
+                  "TestConversationWorkspaceOpenPreparesRunnerCheckout",
+                  "TestConversationWorkspaceOpensBindsAndIsReused",
+                  "TestDeletingConversationRemovesItsWorkspace",
+                  "TestPersonalWorkspaceDockerWritesAndPublishes",
+                  "TestRoleDeliverablesAreCollectedWhenTheDispatchEnds",
+              },
               "agentflow/internal/runner": {"TestSOPReusesRunnerConversationCheckoutInDocker", "TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount"},
               "agentflow/internal/runtime": {"TestDockerSandboxResourceLimitsOnLiveDaemon", "TestWorkspaceTerminalDockerBashPromptAndTabCompletion", "TestWorkspaceTerminalDockerRealPTY"},
           }

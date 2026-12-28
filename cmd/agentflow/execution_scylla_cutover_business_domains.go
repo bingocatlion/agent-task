@@ -60,6 +60,7 @@ const (
 	scyllaCutoverFamilyProjectionDigest  = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_PROJECTION_SHA256"
 	scyllaCutoverFamilyFenceDigest       = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_FENCE_SHA256"
 	scyllaCutoverRetainedHistoryDigest   = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_HISTORY_SHA256"
+	scyllaCutoverPreservePredecessor     = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_PRESERVE_PREDECESSOR"
 	scyllaCutoverMySQLRuntimeTLS         = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_RUNTIME_TLS_SHA256"
 	scyllaCutoverMySQLRuntimeAPI         = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_API_ACCOUNT"
 	scyllaCutoverMySQLRuntimeWorker      = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_WORKER_ACCOUNT"
@@ -133,7 +134,8 @@ func (db executionDatabase) writeScyllaCutoverBusinessDomains(ctx context.Contex
 		defer target.Close()
 		intent := executionstorage.ScyllaMySQLFamilyReturnStageIntent{Candidate: db.reverseCandidate,
 			FenceSHA256: os.Getenv(scyllaCutoverFamilyFenceDigest), PlanSHA256: plan, ArchiveSHA256: archiveSHA,
-			ProjectionSHA256: os.Getenv(scyllaCutoverFamilyProjectionDigest), AuthoritySHA256: os.Getenv(scyllaCutoverFamilyAuthorityDigest)}
+			ProjectionSHA256: os.Getenv(scyllaCutoverFamilyProjectionDigest), AuthoritySHA256: os.Getenv(scyllaCutoverFamilyAuthorityDigest),
+			PreservePredecessor: os.Getenv(scyllaCutoverPreservePredecessor) == "1"}
 		err = visitApprovedScyllaFamilyArchive(path, plan, archiveSHA, func(archive scylladb.MySQLScyllaCutoverFamilyArchive) error {
 			if action == authorizeScyllaCutoverMySQLRuntime || action == verifyScyllaCutoverMySQLRuntime {
 				tables, err := repo.MySQLExecutionCatalogTables()

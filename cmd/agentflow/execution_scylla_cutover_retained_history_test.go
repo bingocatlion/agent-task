@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"maps"
 	"os/exec"
 	"slices"
 	"strings"
@@ -19,8 +18,10 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
+const scyllaPreservePredecessorFixtureEnv = "MANTIS_EXECUTION_TEST_SCYLLA_PRESERVE_PREDECESSOR"
+
 func testScyllaCutoverRetainedHistoryCommands(t *testing.T, target reverseCandidateFixture, predecessorDSN, historicalRunID string,
-	command func(string, string, string) *exec.Cmd, stageSHA, appliedSHA string, run func(string, string) []byte,
+	command func(string, string, string) *exec.Cmd, stageSHA, appliedSHA string, run func(string, string) []byte, retained map[string]int,
 ) map[string]int {
 	t.Helper()
 	rejectHistory := func() {
@@ -31,16 +32,17 @@ func testScyllaCutoverRetainedHistoryCommands(t *testing.T, target reverseCandid
 			t.Fatal("combined MySQL history verification accepted a changed predecessor")
 		}
 	}
-	rejectHistory()
-	t.Log("RECOMMISSION_CUTOVER_EXECUTION_HISTORY_GUARD verified rejection of the missing predecessor")
-
-	retained := restoreScyllaPredecessorFixture(t, target, predecessorDSN, historicalRunID)
+	if retained == nil {
+		rejectHistory()
+		t.Log("RECOMMISSION_CUTOVER_EXECUTION_HISTORY_GUARD verified rejection of the missing predecessor")
+		retained = restoreScyllaPredecessorFixture(t, target, predecessorDSN, historicalRunID)
+	}
 	receipt := run(verifyScyllaCutoverRetainedHistory, appliedSHA)
 	var proof executionstorage.ScyllaMySQLRetainedExecutionHistoryReceipt
 	if err := json.Unmarshal(receipt, &proof); err != nil || proof.Kind != "scylladb-mysql-retained-execution-history" ||
 		proof.MaterializationSHA256 != appliedSHA || len(proof.PredecessorAuditSHA256) != 64 ||
 		len(proof.PredecessorRowsSHA256) != 64 || len(proof.TargetRowsSHA256) != 64 ||
-		!maps.Equal(proof.PredecessorRows, retained) || proof.TargetRows["runs"] <= retained["runs"] ||
+		!sameScyllaFixtureRowCounts(proof.PredecessorRows, retained) || proof.TargetRows["runs"] <= retained["runs"] ||
 		proof.TargetRows["runner_tasks"] <= retained["runner_tasks"] || proof.TargetRows["issue_dispatch_attempts"] != retained["issue_dispatch_attempts"] {
 		t.Fatal("combined MySQL history receipt omitted predecessor or materialized rows")
 	}
@@ -52,6 +54,20 @@ func testScyllaCutoverRetainedHistoryCommands(t *testing.T, target reverseCandid
 	}
 	t.Log("RECOMMISSION_CUTOVER_EXECUTION_RETAINED_HISTORY verified frozen MySQL predecessor, merged rows, drift refusal and exact replay")
 	return retained
+}
+
+func sameScyllaFixtureRowCounts(a, b map[string]int) bool {
+	for table, count := range a {
+		if b[table] != count {
+			return false
+		}
+	}
+	for table, count := range b {
+		if a[table] != count {
+			return false
+		}
+	}
+	return true
 }
 
 // The fixture copies execution data from the actual frozen predecessor, using

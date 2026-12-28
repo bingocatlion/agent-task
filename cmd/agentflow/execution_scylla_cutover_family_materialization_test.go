@@ -42,6 +42,10 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 	for _, relation := range relations {
 		f.exec(t, "GRANT INSERT ON "+database+"."+relation+" TO "+writer)
 	}
+	if os.Getenv(scyllaPreservePredecessorFixtureEnv) == "1" {
+		testScyllaFamilyProtectedMySQLMaterialization(t, f, intent, stage, stageSHA, relations, evidence)
+		return
+	}
 	f.exec(t, "INSERT INTO runs (id,status) VALUES ('unrelated-family-sentinel','succeeded')")
 	evidence.Rows = scyllaFamilyMySQLFixtureRows(t)
 	evidence.DeletedRunIDs = []string{"discarded-family-run"}
@@ -430,11 +434,13 @@ func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverse
 		awaitReverseCandidateFixtureClients(t, target.admin)
 		raw, err := command(action, stageSHA, appliedSHA).CombinedOutput()
 		if err != nil {
-			safe := regexp.MustCompile(`MySQL reverse candidate operation failed \(error [0-9]+\)|MySQL family materialization target capacity insufficient for [a-z_]+\.[a-z_]+`)
+			safe := regexp.MustCompile(`MySQL reverse candidate operation failed \(error [0-9]+\)|MySQL family materialization target capacity insufficient for [a-z_]+\.[a-z_]+|MySQL predecessor and projection disagree on [a-z_]+\.[a-z_]+`)
 			if reason := safe.Find(raw); len(reason) != 0 {
 				t.Fatalf("typed family restore command %s refused: %s", action, reason)
 			}
 			for _, reason := range []string{
+				"MySQL predecessor has a live Run row for a deleted dispatch",
+				"MySQL target does not match the retained predecessor and materialized execution history",
 				"MySQL family materialization differs", "MySQL reverse candidate account has privileges",
 				"MySQL reverse relation", "MySQL reverse column", "MySQL family run scope already contains data",
 				"MySQL reverse candidate database operation failed", "source fence differs",
@@ -457,17 +463,28 @@ func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverse
 		}
 		return got
 	}
+	var retained map[string]int
+	protected := os.Getenv(scyllaPreservePredecessorFixtureEnv) == "1"
+	if protected {
+		retained = restoreScyllaPredecessorFixture(t, target, predecessorDSN, historicalRunID)
+	}
 	useWriter()
 	applied := run(applyScyllaCutoverFamilyRows, "")
 	var proof executionstorage.ScyllaMySQLFamilyMaterializationReceipt
 	if err := json.Unmarshal(applied, &proof); err != nil || proof.AppliedAt.IsZero() || !proof.RolledBackAt.IsZero() ||
-		proof.StageSHA256 != stageSHA || proof.ProjectionSHA256 == "" || len(proof.RowsSHA256) != 64 {
+		proof.StageSHA256 != stageSHA || proof.ProjectionSHA256 == "" || len(proof.RowsSHA256) != 64 || protected != (len(proof.PredecessorSHA256) == 64) {
 		t.Fatal("typed family restore omitted the exact source and SQL stage pins")
 	}
 	total := 0
 	for _, table := range tables {
 		got := count(table)
 		total += got
+		if protected && retained[table] != 0 {
+			if got < retained[table] {
+				t.Fatalf("typed family restore lost predecessor rows in %s", table)
+			}
+			continue
+		}
 		switch table {
 		case lineage:
 			if got < 1 {
@@ -483,7 +500,7 @@ func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverse
 			}
 		}
 	}
-	if proof.Rows != total {
+	if !protected && proof.Rows != total {
 		t.Fatal("typed family restore omitted business rows from its audit")
 	}
 	pin := scyllaReverseReceiptDigest(applied)
@@ -502,9 +519,8 @@ func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverse
 	if replay := run(readScyllaCutoverFamilyMySQLRepo, pin); !bytes.Equal(replay, viewBytes) {
 		t.Fatal("typed family restore repository view changed on replay")
 	}
-	var retained map[string]int
 	if os.Getenv("MANTIS_EXECUTION_TEST_SCYLLA_RETENTION_PROOF") == "1" {
-		retained = testScyllaCutoverRetainedHistoryCommands(t, target, predecessorDSN, historicalRunID, command, stageSHA, pin, run)
+		retained = testScyllaCutoverRetainedHistoryCommands(t, target, predecessorDSN, historicalRunID, command, stageSHA, pin, run, retained)
 	}
 	t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_REPOSITORY verified ordinary dispatch replay, child lineage, approvals, Runner history and artifacts")
 	useWriter()
@@ -538,6 +554,9 @@ func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverse
 		if err := target.admin.QueryRowContext(t.Context(), "SELECT id FROM runs WHERE id=?", myScyllaFixtureRun).Scan(&runID); err != nil || runID != myScyllaFixtureRun {
 			t.Fatal("combined MySQL rollback lost the predecessor Run identity")
 		}
+	}
+	if protected {
+		t.Log("RECOMMISSION_CUTOVER_EXECUTION_PROTECTED_ROLLBACK verified original MySQL rows remain after removing newly materialized rows")
 	}
 	t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_ROWS verified exact physical MySQL family rows and rollback from sealed ScyllaDB archive")
 }

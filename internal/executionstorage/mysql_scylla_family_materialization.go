@@ -34,15 +34,16 @@ const (
 )
 
 type ScyllaMySQLFamilyMaterializationReceipt struct {
-	Kind             string    `json:"kind"`
-	Version          int       `json:"version"`
-	StageSHA256      string    `json:"stageSha256"`
-	ProjectionSHA256 string    `json:"projectionSha256"`
-	RowsSHA256       string    `json:"rowsSha256"`
-	Rows             int       `json:"rows"`
-	ReleaseSHA256    string    `json:"releaseSha256"`
-	AppliedAt        time.Time `json:"appliedAt"`
-	RolledBackAt     time.Time `json:"rolledBackAt,omitempty"`
+	Kind              string    `json:"kind"`
+	Version           int       `json:"version"`
+	StageSHA256       string    `json:"stageSha256"`
+	ProjectionSHA256  string    `json:"projectionSha256"`
+	RowsSHA256        string    `json:"rowsSha256"`
+	Rows              int       `json:"rows"`
+	ReleaseSHA256     string    `json:"releaseSha256"`
+	PredecessorSHA256 string    `json:"predecessorSha256,omitempty"`
+	AppliedAt         time.Time `json:"appliedAt"`
+	RolledBackAt      time.Time `json:"rolledBackAt,omitempty"`
 }
 
 // ProcessScyllaMySQLFamilyMaterialization writes only the verified family
@@ -161,12 +162,38 @@ func materializeFamilyReturn(ctx context.Context, db *sql.DB, intent ScyllaMySQL
 		return zero, errors.New("MySQL family materialization is closed by its runtime authority")
 	}
 	present := applied.Kind != "" && rolledBack.Kind == ""
-	if err := verifyFamilyMaterializationRows(ctx, tx, stageSHA, intent.ProjectionSHA256, expected, present); err != nil {
+	owned := expected.ordered
+	verifyRows := func(present bool) error {
+		return verifyFamilyMaterializationRows(ctx, tx, stageSHA, intent.ProjectionSHA256, expected, present)
+	}
+	var predecessorSHA string
+	if intent.PreservePredecessor {
+		history, err := readBoundScyllaMySQLRetainedHistory(ctx, evidence)
+		if err != nil {
+			return zero, err
+		}
+		deleted := make(map[string]bool, len(evidence.DeletedRunIDs))
+		for _, id := range evidence.DeletedRunIDs {
+			deleted[id] = true
+		}
+		for _, row := range history.Rows {
+			if row.Table == "runs" && deleted[familyRowString(row, "id")] {
+				return zero, errors.New("MySQL predecessor has a live Run row for a deleted dispatch")
+			}
+		}
+		plan, err := planScyllaMySQLPredecessorMaterialization(ctx, tx, intent.Candidate, stageSHA, intent.ProjectionSHA256, history, owned)
+		if err != nil {
+			return zero, err
+		}
+		owned, predecessorSHA = plan.owned, plan.predecessorSHA256
+		verifyRows = func(present bool) error { return plan.verify(ctx, tx, present) }
+	}
+	if err := verifyRows(present); err != nil {
 		return zero, err
 	}
 	want := ScyllaMySQLFamilyMaterializationReceipt{Kind: familyMaterializationKind, Version: 1, StageSHA256: stageSHA,
 		ProjectionSHA256: intent.ProjectionSHA256, RowsSHA256: expected.digest, Rows: len(expected.ordered),
-		ReleaseSHA256: mysqlReverseHash(migrations.ExecutionMySQLScyllaFamilyReturnRowsRelease)}
+		ReleaseSHA256: mysqlReverseHash(migrations.ExecutionMySQLScyllaFamilyReturnRowsRelease), PredecessorSHA256: predecessorSHA}
 	if applied.Kind != "" {
 		want.AppliedAt = applied.AppliedAt
 		pin, err := mysqlReverseReceiptSHA256(applied)
@@ -180,12 +207,12 @@ func materializeFamilyReturn(ctx context.Context, db *sql.DB, intent ScyllaMySQL
 			return zero, errors.New("MySQL family materialization was rolled back")
 		}
 		if applied.Kind == "" {
-			for _, row := range expected.ordered {
+			for _, row := range owned {
 				if err := insertMySQLReverseRow(ctx, tx, scyllaMySQLFamilyMaterializationRelations, row); err != nil {
 					return zero, err
 				}
 			}
-			if err := verifyFamilyMaterializationRows(ctx, tx, stageSHA, intent.ProjectionSHA256, expected, true); err != nil {
+			if err := verifyRows(true); err != nil {
 				return zero, err
 			}
 			applied = want
@@ -199,12 +226,12 @@ func materializeFamilyReturn(ctx context.Context, db *sql.DB, intent ScyllaMySQL
 			return zero, errFamilyMaterialization
 		}
 		if action == ScyllaMySQLFamilyRollback && rolledBack.Kind == "" {
-			for i := len(expected.ordered) - 1; i >= 0; i-- {
-				if err := deleteFamilyMaterializationRow(ctx, tx, expected.ordered[i]); err != nil {
+			for i := len(owned) - 1; i >= 0; i-- {
+				if err := deleteFamilyMaterializationRow(ctx, tx, owned[i]); err != nil {
 					return zero, err
 				}
 			}
-			if err := verifyFamilyMaterializationRows(ctx, tx, stageSHA, intent.ProjectionSHA256, expected, false); err != nil {
+			if err := verifyRows(false); err != nil {
 				return zero, err
 			}
 			rolledBack = applied
@@ -226,7 +253,7 @@ func materializeFamilyReturn(ctx context.Context, db *sql.DB, intent ScyllaMySQL
 		if !present {
 			return zero, ErrScyllaMySQLFamilyRuntimeAuthority
 		}
-		journal.authority, err = activation.record(ctx, tx, journal.authority, expected.ordered)
+		journal.authority, err = activation.record(ctx, tx, journal.authority, expected.ordered, predecessorSHA != "")
 		if err != nil {
 			return zero, err
 		}
@@ -331,7 +358,8 @@ func (j *scyllaFamilyMaterializationJournal) readSlot(slot int, raw []byte) erro
 		return nil
 	}
 	var receipt ScyllaMySQLFamilyMaterializationReceipt
-	if header.Kind != familyMaterializationKind || decoder.Decode(&receipt) != nil || receipt.Version != 1 || receipt.AppliedAt.IsZero() {
+	if header.Kind != familyMaterializationKind || decoder.Decode(&receipt) != nil || receipt.Version != 1 || receipt.AppliedAt.IsZero() ||
+		receipt.PredecessorSHA256 != "" && !migrationDigestPattern.MatchString(receipt.PredecessorSHA256) {
 		return errFamilyMaterialization
 	}
 	if slot == 1 && j.applied.Kind == "" && receipt.RolledBackAt.IsZero() {

@@ -102,9 +102,9 @@ func VerifyScyllaMySQLRetainedExecutionHistory(ctx context.Context, db *sql.DB, 
 	}
 	var history ScyllaMySQLRetainedExecutionHistory
 	err := WithVerifiedScyllaMySQLFamilyMaterialization(ctx, db, intent, stageSHA, appliedSHA, withScyllaMySQLRetainedHistory(source, &history),
-		func(ctx context.Context, tx *sql.Tx, _ ScyllaMySQLFamilyMaterializationReceipt, materialized []MySQLReverseStageRow) error {
+		func(ctx context.Context, tx *sql.Tx, applied ScyllaMySQLFamilyMaterializationReceipt, materialized []MySQLReverseStageRow) error {
 			var err error
-			receipt, err = verifyScyllaMySQLRetainedExecutionRows(ctx, tx, intent.Candidate, appliedSHA, history, materialized)
+			receipt, err = verifyScyllaMySQLRetainedExecutionRows(ctx, tx, intent.Candidate, appliedSHA, history, materialized, applied.PredecessorSHA256 != "")
 			return err
 		})
 	if err != nil || receipt.Kind == "" {
@@ -116,24 +116,33 @@ func VerifyScyllaMySQLRetainedExecutionHistory(ctx context.Context, db *sql.DB, 
 func withScyllaMySQLRetainedHistory(source ScyllaMySQLFamilyReturnSource, history *ScyllaMySQLRetainedExecutionHistory) ScyllaMySQLFamilyReturnSource {
 	return func(ctx context.Context, use func(ScyllaMySQLFamilyReturnSourceEvidence, func(context.Context) error) error) error {
 		return source(ctx, func(evidence ScyllaMySQLFamilyReturnSourceEvidence, recheck func(context.Context) error) error {
-			if evidence.ReadRetainedHistory == nil {
-				return errScyllaMySQLRetainedHistory
-			}
 			var err error
-			*history, err = evidence.ReadRetainedHistory(ctx)
+			*history, err = readBoundScyllaMySQLRetainedHistory(ctx, evidence)
 			if err != nil {
 				return err
 			}
-			if history.Audit.Binding.CandidateServerUUID != evidence.ReturnedServerUUID || !migrationDigestPattern.MatchString(history.Audit.AuditSHA256) {
-				return errScyllaMySQLRetainedHistory
-			}
+			evidence.ReadRetainedHistory = func(context.Context) (ScyllaMySQLRetainedExecutionHistory, error) { return *history, nil }
 			return use(evidence, recheck)
 		})
 	}
 }
 
+func readBoundScyllaMySQLRetainedHistory(ctx context.Context, evidence ScyllaMySQLFamilyReturnSourceEvidence) (ScyllaMySQLRetainedExecutionHistory, error) {
+	if evidence.ReadRetainedHistory == nil {
+		return ScyllaMySQLRetainedExecutionHistory{}, errScyllaMySQLRetainedHistory
+	}
+	history, err := evidence.ReadRetainedHistory(ctx)
+	if err != nil {
+		return ScyllaMySQLRetainedExecutionHistory{}, err
+	}
+	if history.Audit.Binding.CandidateServerUUID != evidence.ReturnedServerUUID || !migrationDigestPattern.MatchString(history.Audit.AuditSHA256) {
+		return ScyllaMySQLRetainedExecutionHistory{}, errScyllaMySQLRetainedHistory
+	}
+	return history, nil
+}
+
 func verifyScyllaMySQLRetainedExecutionRows(ctx context.Context, tx *sql.Tx, candidate MySQLReverseCandidate, appliedSHA string,
-	history ScyllaMySQLRetainedExecutionHistory, materialized []MySQLReverseStageRow,
+	history ScyllaMySQLRetainedExecutionHistory, materialized []MySQLReverseStageRow, protected bool,
 ) (ScyllaMySQLRetainedExecutionHistoryReceipt, error) {
 	var zero ScyllaMySQLRetainedExecutionHistoryReceipt
 	relations := scyllaMySQLRetainedExecutionRelations(history.Checkpoints)
@@ -146,7 +155,16 @@ func verifyScyllaMySQLRetainedExecutionRows(ctx context.Context, tx *sql.Tx, can
 	if err != nil {
 		return zero, err
 	}
-	combined, expected, _, err := bindMySQLReverseStageRows(relations, append(binding, prior), slices.Concat(history.Rows, materialized))
+	owned, shared, err := partitionScyllaMySQLRetainedRows(relations, history.Rows, materialized)
+	if err != nil {
+		return zero, err
+	}
+	// Earlier SQL 067 receipts own all projected keys. They cannot safely
+	// share a predecessor key because rollback would remove the old row.
+	if !protected && len(shared) != 0 {
+		return zero, errors.New("MySQL materialization has predecessor keys but no protected ownership proof")
+	}
+	combined, expected, _, err := bindMySQLReverseStageRows(relations, append(binding, prior), slices.Concat(history.Rows, owned))
 	if err != nil {
 		return zero, err
 	}

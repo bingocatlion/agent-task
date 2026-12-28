@@ -34,6 +34,7 @@ var familyReturnStageRelations = mysqlReverseRelationsFor([]reverseManifestRelat
 type ScyllaMySQLFamilyReturnStageIntent struct {
 	Candidate                                                                 MySQLReverseCandidate
 	FenceSHA256, PlanSHA256, ArchiveSHA256, ProjectionSHA256, AuthoritySHA256 string
+	PreservePredecessor                                                       bool
 }
 
 type ScyllaMySQLFamilyReturnSourceEvidence struct {

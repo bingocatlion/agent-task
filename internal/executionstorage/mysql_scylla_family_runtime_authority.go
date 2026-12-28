@@ -144,10 +144,10 @@ func (op *scyllaFamilyRuntimeOperation) checkAccounts(ctx context.Context, q mys
 }
 
 func (op *scyllaFamilyRuntimeOperation) record(ctx context.Context, tx *sql.Tx, current ScyllaMySQLFamilyRuntimeAuthority,
-	rows []MySQLReverseStageRow,
+	rows []MySQLReverseStageRow, protected bool,
 ) (ScyllaMySQLFamilyRuntimeAuthority, error) {
 	var zero ScyllaMySQLFamilyRuntimeAuthority
-	history, err := verifyScyllaMySQLRetainedExecutionRows(ctx, tx, op.candidate, op.receipt.MaterializationSHA256, op.history, rows)
+	history, err := verifyScyllaMySQLRetainedExecutionRows(ctx, tx, op.candidate, op.receipt.MaterializationSHA256, op.history, rows, protected)
 	if err != nil {
 		return zero, err
 	}

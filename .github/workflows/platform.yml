@@ -867,6 +867,21 @@ jobs:
               "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate",
               "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate/archive_stage_and_rollback"
             ] and .isolated_family_authority.markers == ["isolated_authority", "typed_apply_readback_and_rollback"] and
+            .application_contracts == {
+              repository: [
+                "TestAnalyticsMultiRepositoryMRCounts", "TestAssistantMessageSendPreference",
+                "TestBusinessDeliveryMetrics", "TestBusinessDomainDeliveryBatchesAndGormColumns",
+                "TestConversationWorkspaceRunsInAnalytics", "TestDeleteIssue", "TestIssueDeletionStatesHistory",
+                "TestMRMergeAnalytics", "TestProjectCredentialStorageAndRotation", "TestProjectTriggerConfigSingleton",
+                "TestProviderUserCredentials", "TestPutSyncedIssuePreservesCurrentLifecycle",
+                "TestScheduleJobDispatchLimitPersistence", "TestScheduleJobExecutionsPruneAndFollowJobDelete",
+                "TestSharedScheduleImmutableVersions"
+              ],
+              http: [
+                "TestAssistantEffortMySQLRoundTrip", "TestBusinessDomainsPermissionsAndCurrentAttribution",
+                "TestMySQLHTTPPinnedDispatchUsesBatch", "TestMySQLImportTAPDRepositoryBranches", "TestMySQLPreviewDownloadAPI"
+              ]
+            } and
             (.cases | length == 48 and (unique | length == 48) and contains([
               "TestBotBindingMySQLConcurrentConfirmation",
               "TestBotInteractionMySQLLeaseCompetition",

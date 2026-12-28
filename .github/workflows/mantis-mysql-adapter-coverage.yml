@@ -61,6 +61,28 @@ jobs:
         TestMySQLStageGPushAndDrafts
         TestMySQLUserOwnershipRelations
         TestStore_UserMySQL
+      APP_REPOSITORY_PLAN: |
+        TestAnalyticsMultiRepositoryMRCounts
+        TestAssistantMessageSendPreference
+        TestBusinessDeliveryMetrics
+        TestBusinessDomainDeliveryBatchesAndGormColumns
+        TestConversationWorkspaceRunsInAnalytics
+        TestDeleteIssue
+        TestIssueDeletionStatesHistory
+        TestMRMergeAnalytics
+        TestProjectCredentialStorageAndRotation
+        TestProjectTriggerConfigSingleton
+        TestProviderUserCredentials
+        TestPutSyncedIssuePreservesCurrentLifecycle
+        TestScheduleJobDispatchLimitPersistence
+        TestScheduleJobExecutionsPruneAndFollowJobDelete
+        TestSharedScheduleImmutableVersions
+      APP_HTTP_PLAN: |
+        TestAssistantEffortMySQLRoundTrip
+        TestBusinessDomainsPermissionsAndCurrentAttribution
+        TestMySQLHTTPPinnedDispatchUsesBatch
+        TestMySQLImportTAPDRepositoryBranches
+        TestMySQLPreviewDownloadAPI
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -143,12 +165,20 @@ jobs:
               storage.Close()
           }
           GO
-          go run -mod=readonly -p=2 "./$init_dir"
-          rm -f "$init_dir/main.go"
-          rmdir "$init_dir"
-          docker exec -i -e MYSQL_PWD=fixture-password-only "$fixture" \
-            mysql --protocol=TCP -h 127.0.0.1 -u mantis_fixture mantis_test_execution_adapter \
-            < migrations/001_run_obs_generated_columns.sql
+          initialize_fixture_schema() {
+            local schema=$1
+            set_fixture_dsn "$schema"
+            go run -mod=readonly -p=2 "./$init_dir"
+            docker exec -i -e MYSQL_PWD=fixture-password-only "$fixture" \
+              mysql --protocol=TCP -h 127.0.0.1 -u mantis_fixture "$schema" \
+              < migrations/001_run_obs_generated_columns.sql
+          }
+          create_fixture_schema() {
+            local schema=$1
+            printf 'CREATE DATABASE `%s`; GRANT ALL ON `%s`.* TO mantis_fixture@\047%%\047;\n' "$schema" "$schema" |
+              docker exec -i -e MYSQL_PWD=fixture-root-only "$fixture" mysql -u root
+          }
+          initialize_fixture_schema mantis_test_execution_adapter
           sha256sum migrations/001_run_obs_generated_columns.sql | cut -d' ' -f1 > "$output/mysql-schema-sha256.txt"
 
           # Admission counts and notification claims read queues across projects.
@@ -166,12 +196,30 @@ jobs:
           while read -r test_name; do
             shard=$((shard + 1))
             schema="mantis_test_global_queue_$shard"
-            printf 'CREATE DATABASE `%s`; GRANT ALL ON `%s`.* TO mantis_fixture@\047%%\047;\n' "$schema" "$schema" |
-              docker exec -i -e MYSQL_PWD=fixture-root-only "$fixture" mysql -u root
+            create_fixture_schema "$schema"
             set_fixture_dsn "$schema"
             run_contracts "queue-$shard" "^$test_name$"
           done < <(printf '%s' "$TEST_PLAN" | grep -E "$global_queue")
           test "$shard" = 7
+
+          # Keep the application fixtures independent from global admission,
+          # and keep the HTTP account and requirements data out of repository analytics.
+          create_fixture_schema mantis_test_execution_application
+          initialize_fixture_schema mantis_test_execution_application
+          export AGENTFLOW_BUSINESS_REVIEW_MYSQL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          application_repo_pattern=$(printf '%s' "$APP_REPOSITORY_PLAN" | paste -sd '|')
+          run_contracts application-repository "^($application_repo_pattern)$"
+
+          create_fixture_schema agentflow_chat_test_execution_http
+          initialize_fixture_schema agentflow_chat_test_execution_http
+          export AGENTFLOW_CHAT_REVIEW_TEST_MYSQL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          export AGENTFLOW_BUSINESS_TEST_MYSQL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          application_http_pattern=$(printf '%s' "$APP_HTTP_PLAN" | paste -sd '|')
+          go test -mod=readonly -p=2 ./internal/httpapi -count=1 -timeout=5m -json -parallel=1 \
+            -run "^($application_http_pattern)$" -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$output/application-http.cover" >"$output/application-http.jsonl" || status=$?
+          rm -f "$init_dir/main.go"
+          rmdir "$init_dir"
 
           # Reverse authority verifies server identity and requires an otherwise empty candidate server.
           family_schema=mantis_test_reverse_e2e_family_authority
@@ -208,7 +256,9 @@ jobs:
           skipped = set()
           from itertools import chain
           family_events = root / "family-authority.jsonl"
-          event_files = sorted(set(root.glob("*.jsonl")) - {family_events})
+          repo_events = root / "application-repository.jsonl"
+          http_events = root / "application-http.jsonl"
+          event_files = sorted(set(root.glob("*.jsonl")) - {family_events, repo_events, http_events})
           assert len(event_files) == 8
           for raw in chain.from_iterable(path.read_text().splitlines() for path in event_files):
               event = json.loads(raw)
@@ -224,6 +274,32 @@ jobs:
           bad = {case: result for case, result in actions.items() if result != {"run": 1, "pass": 1}}
           print(json.dumps({"passed": len(expected) - len(bad), "unverified": bad, "skipped": sorted(skipped)}))
           assert sys.argv[2] == "0" and package == {"pass": 8} and not bad and not skipped
+
+          application = {}
+          direct_mysql = {
+              "TestBusinessDomainDeliveryBatchesAndGormColumns",
+          }
+          for name, log, pkg, plan in (
+              ("repository", repo_events, "agentflow/internal/repo", "APP_REPOSITORY_PLAN"),
+              ("http", http_events, "agentflow/internal/httpapi", "APP_HTTP_PLAN"),
+          ):
+              cases = set(os.environ[plan].split())
+              required = cases | ({case + "/mysql" for case in cases - direct_mysql} if name == "repository" else set())
+              observed = {case: Counter() for case in required}
+              completed = Counter()
+              for event in map(json.loads, log.read_text().splitlines()):
+                  if event.get("Package") != pkg:
+                      continue
+                  case, action = event.get("Test"), event["Action"]
+                  assert action not in ("skip", "fail"), (case, action)
+                  if case is None and action == "pass":
+                      completed[action] += 1
+                  if case in observed and action in ("run", "pass"):
+                      observed[case][action] += 1
+              bad = {case: actions for case, actions in observed.items() if actions != {"run": 1, "pass": 1}}
+              assert completed == {"pass": 1} and not bad, (name, bad, completed)
+              application[name] = sorted(cases)
+
           family_test = "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate"
           family_subtest = family_test + "/archive_stage_and_rollback"
           family_cases = {family_test: Counter(), family_subtest: Counter()}
@@ -246,7 +322,7 @@ jobs:
           assert proof_markers == {"isolated_authority", "typed_apply_readback_and_rollback"}
           profile = root / "mysql-adapter.cover"
           profile_inputs = sorted(root.glob("*.cover"))
-          assert len(profile_inputs) == 9
+          assert len(profile_inputs) == 11
           statements = {}
           counters = {}
           for shard in profile_inputs:
@@ -266,6 +342,7 @@ jobs:
               "mysql_content_id": (root / "mysql-content-id.txt").read_text().strip(),
               "cases": sorted(expected), "independent_admission_schemas": 5,
               "isolated_notification_claim_schema": True, "isolated_stage_g_schema": True,
+              "application_contracts": application,
               "isolated_family_authority": {"tests": sorted(family_cases), "markers": sorted(proof_markers)},
               "schema_migration_sha256": (root / "mysql-schema-sha256.txt").read_text().strip(), "coverage_sha256": sha256(profile.read_bytes()).hexdigest(),
           }

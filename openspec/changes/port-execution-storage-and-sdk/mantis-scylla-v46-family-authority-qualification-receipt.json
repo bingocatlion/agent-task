@@ -515,7 +515,7 @@
         "source_commit": "9c5c9b0f0d2aa87b5ce8592f77f5224b8752975a",
         "source_tree": "b44166bacc868a3f15581ece42fc2a9e78c68263",
         "run_id": 52232012118,
-        "verification": "isolated_mysql_passed_combined_in_progress",
+        "verification": "isolated_mysql_passed_combined_restore_failed_before_width_change",
         "reason": "Ordinary Runner records represent an absent settled lease with a nil time pointer. The verifier now requires the expected nil value instead of calling IsZero on that pointer.",
         "isolated_mysql": {
           "job_id": 161521784284,
@@ -535,6 +535,41 @@
           "rows_witness": 1,
           "fixture_exit": 0,
           "cleanup_exit": 0
+        },
+        "combined": {
+          "job_id": 161521784555,
+          "artifact_id": 18025661890,
+          "artifact_sha256": "5ef53965b736646c6f3616e71399186036c3046fb2adec65567e3cb428e2b52e",
+          "checks": {
+            "historical_insight": true,
+            "same_runner": true,
+            "ordinary_runtime": true,
+            "report_directory": true,
+            "report_scope": true,
+            "insight": true,
+            "family_plan": true,
+            "family_runtime": true,
+            "family_return_plan": true,
+            "family_return_archive": true,
+            "family_mysql_authority": true,
+            "family_mysql_repository": false,
+            "family_mysql_rows": false,
+            "family_mysql_stage": false,
+            "family_source_fence": true,
+            "family_runner_history": true,
+            "family_mysql_projection": true,
+            "native_report": true,
+            "scoped_run_census": true,
+            "original_runs": true,
+            "mixed_insight": true,
+            "business_report": true
+          },
+          "family_failure_categories": [
+            "typed family restore command apply-scylladb-cutover-family-mysql-rows failed: *exec"
+          ],
+          "fixture_exit": 1,
+          "cleanup_exit": 0,
+          "owned_resources_removed": true
         }
       }
     },
@@ -564,6 +599,15 @@
         "cleanup_exit": 0,
         "scope": "Real MySQL 8.4 transactions and ordinary repository readback with exact native artifact identifier, binary contents and rollback. Source recheck uses a controlled callback."
       }
+    },
+    "ordinary_history_projection_candidate": {
+      "source_commit": "5f7c693b3a4a0d9a1dd3c292cca7b87e8766974b",
+      "source_tree": "50f6aa762cdc52fb45a13924c6153668fb7f5251",
+      "run_id": 52235572643,
+      "verification": "in_progress",
+      "scope": "Read-only typed projection for terminal ordinary native Run headers, dispatch keys, workflow nodes, approval events and artifact manifests/chunks. Existing imported MySQL aliases and family roots are distinct. Non-projected ordinary command dispositions and Runner timeline-bearing runs remain visible in the result.",
+      "combined_ordinary_family_target_materialization_verified": false,
+      "ordinary_runtime_authorized": false
     }
   }
 }

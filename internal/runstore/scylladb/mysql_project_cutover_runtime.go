@@ -197,6 +197,7 @@ func (target *mySQLScyllaTarget) loadCutoverEvidence(ctx context.Context, catalo
 
 type cutoverFrozenSQLSources struct {
 	originalUUID, returnedUUID string
+	readRetainedHistory        func(context.Context) (executionstorage.ScyllaMySQLRetainedExecutionHistory, error)
 }
 
 func (target *mySQLScyllaTarget) withCutoverEvidence(ctx context.Context, original, returned *sql.DB, evidence scyllaCutoverEvidence,
@@ -242,7 +243,8 @@ func (target *mySQLScyllaTarget) withCutoverEvidence(ctx context.Context, origin
 						}
 						return nil
 					}
-					sources := cutoverFrozenSQLSources{originalUUID: uuid, returnedUUID: restore.Return.Stage.Candidate.ServerUUID}
+					sources := cutoverFrozenSQLSources{originalUUID: uuid, returnedUUID: restore.Return.Stage.Candidate.ServerUUID,
+						readRetainedHistory: returnedEvidence.ReadRetainedHistory}
 					if operationErr = use(ctx, imports, sources, recheck); operationErr != nil {
 						return operationErr
 					}

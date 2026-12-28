@@ -109,6 +109,9 @@ func withMySQLScyllaCutoverFamilyFence(ctx context.Context, candidate MySQLScyll
 			}
 			if use != nil {
 				evidence.OriginalServerUUID, evidence.ReturnedServerUUID = sources.originalUUID, sources.returnedUUID
+				if scope == cutoverExecutionMySQLProjectionKind {
+					evidence.ReadRetainedHistory = sources.readRetainedHistory
+				}
 				if err := use(evidence, func(ctx context.Context) error {
 					if err := check(ctx); err != nil {
 						return err

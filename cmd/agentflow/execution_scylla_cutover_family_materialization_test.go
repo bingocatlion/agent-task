@@ -8,8 +8,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +154,62 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 		view.Artifacts != 1 || view.RunnerTasks != 2 || view.RunnerEvents != 1 ||
 		view.Lineage != 2 || view.UnpublishedAttempts != 1 || view.MaterializationRowsSHA256 != applied.RowsSHA256 {
 		t.Fatalf("typed family restore repository readback failed: %v", err)
+	}
+	checkRetained := func(history []executionstorage.MySQLReverseStageRow) (executionstorage.ScyllaMySQLRetainedExecutionHistoryReceipt, error) {
+		t.Helper()
+		awaitReverseCandidateFixtureClients(t, f.admin)
+		db := openReverseCandidateFixture(t, f.readerDSN)
+		defer db.Close()
+		return executionstorage.VerifyScyllaMySQLRetainedExecutionHistory(t.Context(), db, intent, stageSHA, appliedSHA,
+			func(ctx context.Context, use func(executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, func(context.Context) error) error) error {
+				input := evidence
+				input.ReadRetainedHistory = func(context.Context) (executionstorage.ScyllaMySQLRetainedExecutionHistory, error) {
+					return executionstorage.ScyllaMySQLRetainedExecutionHistory{
+						Audit: executionstorage.ScyllaMySQLPostWriteAudit{AuditSHA256: strings.Repeat("a", 64),
+							Binding: executionstorage.ScyllaMySQLReturnBinding{CandidateServerUUID: evidence.ReturnedServerUUID}}, Rows: history,
+					}, nil
+				}
+				return use(input, func(context.Context) error { return nil })
+			})
+	}
+	if _, err := checkRetained(nil); err == nil {
+		t.Fatal("retained history verification accepted unreviewed execution rows on the target")
+	}
+	oldRun := evidence.Rows[0]
+	oldRun.Values = slices.Clone(oldRun.Values)
+	oldRun.Values[slices.Index(oldRun.Columns, "id")] = "unrelated-family-sentinel"
+	priorScope, err := json.Marshal(domain.TelemetryContext{RunID: "unrelated-family-sentinel", ProjectID: "family-return"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRun.Values[slices.Index(oldRun.Columns, "execution_context")] = json.RawMessage(priorScope)
+	columns := make([]string, len(oldRun.Columns))
+	for i, column := range oldRun.Columns {
+		columns[i] = quoteReverseCandidateFixtureName(column)
+	}
+	f.exec(t, "DELETE FROM runs WHERE id='unrelated-family-sentinel'")
+	mysqlExecFixture(t, f.admin, "INSERT INTO runs ("+strings.Join(columns, ",")+") VALUES ("+
+		strings.Repeat("?,", len(columns)-1)+"?)", oldRun.Values...)
+	oldClock := time.Date(2026, 7, 1, 1, 2, 3, 123456000, time.UTC)
+	mysqlExecFixture(t, f.admin, "UPDATE run_dispatch_keys SET created_at=? WHERE project_id='another-project' AND dispatch_key='cancelled-before-run'", oldClock)
+	oldDispatch, err := executionstorage.NewMySQLReverseStageRow("run_dispatch_keys", map[string]any{
+		"project_id": "another-project", "dispatch_key": "cancelled-before-run", "run_id": "", "fingerprint": "", "created_at": oldClock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retained := []executionstorage.MySQLReverseStageRow{oldRun, oldDispatch}
+	baseline, err := checkRetained(retained)
+	if err != nil || baseline.PredecessorRows["runs"] != 1 || baseline.TargetRows["runs"] != 3 || baseline.TargetRows["run_dispatch_keys"] != 4 {
+		t.Fatalf("could not verify retained executions alongside the applied rows: %v", err)
+	}
+	f.exec(t, "UPDATE runs SET input='changed history' WHERE id='unrelated-family-sentinel'")
+	if _, err := checkRetained(retained); err == nil || !strings.Contains(err.Error(), "retained predecessor") {
+		t.Fatalf("target accepted a changed retained Run: %v", err)
+	}
+	f.exec(t, "UPDATE runs SET input='' WHERE id='unrelated-family-sentinel'")
+	if replay, err := checkRetained(retained); err != nil || replay.TargetRowsSHA256 != baseline.TargetRowsSHA256 {
+		t.Fatalf("retained history verification changed on exact replay: %v", err)
 	}
 	useWriter()
 	for _, relation := range relations {
@@ -425,6 +483,14 @@ func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverse
 	}
 	if replay := run(readScyllaCutoverFamilyMySQLRepo, pin); !bytes.Equal(replay, viewBytes) {
 		t.Fatal("typed family restore repository view changed on replay")
+	}
+	if os.Getenv("MANTIS_EXECUTION_TEST_SCYLLA_RETENTION_PROOF") == "1" {
+		awaitReverseCandidateFixtureClients(t, target.admin)
+		raw, err := command(verifyScyllaCutoverRetainedHistory, stageSHA, pin).CombinedOutput()
+		if err == nil || !bytes.Contains(raw, []byte("does not match the retained predecessor")) || json.Valid(raw) {
+			t.Fatal("combined MySQL history verification accepted the candidate without its archived predecessor")
+		}
+		t.Log("RECOMMISSION_CUTOVER_EXECUTION_HISTORY_GUARD verified rejection of the missing predecessor")
 	}
 	t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_REPOSITORY verified ordinary dispatch replay, child lineage, approvals, Runner history and artifacts")
 	useWriter()

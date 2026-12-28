@@ -49,6 +49,15 @@ func ReadMySQLScyllaCutoverFamilyMaterialization(ctx context.Context, candidate 
 			nativeReportSHA256, familySHA256, archive, original, returned, intent), read)
 }
 
+func VerifyMySQLScyllaCutoverRetainedExecutionHistory(ctx context.Context, candidate MySQLScyllaCandidate, auditorRole, auditorPassword, apiRole,
+	cutoverSHA256, nativeReportSHA256, familySHA256 string, archive MySQLScyllaCutoverFamilyArchive, original, returned, destination *sql.DB,
+	intent executionstorage.ScyllaMySQLFamilyReturnStageIntent, stageSHA, appliedSHA string,
+) (executionstorage.ScyllaMySQLRetainedExecutionHistoryReceipt, error) {
+	return executionstorage.VerifyScyllaMySQLRetainedExecutionHistory(ctx, destination, intent, stageSHA, appliedSHA,
+		mySQLScyllaFamilyMaterializationSource(candidate, auditorRole, auditorPassword, apiRole, cutoverSHA256,
+			nativeReportSHA256, familySHA256, archive, original, returned, intent))
+}
+
 func mySQLScyllaFamilyMaterializationSource(candidate MySQLScyllaCandidate, auditorRole, auditorPassword, apiRole,
 	cutoverSHA256, nativeReportSHA256, familySHA256 string, archive MySQLScyllaCutoverFamilyArchive, original, returned *sql.DB,
 	intent executionstorage.ScyllaMySQLFamilyReturnStageIntent,

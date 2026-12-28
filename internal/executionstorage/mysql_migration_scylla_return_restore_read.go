@@ -12,6 +12,8 @@ import (
 type ScyllaMySQLRestoreProjectEvidence struct {
 	Audit         ScyllaMySQLPostWriteAudit
 	NativeProject ScyllaMySQLNativeRow
+	// ReadRetainedHistory is available while the audited predecessor transaction is pinned.
+	ReadRetainedHistory func(context.Context) (ScyllaMySQLRetainedExecutionHistory, error) `json:"-"`
 }
 
 // WithScyllaMySQLRestoreProjectEvidence pins the frozen writer candidate for
@@ -113,6 +115,12 @@ func readScyllaMySQLRestoreProjectEvidence(ctx context.Context, tx *sql.Tx, inte
 		return evidence, errors.New("ScyllaDB project restore requires the exact independently audited non-NULL project name delta")
 	}
 	evidence.NativeProject, err = readScyllaMySQLRestoreNativeProject(ctx, tx, stage, visit)
+	if err == nil {
+		audit := evidence.Audit
+		evidence.ReadRetainedHistory = func(ctx context.Context) (ScyllaMySQLRetainedExecutionHistory, error) {
+			return readScyllaMySQLRetainedExecutionHistory(ctx, tx, audit, rows, history.Version == 2)
+		}
+	}
 	return evidence, err
 }
 

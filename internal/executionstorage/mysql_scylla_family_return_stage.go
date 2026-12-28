@@ -42,6 +42,7 @@ type ScyllaMySQLFamilyReturnSourceEvidence struct {
 	Workflows                              []domain.WorkflowDefinition
 	Rows                                   []MySQLReverseStageRow
 	DeletedRunIDs                          []string
+	ReadRetainedHistory                    func(context.Context) (ScyllaMySQLRetainedExecutionHistory, error)
 }
 
 // ScyllaMySQLFamilyReturnSource calls use only while the confirmed source

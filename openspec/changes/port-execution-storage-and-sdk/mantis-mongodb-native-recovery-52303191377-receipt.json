@@ -1,0 +1,26 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "2.1",
+  "source_commit": "74b3771c3ba2c2cfab7ed6e340222c3d46f3dbac",
+  "source_tree": "a764e4b64cf0f61995f22e28b69fb0f95924d0f3",
+  "workflow_commit": "aae0141814ba04164f051d630d66e16f3a083721",
+  "run_id": 52303191377,
+  "job_id": 161754901500,
+  "artifact_id": 18053312242,
+  "artifact_sha256": "eccc79fc7ebc2eb0765e6a063fa63531da2fc03abf3182ed2652dc540b8dc70e",
+  "database": "MongoDB 8.0.32 single-member replica set",
+  "platform": "linux/amd64",
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "test_events_passed": 6,
+  "fixture_namespaces_verified_absent": 5,
+  "native_coverage_counter_files": 28,
+  "verified": [
+    "Separate API and Worker processes",
+    "Two native Runners, fixed FIFO and automatic queue recovery after Worker restart",
+    "Hub approval of the original task and tasks.md writeback",
+    "Nested LOOP workspaces and original Hub receipts for fixed and automatic dispatch",
+    "Checkpoint restore through a peer API"
+  ],
+  "final_integrated_platform": "pending"
+}

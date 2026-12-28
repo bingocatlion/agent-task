@@ -8,7 +8,7 @@
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
   - `c0f759a1` 将需求关联会话的入口接到选定需求仓储，并按需求当前项目限制会话列表。相同双 SQLite 夹具在旧实现上复现旧库独有需求仍返回 200。修订版返回 404，处理同 ID 跨库冲突，并在需求迁移后排除原项目会话。关系库投影与逐条读取两种路径均通过。相关会话、澄清和 SQL 067 定向测试通过。
-  - `2f5c622c` 的 Platform 作业通过 99 项。接管失败使整仓 Go 覆盖率汇总未执行。MongoDB 自动派发用例已核对 Runner 执行、Hub 审核和原 `tasks.md` 回写，随后测试库删除超时。`74b3771c` 从新的主节点连接检查测试库是否已移除，并按固定字段记录删除命令提交及查询结果。重新运行完整原生恢复套件。 [整仓覆盖率门禁](https://github.com/bingocatlion/agent-task/actions/runs/52290634089/job/161738521725) [MongoDB 恢复复验](https://github.com/bingocatlion/agent-task/actions/runs/52303191377)
+  - `2f5c622c` 的 Platform 作业通过 99 项。接管失败使整仓 Go 覆盖率汇总未执行。MongoDB 自动派发用例完成业务流程后，测试库删除超时。`74b3771c` 在 MongoDB 8.0.32 通过 6 项原生恢复结果，核对双 Runner、Worker 重启、嵌套 LOOP、检查点恢复、Hub 审核和原 `tasks.md` 回写。独立查询确认 5 项夹具库已移除，制品摘要和清理结果均已核对。 [整仓覆盖率门禁](https://github.com/bingocatlion/agent-task/actions/runs/52290634089/job/161738521725) [MongoDB 恢复回执](mantis-mongodb-native-recovery-52303191377-receipt.json)
   - `86068da2` 将需求澄清的 HTTP MCP 清单、TAPD 工作区和工蜂仓库定位接入选定执行库。两套 SQLite 使用相同标识的不同记录，验证实际提示和工具清单沿用选定库。全部 `TestClarify` 定向测试通过。
   - `2f5c622c` 将浏览器操作、WebSocket 刷新及开发预览接到选定执行库。双 SQLite 验证选定库独有的 Run 可打开浏览器状态，主库独有的 Run 返回 404，开发预览按选定项目决定控制权限，并更新选定工作区的活动时间。WebSocket 核对未连接 Runner 的状态和选定 Run 更新，两项开发预览回归保留。七项定向测试通过。 [集成候选 CI](https://github.com/bingocatlion/agent-task/actions/runs/52290634089)
   - `fd6cde7d` 将运行通知报告的模型凭据读取接入选定执行账号仓储。双 SQLite 对照核对同 ID 的主库凭据不会参与生成，仅在主库存在的责任人会在调用模型前收到凭据错误。正常报告仍通过原 MCP 提交并脱敏。通知报告和模型配置定向测试通过，整仓与真库范围仍按 2.1 验收。

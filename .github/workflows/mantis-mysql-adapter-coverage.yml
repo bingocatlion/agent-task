@@ -137,7 +137,7 @@ jobs:
           sha256sum migrations/001_run_obs_generated_columns.sql | cut -d' ' -f1 > "$output/mysql-schema-sha256.txt"
 
           # Admission counts and notification claims read queues across projects.
-          global_queue='^TestMySQL(PlatformRunAdmissionConcurrentAcrossStores|ProjectRunAdmissionStartedOutcomesAndFIFO|AdmissionBucketsDoNotBlockEachOther|ConversationWorkspacesDoNotHoldSOPSlots|AutoAssignAdmissionConcurrentAcrossTargets|NotificationConcurrentClaims)$'
+          global_queue='^TestMySQL(PlatformRunAdmissionConcurrentAcrossStores|ProjectRunAdmissionStartedOutcomesAndFIFO|AdmissionBucketsDoNotBlockEachOther|ConversationWorkspacesDoNotHoldSOPSlots|AutoAssignAdmissionConcurrentAcrossTargets|NotificationConcurrentClaims|StageGPushAndDrafts)$'
           status=0
           run_contracts() {
             local shard=$1 pattern=$2
@@ -156,7 +156,7 @@ jobs:
             set_fixture_dsn "$schema"
             run_contracts "queue-$shard" "^$test_name$"
           done < <(printf '%s' "$TEST_PLAN" | grep -E "$global_queue")
-          test "$shard" = 6
+          test "$shard" = 7
           python3 -B - "$output" "$status" <<'PYTHON'
           from collections import Counter
           from hashlib import sha256
@@ -172,7 +172,7 @@ jobs:
           skipped = set()
           from itertools import chain
           event_files = sorted(root.glob("*.jsonl"))
-          assert len(event_files) == 7
+          assert len(event_files) == 8
           for raw in chain.from_iterable(path.read_text().splitlines() for path in event_files):
               event = json.loads(raw)
               if event.get("Package") != "agentflow/internal/repo":
@@ -186,10 +186,10 @@ jobs:
                   skipped.add(case)
           bad = {case: result for case, result in actions.items() if result != {"run": 1, "pass": 1}}
           print(json.dumps({"passed": len(expected) - len(bad), "unverified": bad, "skipped": sorted(skipped)}))
-          assert sys.argv[2] == "0" and package == {"pass": 7} and not bad and not skipped
+          assert sys.argv[2] == "0" and package == {"pass": 8} and not bad and not skipped
           profile = root / "mysql-adapter.cover"
           profile_inputs = sorted(root.glob("*.cover"))
-          assert len(profile_inputs) == 7
+          assert len(profile_inputs) == 8
           statements = {}
           counters = {}
           for shard in profile_inputs:
@@ -208,7 +208,7 @@ jobs:
               "mysql_image": os.environ["MYSQL_IMAGE"], "mysql_version": (root / "mysql-version.txt").read_text().strip(),
               "mysql_content_id": (root / "mysql-content-id.txt").read_text().strip(),
               "cases": sorted(expected), "independent_admission_schemas": 5,
-              "isolated_notification_claim_schema": True,
+              "isolated_notification_claim_schema": True, "isolated_stage_g_schema": True,
               "schema_migration_sha256": (root / "mysql-schema-sha256.txt").read_text().strip(), "coverage_sha256": sha256(profile.read_bytes()).hexdigest(),
           }
           (root / "mysql-adapter-proof.json").write_text(json.dumps(proof, indent=2) + "\n")

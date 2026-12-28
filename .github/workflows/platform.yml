@@ -861,7 +861,7 @@ jobs:
           jq -e --arg source "$GITHUB_SHA" --arg profile "$mysql_profile_sha" --arg migration "$mysql_migration_sha" '
             .status == "passed" and .source_commit == $source and .coverage_sha256 == $profile and
             .schema_migration_sha256 == $migration and .mysql_version == "8.4.13" and
-            .independent_admission_schemas == 5 and .isolated_notification_claim_schema and
+            .independent_admission_schemas == 5 and .isolated_notification_claim_schema and .isolated_stage_g_schema and
             (.cases | length == 48 and (unique | length == 48) and contains([
               "TestBotBindingMySQLConcurrentConfirmation",
               "TestBotInteractionMySQLLeaseCompetition",

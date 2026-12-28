@@ -13,6 +13,7 @@ import (
 	"agentflow/internal/domain"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // EvolutionRepo owns asset evolution state: autonomy policies, findings,
@@ -58,7 +59,10 @@ func (r *EvolutionRepo) assetTx(kind, id string, fn func(*EvolutionRepo) error) 
 	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		row := evoAssetGateRow{AssetKind: kind, AssetID: id}
-		if _, err := insertIgnore(tx, "evo_asset_gates", map[string]any{"asset_kind": kind, "asset_id": id}); err != nil {
+		// Use the same upsert as the Runner admission gate. On MySQL an
+		// ignored duplicate can hold a shared lock and deadlock when both
+		// transactions then request an exclusive lock on the same asset.
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
 			return err
 		}
 		if err := r.locking(tx.Where("asset_kind = ? AND asset_id = ?", kind, id)).Take(&row).Error; err != nil {

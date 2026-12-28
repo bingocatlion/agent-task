@@ -22,22 +22,23 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		e.clearRunning(runID)
 		return
 	}
+	wf := e.workflowForRun(r)
 	if !e.ownsRun(r) {
-		status, msg, done := settleStatusForCompletedGraph(workflowForRun(e.repo, r), r)
+		status, msg, done := settleStatusForCompletedGraph(wf, r)
 		if done && !(status == "succeeded" && scheduledIntegratePending(r)) {
 			e.finishAt(runID, r.Generation, status, msg)
 		}
 		e.clearRunning(runID)
 		return
 	}
-	if err := e.validateFixedRunnerWorkflow(workflowForRun(e.repo, r), r.RepositoryContexts(), r.ExecutionContext); err != nil {
+	if err := e.validateFixedRunnerWorkflow(wf, r.RepositoryContexts(), r.ExecutionContext); err != nil {
 		e.finishAt(runID, r.Generation, "failed", err.Error())
 		_ = e.runLifecycle.ReleaseRunLease(runID, e.instanceID, r.Generation)
 		e.clearRunning(runID)
 		return
 	}
 	if r.ExecutionContext.IsEvolutionReplay() {
-		if err := e.validateEvolutionReplayDefinition(ctx, workflowForRun(e.repo, r), r.RepositoryContexts(), r.ExecutionContext); err != nil {
+		if err := e.validateEvolutionReplayDefinition(ctx, wf, r.RepositoryContexts(), r.ExecutionContext); err != nil {
 			e.finishAt(runID, r.Generation, "failed", err.Error())
 			e.clearRunning(runID)
 			return
@@ -126,11 +127,21 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		if r.Generation != generation || !e.ownsRun(r) {
 			return
 		}
-		wf := workflowForRun(e.repo, r)
+		// Keep a recovered legacy graph stable for this lease. Persisted
+		// snapshots remain authoritative if control actions update one.
+		currentWorkflow := wf
+		if r.WorkflowSnapshot.ID != "" {
+			currentWorkflow = defaultWorkflowSandboxProfile(r.WorkflowSnapshot)
+		}
+		if currentWorkflow.ID == "" {
+			stopNodes()
+			e.finishAt(runID, generation, "failed", "所选执行库中缺少与此运行匹配的 LOOP 定义")
+			return
+		}
 		e.reconcileNodeExecutions(runID)
 		inflightMu.Lock()
 		var ready []domain.WorkflowNode
-		for _, node := range readyNodes(wf, r) {
+		for _, node := range readyNodes(currentWorkflow, r) {
 			if !inflight[node.ID] {
 				ready = append(ready, node)
 			}
@@ -148,7 +159,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 			continue
 		}
 		if len(ready) == 0 {
-			if allSucceeded(wf, r) {
+			if allSucceeded(currentWorkflow, r) {
 				rework, err := e.integrateScheduledRun(runID)
 				if err != nil {
 					e.finishAt(runID, generation, "failed", "合入 integration 失败："+err.Error())
@@ -160,7 +171,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 				e.finishAt(runID, generation, "succeeded", "流水线执行完成")
 				return
 			}
-			if hasWaiting(wf, r) {
+			if hasWaiting(currentWorkflow, r) {
 				if alignOnlyRun(r) {
 					e.updateRun(runID, func(current *domain.Run) {
 						if autoSucceedAlignApprovals(current, time.Now().UTC()) {
@@ -172,11 +183,11 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 				e.updateRun(runID, func(current *domain.Run) { current.Status = "waiting" })
 				return
 			}
-			if hasFailed(wf, r) {
+			if hasFailed(currentWorkflow, r) {
 				e.finishAt(runID, generation, "failed", pipelineFailedMessage)
 				return
 			}
-			if node, ok := cancelledNode(wf, r); ok {
+			if node, ok := cancelledNode(currentWorkflow, r); ok {
 				// Nothing reschedules a cancelled node by itself; waiting here
 				// would leave the run "running" forever.
 				e.finishAt(runID, generation, "failed", "节点「"+node.Name+"」已取消，流水线无法继续；请从该节点重跑")
@@ -202,7 +213,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 					default:
 					}
 				}()
-				e.executeNode(ctx, runID, wf, node, prepareWorkspace)
+				e.executeNode(ctx, runID, currentWorkflow, node, prepareWorkspace)
 			}()
 		}
 	}

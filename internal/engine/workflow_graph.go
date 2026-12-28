@@ -15,12 +15,12 @@ func readyNodes(wf domain.WorkflowDefinition, r domain.Run) []domain.WorkflowNod
 	}
 	out := []domain.WorkflowNode{}
 	for _, n := range wf.Nodes {
-		if r.Nodes[n.ID].Status != "pending" {
+		if nr := r.Nodes[n.ID]; nr == nil || nr.Status != "pending" {
 			continue
 		}
 		ready := true
 		for _, d := range deps[n.ID] {
-			if r.Nodes[d].Status != "succeeded" {
+			if nr := r.Nodes[d]; nr == nil || nr.Status != "succeeded" {
 				ready = false
 			}
 		}
@@ -31,14 +31,16 @@ func readyNodes(wf domain.WorkflowDefinition, r domain.Run) []domain.WorkflowNod
 	return out
 }
 
-func latestWorkflowDefinition(st *repo.Store, id string) (domain.WorkflowDefinition, bool) {
-	if st == nil || strings.TrimSpace(id) == "" {
+func (e *Engine) latestWorkflowForRun(run domain.Run) (domain.WorkflowDefinition, bool) {
+	wf, ok := e.workflowDefinition(run.WorkflowID)
+	projectID := strings.TrimSpace(run.ExecutionContext.ProjectID)
+	if projectID != "" && !wf.Generic && !domain.CatalogVisible(wf.ProjectID, wf.Shared, projectID) {
 		return domain.WorkflowDefinition{}, false
 	}
-	return st.Workflow(id)
+	return wf, ok
 }
 
-func workflowForRun(s *repo.Store, run domain.Run) domain.WorkflowDefinition {
+func (e *Engine) workflowForRun(run domain.Run) domain.WorkflowDefinition {
 	if run.WorkflowSnapshot.ID != "" {
 		// Compatibility: runs created before sandbox ownership moved to the
 		// workflow may have a frozen snapshot without sandboxProfileId. Keep
@@ -46,7 +48,17 @@ func workflowForRun(s *repo.Store, run domain.Run) domain.WorkflowDefinition {
 		// approvals do not depend on later workflow edits.
 		return defaultWorkflowSandboxProfile(run.WorkflowSnapshot)
 	}
-	wf, _ := latestWorkflowDefinition(s, run.WorkflowID)
+	wf, ok := e.latestWorkflowForRun(run)
+	// A later edit can add or remove nodes. A legacy run has no stored
+	// edges to reinterpret its persisted state against a different graph.
+	if !ok || len(wf.Nodes) != len(run.Nodes) {
+		return defaultWorkflowSandboxProfile(domain.WorkflowDefinition{})
+	}
+	for _, node := range wf.Nodes {
+		if run.Nodes[node.ID] == nil {
+			return defaultWorkflowSandboxProfile(domain.WorkflowDefinition{})
+		}
+	}
 	return defaultWorkflowSandboxProfile(wf)
 }
 

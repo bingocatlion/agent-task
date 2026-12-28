@@ -269,7 +269,7 @@ func (e *Engine) finishInterruptedAt(runID string, generation int) {
 		return
 	}
 	if ok {
-		status, msg, done := settleStatusForCompletedGraph(workflowForRun(e.repo, current), current)
+		status, msg, done := settleStatusForCompletedGraph(e.workflowForRun(current), current)
 		if done && !(status == "succeeded" && scheduledIntegratePending(current)) {
 			e.finishAt(runID, generation, status, msg)
 			return
@@ -365,7 +365,7 @@ func (e *Engine) stalePipelineFailure(id, status, msg string) bool {
 	if !ok {
 		return false
 	}
-	return !hasFailed(workflowForRun(e.repo, current), current)
+	return !hasFailed(e.workflowForRun(current), current)
 }
 
 func (e *Engine) finishAt(id string, generation int, status, msg string) {
@@ -386,7 +386,7 @@ func (e *Engine) finishAt(id string, generation int, status, msg string) {
 			ignored = true
 			return
 		}
-		if status == "failed" && msg == pipelineFailedMessage && !hasFailed(workflowForRun(e.repo, *r), *r) {
+		if status == "failed" && msg == pipelineFailedMessage && !hasFailed(e.workflowForRun(*r), *r) {
 			ignored = true
 			e.event(r, "", "run.finish_ignored", "失败节点已被打回，忽略过期的失败收尾")
 			return

@@ -193,8 +193,14 @@ func NewWithExecutionRuntime(s *repo.Store, sm *runtime.Manager, workflows workf
 }
 
 func (e *Engine) workflowDefinition(id string) (domain.WorkflowDefinition, bool) {
+	if strings.TrimSpace(id) == "" {
+		return domain.WorkflowDefinition{}, false
+	}
 	if e.workflowCatalog != nil {
 		return e.workflowCatalog.Workflow(id)
+	}
+	if e.repo == nil {
+		return domain.WorkflowDefinition{}, false
 	}
 	return e.repo.Workflow(id)
 }

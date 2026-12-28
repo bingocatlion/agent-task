@@ -88,6 +88,7 @@ jobs:
       APP_ENGINE_PLAN: |
         TestMySQLExecutionCredentialsRespectSelectedAccountAuthority
         TestMySQLLoopRetroUsesSelectedExecutionStorage
+        TestMySQLRunControlsUseSelectedWorkflowCatalog
     steps:
       - uses: actions/checkout@v7.0.1
         with:

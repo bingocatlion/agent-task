@@ -94,10 +94,10 @@ func scheduledIntegratePending(r domain.Run) bool {
 }
 
 func canSettleUnowned(r domain.Run, status string) bool {
-	if status == "succeeded" && scheduledIntegratePending(r) {
+	if r.WorkflowSnapshot.ID == "" || status == "succeeded" && scheduledIntegratePending(r) {
 		return false
 	}
-	got, _, ok := settleStatusForCompletedGraph(workflowForRun(nil, r), r)
+	got, _, ok := settleStatusForCompletedGraph(r.WorkflowSnapshot, r)
 	return ok && got == status
 }
 

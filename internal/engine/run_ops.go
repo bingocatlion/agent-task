@@ -274,7 +274,7 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 			return fmt.Errorf("only a failed node on a failed run can be passed")
 		}
 	}
-	wf := workflowForRun(e.repo, r)
+	wf := e.workflowForRun(r)
 	var def domain.WorkflowNode
 	found := false
 	for _, node := range wf.Nodes {
@@ -356,7 +356,10 @@ func (e *Engine) reject(runID string, req domain.RejectRequest, expected []NodeE
 	if err := e.checkGongfengIssue(r); err != nil {
 		return err
 	}
-	wf := workflowForRun(e.repo, r)
+	wf := e.workflowForRun(r)
+	if wf.ID == "" && r.WorkflowID != "" {
+		return fmt.Errorf("workflow not found")
+	}
 	target := req.TargetID
 	if rejection != nil {
 		gate := r.Nodes[req.NodeID]
@@ -396,7 +399,7 @@ func (e *Engine) reject(runID string, req domain.RejectRequest, expected []NodeE
 	}
 	reset := descendants(wf, target)
 	reset[target] = true
-	overlayLatestNodeBindings(e.repo, &r, reset)
+	e.overlayLatestNodeBindings(&r, reset)
 	var stale []string
 	interrupted := map[string]bool{}
 	for id := range reset {
@@ -570,6 +573,14 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	if err := e.checkGongfengIssue(r); err != nil {
 		return err
 	}
+	var legacyWorkflow domain.WorkflowDefinition
+	if r.WorkflowSnapshot.ID == "" && len(r.WorkflowSnapshot.Nodes) == 0 && r.WorkflowID != "" {
+		legacyWorkflow = e.workflowForRun(r)
+		if legacyWorkflow.ID == "" {
+			return fmt.Errorf("workflow not found")
+		}
+		r.WorkflowSnapshot = legacyWorkflow
+	}
 	explicitNode := nodeID != ""
 	if nodeID == "" {
 		nodeID = resumeNodeID(r)
@@ -614,6 +625,9 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			return err
 		}
 		r, _ = e.runLifecycle.RunState(runID)
+		if r.WorkflowSnapshot.ID == "" && legacyWorkflow.ID != "" {
+			r.WorkflowSnapshot = legacyWorkflow
+		}
 		if err := e.workspaces().ResetRunWorkspaceCleanup(runID); err != nil {
 			return err
 		}
@@ -667,7 +681,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 			}
 		}
 	}
-	overlayLatestNodeBindings(e.repo, &r, reset)
+	e.overlayLatestNodeBindings(&r, reset)
 	for _, node := range r.WorkflowSnapshot.Nodes {
 		if node.ID == nodeID && isScriptNode(node) {
 			humanContext = ""
@@ -995,12 +1009,12 @@ func (e *Engine) RefreshRunSOP(runID string) error {
 			return err
 		}
 	}
-	latest, ok := latestWorkflowDefinition(e.repo, r.WorkflowID)
+	latest, ok := e.latestWorkflowForRun(r)
 	if !ok {
 		return fmt.Errorf("workflow not found")
 	}
 	previousVersion, previousRevision := r.WorkflowSnapshot.Version, r.WorkflowSnapshot.Revision
-	if previousVersion == latest.Version && previousRevision == latest.Revision {
+	if r.WorkflowSnapshot.ID != "" && previousVersion == latest.Version && previousRevision == latest.Revision {
 		return nil
 	}
 	// A graph/role update must not silently replace the environment underneath
@@ -1121,11 +1135,11 @@ func (e *Engine) DeclineRetry(runID, nodeID string, expected ...NodeExpectation)
 	return nil
 }
 
-func overlayLatestNodeBindings(st *repo.Store, r *domain.Run, nodeIDs map[string]bool) {
-	if st == nil || r == nil || len(nodeIDs) == 0 {
+func (e *Engine) overlayLatestNodeBindings(r *domain.Run, nodeIDs map[string]bool) {
+	if r == nil || len(nodeIDs) == 0 {
 		return
 	}
-	latest, ok := latestWorkflowDefinition(st, r.WorkflowID)
+	latest, ok := e.latestWorkflowForRun(*r)
 	if !ok {
 		return
 	}

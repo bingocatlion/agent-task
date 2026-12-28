@@ -184,7 +184,7 @@ func (e *Engine) resumeInterruptedRuns(ctx context.Context) []string {
 		if !ok || r.Status != "running" {
 			continue
 		}
-		status, msg, done := settleStatusForCompletedGraph(workflowForRun(e.repo, r), r)
+		status, msg, done := settleStatusForCompletedGraph(e.workflowForRun(r), r)
 		// A scheduled run still has to push into the integration branch after
 		// the last node succeeds. Settling here deletes that checkout mid-push.
 		if done && !(status == "succeeded" && scheduledIntegratePending(r)) {
@@ -193,7 +193,7 @@ func (e *Engine) resumeInterruptedRuns(ctx context.Context) []string {
 			if strings.HasPrefix(r.ID, runstore.NativeRunnerChildRunPrefix) && !e.ownsRun(r) {
 				acquired, err := e.acquireLease(r)
 				if err == nil {
-					result, reason, complete := settleStatusForCompletedGraph(workflowForRun(e.repo, acquired), acquired)
+					result, reason, complete := settleStatusForCompletedGraph(e.workflowForRun(acquired), acquired)
 					if complete && !(result == "succeeded" && scheduledIntegratePending(acquired)) {
 						e.finishAt(acquired.ID, acquired.Generation, result, reason)
 					}

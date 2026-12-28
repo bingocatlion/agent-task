@@ -2726,10 +2726,12 @@ func TestEmptySandboxProfileDefaultsToGenericDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy := domain.Run{ID: "run-legacy-sandbox", WorkflowID: wf.ID, WorkflowSnapshot: domain.WorkflowDefinition{ID: wf.ID, Name: wf.Name, Nodes: wf.Nodes}}
-	if got := workflowForRun(s, legacy).SandboxProfileID; got != repo.GenericDockerSandboxID {
+	e := New(s, nil)
+	if got := e.workflowForRun(legacy).SandboxProfileID; got != repo.GenericDockerSandboxID {
 		t.Fatalf("legacy run sandbox profile = %q", got)
 	}
-	if got := workflowForRun(s, domain.Run{WorkflowID: wf.ID}).SandboxProfileID; got != repo.GenericDockerSandboxID {
+	unfrozen := domain.Run{WorkflowID: wf.ID, Nodes: map[string]*domain.NodeRun{"build": {NodeID: "build"}}}
+	if got := e.workflowForRun(unfrozen).SandboxProfileID; got != repo.GenericDockerSandboxID {
 		t.Fatalf("new run sandbox profile = %q", got)
 	}
 }
@@ -2909,7 +2911,7 @@ func TestOverlayLatestNodeBindingsRefreshesArtifactContracts(t *testing.T) {
 		ID: "issue-fix-production", Version: 1,
 		Nodes: []domain.WorkflowNode{{ID: "checkers", ArtifactOutputs: []domain.ArtifactContract{{Name: "legacy", Path: "legacy-report.md"}}}},
 	}}
-	overlayLatestNodeBindings(s, &run, map[string]bool{"checkers": true})
+	New(s, nil).overlayLatestNodeBindings(&run, map[string]bool{"checkers": true})
 	path := ""
 	for _, n := range run.WorkflowSnapshot.Nodes {
 		if n.ID == "checkers" && len(n.ArtifactOutputs) > 0 {
@@ -2951,7 +2953,7 @@ func TestOverlayLatestNodeBindingsReadsGenericTemplate(t *testing.T) {
 			Nodes: []domain.WorkflowNode{{ID: "implement", RejectTo: ""}},
 		},
 	}
-	overlayLatestNodeBindings(s, &run, map[string]bool{"implement": true})
+	New(s, nil).overlayLatestNodeBindings(&run, map[string]bool{"implement": true})
 	if run.WorkflowSnapshot.Nodes[0].RejectTo != "design" {
 		t.Fatalf("generic overlay missed stored template: %+v", run.WorkflowSnapshot.Nodes[0])
 	}

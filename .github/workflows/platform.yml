@@ -904,20 +904,27 @@ jobs:
           grep -Fxq 'workspace fixture containers removed' "$docker_workspace/cleanup.txt"
           grep -Fxq 2 "$docker_workspace/cgroup-version.txt"
           cmp -s "$docker_workspace/containers-before.txt" "$docker_workspace/containers-clean.txt"
+          test -s "$docker_workspace/native-userns-before.txt"
+          cmp -s "$docker_workspace/native-userns-before.txt" "$docker_workspace/native-userns-after.txt"
           jq -e --arg source "$GITHUB_SHA" --arg profile "$docker_workspace_sha" '
             .status == "passed" and .source_commit == $source and .coverage_sha256 == $profile and
             .cases == [
               "TestAntigravityRunnerLoginReusesAgentPrivateHome", "TestConversationWorkspaceOpenPreparesRunnerBeforeListing",
               "TestConversationWorkspaceOpensBindsAndIsReused", "TestDeletingConversationRemovesItsWorkspace",
-              "TestDockerSOPUsesCLIExecutableByTaskUser", "TestDockerSandboxResourceLimitsOnLiveDaemon",
+              "TestDockerSOPUsesCLIExecutableByTaskUser", "TestDockerSandboxNativeOwner", "TestDockerSandboxResourceLimitsOnLiveDaemon",
               "TestDockerWorkspacePreviewServiceOutlivesConversation", "TestDockerWorkspaceRecoversExternallyStoppedOrRemovedContainer",
               "TestDockerWorkspaceRecreatesLegacyMaskedContainer", "TestDockerWorkspaceScriptPreservesNonRootUser",
-              "TestDockerWorkspaceScriptsAndAgentsShareEnvironment", "TestPersonalWorkspaceDockerWritesAndPublishes",
+              "TestDockerWorkspaceScriptsAndAgentsShareEnvironment", "TestManagedLoginRuntimePaths", "TestPersonalWorkspaceDockerWritesAndPublishes",
               "TestPrepareRepositoryRetainsCreatedWorkBranch", "TestRoleDeliverablesAreCollectedWhenTheDispatchEnds",
               "TestRunnerDockerWorkspaceControlsPreviewService", "TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount",
               "TestRunnerWorkspacePreviewRequiresReusableFrozenSandbox", "TestSOPReusesConversationCheckoutInDocker",
               "TestSOPReusesRunnerConversationCheckoutInDocker", "TestWorkspacePreparationRefreshesIdleLegacyDocker",
-              "TestWorkspaceTerminalDockerBashPromptAndTabCompletion", "TestWorkspaceTerminalDockerRealPTY"]
+              "TestWorkspaceTerminalDockerBashPromptAndTabCompletion", "TestWorkspaceTerminalDockerRealPTY"] and
+            .managed_login_paths == [
+              "TestManagedLoginRuntimePaths/claude-code/docker/conversation", "TestManagedLoginRuntimePaths/claude-code/docker/sop",
+              "TestManagedLoginRuntimePaths/claude-code/native/conversation", "TestManagedLoginRuntimePaths/claude-code/native/sop",
+              "TestManagedLoginRuntimePaths/codex/docker/conversation", "TestManagedLoginRuntimePaths/codex/docker/sop",
+              "TestManagedLoginRuntimePaths/codex/native/conversation", "TestManagedLoginRuntimePaths/codex/native/sop"]
           ' "$docker_workspace/docker-workspace-proof.json"
           profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover"
             --profile "$RUNNER_TEMP/go-binary.cover" --profile "$RUNNER_TEMP/go-native-cli.cover"

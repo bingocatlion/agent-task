@@ -29,13 +29,17 @@ jobs:
           cargo install wasm-bindgen-cli --version 0.2.130 --locked
           bash scripts/build-chatbot.sh
           make mantis-execution-web
-      - name: Exercise real workspace recovery and Runner resource limits with Docker
+      - name: Install bubblewrap for the Linux native sandbox
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      - name: Exercise real workspace recovery, Runner limits and sandbox login isolation
         env:
           AGENTFLOW_TEST_DOCKER: '1'
           AGENTFLOW_TEST_GIT_HELPERS_DOCKER: '1'
           AGENTFLOW_TEST_TERMINAL_DOCKER: '1'
           AGENTFLOW_SANDBOX_SMOKE: '1'
           AGENTFLOW_DOCKER_SCRIPT_SMOKE: '1'
+          AGENTFLOW_DOCKER_OWNER_SMOKE: '1'
+          LOOPFORGE_PROBE_AUTH_SANDBOXES: '1'
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
@@ -44,10 +48,15 @@ jobs:
           export AGENTFLOW_TEST_GIT_HELPERS_ROOT="$RUNNER_TEMP"
           export AGENTFLOW_DOCKER_TEST_ROOT="$RUNNER_TEMP"
           docker ps -a --no-trunc --format '{{.ID}}' | sort > "$output/containers-before.txt"
+          userns_key=kernel.apparmor_restrict_unprivileged_userns
+          sysctl -n "$userns_key" > "$output/native-userns-before.txt"
           cleanup() {
             original=$?
-            docker ps -a --no-trunc --format '{{.ID}} {{.Names}}' | sort > "$output/containers-after.txt"
             failures=0
+            sudo sysctl -w "$userns_key=$(<"$output/native-userns-before.txt")" || failures=1
+            sysctl -n "$userns_key" > "$output/native-userns-after.txt"
+            cmp -s "$output/native-userns-before.txt" "$output/native-userns-after.txt" || failures=1
+            docker ps -a --no-trunc --format '{{.ID}} {{.Names}}' | sort > "$output/containers-after.txt"
             while read -r id container; do
               if [[ "$container" == agentflow-* || "$container" == run-terminal-bash-* ]]; then
                 docker rm -f -v "$id" >/dev/null || failures=1
@@ -63,6 +72,7 @@ jobs:
             exit "$original"
           }
           trap cleanup EXIT
+          sudo sysctl -w "$userns_key=0"
           for image in golang:1.26.12-bookworm node:22-bookworm-slim alpine:3.20 python:3.13-alpine; do
             docker pull "$image"
             docker image inspect --format '{{json .RepoDigests}}' "$image" >> "$output/image-digests.jsonl"
@@ -71,7 +81,7 @@ jobs:
           grep -Fxq 2 "$output/cgroup-version.txt"
           status=0
           go test -mod=readonly -p=1 ./internal/engine ./internal/httpapi ./internal/runner ./internal/runtime -count=1 -timeout=7m -json \
-            -run '^(TestSOPReusesConversationCheckoutInDocker|TestWorkspacePreparationRefreshesIdleLegacyDocker|TestSOPReusesRunnerConversationCheckoutInDocker|TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount|TestWorkspaceTerminalDockerBashPromptAndTabCompletion|TestWorkspaceTerminalDockerRealPTY|TestDockerSandboxResourceLimitsOnLiveDaemon|TestConversationWorkspaceOpenPreparesRunnerBeforeListing|TestConversationWorkspaceOpensBindsAndIsReused|TestDeletingConversationRemovesItsWorkspace|TestPersonalWorkspaceDockerWritesAndPublishes|TestRoleDeliverablesAreCollectedWhenTheDispatchEnds|TestDockerWorkspacePreviewServiceOutlivesConversation|TestDockerWorkspaceScriptsAndAgentsShareEnvironment|TestDockerWorkspaceRecreatesLegacyMaskedContainer|TestDockerWorkspaceRecoversExternallyStoppedOrRemovedContainer|TestDockerWorkspaceScriptPreservesNonRootUser|TestDockerSOPUsesCLIExecutableByTaskUser|TestRunnerDockerWorkspaceControlsPreviewService|TestRunnerWorkspacePreviewRequiresReusableFrozenSandbox|TestPrepareRepositoryRetainsCreatedWorkBranch|TestAntigravityRunnerLoginReusesAgentPrivateHome)$' \
+            -run '^(TestSOPReusesConversationCheckoutInDocker|TestWorkspacePreparationRefreshesIdleLegacyDocker|TestSOPReusesRunnerConversationCheckoutInDocker|TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount|TestWorkspaceTerminalDockerBashPromptAndTabCompletion|TestWorkspaceTerminalDockerRealPTY|TestDockerSandboxResourceLimitsOnLiveDaemon|TestConversationWorkspaceOpenPreparesRunnerBeforeListing|TestConversationWorkspaceOpensBindsAndIsReused|TestDeletingConversationRemovesItsWorkspace|TestPersonalWorkspaceDockerWritesAndPublishes|TestRoleDeliverablesAreCollectedWhenTheDispatchEnds|TestDockerWorkspacePreviewServiceOutlivesConversation|TestDockerWorkspaceScriptsAndAgentsShareEnvironment|TestDockerWorkspaceRecreatesLegacyMaskedContainer|TestDockerWorkspaceRecoversExternallyStoppedOrRemovedContainer|TestDockerWorkspaceScriptPreservesNonRootUser|TestDockerSOPUsesCLIExecutableByTaskUser|TestRunnerDockerWorkspaceControlsPreviewService|TestRunnerWorkspacePreviewRequiresReusableFrozenSandbox|TestPrepareRepositoryRetainsCreatedWorkBranch|TestAntigravityRunnerLoginReusesAgentPrivateHome|TestManagedLoginRuntimePaths|TestDockerSandboxNativeOwner)$' \
             -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$output/docker-workspace.cover" >"$output/tests.jsonl" || status=$?
           python3 -B - "$output" "$status" <<'PYTHON'
           from collections import Counter
@@ -109,9 +119,17 @@ jobs:
                   "TestDockerWorkspaceScriptPreservesNonRootUser",
                   "TestDockerSOPUsesCLIExecutableByTaskUser",
                   "TestAntigravityRunnerLoginReusesAgentPrivateHome",
+                  "TestManagedLoginRuntimePaths",
+                  "TestDockerSandboxNativeOwner",
               },
           }
           cases = {case: Counter() for group in spec.values() for case in group}
+          login_paths = {
+              f"TestManagedLoginRuntimePaths/{provider}/{driver}/{mode}": Counter()
+              for provider in ("codex", "claude-code")
+              for driver in ("native", "docker")
+              for mode in ("conversation", "sop")
+          }
           packages = {pkg: Counter() for pkg in spec}
           skips = []
           for line in (root / "tests.jsonl").open():
@@ -122,16 +140,22 @@ jobs:
                   continue
               if case in spec[pkg] and action in ("run", "pass", "fail", "skip"):
                   cases[case][action] += 1
+              if pkg == "agentflow/internal/runtime" and case and case.startswith("TestManagedLoginRuntimePaths/"):
+                  assert case in login_paths, case
+                  if action in ("run", "pass", "fail", "skip"):
+                      login_paths[case][action] += 1
               if case is None and action in ("pass", "fail", "skip"):
                   packages[pkg][action] += 1
               if case and action == "skip":
                   skips.append(case)
-          print(json.dumps({"cases": cases, "skips": skips}))
+          print(json.dumps({"cases": cases, "login_paths": login_paths, "skips": skips}))
           assert sys.argv[2] == "0" and not skips
           assert all(count == {"run": 1, "pass": 1} for count in cases.values())
+          assert all(count == {"run": 1, "pass": 1} for count in login_paths.values())
           assert all(count == {"pass": 1} for count in packages.values())
           profile = root / "docker-workspace.cover"
           proof = {"source_commit": os.environ["CANDIDATE"], "cases": sorted(cases),
+                   "managed_login_paths": sorted(login_paths),
                    "coverage_sha256": sha256(profile.read_bytes()).hexdigest(), "status": "passed"}
           (root / "docker-workspace-proof.json").write_text(json.dumps(proof, indent=2) + "\n")
           PYTHON

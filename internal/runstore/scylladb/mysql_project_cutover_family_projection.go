@@ -23,6 +23,7 @@ const cutoverFamilyMySQLProjectionKind = "scylladb-mysql-cutover-family-projecti
 type MySQLScyllaCutoverFamilyProjectionReceipt struct {
 	Kind                 string         `json:"kind"`
 	NativeSnapshotSHA256 string         `json:"nativeSnapshotSha256"`
+	DependencySHA256     string         `json:"dependencySha256,omitempty"`
 	PlanSHA256           string         `json:"planSha256"`
 	ArchiveSHA256        string         `json:"archiveSha256"`
 	RowsSHA256           string         `json:"rowsSha256"`
@@ -161,7 +162,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLFamilyRows(planSHA256
 	}
 	return MySQLScyllaCutoverFamilyProjection{Receipt: MySQLScyllaCutoverFamilyProjectionReceipt{Kind: cutoverFamilyMySQLProjectionKind,
 		PlanSHA256: planSHA256, ArchiveSHA256: archiveSHA256, NativeSnapshotSHA256: archive.Plan.NativeSnapshotSHA256,
-		RowsSHA256: digest, AttemptsSHA256: attemptsSHA, Relations: relations, ApproverAccounts: slices.Sorted(maps.Keys(approvers)),
+		DependencySHA256: archive.Plan.DependencySHA256, RowsSHA256: digest, AttemptsSHA256: attemptsSHA, Relations: relations, ApproverAccounts: slices.Sorted(maps.Keys(approvers)),
 		RunOwnerAccounts: slices.Sorted(maps.Keys(owners)), RequiredTextWidths: codec.widening, ProjectedTimeCells: codec.projection},
 		Rows: ordered, Attempts: attempts}, nil
 }

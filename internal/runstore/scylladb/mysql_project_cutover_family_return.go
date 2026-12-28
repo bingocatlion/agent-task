@@ -33,6 +33,7 @@ type MySQLScyllaCutoverFamilyReturnPlan struct {
 	RootRuns                  int    `json:"rootRuns"`
 	ChildRuns                 int    `json:"childRuns"`
 	SealedUnpublishedAttempts int    `json:"sealedUnpublishedAttempts"`
+	DependencySHA256          string `json:"dependencySha256,omitempty"`
 }
 
 // PlanMySQLScyllaCutoverFamilyReturn uses the two frozen MySQL stores and the
@@ -103,18 +104,20 @@ func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cu
 		return zero, err
 	}
 	keyspace := target.candidate.Administrator.Keyspace
-	names := make([]string, 0, len(tables))
+	names := make([]string, 0, len(tables)+2)
 	for _, table := range tables {
 		names = append(names, table.name)
 	}
+	names = append(names, projectTable, accountsTable)
 	const scope = "cutover Run family return"
 	if err := target.checkHandoffWriteDrain(ctx, scope, names); err != nil {
 		return zero, err
 	}
 	version := scyllaCutoverRunFamilyVersion
+	dependencyKeys := newCutoverFamilyDependencies()
 	header := cutoverFamilySnapshotHeader(keyspace, cutoverSHA256, familySHA256)
 	inventory := cutoverFamilyReturnInventory{commands: map[string]bool{}, heads: map[string]bool{}, partitions: map[string]bool{},
-		graphs: map[string]string{}, receipts: map[string]string{}, locators: map[string]familyChildLocator{}}
+		graphs: map[string]string{}, receipts: map[string]string{}, locators: map[string]familyChildLocator{}, dependencies: &dependencyKeys}
 	capture := inventory.capture
 	var observe func(catalogTable, gocql.UUID)
 	if archive != nil {
@@ -137,22 +140,34 @@ func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cu
 	if err != nil {
 		return zero, err
 	}
+	dependencies, dependencySHA, err := target.readFamilyReturnDependencies(ctx, dependencyKeys)
+	if err != nil {
+		return zero, err
+	}
 	second, err := target.digestReverseSnapshotTables(ctx, version, header, tables, nil, nil)
 	if err != nil || second != first {
 		return zero, errors.New("ScyllaDB family return changed between independent native snapshot scans")
 	}
+	_, secondDependencySHA, err := target.readFamilyReturnDependencies(ctx, dependencyKeys)
+	if err != nil || secondDependencySHA != dependencySHA {
+		return zero, errCutoverFamilyReturnDependencies
+	}
 	if err := target.checkHandoffWriteDrain(ctx, scope, names); err != nil {
 		return zero, err
 	}
+	if archive != nil {
+		archive.Dependencies = &dependencies
+	}
 	return MySQLScyllaCutoverFamilyReturnPlan{Kind: "scylladb-mysql-cutover-family-return-plan", Format: cutoverFamilyReturnSnapshotFormat,
 		CatalogVersion: version, VerifiedCutoverSHA256: cutoverSHA256, VerifiedFamilySHA256: familySHA256, NativeSnapshotSHA256: first.digest,
-		NativeRows: first.rows, RootRuns: len(inventory.commands), ChildRuns: children, SealedUnpublishedAttempts: sealed}, nil
+		NativeRows: first.rows, RootRuns: len(inventory.commands), ChildRuns: children, SealedUnpublishedAttempts: sealed, DependencySHA256: dependencySHA}, nil
 }
 
 type cutoverFamilyReturnInventory struct {
 	commands, heads, partitions map[string]bool
 	graphs, receipts            map[string]string // entry ID → owning root
 	locators                    map[string]familyChildLocator
+	dependencies                *cutoverFamilyDependencies
 }
 
 func (i cutoverFamilyReturnInventory) capture(table string, columns []string, cells []reverseSourceCell) error {
@@ -202,6 +217,9 @@ func (i cutoverFamilyReturnInventory) capture(table string, columns []string, ce
 				return errCutoverFamilyReturnLineage
 			}
 			i.graphs[entry] = root
+			if i.dependencies != nil {
+				return i.dependencies.capture(row)
+			}
 		case runFamilyReceiptKind:
 			if i.receipts[entry] != "" {
 				return errCutoverFamilyReturnLineage

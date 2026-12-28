@@ -983,7 +983,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		var prepared scylladb.MySQLScyllaCutoverFamilyReturnPlan
 		if err != nil || json.Unmarshal(plan, &prepared) != nil || prepared.CatalogVersion != 46 || prepared.RootRuns != 1 || prepared.ChildRuns != 1 ||
 			prepared.SealedUnpublishedAttempts != 0 || prepared.VerifiedFamilySHA256 != scyllaReverseReceiptDigest(familyReceiptRaw) ||
-			len(prepared.NativeSnapshotSHA256) != 64 || prepared.NativeRows <= 2 {
+			len(prepared.NativeSnapshotSHA256) != 64 || len(prepared.DependencySHA256) != 64 || prepared.NativeRows <= 2 {
 			t.Fatalf("v46 offline family return preflight did not bind the original root and child: %v: %s", err, redact.Replace(string(plan)))
 		}
 		if replay, err := familyReturnPlan(scyllaReverseReceiptDigest(familyReceiptRaw)).CombinedOutput(); err != nil || !bytes.Equal(replay, plan) {
@@ -1022,6 +1022,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		mysqlPlan, err := mysqlCommand(archiveReceipt.ArchiveSHA256).CombinedOutput()
 		var mysqlProjection scylladb.MySQLScyllaCutoverFamilyProjectionReceipt
 		if err != nil || json.Unmarshal(mysqlPlan, &mysqlProjection) != nil || mysqlProjection.NativeSnapshotSHA256 != prepared.NativeSnapshotSHA256 ||
+			mysqlProjection.DependencySHA256 != prepared.DependencySHA256 ||
 			len(mysqlProjection.RowsSHA256) != 64 || len(mysqlProjection.AttemptsSHA256) != 64 || mysqlProjection.Relations["runs"] != 2 ||
 			mysqlProjection.Relations["run_dispatch_keys"] != 1 || mysqlProjection.Relations["run_nodes"] < 3 ||
 			mysqlProjection.Relations["run_events"] == 0 || mysqlProjection.Relations["run_artifact_blobs"] == 0 ||

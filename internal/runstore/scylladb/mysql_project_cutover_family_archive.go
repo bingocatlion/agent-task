@@ -21,11 +21,12 @@ const cutoverFamilyArchiveKind = "scylladb-mysql-cutover-family-return-archive-v
 // identities for offline projection. The contents can include Runner input,
 // execution results and artifacts and must be stored as private data.
 type MySQLScyllaCutoverFamilyArchive struct {
-	Kind        string                             `json:"kind"`
-	Keyspace    string                             `json:"keyspace"`
-	Plan        MySQLScyllaCutoverFamilyReturnPlan `json:"plan"`
-	Tables      []scyllaCutoverFamilyArchiveTable  `json:"tables"`
-	nativeBytes int
+	Kind         string                                `json:"kind"`
+	Keyspace     string                                `json:"keyspace"`
+	Plan         MySQLScyllaCutoverFamilyReturnPlan    `json:"plan"`
+	Tables       []scyllaCutoverFamilyArchiveTable     `json:"tables"`
+	Dependencies *MySQLScyllaCutoverFamilyDependencies `json:"dependencies,omitempty"`
+	nativeBytes  int
 }
 
 type scyllaCutoverFamilyArchiveTable struct {
@@ -107,6 +108,10 @@ func (archive MySQLScyllaCutoverFamilyArchive) Verify(planSHA256 string) error {
 		!validMySQLHistorySHA256(plan.NativeSnapshotSHA256) || plan.RootRuns < 0 || plan.ChildRuns < 0 || plan.SealedUnpublishedAttempts < 0 {
 		return errors.New("invalid ScyllaDB family archive scope")
 	}
+	if (archive.Dependencies == nil) != (plan.DependencySHA256 == "") {
+		return errCutoverFamilyReturnDependencies
+	}
+	dependencyKeys := newCutoverFamilyDependencies()
 	tables, err := cutoverFamilyReturnTables()
 	if err != nil || len(tables) != len(archive.Tables) {
 		return errors.New("ScyllaDB family archive differs from the exact v46 table inventory")
@@ -128,6 +133,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) Verify(planSHA256 string) error {
 		if err != nil {
 			return err
 		}
+		columns := append(keys, values...)
 		var rows [][sha256.Size]byte
 		if len(captured.Rows) > 0 {
 			rows = make([][sha256.Size]byte, 0, len(captured.Rows))
@@ -145,6 +151,11 @@ func (archive MySQLScyllaCutoverFamilyArchive) Verify(planSHA256 string) error {
 				nativeBytes += len(value)
 				cells[index].data = value
 			}
+			if archive.Dependencies != nil && table.name == runFamilyTable {
+				if err := dependencyKeys.capture(ScyllaMySQLReverseNativeRow{Columns: columns, Cells: row}); err != nil {
+					return err
+				}
+			}
 			rows = append(rows, reverseSourceRowDigest(cells))
 		}
 		count += len(rows)
@@ -155,6 +166,12 @@ func (archive MySQLScyllaCutoverFamilyArchive) Verify(planSHA256 string) error {
 	}
 	if count != plan.NativeRows || hex.EncodeToString(digest.Sum(nil)) != plan.NativeSnapshotSHA256 {
 		return errors.New("ScyllaDB family archive does not reproduce the verified source snapshot")
+	}
+	if archive.Dependencies != nil {
+		verified, err := dependencyKeys.verify(*archive.Dependencies)
+		if err != nil || verified != plan.DependencySHA256 {
+			return errCutoverFamilyReturnDependencies
+		}
 	}
 	return nil
 }

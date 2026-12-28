@@ -558,7 +558,11 @@ func (h *assistantHandlers) session(c *gin.Context) {
 		oldEngine, oldModelID := assistantModelEngine(assistantRequestModel(oldExecutor, existing.Model))
 		// Metadata edits can keep historical settings after the model catalog changes.
 		if engine != oldEngine || modelID != oldModelID || conv.Effort != existing.Effort {
-			editor, _ := h.repo.User(current.ID)
+			editor, found := h.assistantAccount(current.ID, current.LoginName)
+			if !found {
+				c.JSON(400, gin.H{"error": "当前用户不可用"})
+				return
+			}
 			if engine == assistantEngineCodeBuddy {
 				editor, _, _ = h.assistantChatUser(editor)
 			}

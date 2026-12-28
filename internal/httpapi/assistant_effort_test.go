@@ -140,3 +140,65 @@ func TestAssistantReviewCommandHasNoToolsOrPersistentSession(t *testing.T) {
 		}
 	}
 }
+
+func TestAssistantSessionEffortUsesSelectedExecutionAccount(t *testing.T) {
+	const sessionID = "selected-effort"
+	const model = "deepseek-v4.1-flash"
+	for _, test := range []struct {
+		name         string
+		selectedUser string
+		requested    string
+		wantStatus   int
+		wantEffort   string
+		wantError    string
+	}{
+		{name: "selected model permits low", selectedUser: "workbench-owner", requested: "low", wantStatus: http.StatusOK, wantEffort: "low"},
+		{name: "old model permits high", selectedUser: "workbench-owner", requested: "high", wantStatus: http.StatusBadRequest, wantError: "不支持思考强度"},
+		{name: "old account only", requested: "high", wantStatus: http.StatusBadRequest, wantError: "当前用户不可用"},
+		{name: "selected account ID belongs to another login", selectedUser: "other-user", requested: "high", wantStatus: http.StatusBadRequest, wantError: "当前用户不可用"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h, user := workbenchFixture(t)
+			legacyEfforts := []string{"high"}
+			legacyModels := []domain.CLIModel{{ID: model, ReasoningEfforts: &legacyEfforts}}
+			if _, err := h.repo.UpdateUserCredentials(user.ID, repo.UserCredentialUpdate{CodeBuddyModels: &legacyModels}); err != nil {
+				t.Fatal(err)
+			}
+			selected, err := repo.OpenTest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(selected.Close)
+			h.accountStore, h.historyStore = selected.UsersRepo, selected.AssistantRepo
+			if test.selectedUser != "" {
+				selectedEfforts := []string{"low"}
+				if err := selected.PutUser(domain.User{LoginName: test.selectedUser, CodeBuddyAPIKey: "selected-fixture",
+					CodeBuddyModels: []domain.CLIModel{{ID: model, ReasoningEfforts: &selectedEfforts}}}); err != nil {
+					t.Fatal(err)
+				}
+				if account, ok := selected.UserByLoginName(test.selectedUser); !ok || account.ID != user.ID {
+					t.Fatal("expected corresponding account IDs in the two stores")
+				}
+			}
+			if err := selected.PutAssistantSession(user.ID, domain.AssistantSession{
+				ID: sessionID, Title: "original", Executor: "codebuddy", Model: model,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			input, err := json.Marshal(map[string]string{"effort": test.requested})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, rec := workbenchContext(user, http.MethodPut, "/api/assistant/sessions/"+sessionID, bytes.NewBuffer(input))
+			c.Params = gin.Params{{Key: "id", Value: sessionID}}
+			h.session(c)
+			saved, found := selected.AssistantSession(user.ID, sessionID)
+			if rec.Code != test.wantStatus || !found || saved.Effort != test.wantEffort || !strings.Contains(rec.Body.String(), test.wantError) {
+				t.Fatalf("status %d, stored effort %q, body %s", rec.Code, saved.Effort, rec.Body.String())
+			}
+			if _, exists := h.repo.AssistantSession(user.ID, sessionID); exists {
+				t.Fatal("saved a session in the old execution store")
+			}
+		})
+	}
+}

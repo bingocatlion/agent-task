@@ -54,3 +54,48 @@ func TestCutoverFamilyWorkflowKeepsArchivedRevision(t *testing.T) {
 		t.Fatalf("expected refusal of conflicting wire and payload revisions: %v", err)
 	}
 }
+
+func TestCutoverFamilyWorkflowSeparatesDeletionControlsFromRevisions(t *testing.T) {
+	open := workflowDeletionRecord{version: 1, phase: workflowDeleteOpen, workflowDeletionTicket: workflowDeletionTicket{
+		id: "family-workflow", operation: newFixedRunTestOp(t),
+	}}
+	deleted := workflowDeletionRecord{version: 3, phase: workflowDeleteCommitted, workflowDeletionTicket: workflowDeletionTicket{
+		id: open.id, operation: newFixedRunTestOp(t), sequence: 2, generation: 1, revision: 5, project: "project", openEpoch: 2,
+	}}
+	active := deleted
+	active.phase, active.version = workflowDeleteFrozen, active.sequence
+	for _, test := range []struct {
+		name    string
+		record  workflowDeletionRecord
+		key     int
+		generic bool
+		valid   bool
+	}{
+		{"open control created on workflow write", open, workflowDeleteControlKey, false, true},
+		{"terminal control", deleted, workflowDeleteControlKey, false, true},
+		{"terminal deletion receipt", deleted, deleted.receiptKey(), false, true},
+		{"wrong receipt key", deleted, deleted.receiptKey() - 1, false, false},
+		{"generic deletion control", open, workflowDeleteControlKey, true, false},
+		{"unsettled operation", active, workflowDeleteControlKey, false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			record, err := test.record.row(test.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var generic byte
+			if test.generic {
+				generic = 1
+			}
+			row := ScyllaMySQLReverseNativeRow{Columns: []string{`"workflow_id"`, `"generic"`, `"deleted"`, `"operation_id"`,
+				`"revision_key"`, `"row_version"`, `"generation"`, `"revision"`, `"project_id"`, `"payload"`},
+				Cells: [][]byte{[]byte(record.id), {generic}, {0}, record.op[:], binary.BigEndian.AppendUint32(nil, uint32(int32(record.key))),
+					binary.BigEndian.AppendUint64(nil, uint64(record.version)), binary.BigEndian.AppendUint64(nil, uint64(record.generation)),
+					binary.BigEndian.AppendUint32(nil, uint32(record.revision)), []byte(record.project), record.payload}}
+			_, present, err := cutoverFamilyWorkflowDefinition(row)
+			if present || test.valid && err != nil || !test.valid && !errors.Is(err, errCutoverFamilyWorkflow) {
+				t.Fatalf("deletion control wrongly projected or classified: present=%v, err=%v", present, err)
+			}
+		})
+	}
+}

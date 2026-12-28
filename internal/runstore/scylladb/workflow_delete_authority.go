@@ -97,6 +97,10 @@ func (r *WorkflowsRepo) readWorkflowDeletion(ctx context.Context, id string, key
 	if err != nil {
 		return workflowDeletionRecord{}, err
 	}
+	return decodeWorkflowDeletionRecord(record, key, payload)
+}
+
+func decodeWorkflowDeletionRecord(record workflowDeletionRecord, key int, payload []byte) (workflowDeletionRecord, error) {
 	var data workflowDeletionData
 	if err := json.Unmarshal(payload, &data); err != nil {
 		return workflowDeletionRecord{}, errWorkflowRowInvalid

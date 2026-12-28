@@ -179,6 +179,21 @@ func cutoverFamilyWorkflowDefinition(row ScyllaMySQLReverseNativeRow) (domain.Wo
 	record := workflowRow{id: row.text("workflow_id"), generic: generic[0] == 1, deleted: deleted[0] == 1,
 		key: int(row.number("revision_key")), version: row.number("row_version"), generation: row.number("generation"),
 		revision: int(row.number("revision")), project: row.text("project_id"), op: gocql.UUID(operation), payload: row.cell("payload")}
+	if record.key < 0 {
+		// Deletion controls and final receipts share this CQL relation,
+		// but describe deletion authority instead of a definition revision.
+		// Their exact bytes remain covered by the native archive digest.
+		if len(row.cell("revision_key")) != 4 || record.generic || record.deleted {
+			return zero, false, fmt.Errorf("%w: workflow deletion control coordinates", errCutoverFamilyWorkflow)
+		}
+		control, err := decodeWorkflowDeletionRecord(workflowDeletionRecord{version: record.version,
+			workflowDeletionTicket: workflowDeletionTicket{id: record.id, operation: record.op,
+				generation: record.generation, revision: record.revision, project: record.project}}, record.key, record.payload)
+		if err != nil || control.active() {
+			return zero, false, fmt.Errorf("%w: invalid or active workflow deletion control", errCutoverFamilyWorkflow)
+		}
+		return zero, false, nil
+	}
 	if err := record.check(); err != nil {
 		return zero, false, fmt.Errorf("%w: workflow row metadata", errCutoverFamilyWorkflow)
 	}

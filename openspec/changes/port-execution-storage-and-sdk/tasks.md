@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 机器人确认流程使用选定执行库的账号、成员权限、需求、LOOP 和仓库。原机器人绑定仍校验平台账号，选定库出现同数字 ID 异登录时拒绝执行。双 SQLite 实测确认页只显示所选项目的目录，拒绝仅主库存在的仓库、允许所选库写入，并在成员被改为只读后使旧链接失效。旧实现复现读取主库账号，两轮机器人回归取得 78 个通过事件。
   - 修订提交 `0ab3ca66` 的真实 MySQL 8.4.13 独立夹具通过 48 项原仓储、22 项应用和四项引擎契约。确认运行关联的 14 个子场景、旧工作流的 11 个子场景、12 份覆盖明细合并和两个夹具清理。 [MySQL 回执](mantis-mysql-application-52394738367-receipt.json) [真实 MySQL 作业](https://github.com/bingocatlion/agent-task/actions/runs/52394738367/job/162067932301)
   - 提交 `4470deec` 的 PostgreSQL 16.15 TLS 连续性专项通过 18 项测试和 28 个子场景，验证五个独立账号的 verify-full、拒绝明文和错误密码、需求关联、交付归属和运行终态事务。归档与夹具清理已独立复核。 [PostgreSQL 回执](mantis-relational-continuity-52393741070-receipt.json) [真实 PostgreSQL 作业](https://github.com/bingocatlion/agent-task/actions/runs/52393741070/job/162064556113)
   - 实际任务列表和详情按选定关系库读取同一快照的任务、运行与活动节点。受限账号可立即看到已结算状态，跨需求和跨项目的运行无法更改任务状态。双 SQLite 定向回归两轮通过，真实 MySQL 和 PostgreSQL 的新候选复验仍待执行。

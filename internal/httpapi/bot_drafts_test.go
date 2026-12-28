@@ -3,6 +3,7 @@ package httpapi
 import (
 	"agentflow/internal/botinteraction"
 	"agentflow/internal/domain"
+	"agentflow/internal/notification"
 	"agentflow/internal/repo"
 	"agentflow/internal/tracker"
 	"context"
@@ -652,5 +653,107 @@ func TestBotDraftChoosesRepository(t *testing.T) {
 	}
 	if got := created("网页确认的需求!!!!"); got.RepositoryID != "repo-main" {
 		t.Fatalf("default repository = %q", got.RepositoryID)
+	}
+}
+
+func TestBotDraftUsesSelectedExecutionCatalogAndMembership(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "")
+	t.Setenv("AGENTFLOW_SCHEDULER_ENABLED", "false")
+	primary, h, bot, ask := confirmModeFixture(t)
+	selected := cvAStore(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	actor, _ := primary.User(43)
+	actor.CodeBuddyAPIKey = "selected-model-test-key"
+	must(selected.PutUser(actor))
+	for _, data := range []struct {
+		store      *repo.Store
+		name       string
+		workflow   string
+		repository string
+	}{
+		{primary, "primary", "primary-bot-loop", "primary-bot-repo"},
+		{selected, "selected", "selected-bot-loop", "selected-bot-repo"},
+	} {
+		project, found := data.store.Project(bot.ProjectID)
+		if !found {
+			project = domain.Project{ID: bot.ProjectID, OwnerID: 42,
+				Members: []domain.ProjectMember{{UserID: actor.ID, Role: "member"}}}
+		}
+		project.Name, project.WorkflowID, project.DefaultRepositoryID = data.name+" project", data.workflow, data.repository
+		must(data.store.PutProject(project))
+		must(data.store.PutWorkflow(domain.WorkflowDefinition{ID: data.workflow, ProjectID: project.ID,
+			Name: data.name + " LOOP", Status: "published"}))
+		must(data.store.PutRepository(domain.Repository{ID: data.repository, ProjectID: project.ID,
+			Name: data.name + " repository", Provider: "github", WebURL: "https://github.example.test/test/bot-repo"}))
+	}
+	must(selected.PutIssue(domain.Issue{ID: "selected-existing-issue", ProjectID: bot.ProjectID, Title: "Existing in selected store"}))
+
+	stores := ExecutionHTTPStorage{Accounts: selected.UsersRepo, Projects: selected.ProjectsRepo,
+		Issues: selected.IssuesRepo, Workflows: selected.CatalogRepo, Repositories: selected.CatalogRepo}
+	stores.configure(h.deps)
+	gateway, background := NewWithNotificationsAndBackground(t.Context(), primary, h.engine, tracker.NewService(), "", "",
+		notification.New(primary), BackgroundOptions{ExecutionStorage: stores})
+	t.Cleanup(background.Stop)
+	h.api = gateway
+
+	current, err := h.botExecutionUser(bot, "new-wecom-user")
+	if err != nil || current.CodeBuddyAPIKey != actor.CodeBuddyAPIKey {
+		t.Fatalf("Bot did not load the bound account from the selected store: %v", err)
+	}
+	if h.botDraftNewIssue(assistantDraft{Tool: "issues_save", Body: json.RawMessage(`{"id":"selected-existing-issue"}`)}) {
+		t.Fatal("selected existing issue was classified as a new requirement")
+	}
+	id := ask()
+	view := requestJSONAuthed[botDraftView](t, gateway, actor, http.MethodGet, "/api/bot-drafts/"+id, nil, http.StatusOK)
+	if len(view.NewIssues) != 1 || view.ProjectName != "selected project" ||
+		view.NewIssues[0].DefaultWorkflowID != "selected-bot-loop" || view.NewIssues[0].DefaultRepositoryID != "selected-bot-repo" ||
+		len(view.Workflows) == 0 || len(view.Repositories) != 1 || view.Repositories[0].ID != "selected-bot-repo" {
+		t.Fatalf("draft did not use the selected project defaults and catalog: %+v", view)
+	}
+	for _, choice := range view.Workflows {
+		if choice.ID == "primary-bot-loop" {
+			t.Fatal("the draft offered a LOOP that exists only in the primary store")
+		}
+	}
+	if code, got := draftChoice(t, h, actor, id, `{"choices":[{"index":0,"workflowId":"selected-bot-loop","repositoryId":"primary-bot-repo"}]}`); code != 200 || got["status"] != repo.BotDraftFailed {
+		t.Fatalf("repository found only in primary storage was accepted: %d %v", code, got)
+	}
+	next := ask()
+	if code, got := draftChoice(t, h, actor, next, `{"choices":[{"index":0,"workflowId":"selected-bot-loop","repositoryId":"selected-bot-repo"}]}`); code != 200 || got["status"] != repo.BotDraftExecuted {
+		t.Fatalf("selected repository was not accepted: %d %v", code, got)
+	}
+	created := 0
+	for _, issue := range selected.Issues() {
+		if issue.ID == "selected-existing-issue" {
+			continue
+		}
+		if issue.WorkflowID != "selected-bot-loop" || issue.RepositoryID != "selected-bot-repo" {
+			t.Fatalf("selected requirement got the wrong catalog bindings: %+v", issue)
+		}
+		created++
+	}
+	if created != 1 || len(primary.Issues()) != 0 {
+		t.Fatalf("draft write crossed stores: selected=%d, primary=%d", created, len(primary.Issues()))
+	}
+	pending := ask()
+	project, _ := selected.Project(bot.ProjectID)
+	project.Members[0].Role = "viewer"
+	must(selected.PutProject(project))
+	if code, got := draftChoice(t, h, actor, pending, `{"choices":[]}`); code != http.StatusConflict || got["code"] != "draft_invalidated" {
+		t.Fatalf("selected viewer could confirm while still a primary member: %d %v", code, got)
+	}
+	project, _ = selected.Project(bot.ProjectID)
+	project.Members[0].Role = "member"
+	must(selected.PutProject(project))
+	actor.LoginName = "unrelated-selected-identity"
+	must(selected.PutUser(actor))
+	if _, err := h.botExecutionUser(bot, "new-wecom-user"); err == nil {
+		t.Fatal("the Bot accepted the same numeric ID with a different platform login")
 	}
 }

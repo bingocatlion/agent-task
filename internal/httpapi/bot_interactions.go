@@ -16,7 +16,8 @@ import (
 // removing project access applies to the next turn.
 func (h *assistantHandlers) botExecutionUser(bot domain.NotificationBot, senderID string) (domain.User, error) {
 	current, err := h.repo.NotificationBot(bot.ID)
-	if err != nil || !current.Enabled || !current.InteractionEnabled || current.BotID != bot.BotID || current.ChannelKind() != bot.ChannelKind() {
+	if err != nil || !current.Enabled || !current.InteractionEnabled || current.BotID != bot.BotID ||
+		current.ChannelKind() != bot.ChannelKind() || current.ProjectID != bot.ProjectID {
 		return domain.User{}, errors.New("Bot 对话已停用")
 	}
 	binding, err := h.repo.BotUserBinding(current.IdentityScope(), senderID)
@@ -26,21 +27,20 @@ func (h *assistantHandlers) botExecutionUser(bot domain.NotificationBot, senderI
 	if current.ChannelKind() != domain.BotChannelWeCom && binding.ConfigID != current.ID {
 		return domain.User{}, errors.New("请先绑定平台账号")
 	}
-	user, ok := h.repo.User(binding.UserID)
+	bound, found, err := h.repo.UsersRepo.Identity(binding.UserID)
+	if err != nil || !found || strings.TrimSpace(bound.LoginName) == "" {
+		return domain.User{}, errors.New("绑定的平台账号不可用")
+	}
+	user, ok := h.assistantAccount(binding.UserID, bound.LoginName)
 	if !ok {
 		return user, errors.New("绑定的平台账号不可用")
 	}
-	project, ok := h.repo.Project(current.ProjectID)
-	if !ok {
+	project, found, err := h.projectAccessStore().ProjectMembership(current.ProjectID)
+	if err != nil || !found {
 		return user, errors.New("Bot 项目不存在")
 	}
-	if project.OwnerID == user.ID || h.repo.IsPlatformAdmin(user.LoginName) {
+	if project.HasWritableMember(user.ID) || h.currentPlatformAdmin(user.LoginName, user.ID) {
 		return user, nil
-	}
-	for _, member := range project.Members {
-		if member.UserID == user.ID && !strings.EqualFold(strings.TrimSpace(member.Role), "viewer") {
-			return user, nil
-		}
 	}
 	return user, errors.New("你的平台账号没有该项目的执行权限")
 }

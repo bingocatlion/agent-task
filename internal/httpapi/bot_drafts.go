@@ -12,6 +12,7 @@ import (
 
 	"agentflow/internal/botinteraction"
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
 	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
@@ -364,7 +365,7 @@ func (h *assistantHandlers) botDraftNewIssue(d assistantDraft) bool {
 		return false
 	}
 	if id, _ := body["id"].(string); strings.TrimSpace(id) != "" {
-		if _, exists := h.repo.Issue(strings.TrimSpace(id)); exists {
+		if _, exists := h.issueStorage().Issue(strings.TrimSpace(id)); exists {
 			return false
 		}
 	}
@@ -383,11 +384,18 @@ func (h *assistantHandlers) botDraftIssueSOP(projectID string, d assistantDraft)
 	source, _ := body["source"].(string)
 	kind, _ := body["kind"].(string)
 	explicit, _ := body["workflowId"].(string)
-	return strings.TrimSpace(explicit), h.repo.DefaultIssueWorkflow(projectID, source, kind), true
+	project, _ := h.executionProject(projectID)
+	issue := domain.Issue{ProjectID: projectID, Source: source, Kind: kind}
+	defectLOOP := repo.ProjectIssueWorkflowID(projectID)
+	if _, found := h.workflowCatalog().Workflow(defectLOOP); !found {
+		defectLOOP = ""
+	}
+	issuestore.BindDefaultWorkflow(&issue, project.WorkflowID, defectLOOP)
+	return strings.TrimSpace(explicit), issue.WorkflowID, true
 }
 
 func (h *assistantHandlers) botWorkflowName(id string) string {
-	if wf, ok := h.repo.Workflow(id); ok && strings.TrimSpace(wf.Name) != "" {
+	if wf, ok := h.workflowCatalog().Workflow(id); ok && strings.TrimSpace(wf.Name) != "" {
 		return wf.Name
 	}
 	if id == "" {
@@ -411,7 +419,7 @@ func (h *assistantHandlers) botDraftWorkflows(projectID string, include ...strin
 		out = append(out, botDraftWorkflow{ID: id, Name: name})
 	}
 	generic := []domain.WorkflowDefinition{}
-	for _, wf := range h.repo.Workflows() {
+	for _, wf := range h.workflowCatalog().Workflows() {
 		if wf.Status == "archived" {
 			continue
 		}
@@ -465,7 +473,7 @@ func botDraftIssueRepository(d assistantDraft) string {
 
 // botDefaultRepository is the project's default repository and its name.
 func (h *assistantHandlers) botDefaultRepository(projectID string) (string, string) {
-	project, ok := h.repo.Project(projectID)
+	project, ok := h.executionProject(projectID)
 	if !ok || strings.TrimSpace(project.DefaultRepositoryID) == "" {
 		return "", ""
 	}
@@ -474,7 +482,7 @@ func (h *assistantHandlers) botDefaultRepository(projectID string) (string, stri
 }
 
 func (h *assistantHandlers) botRepositoryName(id string) string {
-	if r, ok := h.repo.Repository(id); ok && strings.TrimSpace(r.Name) != "" {
+	if r, ok := h.repositoryStorage().Repository(id); ok && strings.TrimSpace(r.Name) != "" {
 		return r.Name
 	}
 	return id
@@ -499,7 +507,7 @@ func (h *assistantHandlers) botDraftRepositoryLabel(projectID, explicit string) 
 // botDraftRepositories lists the repositories of the project, by name.
 func (h *assistantHandlers) botDraftRepositories(projectID string) []botDraftWorkflow {
 	out := []botDraftWorkflow{}
-	for _, r := range h.repo.Repositories() {
+	for _, r := range h.repositoryStorage().Repositories() {
 		if r.ProjectID == projectID {
 			name := strings.TrimSpace(r.Name)
 			if name == "" {
@@ -522,7 +530,7 @@ func (h *assistantHandlers) botDraftUser(c *gin.Context) (domain.User, bool) {
 		c.JSON(401, gin.H{"error": "请先登录平台"})
 		return domain.User{}, false
 	}
-	user, ok := h.repo.User(current.ID)
+	user, ok := h.identity(current.ID)
 	if !ok {
 		c.JSON(401, gin.H{"error": "请先登录平台"})
 		return domain.User{}, false
@@ -535,7 +543,7 @@ func (h *assistantHandlers) botDraftView(d domain.BotPendingDraft) botDraftView 
 	if bot, err := h.repo.NotificationBot(d.ConfigID); err == nil {
 		view.BotName = bot.Name
 	}
-	if project, ok := h.repo.Project(d.ProjectID); ok {
+	if project, ok := h.executionProject(d.ProjectID); ok {
 		view.ProjectName = project.Name
 	}
 	if d.Result != "" {
@@ -641,12 +649,19 @@ func (h *assistantHandlers) executeBotDraft(ctx context.Context, user domain.Use
 	if err != nil || !bot.Enabled || !bot.InteractionEnabled || bot.EffectiveWriteApproval() != domain.BotWriteConfirm {
 		return invalidate("机器人已停用、删除或不再使用网页确认")
 	}
+	if bot.ProjectID != draft.ProjectID {
+		return invalidate("机器人所属项目已变更")
+	}
 	binding, err := h.repo.BotUserBinding(bot.IdentityScope(), draft.SenderID)
 	if err != nil || binding.UserID != user.ID {
 		return invalidate("聊天账号的绑定已解除或已变化")
 	}
-	if _, err := h.botExecutionUser(bot, draft.SenderID); err != nil {
+	actor, err := h.botExecutionUser(bot, draft.SenderID)
+	if err != nil {
 		return invalidate(err.Error())
+	}
+	if actor.ID != user.ID {
+		return invalidate("聊天账号的绑定已解除或已变化")
 	}
 	begun, err := h.repo.BeginBotPendingDraft(id, user.ID, now)
 	if errors.Is(err, repo.ErrBotDraftNotPending) {
@@ -723,7 +738,7 @@ func (h *assistantHandlers) executeBotDraft(ctx context.Context, user domain.Use
 			// model set), otherwise one of the project's repositories.
 			repository := strings.TrimSpace(*choice.RepositoryID)
 			if repository != "" {
-				if r, ok := h.repo.Repository(repository); !ok || r.ProjectID != draft.ProjectID {
+				if r, ok := h.repositoryStorage().Repository(repository); !ok || r.ProjectID != draft.ProjectID {
 					return finish(repo.BotDraftFailed, "所选仓库不属于当前项目，没有执行")
 				}
 			}
@@ -750,7 +765,7 @@ func (h *assistantHandlers) executeBotDraft(ctx context.Context, user domain.Use
 	if hasOrigin {
 		execCtx = withBotStartOrigin(execCtx, origin)
 	}
-	applied := h.resolveAssistantDrafts(execCtx, user, draft.ProjectID, drafts, AssistantApprovalAuto)
+	applied := h.resolveAssistantDrafts(execCtx, actor, draft.ProjectID, drafts, AssistantApprovalAuto)
 	results := make([]string, 0, len(applied))
 	status := repo.BotDraftExecuted
 	for i, d := range applied {
@@ -767,7 +782,7 @@ func (h *assistantHandlers) executeBotDraft(ctx context.Context, user domain.Use
 				h.recordBotOrigin(origin, hasOrigin, created)
 			}
 			if start[i] {
-				if runID, err := h.startBotDraftIssue(execCtx, user, draft.ProjectID, d); err != nil {
+				if runID, err := h.startBotDraftIssue(execCtx, actor, draft.ProjectID, d); err != nil {
 					status = repo.BotDraftFailed
 					results = append(results, "未启动："+sop+"（"+truncateRunes(err.Error(), 200)+"）")
 				} else {

@@ -862,7 +862,21 @@ jobs:
             .status == "passed" and .source_commit == $source and .coverage_sha256 == $profile and
             .schema_migration_sha256 == $migration and .mysql_version == "8.4.13" and
             .independent_admission_schemas == 5 and .isolated_notification_claim_schema and
-            (.cases | length == 35 and (unique | length == 35))
+            (.cases | length == 48 and (unique | length == 48) and contains([
+              "TestBotBindingMySQLConcurrentConfirmation",
+              "TestBotInteractionMySQLLeaseCompetition",
+              "TestDBNowUSMatchesWallClockOnMySQL",
+              "TestEvolutionQueueMySQLConcurrentAdmission",
+              "TestMySQLChatOriginsAndClarifySessions",
+              "TestMySQLConcurrentRunEvalStartsKeepOne",
+              "TestMySQLConcurrentSavesKeepOneReceiver",
+              "TestMySQLDeleteRacesSendResultWithoutDeadlock",
+              "TestMySQLNotificationTargetReceipt",
+              "TestMySQLRunnerLoginCatalogSurvivesReregistration",
+              "TestMySQLStageGPushAndDrafts",
+              "TestMySQLUserOwnershipRelations",
+              "TestStore_UserMySQL"
+            ]))
           ' "$mysql_adapter/mysql-adapter-proof.json"
           docker_workspace="$RUNNER_TEMP/docker-workspace-coverage"
           docker_workspace_sha=$(sha256sum "$docker_workspace/docker-workspace.cover" | cut -d ' ' -f 1)

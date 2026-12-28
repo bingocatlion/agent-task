@@ -1,6 +1,8 @@
 name: Mantis live MySQL execution adapter coverage
 on:
   workflow_call:
+  push:
+    branches: [codex/mantis-execution-mysql-adapter-qa]
 permissions:
   contents: read
 jobs:
@@ -46,6 +48,19 @@ jobs:
         TestMySQLWeComTrialReceipt
         TestMySQLReservedSandboxIDUsesCatalogCollation
         TestAnalyticsPublicPricesMySQL
+        TestBotBindingMySQLConcurrentConfirmation
+        TestBotInteractionMySQLLeaseCompetition
+        TestDBNowUSMatchesWallClockOnMySQL
+        TestEvolutionQueueMySQLConcurrentAdmission
+        TestMySQLChatOriginsAndClarifySessions
+        TestMySQLConcurrentRunEvalStartsKeepOne
+        TestMySQLConcurrentSavesKeepOneReceiver
+        TestMySQLDeleteRacesSendResultWithoutDeadlock
+        TestMySQLNotificationTargetReceipt
+        TestMySQLRunnerLoginCatalogSurvivesReregistration
+        TestMySQLStageGPushAndDrafts
+        TestMySQLUserOwnershipRelations
+        TestStore_UserMySQL
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -90,6 +105,8 @@ jobs:
           set_fixture_dsn() {
             AGENTFLOW_TEST_MYSQL_DSN="mantis_fixture:fixture-password-only@tcp(127.0.0.1:$port)/$1?parseTime=true"
             export AGENTFLOW_TEST_MYSQL_DSN
+            export AGENTFLOW_BOT_TEST_MYSQL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+            export AGENTFLOW_BOT_BINDING_TEST_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
             export AGENTFLOW_BUSINESS_DELIVERY_TEST_MYSQL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
           }
           set_fixture_dsn mantis_test_execution_adapter

@@ -1,0 +1,15 @@
+{
+  "source_commit": "e79be3c02a7b3417966760662265821fda46dfd5",
+  "source_tree": "acb92d6b811ad198028c77fea004fc0d220d5ff8",
+  "inner_archive_sha256": "4fcd8b8711e2363f5aa12449eb75836bdf79d60bd735b0226e2e60245189b2eb",
+  "execution_sha256": "ed7aa9c83771cea6ea8ba21917926634c89c2a212127f546bb36cd1c6e300b2d",
+  "runner_sha256": "b08ef42b32a3058cc0d365b861d77c945ac5f594d0453a48cbb77bbe9c7341b7",
+  "artifact_id": 18064780198,
+  "artifact_zip_sha256": "1aea01f37894b244eaac16fa35b6a3e0a3db79d5194d3768e77bd91524d1b5f1",
+  "run_id": 52326502891,
+  "job_id": 161834293669,
+  "workflow_commit": "5c4079e892c6b681d4ee420f7ebe2299938300ba",
+  "build_instrumented": false,
+  "early_physical_rehearsal": true,
+  "physical_result_obtained": false
+}

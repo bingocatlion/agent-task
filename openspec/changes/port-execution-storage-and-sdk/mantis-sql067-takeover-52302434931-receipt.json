@@ -1,0 +1,28 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "source_commit": "87c84b1f4207307e782aa113527e1ff13b4b659f",
+  "source_tree": "a7de6c7503b9999266d49e801d5c33ffc16bcb6d",
+  "workflow_commit": "eab4ade0a1cce329db0ba900816126f6f15db9f6",
+  "run_id": 52302434931,
+  "job_id": 161752376671,
+  "artifact_id": 18053184584,
+  "artifact_sha256": "8553bc038f00ff7580de400232ffcf00ec35f60dfadfc6264ceb969df6796bf1",
+  "passed": false,
+  "fixture_exit": 1,
+  "passed_required_checks": 8,
+  "failure": "SQL067_FAILURE runner-share status-500-expected-200",
+  "last_verified_steps": [
+    "API and Worker listening",
+    "Original parent and approved child readable through the authenticated API",
+    "Runner bind code issued and bound Runner online"
+  ],
+  "cleanup": {
+    "removed_mysql_containers": 3,
+    "owned_mysql_containers_remaining": 0,
+    "owned_mysql_networks_remaining": 0,
+    "scylla_cleanup": 0
+  },
+  "correction_commit": "28321537a902a269c293cbaca7c747aff1941438",
+  "full_live_takeover": "pending"
+}

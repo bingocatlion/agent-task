@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/workflowstore"
@@ -35,14 +36,23 @@ func checkMySQLScyllaFamilyWorkflows(ctx context.Context, tx *sql.Tx, expected [
 			var history domain.DefinitionRevision
 			var payload domain.WorkflowDefinition
 			err = rows.Scan(&id, &entity, &kind, &version, &revision, &raw)
-			valid := err == nil && entity == definition.ID && kind == "workflow" && id != "" &&
-				version == definition.Version && revision == definition.Revision &&
-				json.Unmarshal(raw, &history) == nil && history.ID == id && history.Kind == kind &&
-				history.EntityID == entity && history.Version == version && history.Revision == revision &&
-				json.Unmarshal(history.Payload, &payload) == nil && workflowstore.SameRevision(payload, definition)
-			if !valid || rows.Next() {
+			if err != nil {
 				rows.Close()
-				return errMySQLFamilyWorkflow
+				return err
+			}
+			if id == "" || entity != definition.ID || kind != "workflow" || version != definition.Version || revision != definition.Revision ||
+				json.Unmarshal(raw, &history) != nil || history.ID != id || history.Kind != kind ||
+				history.EntityID != entity || history.Version != version || history.Revision != revision {
+				rows.Close()
+				return fmt.Errorf("%w: history metadata", errMySQLFamilyWorkflow)
+			}
+			if json.Unmarshal(history.Payload, &payload) != nil || !workflowstore.SameRevision(payload, definition) {
+				rows.Close()
+				return fmt.Errorf("%w: history definition", errMySQLFamilyWorkflow)
+			}
+			if rows.Next() {
+				rows.Close()
+				return fmt.Errorf("%w: duplicate history", errMySQLFamilyWorkflow)
 			}
 		}
 		err = rows.Err()
@@ -51,7 +61,7 @@ func checkMySQLScyllaFamilyWorkflows(ctx context.Context, tx *sql.Tx, expected [
 			return err
 		}
 		if !found && !hasHistory {
-			return errMySQLFamilyWorkflow
+			return fmt.Errorf("%w: no exact head or history", errMySQLFamilyWorkflow)
 		}
 	}
 	return nil
@@ -70,7 +80,7 @@ func checkMySQLFamilyWorkflowHead(ctx context.Context, tx *sql.Tx, expected doma
 			return false, err
 		}
 		if other {
-			return false, errMySQLFamilyWorkflow
+			return false, fmt.Errorf("%w: conflicting project workflow and generic template", errMySQLFamilyWorkflow)
 		}
 		if id == "" {
 			return false, nil
@@ -93,27 +103,27 @@ func checkMySQLFamilyWorkflowHead(ctx context.Context, tx *sql.Tx, expected doma
 		return false, err
 	}
 	if other {
-		return false, errMySQLFamilyWorkflow
+		return false, fmt.Errorf("%w: conflicting project workflow and generic template", errMySQLFamilyWorkflow)
 	}
 	if id == "" {
 		return false, nil
 	}
 	var head domain.WorkflowDefinition
 	if json.Unmarshal(raw, &head) != nil || id != expected.ID || head.Version != version || head.Revision != revision || head.Status != status {
-		return false, errMySQLFamilyWorkflow
+		return false, fmt.Errorf("%w: head metadata", errMySQLFamilyWorkflow)
 	}
 	return matchMySQLFamilyWorkflowHead(head, expected)
 }
 
 func matchMySQLFamilyWorkflowHead(head, expected domain.WorkflowDefinition) (bool, error) {
 	if head.ID != expected.ID || head.ProjectID != expected.ProjectID || head.Shared != expected.Shared || head.Generic != expected.Generic {
-		return false, errMySQLFamilyWorkflow
+		return false, fmt.Errorf("%w: head scope", errMySQLFamilyWorkflow)
 	}
 	if head.Version != expected.Version || head.Revision != expected.Revision {
 		return false, nil
 	}
 	if !workflowstore.SameRevision(head, expected) {
-		return false, errMySQLFamilyWorkflow
+		return false, fmt.Errorf("%w: head definition", errMySQLFamilyWorkflow)
 	}
 	return true, nil
 }

@@ -60,6 +60,15 @@ func TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate(t *testing.T) {
 		Nodes: []domain.WorkflowNode{{ID: "approved-shell", Type: "script", ScriptLanguage: "shell", Script: "printf approved"}},
 		Edges: []domain.WorkflowEdge{}}
 	seedMySQLFamilyWorkflowRevision(t, f, workflow)
+	legacy := workflow
+	legacy.ID, legacy.CreatedAt, legacy.UpdatedAt = "ordinary-legacy-flow", time.Time{}, time.Time{}
+	seedMySQLFamilyWorkflowRevision(t, f, legacy)
+	var noTimestamp bool
+	if err := f.admin.QueryRowContext(t.Context(), `SELECT created_at IS NULL FROM definition_revisions
+		WHERE kind='workflow' AND entity_id=?`, legacy.ID).Scan(&noTimestamp); err != nil || !noTimestamp {
+		t.Fatalf("legacy workflow history must preserve the absent timestamp as SQL NULL: %v", err)
+	}
+	definitions := []domain.WorkflowDefinition{workflow, legacy}
 	head := workflow
 	head.Version, head.Revision, head.PublishedRevision, head.UpdatedAt = 2, 3, 3, when.Add(time.Minute)
 	head.Description = "Later release"
@@ -87,7 +96,7 @@ func TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate(t *testing.T) {
 		reader := openReverseCandidateFixture(t, f.readerDSN)
 		defer reader.Close()
 		return executionstorage.VerifyScyllaMySQLFamilyAuthority(t.Context(), reader, target,
-			strings.Repeat("a", 64), strings.Repeat("b", 64), dependency, expected, []domain.WorkflowDefinition{workflow})
+			strings.Repeat("a", 64), strings.Repeat("b", 64), dependency, expected, definitions)
 	}
 	mustRefuse := func(target executionstorage.MySQLReverseCandidate, dependency, reason string) {
 		t.Helper()
@@ -99,7 +108,7 @@ func TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate(t *testing.T) {
 	first, err := read(f.binding, digest)
 	if err != nil || first.Kind != "scylladb-mysql-cutover-family-authority" || first.Projects != 1 ||
 		first.Accounts != 2 || first.DependencySHA256 != digest || len(first.CandidateIdentitySHA256) != 64 ||
-		first.WorkflowRevisions != 1 || len(first.WorkflowsSHA256) != 64 {
+		first.WorkflowRevisions != len(definitions) || len(first.WorkflowsSHA256) != 64 {
 		t.Fatalf("MySQL target preflight did not verify exact account and project authority: %v", err)
 	}
 	wrong := f.binding
@@ -287,8 +296,14 @@ func seedMySQLFamilyWorkflowRevision(t *testing.T, f reverseCandidateFixture, wo
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Legacy catalog snapshots can omit both workflow dates. Keep the JSON
+	// exact, and pass NULL to the nullable SQL column for the missing date.
+	var createdAt any
+	if !workflow.UpdatedAt.IsZero() {
+		createdAt = workflow.UpdatedAt
+	}
 	mysqlExecFixture(t, f.admin, `INSERT INTO definition_revisions (id,kind,entity_id,version,revision,name,payload,created_at)
-		VALUES (?,?,?,?,?,?,?,?)`, id, "workflow", workflow.ID, workflow.Version, workflow.Revision, workflow.Name, payload, workflow.UpdatedAt)
+		VALUES (?,?,?,?,?,?,?,?)`, id, "workflow", workflow.ID, workflow.Version, workflow.Revision, workflow.Name, payload, createdAt)
 }
 
 func prepareScyllaFamilyMySQLStageFixture(t *testing.T, target reverseCandidateFixture) string {

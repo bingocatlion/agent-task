@@ -34,7 +34,7 @@ func testRunRelationsUseSelectedExecutionStores(t *testing.T, selected *repo.Sto
 	const projectID = "welcome"
 	wf := domain.WorkflowDefinition{ID: "relation-wf", Nodes: []domain.WorkflowNode{{ID: "work", Type: "script", Script: "false"}}}
 	e := NewWithExecutionRuntime(primary, runtime.NewManager(t.TempDir()), nil, nil, ExecutionConfiguration{Issues: selected.IssuesRepo},
-		ExecutionRuntimeStores{Lifecycle: selected.RunsRepo, Admission: selected.RunsRepo})
+		ExecutionRuntimeStores{Lifecycle: selected.RunsRepo, Admission: selected.RunsRepo, Artifacts: selected.RunsRepo})
 	e.ConfigureExecution("", "", 0, false)
 	save := func(t *testing.T, err error) {
 		t.Helper()
@@ -129,6 +129,68 @@ func testRunRelationsUseSelectedExecutionStores(t *testing.T, selected *repo.Sto
 		save(t, selected.TasksRepo.UpdateTaskStatusFromRun(task, stale, "running"))
 		assertStatus(t, selected, run, "todo", "failed")
 	})
+	for _, tag := range []string{"delivery", "delivery-moved", "delivery-reopened"} {
+		t.Run(tag, func(t *testing.T) {
+			run := seed(t, tag, func(issue, _ *domain.Issue, _ *domain.Task) {
+				if tag == "delivery-reopened" {
+					issue.Status, issue.DeliveryState = "done", "merged"
+				}
+			})
+			run.Status = "running"
+			run.Nodes["work"].Status = "succeeded"
+			run.WorkflowSnapshot.SandboxSnapshot = &domain.RunnerSandboxSpec{Profile: domain.SandboxProfile{Driver: domain.SandboxDriverNative}}
+			const mrProject = "project/delivery-"
+			const mrIID = 9
+			project := mrProject + tag
+			run.Repository = domain.RepositoryContext{RepositoryID: tag, GongfengProjectID: project, WorkBranch: "feature/delivery"}
+			save(t, selected.PutRun(run))
+			lookups := 0
+			e.FindBranchMR = func(requestProject, branch string) (domain.DeliveryMR, bool, error) {
+				lookups++
+				if requestProject != project || branch != run.Repository.WorkBranch {
+					t.Fatalf("delivery lookup used %q and %q", requestProject, branch)
+				}
+				switch tag {
+				case "delivery-moved":
+					_, err := selected.PatchIssue(run.ExecutionContext.IssueID, func(issue *domain.Issue) error {
+						issue.ProjectID = "moved-during-delivery"
+						return nil
+					})
+					if err != nil {
+						return domain.DeliveryMR{}, false, err
+					}
+				case "delivery-reopened":
+					if _, err := selected.ReopenDeliveredIssue(run.ExecutionContext.IssueID); err != nil {
+						return domain.DeliveryMR{}, false, err
+					}
+				}
+				return domain.DeliveryMR{URL: "https://git.code.oa.com/" + project + "/merge_requests/9",
+					Project: project, IID: mrIID, GongfengState: "opened"}, true, nil
+			}
+			defer func() { e.FindBranchMR = nil }()
+			e.finishAt(run.ID, run.Generation, "succeeded", "fixture completed")
+			if got, _ := selected.RunState(run.ID); got.Status != "succeeded" || lookups != 1 {
+				t.Fatalf("own Run did not settle: status=%s provider lookups=%d", got.Status, lookups)
+			}
+			key := domain.MRDeliveryKey{Project: project, IID: mrIID}
+			if got := primary.MRDeliveryStatesMap([]domain.MRDeliveryKey{key}); len(got) != 0 {
+				t.Fatal("the primary store registered the selected Run's delivery")
+			}
+			assertStatus(t, primary, run, "todo", "failed")
+			registered := selected.MRDeliveryStatesMap([]domain.MRDeliveryKey{key})
+			if tag != "delivery" {
+				assertStatus(t, selected, run, "todo", "failed")
+				if len(registered) != 0 {
+					t.Fatal("a late delivery registered MR facts after the Issue changed")
+				}
+				return
+			}
+			assertStatus(t, selected, run, "done", "failed")
+			if got := registered[key]; got.IssueID != run.ExecutionContext.IssueID || got.State != "opened" {
+				t.Fatalf("the selected store did not record the MR for the linked Issue: %+v", got)
+			}
+		})
+	}
 	t.Run("delete preserves terminal outcome in selected store", func(t *testing.T) {
 		run := seed(t, "delete", nil)
 		run.Status = "succeeded"

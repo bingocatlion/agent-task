@@ -29,6 +29,11 @@ type MySQLNativeFamilyChildLifecycle struct {
 	apiAuthority     *executionstorage.MongoMySQLNativeFamilyAPIAuthority
 }
 
+// IssueRecords is the same Issue authority used by the verified SQL runtime.
+func (l *MySQLNativeFamilyChildLifecycle) IssueRecords() *IssuesRepo {
+	return l.runs.IssueRecords()
+}
+
 var (
 	_ runstore.ChildLifecycle = (*MySQLNativeFamilyChildLifecycle)(nil)
 	_ runstore.Leases         = (*MySQLNativeFamilyChildLifecycle)(nil)

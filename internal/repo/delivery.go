@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"strings"
@@ -183,6 +184,57 @@ func (r *DeliveryRepo) MarkIssueDeliveredFromSOPMRs(issueID string, mrs []domain
 	return r.markIssueDelivered(issueID, mrs, deliveredAt, true)
 }
 
+// MarkIssueDeliveredFromSOPInProject commits the Issue and its MR delivery
+// facts only while the Issue still belongs to the project that initiated the Run.
+func (r *DeliveryRepo) MarkIssueDeliveredFromSOPInProject(issueID, projectID string, mrs []domain.DeliveryMR, deliveredAt time.Time) error {
+	if deliveredAt.IsZero() {
+		deliveredAt = time.Now().UTC()
+	}
+	r.issues.mu.Lock()
+	defer r.issues.mu.Unlock()
+
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		var row issueRow
+		if err := r.locking(tx).Where("id = ?", issueID).Take(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return issuestore.ErrIssueNotFound
+			}
+			return err
+		}
+		scope, err := row.executionProjectID()
+		if err != nil {
+			return err
+		}
+		if row.ID != issueID || scope != projectID {
+			return issuestore.ErrIssueScopeChanged
+		}
+		old, err := row.toIssue()
+		if err != nil {
+			return err
+		}
+		issue, err := row.toIssue()
+		if err != nil {
+			return err
+		}
+		issue.ProjectID = scope
+		if issueDeliverySkipped(issue, mrs, deliveredAt, true) ||
+			(strings.EqualFold(issue.DeliveryState, "reopened") && !deliveredAt.After(issue.DeliveryUpdatedAt)) {
+			return nil
+		}
+		txDeps := &deps{DB: tx}
+		delivery := &DeliveryRepo{deps: txDeps, catalog: &CatalogRepo{deps: txDeps}}
+		if err := delivery.applyIssueDelivery(&issue, mrs, deliveredAt, true, true); err != nil {
+			return err
+		}
+		issues := &IssuesRepo{deps: txDeps, projects: &ProjectsRepo{deps: txDeps}}
+		issue, err = issues.prepareIssueForSaveFrom(issue, old, true, false)
+		if err != nil {
+			return err
+		}
+		return tx.Model(&issueRow{}).Where("id = ?", row.ID).Updates(issueValues(issue)).Error
+	}, r.admissionTxOptions()...)
+}
+
 func singleDeliveryMR(mrURL string) []domain.DeliveryMR {
 	mrURL = strings.TrimSpace(mrURL)
 	if mrURL == "" {
@@ -197,7 +249,7 @@ func singleDeliveryMR(mrURL string) []domain.DeliveryMR {
 
 // registerDeliveryMR links the MR to the issue for polling and returns its
 // classified state. A live Gongfeng lookup result is stored first.
-func (r *DeliveryRepo) registerDeliveryMR(issueID string, mr domain.DeliveryMR, at time.Time) string {
+func (r *DeliveryRepo) registerDeliveryMR(issueID string, mr domain.DeliveryMR, at time.Time) (string, error) {
 	project, iid := mr.Project, mr.IID
 	if project == "" || iid <= 0 {
 		if p, n, _, ok := domain.ParseDeliveryMRURL(mr.URL); ok {
@@ -205,13 +257,13 @@ func (r *DeliveryRepo) registerDeliveryMR(issueID string, mr domain.DeliveryMR, 
 		}
 	}
 	if project == "" || iid <= 0 {
-		return "unknown"
+		return "unknown", nil
 	}
-	_ = r.EnsureMRDeliveryState(project, iid, mr.URL, issueID)
-	if st := strings.TrimSpace(mr.GongfengState); st != "" {
-		_ = r.recordMRState(project, iid, st, mr.TargetBranch, time.Time{}, at)
+	err := r.EnsureMRDeliveryState(project, iid, mr.URL, issueID)
+	if st := strings.TrimSpace(mr.GongfengState); st != "" && err == nil {
+		err = r.recordMRState(project, iid, st, mr.TargetBranch, time.Time{}, at)
 	}
-	return r.lookupMRDeliveryState(mr.URL)
+	return r.lookupMRDeliveryState(mr.URL), err
 }
 
 func (r *DeliveryRepo) markIssueDelivered(issueID string, mrs []domain.DeliveryMR, deliveredAt time.Time, fromSOP bool) error {
@@ -229,11 +281,20 @@ func (r *DeliveryRepo) markIssueDelivered(issueID string, mrs []domain.DeliveryM
 	if issueDeliverySkipped(issue, mrs, deliveredAt, fromSOP) {
 		return nil
 	}
+	_ = r.applyIssueDelivery(&issue, mrs, deliveredAt, fromSOP, false)
+	return r.issues.PutIssue(issue)
+}
+
+func (r *DeliveryRepo) applyIssueDelivery(issue *domain.Issue, mrs []domain.DeliveryMR, deliveredAt time.Time, fromSOP, requireMRWrites bool) error {
 	issue.DeliveryState = "merged"
 	if len(mrs) > 0 && (fromSOP || len(issue.DeliveryMRList()) == 0) {
 		list := make([]domain.DeliveryMR, 0, len(mrs))
 		for _, mr := range mrs {
-			mr.State = r.registerDeliveryMR(issue.ID, mr, deliveredAt)
+			state, err := r.registerDeliveryMR(issue.ID, mr, deliveredAt)
+			if err != nil && requireMRWrites {
+				return err
+			}
+			mr.State = state
 			list = append(list, mr)
 		}
 		issue.SetDeliveryMRs(list)
@@ -254,7 +315,7 @@ func (r *DeliveryRepo) markIssueDelivered(issueID string, mrs []domain.DeliveryM
 		issue.Status = "done"
 	}
 	issue.AutomationState = "ignored"
-	return r.issues.PutIssue(issue)
+	return nil
 }
 
 // issueDeliverySkipped reports whether a delivery signal must leave the work
@@ -339,7 +400,7 @@ func (r *DeliveryRepo) ReconcileUnlinkedDeliveryMRs() error {
 			continue
 		}
 		for idx := range recovered {
-			recovered[idx].State = r.registerDeliveryMR(issue.ID, recovered[idx], now)
+			recovered[idx].State, _ = r.registerDeliveryMR(issue.ID, recovered[idx], now)
 		}
 		issue.SetDeliveryMRs(recovered)
 		if err := r.issues.PutIssue(issue); err != nil {

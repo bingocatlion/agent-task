@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
@@ -122,4 +123,25 @@ func taskBelongsToRun(run domain.Run, task domain.Task) bool {
 	}
 	// Old task rows could reference an execution only from the Run context.
 	return task.ID == run.ExecutionContext.TaskID && task.DispatchGeneration == 0
+}
+
+func (e *Engine) deliverRunIssue(run domain.Run, at time.Time) {
+	runs, ok := e.runLifecycle.(interface {
+		relationalRunIssueOwner
+		DeliveryRecords() *repo.DeliveryRepo
+	})
+	issues, selected := e.runIssueStore().(*repo.IssuesRepo)
+	if !ok || !selected || runs.IssueRecords() != issues {
+		return
+	}
+	id := run.ExecutionContext.IssueID
+	issue, found := issues.Issue(id)
+	if !found || issue.ID != id || run.ExecutionContext.ProjectID != "" && run.ExecutionContext.ProjectID != issue.ProjectID {
+		return
+	}
+	mrs := e.deliveryMRsFromRun(run)
+	if err := runs.DeliveryRecords().MarkIssueDeliveredFromSOPInProject(id, issue.ProjectID, mrs, at); err != nil &&
+		!errors.Is(err, issuestore.ErrIssueScopeChanged) && !errors.Is(err, issuestore.ErrIssueNotFound) {
+		log.Printf("record issue delivery for run %s: %v", run.ID, err)
+	}
 }

@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -15,6 +16,118 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+func TestSemanticJudgeUsesCurrentSelectedExecutionAuthority(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		wantCalls  int
+		wantResult bool
+	}{
+		{name: "selected runs and swapped order", wantCalls: 2, wantResult: true},
+		{name: "selected project authority removed", wantCalls: 1},
+		{name: "selected workflow archived", wantCalls: 2},
+		{name: "proposal decision recorded", wantCalls: 2},
+		{name: "first model unavailable", wantCalls: 1},
+		{name: "second response malformed", wantCalls: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+			t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "")
+			env := newEvoTestEnv(t)
+			selected, err := repo.OpenTest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(selected.Close)
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			project := domain.Project{ID: "evo-p", Name: "Selected project", OwnerID: env.user.ID}
+			must(env.store.PutProject(project))
+			must(selected.PutProject(project))
+			must(selected.PutWorkflow(env.wf))
+			must(selected.PutUser(domain.User{ID: env.user.ID, StaffID: env.user.StaffID, LoginName: env.user.LoginName}))
+			const selectedKey = "fixture-selected-semantic-account"
+			_, err = selected.UpdateUserCredentials(env.user.ID, repo.UserCredentialUpdate{CodeBuddyAPIKey: selectedKey})
+			must(err)
+
+			d := &deps{repo: env.store, engine: env.engine}
+			ExecutionHTTPStorage{Projects: selected.ProjectsRepo, Runs: selected.RunsRepo, Workflows: selected.CatalogRepo, Accounts: selected.UsersRepo}.configure(d)
+			h := newEvolutionHandlers(d)
+			proposal := env.seedPendingProposal(t, "selected-judge")
+			proposal.WorkflowID, proposal.CreatedBy = env.wf.ID, env.user.ID
+			must(env.store.PutEvoProposal(proposal))
+			seed := func(store *repo.Store, id, projectID, output string) {
+				t.Helper()
+				now := time.Now().UTC()
+				must(store.PutRun(domain.Run{
+					ID: id, WorkflowID: env.wf.ID, WorkflowSnapshot: env.wf, Status: "succeeded",
+					ExecutionContext: domain.TelemetryContext{ProjectID: projectID}, CreatedAt: now, UpdatedAt: now,
+					Nodes: map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded", Output: output}},
+				}))
+			}
+			seed(env.store, "original", project.ID, "primary-only-text")
+			seed(selected, "original", project.ID, "selected-original-text")
+			seed(selected, "replay", project.ID, "selected-replay-text")
+			seed(selected, "foreign", "another-project", "foreign-project-text")
+			replays := []domain.EvoReplay{
+				{SourceRunID: "foreign", RunID: "replay", Outcome: domain.EvoOutcomeFixed},
+				{SourceRunID: "original", RunID: "replay", Outcome: domain.EvoOutcomeFixed},
+			}
+			calls := 0
+			setEvoImproveForTest(func(_ context.Context, _ domain.EvoProposal, _, prompt string, actor domain.User) (string, error) {
+				calls++
+				if actor.ID != env.user.ID || actor.CodeBuddyAPIKey != selectedKey {
+					t.Fatal("semantic judgment did not use the selected account")
+				}
+				old, new := strings.Index(prompt, "selected-original-text"), strings.Index(prompt, "selected-replay-text")
+				if old < 0 || new < 0 || (old < new) != (calls == 1) || strings.Contains(prompt, "primary-only-text") || strings.Contains(prompt, "foreign-project-text") {
+					t.Fatal("semantic judgment used the wrong run evidence or A/B order")
+				}
+				if calls == 1 {
+					switch tc.name {
+					case "selected project authority removed":
+						project.OwnerID = env.user.ID + 1
+						must(selected.PutProject(project))
+					case "first model unavailable":
+						return "", errors.New("fixture model unavailable")
+					}
+					return `{"winner":"B"}`, nil
+				}
+				switch tc.name {
+				case "selected workflow archived":
+					archived := env.wf
+					archived.Status = "archived"
+					_, err := selected.SaveWorkflow(archived)
+					must(err)
+				case "proposal decision recorded":
+					decided, _ := env.store.EvoProposal(proposal.ID)
+					decided.Status, decided.DecisionNote = domain.EvoProposalRejected, "reviewer decision"
+					must(env.store.PutEvoProposal(decided))
+				case "second response malformed":
+					return "no verdict", nil
+				}
+				return `{"winner":"A"}`, nil
+			})
+			t.Cleanup(func() { setEvoImproveForTest(nil) })
+
+			h.attachSemanticJudge(proposal.ID, replays)
+			stored, exists := env.store.EvoProposal(proposal.ID)
+			if calls != tc.wantCalls || !exists || (stored.SemanticJudge != nil) != tc.wantResult {
+				t.Fatalf("semantic judgment made %d calls and stored result %t", calls, stored.SemanticJudge != nil)
+			}
+			if tc.wantResult && (!stored.SemanticJudge.Consistent || stored.SemanticJudge.Winner != "new" || stored.Status != domain.EvoProposalPending) {
+				t.Fatalf("semantic judgment changed the review decision: %+v", stored)
+			}
+			if tc.name == "proposal decision recorded" && (stored.Status != domain.EvoProposalRejected || stored.DecisionNote != "reviewer decision") {
+				t.Fatalf("a late judgment changed the recorded decision: %+v", stored)
+			}
+		})
+	}
+}
 
 func TestSOPAssertionGenerationUsesSelectedExecutionAuthority(t *testing.T) {
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")

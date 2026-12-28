@@ -325,7 +325,7 @@ func (h *evolutionHandlers) proposalAllowsAutoRelease(p domain.EvoProposal) (boo
 // score delta is close. It never overrides Layer 1 or blocks release.
 func (h *evolutionHandlers) attachSemanticJudge(proposalID string, replays []domain.EvoReplay) {
 	p, ok := h.repo.EvoProposal(proposalID)
-	if !ok || p.SemanticJudge != nil {
+	if !ok || p.SemanticJudge != nil || (p.Status != domain.EvoProposalPending && p.Status != domain.EvoProposalCanary) {
 		return
 	}
 	// Pick first completed non-blocked replay with outputs on both sides.
@@ -351,7 +351,7 @@ func (h *evolutionHandlers) attachSemanticJudge(proposalID string, replays []dom
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
-	user, authorized := h.resolveProposalActor(ctx, p, evoAutoAllowSharedKey())
+	user, authorized := h.semanticJudgeActor(ctx, p)
 	if !authorized {
 		return
 	}
@@ -366,8 +366,12 @@ func (h *evolutionHandlers) attachSemanticJudge(proposalID string, replays []dom
 	if !ok1 {
 		return
 	}
+	secondActor, authorized := h.semanticJudgeActor(ctx, p)
+	if !authorized || secondActor.ID != user.ID {
+		return
+	}
 	sys2, prompt2 := evolution.BuildSemanticJudgePrompt(oldOut, newOut, true, nil)
-	raw2, err2 := fn(ctx, p, sys2, prompt2, user)
+	raw2, err2 := fn(ctx, p, sys2, prompt2, secondActor)
 	if err2 != nil {
 		log.Printf("evolution semantic judge r2 %s: %v", proposalID, err2)
 		return
@@ -376,15 +380,24 @@ func (h *evolutionHandlers) attachSemanticJudge(proposalID string, replays []dom
 	if !ok2 {
 		return
 	}
-	cmp := evolution.CombineSemanticJudgeRounds(w1, w2, items1, items2, p.Model)
-	latest, ok := h.repo.EvoProposal(proposalID)
-	if !ok {
+	currentActor, authorized := h.semanticJudgeActor(ctx, p)
+	if !authorized || currentActor.ID != user.ID {
 		return
 	}
-	latest.SemanticJudge = &cmp
-	if err := h.repo.PutEvoProposal(latest); err != nil {
+	cmp := evolution.CombineSemanticJudgeRounds(w1, w2, items1, items2, p.Model)
+	p.SemanticJudge = &cmp
+	// PutEvoProposal compares this revision again inside the write transaction.
+	if err := h.repo.PutEvoProposal(p); err != nil {
 		log.Printf("evolution semantic judge persist %s: %v", proposalID, err)
 	}
+}
+
+func (h *evolutionHandlers) semanticJudgeActor(ctx context.Context, p domain.EvoProposal) (domain.User, bool) {
+	current, found := h.repo.EvoProposal(p.ID)
+	if !found || current.Revision != p.Revision || current.SemanticJudge != nil {
+		return domain.User{}, false
+	}
+	return h.resolveProposalActor(ctx, current, evoAutoAllowSharedKey())
 }
 
 func summarizeRunOutputForJudge(run domain.Run) string {

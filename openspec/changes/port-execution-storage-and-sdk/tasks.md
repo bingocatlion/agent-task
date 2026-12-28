@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 进化提案的语义评审在第二轮模型调用和结果写入前重新核对选定项目、LOOP 与账号权限。回执按发起时的提案修订号写入。双 SQLite 用同标识的主库和选定库运行验证换序输入、选定账号、项目撤权、LOOP 归档和晚到结果。六项定向场景分别通过两轮，旧实现复现撤权后继续调用及驳回后仍附结果。
   - `8e69ea45` 已通过真实 MySQL 8.4.13 的 48 项原仓储契约和独立空实例回迁测试。核对账号和项目权限、原子历史写入、只读读回、回滚及无关行保留。两个数据库夹具均已清理。与 `35d3dac0` 整仓基线比较，独立回迁用例命中 83 条此前未覆盖且源码未变的语句。 [真实 MySQL 专项](https://github.com/bingocatlion/agent-task/actions/runs/52343167251/job/161891445026) [验收回执](mantis-mysql-family-authority-52343167251-receipt.json)
   - MySQL 验收补入独立空实例回迁。原 48 项仓储合同继续执行，新增精确目标账号和项目权限、已归档工作流版本、真实业务行原子提交、只读回查、回滚和无关行保留。整仓作业要求核对顶层测试、回滚子测试、断言回执及两个夹具的清理后才合并覆盖。已验证证据解析会拒绝缺少回滚回执的输入。 [真实 MySQL 专项](https://github.com/bingocatlion/agent-task/actions/runs/52339428150)
   - 真实 MySQL 8.4.13 执行契约从 35 项扩展到 48 项。首轮 46 项通过，进化队列并发提交触发 MySQL 1213，通知目标切换用例与其他测试争抢全局队列。资产门锁沿用 Runner 门锁的事务插入方式，避免已有键上的共享锁升级。通知用例单独建库。SQLite 进化并发和发布回归五轮共 10 个通过事件。修订版 `d6140ff2` 在真实 MySQL 上八组 48 项全部通过，已核对归档摘要和夹具清理。 [首轮真库作业](https://github.com/bingocatlion/agent-task/actions/runs/52327721556/job/161838456454) [MySQL 通过作业](https://github.com/bingocatlion/agent-task/actions/runs/52330094374/job/161846635479) [MySQL 回执](mantis-mysql-adapter-52330094374-receipt.json)

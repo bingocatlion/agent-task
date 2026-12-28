@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 15
     env:
       SOURCE_COMMIT: b4ca4c13a7b75db5de1027ec38166dd8cda0f8d9
-      SOURCE_TREE: f76ca970660f9a8220d38c283f6747f2c4bde4c8
+      SOURCE_TREE: 7a636687667d41f4826741ee7f362441401aa6d2
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -33,7 +33,7 @@ jobs:
     timeout-minutes: 50
     env:
       SOURCE_COMMIT: b4ca4c13a7b75db5de1027ec38166dd8cda0f8d9
-      SOURCE_TREE: f76ca970660f9a8220d38c283f6747f2c4bde4c8
+      SOURCE_TREE: 7a636687667d41f4826741ee7f362441401aa6d2
       SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
       MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
     steps:
@@ -338,7 +338,7 @@ jobs:
     timeout-minutes: 50
     env:
       SOURCE_COMMIT: b4ca4c13a7b75db5de1027ec38166dd8cda0f8d9
-      SOURCE_TREE: f76ca970660f9a8220d38c283f6747f2c4bde4c8
+      SOURCE_TREE: 7a636687667d41f4826741ee7f362441401aa6d2
       MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
     steps:
       - uses: actions/checkout@v7.0.1

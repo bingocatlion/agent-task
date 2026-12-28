@@ -123,7 +123,7 @@ func OpenMySQLScyllaCutoverRuntime(ctx context.Context, candidate MySQLScyllaCan
 		return target.checkCutoverRuntimeRoles(ctx, runtime, evidence.decision, auditorRole, service, extension.appliedVersion())
 	}
 	evidence.verifyReportRuns = service == "api" && extension.appliedVersion() >= scyllaCutoverNativeReportVersion
-	err = target.withCutoverEvidence(ctx, original, returned, evidence, func(ctx context.Context, imports cutoverReportRunPartition, recheck func(context.Context, scyllaCutoverCatalogExtension) error) error {
+	err = target.withCutoverEvidence(ctx, original, returned, evidence, func(ctx context.Context, imports cutoverReportRunPartition, _ cutoverFrozenSQLSources, recheck func(context.Context, scyllaCutoverCatalogExtension) error) error {
 		audit, err := inspectCutoverRuntimeCatalog(ctx, runtime, cfg.Keyspace, *target.cutoverCatalog, extension)
 		if err != nil {
 			return errors.New("ScyllaDB runtime cutover failed during runtime catalog")
@@ -195,8 +195,12 @@ func (target *mySQLScyllaTarget) loadCutoverEvidence(ctx context.Context, catalo
 	return scyllaCutoverEvidence{raw: raw, decision: decision, previous: previous, handoff: handoff, activation: activation}, nil
 }
 
+type cutoverFrozenSQLSources struct {
+	originalUUID, returnedUUID string
+}
+
 func (target *mySQLScyllaTarget) withCutoverEvidence(ctx context.Context, original, returned *sql.DB, evidence scyllaCutoverEvidence,
-	use func(context.Context, cutoverReportRunPartition, func(context.Context, scyllaCutoverCatalogExtension) error) error, checkRoles func(context.Context) error,
+	use func(context.Context, cutoverReportRunPartition, cutoverFrozenSQLSources, func(context.Context, scyllaCutoverCatalogExtension) error) error, checkRoles func(context.Context) error,
 ) error {
 	baseline, err := newScyllaRecommissionBaseline()
 	if err != nil {
@@ -238,7 +242,8 @@ func (target *mySQLScyllaTarget) withCutoverEvidence(ctx context.Context, origin
 						}
 						return nil
 					}
-					if operationErr = use(ctx, imports, recheck); operationErr != nil {
+					sources := cutoverFrozenSQLSources{originalUUID: uuid, returnedUUID: restore.Return.Stage.Candidate.ServerUUID}
+					if operationErr = use(ctx, imports, sources, recheck); operationErr != nil {
 						return operationErr
 					}
 					phase = "final MySQL read commit"

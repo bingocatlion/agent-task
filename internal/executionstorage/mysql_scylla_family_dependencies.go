@@ -75,11 +75,6 @@ func VerifyScyllaMySQLFamilyAuthority(ctx context.Context, db *sql.DB, target My
 	if workflows == nil {
 		return zero, errors.New("MySQL family authority requires the archived workflow revision inventory")
 	}
-	workflowJSON, err := json.Marshal(workflows)
-	if err != nil {
-		return zero, err
-	}
-	workflowSHA := mysqlReverseHash(string(workflowJSON) + "\n")
 	conn, release, err := lockMySQL(ctx, db, 0)
 	if err != nil {
 		return zero, sanitizeMySQLReverseCandidateError(err)
@@ -108,10 +103,20 @@ func VerifyScyllaMySQLFamilyAuthority(ctx context.Context, db *sql.DB, target My
 	if err := tx.Commit(); err != nil {
 		return zero, sanitizeMySQLReverseCandidateError(err)
 	}
+	return newScyllaMySQLFamilyAuthorityReceipt(target, plan, archive, dependency, expected, workflows)
+}
+
+func newScyllaMySQLFamilyAuthorityReceipt(target MySQLReverseCandidate, plan, archive, dependency string,
+	expected ScyllaMySQLFamilyDependencies, workflows []domain.WorkflowDefinition,
+) (ScyllaMySQLFamilyAuthorityReceipt, error) {
+	body, err := json.Marshal(workflows)
+	if err != nil {
+		return ScyllaMySQLFamilyAuthorityReceipt{}, err
+	}
 	return ScyllaMySQLFamilyAuthorityReceipt{Kind: "scylladb-mysql-cutover-family-authority",
 		PlanSHA256: plan, ArchiveSHA256: archive, DependencySHA256: dependency,
 		CandidateIdentitySHA256: mysqlReverseCandidateIdentity(target), Projects: len(expected.Projects), Accounts: len(expected.Accounts),
-		WorkflowRevisions: len(workflows), WorkflowsSHA256: workflowSHA}, nil
+		WorkflowRevisions: len(workflows), WorkflowsSHA256: mysqlReverseHash(string(body) + "\n")}, nil
 }
 
 func checkScyllaMySQLFamilyAuthority(ctx context.Context, tx *sql.Tx, expected ScyllaMySQLFamilyDependencies) error {

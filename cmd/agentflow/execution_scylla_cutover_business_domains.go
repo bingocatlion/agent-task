@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore/scylladb"
 )
 
@@ -30,6 +31,13 @@ const (
 	verifyScyllaCutoverFamilyArchive    = "verify-scylladb-cutover-family-archive"
 	planScyllaCutoverFamilyMySQL        = "plan-scylladb-cutover-family-mysql"
 	verifyScyllaCutoverFamilyMySQLACL   = "verify-scylladb-cutover-family-mysql-authority"
+	stageScyllaCutoverFamilyMySQL       = "stage-scylladb-cutover-family-mysql"
+	verifyScyllaCutoverFamilyMySQLStage = "verify-scylladb-cutover-family-mysql-stage"
+	abortScyllaCutoverFamilyMySQLStage  = "abort-scylladb-cutover-family-mysql-stage"
+	scyllaCutoverFamilyTargetWriterEnv  = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_WRITER_DSN"
+	scyllaCutoverFamilyTargetReaderEnv  = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_READER_DSN"
+	scyllaCutoverFamilyAuthorityDigest  = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_AUTHORITY_SHA256"
+	scyllaCutoverFamilyStageDigest      = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_STAGE_SHA256"
 	scyllaCutoverFamilyReturnDigest     = scyllaCutoverRuntimeEnv + "FAMILY_CATALOG_SHA256"
 	scyllaCutoverFamilyPlanDigest       = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_PLAN_SHA256"
 	scyllaCutoverFamilyArchivePath      = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_ARCHIVE"
@@ -38,8 +46,8 @@ const (
 	scyllaCutoverFamilyFenceDigest      = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_FENCE_SHA256"
 )
 
-func writeScyllaCutoverBusinessDomains(ctx context.Context, driver, action string, out io.Writer) error {
-	if driver != "scylladb" {
+func (db executionDatabase) writeScyllaCutoverBusinessDomains(ctx context.Context, action string, out io.Writer) error {
+	if db.driver != "scylladb" {
 		return fmt.Errorf("%s requires -db-driver scylladb", action)
 	}
 	cfg, err := executionScyllaConfig(false)
@@ -86,6 +94,40 @@ func writeScyllaCutoverBusinessDomains(ctx context.Context, driver, action strin
 				predecessor, os.Getenv(scyllaCutoverFamilyReturnDigest), plan, archiveSHA, os.Getenv(scyllaCutoverFamilyProjectionDigest),
 				os.Getenv(scyllaCutoverFamilyFenceDigest), archive, original, returned)
 			return fenceErr
+		})
+	case stageScyllaCutoverFamilyMySQL, verifyScyllaCutoverFamilyMySQLStage, abortScyllaCutoverFamilyMySQLStage:
+		path, plan, archiveSHA := os.Getenv(scyllaCutoverFamilyArchivePath), os.Getenv(scyllaCutoverFamilyPlanDigest), os.Getenv(scyllaCutoverFamilyArchiveDigest)
+		write := action != verifyScyllaCutoverFamilyMySQLStage
+		chosen, excluded := scyllaCutoverFamilyTargetReaderEnv, scyllaCutoverFamilyTargetWriterEnv
+		if write {
+			chosen, excluded = excluded, chosen
+		}
+		if os.Getenv(excluded) != "" {
+			return fmt.Errorf("%s requires only the selected isolated target credentials via %s", action, chosen)
+		}
+		target, connectErr := connectReverseMySQL(ctx, action, chosen, strings.TrimSpace(os.Getenv(chosen)))
+		if connectErr != nil {
+			return connectErr
+		}
+		defer target.Close()
+		intent := executionstorage.ScyllaMySQLFamilyReturnStageIntent{Candidate: db.reverseCandidate,
+			FenceSHA256: os.Getenv(scyllaCutoverFamilyFenceDigest), PlanSHA256: plan, ArchiveSHA256: archiveSHA,
+			ProjectionSHA256: os.Getenv(scyllaCutoverFamilyProjectionDigest), AuthoritySHA256: os.Getenv(scyllaCutoverFamilyAuthorityDigest)}
+		err = visitApprovedScyllaFamilyArchive(path, plan, archiveSHA, func(archive scylladb.MySQLScyllaCutoverFamilyArchive) error {
+			var input io.Reader
+			if action == stageScyllaCutoverFamilyMySQL {
+				file, _, err := openPrivateScyllaFamilyArchive(path)
+				if err != nil {
+					return err
+				}
+				defer file.Close()
+				input = file
+			}
+			var stageErr error
+			receipt, stageErr = scylladb.ProcessMySQLScyllaCutoverFamilyStage(ctx, candidate, auditor, auditorPassword, api, cutoverSHA256,
+				predecessor, os.Getenv(scyllaCutoverFamilyReturnDigest), archive, original, returned, target, intent, input,
+				os.Getenv(scyllaCutoverFamilyStageDigest), action == abortScyllaCutoverFamilyMySQLStage)
+			return stageErr
 		})
 	case archiveScyllaCutoverFamilyReturn:
 		path, plan := os.Getenv(scyllaCutoverFamilyArchivePath), os.Getenv(scyllaCutoverFamilyPlanDigest)

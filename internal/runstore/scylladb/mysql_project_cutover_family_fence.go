@@ -10,6 +10,8 @@ import (
 	"errors"
 	"time"
 
+	"agentflow/internal/executionstorage"
+
 	"github.com/gocql/gocql"
 )
 
@@ -45,9 +47,18 @@ func CheckMySQLScyllaCutoverFamilyFence(ctx context.Context, candidate MySQLScyl
 	cutoverSHA256, nativeReportSHA256, familySHA256, planSHA256, archiveSHA256, projectionSHA256, fenceSHA256 string,
 	archive MySQLScyllaCutoverFamilyArchive, original, returned *sql.DB,
 ) (MySQLScyllaCutoverFamilyFenceReceipt, error) {
+	return withMySQLScyllaCutoverFamilyFence(ctx, candidate, auditorRole, auditorPassword, apiRole, cutoverSHA256,
+		nativeReportSHA256, familySHA256, planSHA256, archiveSHA256, projectionSHA256, fenceSHA256, archive, original, returned, nil)
+}
+
+func withMySQLScyllaCutoverFamilyFence(ctx context.Context, candidate MySQLScyllaCandidate, auditorRole, auditorPassword, apiRole,
+	cutoverSHA256, nativeReportSHA256, familySHA256, planSHA256, archiveSHA256, projectionSHA256, fenceSHA256 string,
+	archive MySQLScyllaCutoverFamilyArchive, original, returned *sql.DB,
+	use func(executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, func(context.Context) error) error,
+) (MySQLScyllaCutoverFamilyFenceReceipt, error) {
 	var result MySQLScyllaCutoverFamilyFenceReceipt
 	write := candidate.Administrator.Password != ""
-	if (write && fenceSHA256 != "") || (!write && !validMySQLHistorySHA256(fenceSHA256)) ||
+	if (write && (fenceSHA256 != "" || use != nil)) || (!write && !validMySQLHistorySHA256(fenceSHA256)) ||
 		!validMySQLHistorySHA256(nativeReportSHA256) || !validMySQLHistorySHA256(familySHA256) ||
 		!validMySQLHistorySHA256(projectionSHA256) || archive.Keyspace != candidate.Administrator.Keyspace ||
 		archive.Plan.VerifiedCutoverSHA256 != cutoverSHA256 || archive.Plan.VerifiedFamilySHA256 != familySHA256 ||
@@ -62,19 +73,20 @@ func CheckMySQLScyllaCutoverFamilyFence(ctx context.Context, candidate MySQLScyl
 	if err != nil || approved != projectionSHA256 {
 		return result, errCutoverFamilyReturnFence
 	}
-	if _, err := archive.MySQLFamilyWorkflowRevisions(planSHA256); err != nil {
+	workflows, err := archive.MySQLFamilyWorkflowRevisions(planSHA256)
+	if err != nil {
 		return result, err
 	}
 	_, err = withCutoverBusinessReportMaintenance(ctx, candidate, auditorRole, auditorPassword, apiRole, cutoverSHA256,
 		nativeReportSHA256, scyllaCutoverRunFamilyVersion, original, returned, true,
-		func(ctx context.Context, target *mySQLScyllaTarget, state scyllaCutoverCatalogExtension,
+		func(ctx context.Context, target *mySQLScyllaTarget, state scyllaCutoverCatalogExtension, sources cutoverFrozenSQLSources,
 			recheck func(context.Context, scyllaCutoverCatalogExtension) error,
 		) error {
 			observed, err := hashMySQLScyllaReport(state.runFamilyReceipt(cutoverSHA256, nativeReportSHA256))
 			if err != nil || observed != familySHA256 {
 				return errCutoverFamilyReturnFence
 			}
-			check := func() error {
+			check := func(ctx context.Context) error {
 				plan, err := target.planCutoverFamilyReturn(ctx, cutoverSHA256, familySHA256, nil)
 				if err != nil {
 					return err
@@ -84,7 +96,7 @@ func CheckMySQLScyllaCutoverFamilyFence(ctx context.Context, candidate MySQLScyl
 				}
 				return recheck(ctx, state)
 			}
-			if err := check(); err != nil {
+			if err := check(ctx); err != nil {
 				return err
 			}
 			want := MySQLScyllaCutoverFamilyFenceReceipt{Kind: cutoverFamilyReturnFenceKind, Version: 1,
@@ -97,7 +109,23 @@ func CheckMySQLScyllaCutoverFamilyFence(ctx context.Context, candidate MySQLScyl
 			// A failure after writing leaves the fence in force. A retry must
 			// revalidate the exact snapshot and can only return the same decision.
 			if committed {
-				if err := check(); err != nil {
+				if err := check(ctx); err != nil {
+					return err
+				}
+			}
+			if use != nil {
+				sqlSource := executionstorage.ScyllaMySQLFamilyReturnSourceEvidence{OriginalServerUUID: sources.originalUUID,
+					ReturnedServerUUID: sources.returnedUUID, Dependencies: *archive.Dependencies, Workflows: workflows}
+				if err := use(sqlSource, func(ctx context.Context) error {
+					if err := check(ctx); err != nil {
+						return err
+					}
+					verified, _, err := target.confirmCutoverFamilyReturnFence(ctx, want, false, fenceSHA256)
+					if err != nil || verified != observedFence {
+						return errCutoverFamilyReturnFence
+					}
+					return nil
+				}); err != nil {
 					return err
 				}
 			}

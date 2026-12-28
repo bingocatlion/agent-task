@@ -1036,8 +1036,10 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		}
 		t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_PROJECTION verified typed root and child rows, dispatch, approval, artifacts and exact replay")
 		t.Log("RECOMMISSION_CUTOVER_FAMILY_RUNNER_HISTORY verified original terminal Runner task, workspace cleanup and sparse events")
+		var target reverseCandidateFixture
+		var authorityDigest string
 		if dsn := os.Getenv(scyllaFamilyArchiveMySQLFixtureDSN); dsn != "" {
-			testScyllaFamilyArchiveMySQLAuthority(t, f.cli.binary, dsn, candidate.binding.ServerUUID, archivePath,
+			target, authorityDigest = testScyllaFamilyArchiveMySQLAuthority(t, f.cli.binary, dsn, candidate.binding.ServerUUID, archivePath,
 				archiveReceipt, prepared.DependencySHA256)
 		}
 		fenceCommand := func(action, password, projection, fence string) *exec.Cmd {
@@ -1071,6 +1073,25 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr), "closed by its family return source fence")
 		reject(command("worker", cutoverFixtureWorkerRole, workerPassword, authorization, addr), "closed by its family return source fence")
 		t.Log("RECOMMISSION_CUTOVER_FAMILY_SOURCE_FENCE verified permanent source seal, independent receipt and runtime refusal")
+		if authorityDigest != "" {
+			cancel()
+			ctx, cancel = context.WithTimeout(t.Context(), 3*time.Minute)
+			defer cancel()
+			stageCommand := func(action, stageSHA string) *exec.Cmd {
+				cmd := fenceCommand(action, "", projectionDigest, fenceDigest)
+				cmd.Args = append(cmd.Args, "-db-reverse-candidate-server-uuid="+target.binding.ServerUUID,
+					"-db-reverse-candidate-database="+target.binding.Database, "-db-reverse-candidate-writer-account="+target.binding.WriterAccount,
+					"-db-reverse-candidate-reader-account="+target.binding.ReaderAccount)
+				cmd.Env = append(cmd.Env, scyllaCutoverFamilyAuthorityDigest+"="+authorityDigest, scyllaCutoverFamilyStageDigest+"="+stageSHA)
+				if action == verifyScyllaCutoverFamilyMySQLStage {
+					cmd.Env = append(cmd.Env, scyllaCutoverFamilyTargetReaderEnv+"="+target.readerDSN)
+				} else {
+					cmd.Env = append(cmd.Env, scyllaCutoverFamilyTargetWriterEnv+"="+target.writerDSN)
+				}
+				return cmd
+			}
+			testScyllaCutoverFamilyStageCommands(t, target, stageCommand, fenceDigest, archiveReceipt.ArchiveSHA256)
+		}
 	}
 }
 

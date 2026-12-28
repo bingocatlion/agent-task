@@ -89,7 +89,7 @@ func MaintainMySQLScyllaCutoverRunFamily(ctx context.Context, candidate MySQLScy
 	return state.runFamilyReceipt(verifiedCutoverSHA256, verifiedNativeReportSHA256), nil
 }
 
-type cutoverOfflineCatalogCheck func(context.Context, *mySQLScyllaTarget, scyllaCutoverCatalogExtension, func(context.Context, scyllaCutoverCatalogExtension) error) error
+type cutoverOfflineCatalogCheck func(context.Context, *mySQLScyllaTarget, scyllaCutoverCatalogExtension, cutoverFrozenSQLSources, func(context.Context, scyllaCutoverCatalogExtension) error) error
 
 func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MySQLScyllaCandidate,
 	auditorRole, auditorPassword, apiRole, cutoverSHA256, predecessorSHA256 string, version int, original, returned *sql.DB,
@@ -145,7 +145,7 @@ func withCutoverBusinessReportMaintenance(ctx context.Context, candidate MySQLSc
 	}
 	evidence.verifyReportRuns = version >= scyllaCutoverNativeReportVersion
 	db := catalogDB{session: session, keyspace: cfg.Keyspace}
-	err = target.withCutoverEvidence(ctx, original, returned, evidence, func(ctx context.Context, imports cutoverReportRunPartition, recheck func(context.Context, scyllaCutoverCatalogExtension) error) error {
+	err = target.withCutoverEvidence(ctx, original, returned, evidence, func(ctx context.Context, imports cutoverReportRunPartition, sources cutoverFrozenSQLSources, recheck func(context.Context, scyllaCutoverCatalogExtension) error) error {
 		if err := recheck(ctx, state); err != nil {
 			return err
 		}
@@ -187,7 +187,7 @@ func withCutoverBusinessReportMaintenance(ctx context.Context, candidate MySQLSc
 			}
 		}
 		if readOffline != nil {
-			if err := readOffline(ctx, target, state, recheck); err != nil {
+			if err := readOffline(ctx, target, state, sources, recheck); err != nil {
 				return err
 			}
 		}

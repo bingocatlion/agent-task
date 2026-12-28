@@ -17,7 +17,7 @@ import (
 	"agentflow/internal/runstore/scylladb"
 )
 
-const scyllaCutoverFamilyArchiveMaximum = 512 << 20
+const scyllaCutoverFamilyArchiveMaximum = executionstorage.ScyllaMySQLFamilyReturnArchiveLimit
 
 type scyllaCutoverFamilyArchiveReceipt struct {
 	Kind          string `json:"kind"`
@@ -74,24 +74,13 @@ func visitScyllaCutoverFamilyArchive(path, planSHA256 string,
 	visit func(scylladb.MySQLScyllaCutoverFamilyArchive, scyllaCutoverFamilyArchiveReceipt) error,
 ) (scyllaCutoverFamilyArchiveReceipt, error) {
 	var zero scyllaCutoverFamilyArchiveReceipt
-	info, err := os.Lstat(path)
-	if err != nil {
-		return zero, err
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() <= 0 || info.Size() > scyllaCutoverFamilyArchiveMaximum {
-		return zero, errors.New("ScyllaDB family archive must be a bounded regular private file")
-	}
-	file, err := os.Open(path)
+	file, length, err := openPrivateScyllaFamilyArchive(path)
 	if err != nil {
 		return zero, err
 	}
 	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil || !os.SameFile(info, opened) || opened.Size() != info.Size() || opened.Mode() != info.Mode() {
-		return zero, errors.New("ScyllaDB family archive changed before it could be read")
-	}
 	digest := sha256.New()
-	content := &io.LimitedReader{R: file, N: info.Size() + 1}
+	content := &io.LimitedReader{R: file, N: length + 1}
 	decoder := json.NewDecoder(io.TeeReader(content, digest))
 	decoder.DisallowUnknownFields()
 	var archive scylladb.MySQLScyllaCutoverFamilyArchive
@@ -112,6 +101,26 @@ func visitScyllaCutoverFamilyArchive(path, planSHA256 string,
 		}
 	}
 	return receipt, nil
+}
+
+func openPrivateScyllaFamilyArchive(path string) (*os.File, int64, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() <= 0 || info.Size() > scyllaCutoverFamilyArchiveMaximum {
+		return nil, 0, errors.New("ScyllaDB family archive must be a bounded regular private file")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) || opened.Size() != info.Size() || opened.Mode() != info.Mode() {
+		_ = file.Close()
+		return nil, 0, errors.New("ScyllaDB family archive changed before it could be read")
+	}
+	return file, opened.Size(), nil
 }
 
 func familyArchiveReceipt(archive scylladb.MySQLScyllaCutoverFamilyArchive, planSHA256, archiveSHA256 string) scyllaCutoverFamilyArchiveReceipt {

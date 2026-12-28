@@ -4,8 +4,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +19,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore/scylladb"
+	"agentflow/migrations"
 )
 
 func TestScyllaFamilyMySQLAuthorityCommandInputs(t *testing.T) {
@@ -122,13 +126,16 @@ func TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate(t *testing.T) {
 		t.Fatalf("replayed authority preflight changed the exact receipt: %v", err)
 	}
 	t.Log("SCYLLA_FAMILY_MYSQL_AUTHORITY verified reader-only exact replay and refusal of mismatched identity, roster, login privilege and archive history")
+	t.Run("archive stage and rollback", func(t *testing.T) {
+		testScyllaFamilyMySQLArchiveStage(t, f, expected, []domain.WorkflowDefinition{workflow})
+	})
 }
 
 const scyllaFamilyArchiveMySQLFixtureDSN = "MANTIS_EXECUTION_TEST_SCYLLA_FAMILY_ARCHIVE_MYSQL_DSN"
 
 func testScyllaFamilyArchiveMySQLAuthority(t *testing.T, binary, dsn, originalUUID, path string,
 	archiveReceipt scyllaCutoverFamilyArchiveReceipt, dependencySHA string,
-) {
+) (reverseCandidateFixture, string) {
 	t.Helper()
 	var dependencies executionstorage.ScyllaMySQLFamilyDependencies
 	var workflows []domain.WorkflowDefinition
@@ -214,6 +221,7 @@ func testScyllaFamilyArchiveMySQLAuthority(t *testing.T, binary, dsn, originalUU
 		t.Fatal("independent MySQL replay did not preserve the original archive authority receipt")
 	}
 	t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_AUTHORITY verified the exact ScyllaDB archive through an independent MySQL verifier")
+	return f, scyllaReverseReceiptDigest(raw)
 }
 
 func seedMySQLFamilyWorkflowRevision(t *testing.T, f reverseCandidateFixture, workflow domain.WorkflowDefinition) {
@@ -230,4 +238,179 @@ func seedMySQLFamilyWorkflowRevision(t *testing.T, f reverseCandidateFixture, wo
 	}
 	mysqlExecFixture(t, f.admin, `INSERT INTO definition_revisions (id,kind,entity_id,version,revision,name,payload,created_at)
 		VALUES (?,?,?,?,?,?,?,?)`, id, "workflow", workflow.ID, workflow.Version, workflow.Revision, workflow.Name, payload, workflow.UpdatedAt)
+}
+
+func testScyllaFamilyMySQLArchiveStage(t *testing.T, f reverseCandidateFixture, dependencies executionstorage.ScyllaMySQLFamilyDependencies, workflows []domain.WorkflowDefinition) {
+	t.Helper()
+	const reader = "'reverse_e2e_reader'@'%'"
+	const writer = "'reverse_e2e_writer'@'%'"
+	db := quoteReverseCandidateFixtureName(f.binding.Database)
+	table := db + "." + executionstorage.ScyllaMySQLFamilyReturnStageTable
+	f.exec(t, migrations.ExecutionMySQLScyllaFamilyReturnStageRelease)
+	f.exec(t, "GRANT SHOW DATABASES ON *.* TO "+writer)
+	f.exec(t, "GRANT INSERT ON "+table+" TO "+writer)
+	// Include several SQL chunks and byte values that must not be converted by
+	// the connection character set. The Scylla source callback is injected to
+	// force a late failure, while all destination transactions use real MySQL.
+	body := bytes.Repeat([]byte{'x', 0, 0xff}, 100000)
+	digest, err := dependencies.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := executionstorage.ScyllaMySQLFamilyReturnStageIntent{Candidate: f.binding, FenceSHA256: strings.Repeat("c", 64),
+		PlanSHA256: strings.Repeat("a", 64), ArchiveSHA256: scyllaReverseReceiptDigest(body), ProjectionSHA256: strings.Repeat("b", 64)}
+	awaitReverseCandidateFixtureClients(t, f.admin)
+	verifier := openReverseCandidateFixture(t, f.readerDSN)
+	authority, err := executionstorage.VerifyScyllaMySQLFamilyAuthority(t.Context(), verifier, f.binding,
+		intent.PlanSHA256, intent.ArchiveSHA256, digest, dependencies, workflows)
+	verifier.Close()
+	if err != nil {
+		t.Fatalf("stage authority preflight: %v", err)
+	}
+	canonical, err := json.Marshal(authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent.AuthoritySHA256 = scyllaReverseReceiptDigest(append(canonical, '\n'))
+	evidence := executionstorage.ScyllaMySQLFamilyReturnSourceEvidence{OriginalServerUUID: "12623345-6789-1234-5678-444444444444",
+		ReturnedServerUUID: "22623345-6789-1234-5678-444444444444", Dependencies: dependencies, Workflows: workflows}
+	operation := func(dsn string, input io.Reader, pin string, abort bool, want executionstorage.ScyllaMySQLFamilyReturnStageIntent, source executionstorage.ScyllaMySQLFamilyReturnSourceEvidence,
+		recheckErr error,
+	) (executionstorage.ScyllaMySQLFamilyReturnStageReceipt, error) {
+		t.Helper()
+		awaitReverseCandidateFixtureClients(t, f.admin)
+		destination := openReverseCandidateFixture(t, dsn)
+		defer destination.Close()
+		return executionstorage.ProcessScyllaMySQLFamilyReturnStage(t.Context(), destination, want, input, pin, abort,
+			func(_ context.Context, use func(executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, func(context.Context) error) error) error {
+				return use(source, func(context.Context) error { return recheckErr })
+			})
+	}
+	count := func(want int) {
+		t.Helper()
+		var got int
+		if err := f.admin.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+table).Scan(&got); err != nil || got != want {
+			t.Fatalf("expected %d immutable stage rows, got %d: %v", want, got, err)
+		}
+	}
+	f.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
+	f.exec(t, "ALTER USER "+writer+" ACCOUNT UNLOCK")
+	badSource := evidence
+	badSource.ReturnedServerUUID = f.binding.ServerUUID
+	if _, err := operation(f.writerDSN, bytes.NewReader(body), "", false, intent, badSource, nil); err == nil {
+		t.Fatal("stage accepted a predecessor MySQL instance as its isolated destination")
+	}
+	if _, err := operation(f.writerDSN, bytes.NewReader([]byte("another file")), "", false, intent, evidence, nil); err == nil {
+		t.Fatal("stage accepted a different archive body")
+	}
+	closing := errors.New("fixture stops source authorization before commit")
+	if _, err := operation(f.writerDSN, bytes.NewReader(body), "", false, intent, evidence, closing); !errors.Is(err, closing) {
+		t.Fatalf("late source failure did not stop archive commit: %v", err)
+	}
+	count(0)
+	staged, err := operation(f.writerDSN, bytes.NewReader(body), "", false, intent, evidence, nil)
+	if err != nil || staged.ArchiveBytes != len(body) || staged.ArchiveChunks < 2 || !staged.AbortedAt.IsZero() {
+		t.Fatalf("real MySQL did not stage the complete byte stream: %v", err)
+	}
+	count(staged.ArchiveChunks + 1)
+	if replay, err := operation(f.writerDSN, bytes.NewReader(body), "", false, intent, evidence, nil); err != nil || replay != staged {
+		t.Fatalf("stage writer replay changed its receipt: %v", err)
+	}
+	stageBody, err := json.Marshal(staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := scyllaReverseReceiptDigest(append(stageBody, '\n'))
+	f.exec(t, "ALTER USER "+writer+" ACCOUNT LOCK")
+	f.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+	if verified, err := operation(f.readerDSN, nil, pin, false, intent, evidence, nil); err != nil || verified != staged {
+		t.Fatalf("independent MySQL reader did not reproduce the stage receipt: %v", err)
+	}
+	f.exec(t, "UPDATE "+table+" SET payload=CONCAT(payload,0x01) WHERE `position`=2")
+	if _, err := operation(f.readerDSN, nil, pin, false, intent, evidence, nil); err == nil {
+		t.Fatal("independent MySQL reader accepted a changed archive chunk")
+	}
+	f.exec(t, "UPDATE "+table+" SET payload=LEFT(payload,LENGTH(payload)-1) WHERE `position`=2")
+	awaitReverseCandidateFixtureClients(t, f.admin)
+	verify := openReverseCandidateFixture(t, f.readerDSN)
+	err = executionstorage.CheckMySQLReverseRuntimeStartup(t.Context(), verify, nil)
+	verify.Close()
+	if err == nil || !strings.Contains(err.Error(), "fenced for offline staging") {
+		t.Fatalf("ordinary MySQL startup accepted the offline family stage: %v", err)
+	}
+	f.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
+	f.exec(t, "ALTER USER "+writer+" ACCOUNT UNLOCK")
+	if _, err := operation(f.writerDSN, nil, pin, true, intent, evidence, closing); !errors.Is(err, closing) {
+		t.Fatalf("late source failure did not roll back the abort receipt: %v", err)
+	}
+	count(staged.ArchiveChunks + 1)
+	aborted, err := operation(f.writerDSN, nil, pin, true, intent, evidence, nil)
+	if err != nil || aborted.AbortedAt.IsZero() || aborted.ArchiveSHA256 != staged.ArchiveSHA256 {
+		t.Fatalf("abort did not preserve the audited archive: %v", err)
+	}
+	if again, err := operation(f.writerDSN, nil, pin, true, intent, evidence, nil); err != nil || again != aborted {
+		t.Fatalf("abort replay changed its receipt: %v", err)
+	}
+	if _, err := operation(f.writerDSN, bytes.NewReader(body), "", false, intent, evidence, nil); err == nil {
+		t.Fatal("an aborted offline candidate accepted another stage")
+	}
+	count(staged.ArchiveChunks + 2)
+	f.exec(t, "ALTER USER "+writer+" ACCOUNT LOCK")
+	f.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+	if verified, err := operation(f.readerDSN, nil, pin, false, intent, evidence, nil); err != nil || verified != aborted {
+		t.Fatalf("independent reader did not reproduce the completed abort: %v", err)
+	}
+	t.Log("SCYLLA_FAMILY_MYSQL_STAGE verified atomic private archive, independent readback, rollback and durable abort")
+}
+
+func testScyllaCutoverFamilyStageCommands(t *testing.T, target reverseCandidateFixture, command func(string, string) *exec.Cmd, fenceSHA, archiveSHA string) {
+	t.Helper()
+	const reader = "'reverse_e2e_reader'@'%'"
+	const writer = "'reverse_e2e_writer'@'%'"
+	table := quoteReverseCandidateFixtureName(target.binding.Database) + "." + executionstorage.ScyllaMySQLFamilyReturnStageTable
+	target.exec(t, migrations.ExecutionMySQLScyllaFamilyReturnStageRelease)
+	target.exec(t, "GRANT SHOW DATABASES ON *.* TO "+writer)
+	target.exec(t, "GRANT INSERT ON "+table+" TO "+writer)
+	target.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
+	target.exec(t, "ALTER USER "+writer+" ACCOUNT UNLOCK")
+	run := func(action, pin string) []byte {
+		t.Helper()
+		awaitReverseCandidateFixtureClients(t, target.admin)
+		raw, err := command(action, pin).CombinedOutput()
+		if err != nil {
+			// Report the operation only. CLI process output can contain
+			// database details and is not part of the public receipt.
+			t.Fatalf("archive command %s failed: %T", action, err)
+		}
+		return raw
+	}
+	staged := run(stageScyllaCutoverFamilyMySQL, "")
+	var receipt executionstorage.ScyllaMySQLFamilyReturnStageReceipt
+	if err := json.Unmarshal(staged, &receipt); err != nil || receipt.FenceSHA256 != fenceSHA ||
+		receipt.ArchiveSHA256 != archiveSHA || receipt.ArchiveChunks <= 0 || !receipt.AbortedAt.IsZero() {
+		t.Fatal("SQL stage receipt did not bind the exact sealed ScyllaDB archive")
+	}
+	pin := scyllaReverseReceiptDigest(staged)
+	target.exec(t, "ALTER USER "+writer+" ACCOUNT LOCK")
+	target.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+	if checked := run(verifyScyllaCutoverFamilyMySQLStage, pin); !bytes.Equal(checked, staged) {
+		t.Fatal("independent SQL stage reader changed the verified archive receipt")
+	}
+	target.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
+	target.exec(t, "ALTER USER "+writer+" ACCOUNT UNLOCK")
+	aborted := run(abortScyllaCutoverFamilyMySQLStage, pin)
+	var stopped executionstorage.ScyllaMySQLFamilyReturnStageReceipt
+	if err := json.Unmarshal(aborted, &stopped); err != nil || stopped.AbortedAt.IsZero() {
+		t.Fatal("SQL stage abort did not produce a durable audit receipt")
+	}
+	stopped.AbortedAt = time.Time{}
+	if stopped != receipt {
+		t.Fatal("SQL stage abort altered the original staged receipt")
+	}
+	target.exec(t, "ALTER USER "+writer+" ACCOUNT LOCK")
+	target.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+	if checked := run(verifyScyllaCutoverFamilyMySQLStage, pin); !bytes.Equal(checked, aborted) {
+		t.Fatal("independent SQL stage reader did not reproduce the abort decision")
+	}
+	t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_STAGE verified private ScyllaDB archive import, independent MySQL audit and abort")
 }

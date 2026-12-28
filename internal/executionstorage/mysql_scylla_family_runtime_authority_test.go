@@ -85,6 +85,43 @@ func TestScyllaFamilyRuntimeGrantsKeepJournalReadOnly(t *testing.T) {
 	assertGrant(plan.API, "run_dispatch_keys", "INSERT", "SELECT", "UPDATE")
 	assertGrant(plan.Worker, "run_dispatch_keys", "SELECT")
 	assertGrant(plan.Worker, "engine_instances", "DELETE", "INSERT", "SELECT", "UPDATE")
+	pin := strings.Repeat("a", 64)
+	applied := ScyllaMySQLFamilyMaterializationReceipt{Kind: familyMaterializationKind, Version: 1, StageSHA256: pin, AppliedAt: time.Now().UTC()}
+	materialization, err := mysqlReverseReceiptSHA256(applied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantSHA, err := mysqlReverseReceiptSHA256(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := mysqlReverseCandidateIdentity(candidate)
+	journal := scyllaFamilyMaterializationJournal{applied: applied, authority: ScyllaMySQLFamilyRuntimeAuthority{
+		Kind: scyllaFamilyRuntimeAuthorityKind, Version: 1, StageSHA256: pin, CandidateIdentitySHA256: identity, SourceFenceSHA256: pin,
+		MaterializationSHA256: materialization, RetainedHistorySHA256: pin, GrantManifestSHA256: grantSHA, TLSIdentitySHA256: pin,
+		APIAccount: intent.APIAccount, WorkerAccount: intent.WorkerAccount, AuthorizedAt: applied.AppliedAt.Add(time.Second),
+	}}
+	authoritySHA, err := mysqlReverseReceiptSHA256(journal.authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, attempt := range []struct {
+		name, role, account, tls, candidate string
+		want                                error
+	}{
+		{"api", "api", intent.APIAccount, pin, identity, nil},
+		{"worker", "worker", intent.WorkerAccount, pin, identity, nil},
+		{"role crossed", "api", intent.WorkerAccount, pin, identity, ErrScyllaMySQLRuntimeSession},
+		{"changed TLS", "api", intent.APIAccount, strings.Repeat("b", 64), identity, ErrScyllaMySQLFamilyRuntimeAuthority},
+		{"different server", "api", intent.APIAccount, pin, strings.Repeat("b", 64), ErrScyllaMySQLFamilyRuntimeAuthority},
+	} {
+		t.Run(attempt.name, func(t *testing.T) {
+			grant, err := scyllaMySQLFamilyRuntimeRole(journal, attempt.role, authoritySHA, attempt.tls, attempt.candidate, attempt.account, intent.CatalogTables)
+			if !errors.Is(err, attempt.want) || attempt.want == nil && (grant.Role != attempt.role || grant.Account != attempt.account) {
+				t.Fatalf("runtime role returned %q with %v, want %v", grant.Role, err, attempt.want)
+			}
+		})
+	}
 	slices.Reverse(intent.CatalogTables)
 	reversed, err := PlanScyllaMySQLFamilyRuntimeGrants(intent, candidate)
 	originalSHA, originalErr := mysqlReverseReceiptSHA256(plan)

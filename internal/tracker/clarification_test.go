@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -119,5 +120,26 @@ func TestWriteBackClarificationFallsBackToOwnerWithoutAssignee(t *testing.T) {
 	}
 	if source != "project-owner:owner" {
 		t.Fatalf("source=%q", source)
+	}
+}
+
+type projectClarificationFixture struct {
+	projectAuthFixture
+	repository domain.Repository
+}
+
+func (s projectClarificationFixture) Repository(id string) (domain.Repository, bool) {
+	return s.repository, s.repository.ID == id
+}
+
+func TestProjectClarificationRejectsForeignGongfengRepository(t *testing.T) {
+	store := projectClarificationFixture{
+		repository: domain.Repository{ID: "repo", ProjectID: "other", GongfengProjectID: "other/repo"},
+	}
+	issue := domain.Issue{ID: "gf-repo-7", Source: "gongfeng", ProjectID: "selected", RepositoryID: "repo",
+		ExternalRef: &domain.ExternalRef{ExternalID: "88"}}
+	err := NewService().WriteBackProjectClarification(t.Context(), store, issue, "结论")
+	if err == nil || !strings.Contains(err.Error(), "外部单据必须归属当前需求项目") {
+		t.Fatalf("foreign repository was not rejected by project scope: %v", err)
 	}
 }

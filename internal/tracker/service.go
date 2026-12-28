@@ -192,22 +192,26 @@ func (s *Service) trackerClientForWriteBack(kind, projectID string, issue domain
 	if s.projectAuth == nil {
 		return s.trackerClientForProject(kind, projectID)
 	}
-	project, ok := s.projectAuth.Project(strings.TrimSpace(projectID))
+	return projectTrackerClientForWriteBack(kind, projectID, s.cfg.Get(), s.projectAuth, issue)
+}
+
+func projectTrackerClientForWriteBack(kind, projectID string, cfg domain.SyncConfig, authority projectTrackerAuthority, issue domain.Issue) (*MCPClient, string, error) {
+	project, ok := authority.Project(strings.TrimSpace(projectID))
 	if !ok {
 		return nil, "none", fmt.Errorf("项目 %s 不存在", projectID)
 	}
 	if issue.AssigneeUserID > 0 {
-		user, ok := s.projectAuth.User(issue.AssigneeUserID)
+		user, ok := authority.User(issue.AssigneeUserID)
 		if !ok {
 			return nil, "none", fmt.Errorf("需求责任人未关联有效用户，无法写回原单")
 		}
-		binding, err := bindProjectUserTrackerMCP(kind, s.cfg.Get(), s.projectAuth.MCPServers(), project.ID, user, "责任人")
+		binding, err := bindProjectUserTrackerMCP(kind, cfg, authority.MCPServers(), project.ID, user, "责任人")
 		if err != nil {
 			return nil, binding.Source, err
 		}
 		return NewMCPClient(binding.URL, binding.Headers), binding.Source, nil
 	}
-	return s.trackerClientForProject(kind, project.ID)
+	return projectTrackerClient(kind, project.ID, cfg, authority)
 }
 
 func (s *Service) gongfengClientForRemoteProject(remoteProject string) (*MCPClient, string, error) {
@@ -727,7 +731,31 @@ type ClarificationWriteBackCatalog interface {
 	Repository(id string) (domain.Repository, bool)
 }
 
+type ProjectClarificationWriteBackCatalog interface {
+	ClarificationWriteBackCatalog
+	projectTrackerAuthority
+}
+
 func (s *Service) WriteBackClarification(store ClarificationWriteBackCatalog, issue domain.Issue, body string) error {
+	return writeBackClarification(context.Background(), store, issue, body, func(kind, projectID string) (*MCPClient, string, error) {
+		return s.trackerClientForWriteBack(kind, projectID, issue)
+	})
+}
+
+// WriteBackProjectClarification resolves the credentials from the issue's selected project catalog.
+func (s *Service) WriteBackProjectClarification(ctx context.Context, store ProjectClarificationWriteBackCatalog, issue domain.Issue, body string) error {
+	cfg := s.cfg.Get()
+	return writeBackClarification(ctx, store, issue, body, func(kind, projectID string) (*MCPClient, string, error) {
+		if issue.ProjectID == "" || issue.ProjectID != projectID {
+			return nil, "", apperr.New(apperr.Forbidden, "外部单据必须归属当前需求项目")
+		}
+		return projectTrackerClientForWriteBack(kind, projectID, cfg, store, issue)
+	})
+}
+
+func writeBackClarification(ctx context.Context, store ClarificationWriteBackCatalog, issue domain.Issue, body string,
+	resolve func(kind, projectID string) (*MCPClient, string, error),
+) error {
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return fmt.Errorf("clarification summary is empty")
@@ -745,11 +773,11 @@ func (s *Service) WriteBackClarification(store ClarificationWriteBackCatalog, is
 		if err != nil || issueID <= 0 {
 			return fmt.Errorf("gongfeng external issue id is invalid")
 		}
-		client, _, err := s.trackerClientForWriteBack("gongfeng", repo.ProjectID, issue)
+		client, _, err := resolve("gongfeng", repo.ProjectID)
 		if err != nil {
 			return err
 		}
-		_, err = client.CallTool("create_issue_note", map[string]any{
+		_, err = client.CallToolContext(ctx, "create_issue_note", map[string]any{
 			"project_id":   repo.GongfengProjectID,
 			"issue_id":     issueID,
 			"note_message": body,
@@ -771,11 +799,11 @@ func (s *Service) WriteBackClarification(store ClarificationWriteBackCatalog, is
 		if entryID == "" {
 			return fmt.Errorf("tapd external work item id is missing")
 		}
-		client, _, err := s.trackerClientForWriteBack("tapd", project.ID, issue)
+		client, _, err := resolve("tapd", project.ID)
 		if err != nil {
 			return err
 		}
-		_, err = client.CallTool("proxy_execute_tool", map[string]any{
+		_, err = client.CallToolContext(ctx, "proxy_execute_tool", map[string]any{
 			"tool_name": "comments_create",
 			"tool_args": map[string]any{
 				"workspace_id": workspaceID,

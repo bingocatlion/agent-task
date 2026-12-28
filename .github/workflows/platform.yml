@@ -890,6 +890,7 @@ jobs:
               http: [
                 "TestAssistantEffortMySQLRoundTrip", "TestBusinessDomainsPermissionsAndCurrentAttribution",
                 "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount", "TestMySQLBotDraftUsesSelectedExecutionCatalog",
+                "TestMySQLClarificationWriteBackUsesSelectedAuthority",
                 "TestMySQLHTTPPinnedDispatchUsesBatch", "TestMySQLImportTAPDRepositoryBranches",
                 "TestMySQLPreviewDownloadAPI", "TestMySQLTrackerPublishUsesSelectedExecutionStores",
                 "TestTaskViewsUseSelectedMySQL"
@@ -1075,6 +1076,7 @@ jobs:
               "TestPostgresAntigravityRunnerModelProbeUsesSelectedAccount",
               "TestPostgresArtifactBlobInterruptedUpload",
               "TestPostgresBotDraftUsesSelectedExecutionCatalog",
+              "TestPostgresClarificationWriteBackUsesSelectedAuthority",
               "TestPostgresExecutionRunPages",
               "TestPostgresRunRelationsUseSelectedExecutionStores",
               "TestPostgresTrackerPublishUsesSelectedExecutionStores",

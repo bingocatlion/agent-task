@@ -866,25 +866,29 @@ func (h *assistantHandlers) botClarifySave(ctx context.Context, bot domain.Notif
 		})
 		return "澄清结果没有保存：" + reason
 	}
-	issue, ok := h.issueStorage().Issue(claimed.IssueID)
-	if !ok || issue.ProjectID != bot.ProjectID {
-		return restore("需求不存在")
-	}
-	saved, err := applyClarificationSubmission(issue, clarificationSubmission{Summary: claimed.Summary, Ready: true, History: issue.Clarification.History})
+	saved, err := h.issueStorage().PatchIssue(claimed.IssueID, func(issue *domain.Issue) error {
+		return applyClarificationForProject(issue, bot.ProjectID,
+			clarificationSubmission{Summary: claimed.Summary, Ready: true, History: issue.Clarification.History})
+	})
 	if err != nil {
 		return restore(err.Error())
 	}
-	if err := h.issueStorage().PutIssue(saved); err != nil {
-		return restore(err.Error())
-	}
-	saved, writeBack := h.writeBackBotClarification(saved)
+	pending := saved.Clarification.WriteBackStatus == "pending"
+	saved, writeBackErr := h.completeClarificationWriteBack(ctx, saved)
 	_, _ = h.repo.UpdateBotClarifySession(sess.ID, func(s *domain.BotClarifySession) error {
 		s.Status = domain.BotClarifySaved
 		return nil
 	})
 	lines := []string{"澄清结果已保存到需求 " + h.botIssueTitle(saved) + "（" + botinteraction.DisplayName(user) + "）。"}
-	if writeBack != "" {
-		lines = append(lines, writeBack)
+	switch {
+	case writeBackErr != nil:
+		log.Printf("bot clarification write-back state not saved issue=%s: %v", saved.ID, writeBackErr)
+		lines = append(lines, "写回状态未保存："+truncateRunes(writeBackErr.Error(), 200)+"。")
+		start = false
+	case pending && saved.Clarification.WriteBackStatus == "failed":
+		lines = append(lines, "写回原单失败："+truncateRunes(saved.Clarification.WriteBackError, 200)+"。可以在平台的需求详情里重试。")
+	case pending && saved.Clarification.WriteBackStatus == "succeeded":
+		lines = append(lines, "已写回原单评论。")
 	}
 	if start {
 		origin := domain.BotChatOrigin{ConfigID: bot.ID, ProjectID: bot.ProjectID, ConversationID: sess.ConversationID, ChatType: sess.ChatType, ChatID: sess.ChatID, SenderID: sess.StarterSender, UserID: sess.StarterUserID}
@@ -897,36 +901,6 @@ func (h *assistantHandlers) botClarifySave(ctx context.Context, bot domain.Notif
 		}
 	}
 	return strings.Join(lines, "\n")
-}
-
-// writeBackBotClarification writes a saved conclusion back to the external
-// tracker (TAPD, 工蜂), like the platform's write-back, and describes it.
-func (h *assistantHandlers) writeBackBotClarification(issue domain.Issue) (domain.Issue, string) {
-	assessment := issue.Clarification
-	if assessment.WriteBackStatus != "pending" {
-		return issue, ""
-	}
-	note := ""
-	switch {
-	case !issueSyncedFromTracker(issue):
-		assessment.WriteBackStatus = "skipped"
-	case h.sync == nil:
-		assessment.WriteBackStatus, assessment.WriteBackError = "failed", "未配置外部需求同步"
-		note = "写回原单失败：未配置外部需求同步，可以在平台的需求详情里重试。"
-	default:
-		if err := h.sync.WriteBackClarification(clarificationWriteBackCatalog{h.deps}, issue, clarificationComment(issue, assessment.Summary)); err != nil {
-			assessment.WriteBackStatus, assessment.WriteBackError = "failed", err.Error()
-			note = "写回原单失败：" + truncateRunes(err.Error(), 200) + "。可以在平台的需求详情里重试。"
-		} else {
-			assessment.WriteBackStatus, assessment.WriteBackError, assessment.WriteBackAt = "succeeded", "", time.Now().UTC()
-			note = "已写回原单评论。"
-		}
-	}
-	issue.Clarification = assessment
-	if err := h.issueStorage().PutIssue(issue); err != nil {
-		log.Printf("bot clarification write-back state not saved issue=%s: %v", issue.ID, err)
-	}
-	return issue, note
 }
 
 // botClarifyCardAction handles the buttons of clarification cards.

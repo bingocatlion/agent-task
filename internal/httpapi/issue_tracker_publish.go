@@ -21,26 +21,31 @@ type trackerIssueWriter interface {
 
 type projectIssuePublisher struct {
 	trackerIssueWriter
-	deps
+	projectTrackerCatalog
 }
 
-var _ tracker.ProjectIssuePublisher = projectIssuePublisher{}
+type projectTrackerCatalog struct{ deps }
 
-func (s projectIssuePublisher) Project(id string) (domain.Project, bool) {
+var (
+	_ tracker.ProjectIssuePublisher                = projectIssuePublisher{}
+	_ tracker.ProjectClarificationWriteBackCatalog = projectTrackerCatalog{}
+)
+
+func (s projectTrackerCatalog) Project(id string) (domain.Project, bool) {
 	project, found := s.executionProject(id)
 	return project, found && project.ID == id
 }
 
-func (s projectIssuePublisher) Repository(id string) (domain.Repository, bool) {
+func (s projectTrackerCatalog) Repository(id string) (domain.Repository, bool) {
 	return s.repositoryStorage().Repository(id)
 }
 
-func (s projectIssuePublisher) User(id int64) (domain.User, bool) {
+func (s projectTrackerCatalog) User(id int64) (domain.User, bool) {
 	user, found := s.identity(id)
 	return user, found && user.ID == id
 }
 
-func (s projectIssuePublisher) MCPServers() []domain.MCPServerDefinition {
+func (s projectTrackerCatalog) MCPServers() []domain.MCPServerDefinition {
 	return s.executionAssetCatalog().MCPServers()
 }
 
@@ -63,5 +68,5 @@ func (d deps) publishTrackerIssue(c *gin.Context, issue domain.Issue, previous *
 	if issue.ID == "" {
 		issue.ID = fmt.Sprintf("issue-%d", time.Now().UnixNano())
 	}
-	return d.sync.PublishProjectIssue(c.Request.Context(), d.repo.SyncConfig(), projectIssuePublisher{writer, d}, issue, previous, writerID, target)
+	return d.sync.PublishProjectIssue(c.Request.Context(), d.repo.SyncConfig(), projectIssuePublisher{writer, projectTrackerCatalog{d}}, issue, previous, writerID, target)
 }

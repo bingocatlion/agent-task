@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -121,60 +122,89 @@ type clarificationSubmission struct {
 	Retry     bool                           `json:"retry"`
 }
 
-type clarificationWriteBackCatalog struct{ *deps }
-
-func (c clarificationWriteBackCatalog) Project(id string) (domain.Project, bool) {
-	return c.executionProject(id)
-}
-
-func (c clarificationWriteBackCatalog) Repository(id string) (domain.Repository, bool) {
-	return c.repositoryStorage().Repository(id)
-}
-
 func (h issuesHandlers) submitIssueClarification(c *gin.Context, issue domain.Issue) {
 	var request clarificationSubmission
 	if !decode(c, &request) {
 		return
 	}
-	issue, err := applyClarificationSubmission(issue, request)
+	saved, err := h.issueStorage().PatchIssue(issue.ID, func(current *domain.Issue) error {
+		return applyClarificationForProject(current, issue.ProjectID, request)
+	})
+	if err == nil && request.Retry {
+		saved, err = h.completeClarificationWriteBack(c.Request.Context(), saved)
+	}
 	if err != nil {
-		respond(c, err)
+		respondIssueContent(c, err)
 		return
 	}
-	if err := h.issueStorage().PutIssue(issue); err != nil {
-		respond(c, err)
-		return
+	c.JSON(200, saved)
+}
+
+func applyClarificationForProject(current *domain.Issue, projectID string, request clarificationSubmission) error {
+	if current.ProjectID != projectID {
+		return issuestore.ErrIssueScopeChanged
 	}
-	assessment := issue.Clarification
-	if request.Retry && assessment.WriteBackStatus == "pending" {
-		if !issueSyncedFromTracker(issue) {
-			assessment.WriteBackStatus = "skipped"
+	submitted, err := applyClarificationSubmission(*current, request)
+	if err != nil {
+		return err
+	}
+	if submitted.Clarification.WriteBackStatus == "pending" && !issueSyncedFromTracker(submitted) {
+		submitted.Clarification.WriteBackStatus = "skipped"
+	}
+	*current = submitted
+	return nil
+}
+
+func checkPendingClarificationWriteBack(expected, current domain.Issue) error {
+	if current.ProjectID != expected.ProjectID {
+		return issuestore.ErrIssueScopeChanged
+	}
+	before, after := expected.ExternalRef, current.ExternalRef
+	a, b := expected.Clarification, current.Clarification
+	if before == nil || after == nil || expected.Source != current.Source || expected.RepositoryID != current.RepositoryID ||
+		before.ExternalID != after.ExternalID || before.ExternalType != after.ExternalType || before.ExternalURL != after.ExternalURL ||
+		b.WriteBackStatus != "pending" || a.WriteBackFingerprint != b.WriteBackFingerprint ||
+		a.Summary != b.Summary || a.Status != b.Status || a.SessionID != b.SessionID {
+		return issuestore.ErrIssueEditStale
+	}
+	return nil
+}
+
+func (d deps) completeClarificationWriteBack(ctx context.Context, issue domain.Issue) (domain.Issue, error) {
+	if issue.Clarification.WriteBackStatus != "pending" {
+		return issue, nil
+	}
+	storage := d.issueStorage()
+	current, found := storage.Issue(issue.ID)
+	if !found {
+		return issue, issuestore.ErrIssueNotFound
+	}
+	if err := checkPendingClarificationWriteBack(issue, current); err != nil {
+		return issue, err
+	}
+	var providerErr error
+	switch {
+	case d.sync == nil:
+		providerErr = errors.New("未配置外部需求同步")
+	default:
+		providerErr = d.sync.WriteBackProjectClarification(ctx, projectTrackerCatalog{d}, current, clarificationComment(current, current.Clarification.Summary))
+	}
+	stored, err := storage.PatchIssue(issue.ID, func(latest *domain.Issue) error {
+		if err := checkPendingClarificationWriteBack(current, *latest); err != nil {
+			return err
+		}
+		if providerErr != nil {
+			latest.Clarification.WriteBackStatus, latest.Clarification.WriteBackError = "failed", providerErr.Error()
 		} else {
-			body := clarificationComment(issue, assessment.Summary)
-			if err := h.sync.WriteBackClarification(clarificationWriteBackCatalog{h.deps}, issue, body); err != nil {
-				assessment.WriteBackStatus = "failed"
-				assessment.WriteBackError = err.Error()
-			} else {
-				assessment.WriteBackStatus = "succeeded"
-				assessment.WriteBackError = ""
-				assessment.WriteBackAt = time.Now().UTC()
-			}
+			latest.Clarification.WriteBackStatus, latest.Clarification.WriteBackError = "succeeded", ""
+			latest.Clarification.WriteBackAt = time.Now().UTC()
 		}
-		issue.Clarification = assessment
-		if err := h.issueStorage().PutIssue(issue); err != nil {
-			respond(c, err)
-			return
-		}
-	} else if request.Ready && assessment.WriteBackStatus == "pending" && !issueSyncedFromTracker(issue) {
-		assessment.WriteBackStatus = "skipped"
-		issue.Clarification = assessment
-		if err := h.issueStorage().PutIssue(issue); err != nil {
-			respond(c, err)
-			return
-		}
+		return nil
+	})
+	if err != nil {
+		return issue, err
 	}
-	stored, _ := h.issueStorage().Issue(issue.ID)
-	c.JSON(200, stored)
+	return stored, nil
 }
 
 // applyClarificationSubmission updates the issue's clarification state for a

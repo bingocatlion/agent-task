@@ -441,7 +441,7 @@ if [[ -n $relational_contract ]]; then
       TestIssueDispatchUsesSelectedPostgres TestConversationDeliveryUsesSelectedPostgres
       TestIssueClarifyUsesSelectedPostgres TestConversationWorkspaceUsesSelectedPostgres)
     tests+=(TestPostgresAntigravityRunnerModelProbeUsesSelectedAccount TestPostgresTrackerPublishUsesSelectedExecutionStores)
-    tests+=(TestPostgresRunRelationsUseSelectedExecutionStores TestPostgresBotDraftUsesSelectedExecutionCatalog)
+    tests+=(TestPostgresRunRelationsUseSelectedExecutionStores TestPostgresBotDraftUsesSelectedExecutionCatalog TestPostgresClarificationWriteBackUsesSelectedAuthority)
     lease_db=mantis_test_mysql_continuity_lease
     audit_db=mantis_test_mysql_continuity_audit
     mysql_root_query "$(<"$scratch/source.cid")" >"$scratch/continuity-databases.log" 2>&1 <<SQL
@@ -454,7 +454,7 @@ SQL
     export MANTIS_EXECUTION_TEST_POSTGRES_CONTINUITY_DSN="$contract_postgres_dsn"
     # Continuity must start from an empty catalog. Keep write-heavy HTTP
     # contracts on separate, fully migrated databases in the same cluster.
-    for kind in ISSUE_HISTORY CATALOG RUN_RELATIONS BOT_APPROVAL; do
+    for kind in ISSUE_HISTORY CATALOG RUN_RELATIONS BOT_APPROVAL CLARIFICATION_WRITEBACK; do
       database="mantis_test_${kind,,}"
       docker_local 20s exec "$postgres" createdb -h "$postgres_home/socket" -p "$pg_port" \
         -U fixture_admin "$database" >>"$scratch/continuity-postgres-databases.log" 2>&1
@@ -618,6 +618,11 @@ elif mode == "execution-continuity":
             "terminal_outcome_cannot_change_a_task_after_its_issue_moved",
             "late_projection_cannot_reverse_a_terminal_result", "delivery", "delivery-moved", "delivery-reopened",
             "delete_preserves_terminal_outcome_in_selected_store",
+        )
+    )
+    required_subtests.update(
+        f"TestPostgresClarificationWriteBackUsesSelectedAuthority/{name}" for name in (
+            "preserves_concurrent_issue_edit", "refuses_a_late_result_after_a_project_move", "refuses_a_superseded_summary",
         )
     )
 missing_subtests = sorted(test for test in required_subtests if subtests[test] != 1)

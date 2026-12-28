@@ -221,7 +221,7 @@
     "source_commit": "8692089cc0de7da1f5fe9d9837575cb596c0a1d5",
     "source_tree": "9569f7ea1da59b626ed18e2e2b455c16f3585537",
     "run_id": 52221575801,
-    "unit_and_authenticated_ci": "unit_passed_authenticated_in_progress",
+    "unit_and_authenticated_ci": "unit_passed_authenticated_failed_before_sealing",
     "actual_source_fence_verified": false,
     "runtime_refusal_verified": false,
     "target_stage_or_rollback_verified": false,
@@ -248,6 +248,38 @@
       "fixture_exit": 0,
       "cleanup_exit": 0,
       "passed": true
+    },
+    "authenticated_archive": {
+      "run_id": 52221575801,
+      "job_id": 161488497293,
+      "artifact_id": 18021357531,
+      "artifact_sha256": "323d20fb3f77f14220226834a5f41917791e1536bd3099a0a7cde4d379653e11",
+      "checks": {
+        "historical_insight": true,
+        "same_runner": true,
+        "ordinary_runtime": true,
+        "report_directory": true,
+        "report_scope": true,
+        "insight": true,
+        "family_plan": true,
+        "family_runtime": true,
+        "family_return_plan": true,
+        "family_return_archive": true,
+        "family_mysql_authority": false,
+        "family_source_fence": false,
+        "family_runner_history": true,
+        "family_mysql_projection": true,
+        "native_report": true,
+        "scoped_run_census": true,
+        "original_runs": true,
+        "mixed_insight": true,
+        "business_report": true
+      },
+      "fixture_exit": 1,
+      "cleanup_exit": 0,
+      "failure_categories": [
+        "ScyllaDB family archive cannot bind a Run to its exact workflow revision: workflow row metadata"
+      ]
     }
   },
   "sql_archive_stage_candidate": {
@@ -255,9 +287,37 @@
     "source_tree": "6a433009411a9e816ba87c74b8306a994a8407e6",
     "run_id": 52224186980,
     "release": 66,
-    "authenticated_isolated_mysql": "in_progress",
+    "authenticated_isolated_mysql": "failed_at_fixture_grant_boundary",
     "authenticated_archive_import": "in_progress",
     "ordinary_runtime_rows_materialized": false,
+    "production_rollback_verified": false,
+    "isolated_archive_stage": {
+      "run_id": 52224186980,
+      "job_id": 161496877588,
+      "artifact_id": 18021642601,
+      "artifact_sha256": "f02f34639963dc686198b3d8e41e4f7280257967ae666e473a80d6296cf31955",
+      "tests": {
+        "TestScyllaFamilyMySQLAuthorityCommandInputs": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate": {
+          "run": 1,
+          "fail": 1
+        }
+      },
+      "fixture_exit": 1,
+      "cleanup_exit": 0,
+      "failure_category": "fixture writer retained INSERT rights on the legacy runtime tables"
+    }
+  },
+  "workflow_control_and_stage_candidate": {
+    "source_commit": "df9bf1f0b41fc585538ce7feb4b4ec7a879e8f3e",
+    "source_tree": "7c413f01a6058898f071b358dc012d90b12bbf1b",
+    "workflow_control_fix_commit": "dffe5df3d0af4144b89cf9417a864c56924c4d06",
+    "run_id": 52225189659,
+    "authenticated_isolated_mysql": "in_progress",
+    "authenticated_archive_to_mysql": "in_progress",
     "production_rollback_verified": false
   }
 }

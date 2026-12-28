@@ -34,8 +34,9 @@ func TestCutoverOrdinaryProjectionKeepsIdentityAndLeaseHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 		return ScyllaMySQLReverseNativeRow{
-			Columns: []string{`"run_payload"`, `"run_status"`, `"lease_generation"`},
-			Cells:   [][]byte{body, []byte(run.Status), binary.BigEndian.AppendUint64(nil, 11)},
+			Columns: []string{`"run_payload"`, `"run_status"`, `"lease_generation"`, `"lease_until_ms"`},
+			Cells: [][]byte{body, []byte(run.Status), binary.BigEndian.AppendUint64(nil, 11),
+				binary.BigEndian.AppendUint64(nil, 0)},
 		}
 	}
 	codec := &scyllaReverseCodec{projection: map[string]int{}, widths: map[string]int{}, widening: map[string]int{}}
@@ -62,6 +63,11 @@ func TestCutoverOrdinaryProjectionKeepsIdentityAndLeaseHistory(t *testing.T) {
 	waiting.Status = "waiting"
 	if _, pending, err := projectCutoverOrdinaryRun(codec, command, id, makeRow(waiting), &proof); err != nil || !pending || len(codec.rows) != 2 {
 		t.Fatalf("unsettled ordinary graph was projected: %v", err)
+	}
+	unverifiedLease := makeRow(run)
+	unverifiedLease.Cells[3] = nil
+	if _, pending, err := projectCutoverOrdinaryRun(codec, command, id, unverifiedLease, &proof); err != nil || !pending || len(codec.rows) != 2 {
+		t.Fatalf("ordinary projection treated an unknown lease deadline as released: %v", err)
 	}
 	if _, _, err := projectCutoverOrdinaryRun(codec, command, "another-run", makeRow(run), &proof); !errors.Is(err, errCutoverOrdinaryProjection) {
 		t.Fatalf("ordinary projection accepted another run identity: %v", err)

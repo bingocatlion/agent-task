@@ -28,6 +28,25 @@
     "archive_abort": true,
     "original_rows_retained": true
   },
+  "legacy_native_return": {
+    "job_id": 161773247284,
+    "artifact_id": 18057702395,
+    "artifact_sha256": "e83bd7c705777a42a311461841a7b24e1575e2cdc663115662f237fe99401bc4",
+    "passed": true,
+    "native_issue_checks_passed": 4,
+    "historical_report_checks_passed": 16,
+    "cleaned_up": true
+  },
+  "sql065_independent_audit": {
+    "job_id": 161773247468,
+    "artifact_id": 18056996488,
+    "artifact_sha256": "5ba6e3998c5e433752659e5e0dd8b7b2b929e45080a182cff6b6c0abd29b5f8cfb",
+    "passed": true,
+    "checks_passed": 5,
+    "cleaned_up": true
+  },
+  "migration_matrix_jobs_passed": 30,
+  "postgresql_reverse_jobs_passed": [161773247614, 161773247756],
   "cleanup_per_job": {
     "fixture_exit": 0,
     "harness_exit": 0,

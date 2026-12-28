@@ -1,0 +1,21 @@
+{
+  "source": "35d3dac04c628ae60b1100eb67a838bb9d78a6cf",
+  "source_tree": "5f8c5a87743ea261f484e16919599f5668da8746",
+  "run": 52308621317,
+  "job": 161803567331,
+  "required_job": 161806240701,
+  "statement_coverage_percent": 84.2595,
+  "covered_statements": 144436,
+  "total_statements": 171418,
+  "required_percent": 84.8,
+  "required_additional_statements": 927,
+  "upstream_jobs_passed": 103,
+  "compact_artifact_id": 18057679592,
+  "compact_artifact_sha256": "sha256:a9e1b518489a585d9c495466193f620f948abb3d9fae28a85c2af02cedad0c3d",
+  "compact_profile_verified": true,
+  "distinct_source_blocks_verified": 118535,
+  "previous_verified_source": "df9f989f",
+  "covered_statement_delta": 1761,
+  "total_statement_delta": 2269,
+  "publication_allowed": false
+}

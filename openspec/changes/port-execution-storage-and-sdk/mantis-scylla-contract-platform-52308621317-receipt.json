@@ -1,0 +1,40 @@
+{
+  "task": "4.2",
+  "source_commit": "35d3dac04c628ae60b1100eb67a838bb9d78a6cf",
+  "source_tree": "5f8c5a87743ea261f484e16919599f5668da8746",
+  "run_id": 52308621317,
+  "scylla_tests": {
+    "store-0": 161773248578,
+    "store-1": 161773248500,
+    "store-2": 161773248629,
+    "store-3": 161773248154,
+    "store-4": 161773247892,
+    "http": 161773248000,
+    "workspace": 161773248042,
+    "business-run-catalog": 161773248519,
+    "business-report-evidence": 161773247928
+  },
+  "native_recovery_jobs": {
+    "rework": 161773247437,
+    "worker-recovery": 161773247481,
+    "issue-dispatch": 161773247399,
+    "issue-calendar": 161773247345,
+    "issue-deletion": 161773247452
+  },
+  "native_workspace_job": 161773247712,
+  "native_workspace_artifact_id": 18056452121,
+  "native_workspace_artifact_sha256": "sha256:aaa884d93e483d49958ebc2980b68c5b9801ca91d712c8a77637a666ef4ad701",
+  "native_workspace_scenarios_passed": [
+    "script-chain",
+    "git-checkout-chain",
+    "gate-rework",
+    "cleanup-recovery",
+    "hub-approval"
+  ],
+  "native_workspace_artifact_verified": true,
+  "native_workspace_fixture_exit_per_scenario": 0,
+  "native_workspace_cleanup_exit_per_scenario": 0,
+  "hub_original_task_approval_cases": 6,
+  "hub_original_task_automatic_placement_cases": 1,
+  "physical_rf3_validation_in_scope": false
+}

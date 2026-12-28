@@ -102,6 +102,7 @@ func testMongoWorkbenchDispatch(t *testing.T, execute bool, hubBinary string) {
 		router, background := NewWithNotificationsAndBackground(apiCtx, sql, e, nil, "", "", notification.New(sql), BackgroundOptions{
 			ExecutionStorage: ExecutionHTTPStorage{Runs: runs, Projects: projects, Accounts: accounts, Tokens: tokens, Workflows: workflows},
 		})
+		var maintenanceDone <-chan struct{}
 		t.Cleanup(func() {
 			stop()
 			background.Stop()
@@ -111,12 +112,17 @@ func testMongoWorkbenchDispatch(t *testing.T, execute bool, hubBinary string) {
 				if err := e.Drain(drain); err != nil {
 					t.Error("drain execution worker:", err)
 				}
+				select {
+				case <-maintenanceDone:
+				case <-drain.Done():
+					t.Error("execution workspace maintenance did not stop before database cleanup")
+				}
 			}
 		})
 		if worker {
 			e.ConfigureControl(engine.ControlConfig{Role: "all"})
 			e.StartInstanceHeartbeat(apiCtx)
-			e.StartMaintenance(apiCtx)
+			maintenanceDone = e.StartMaintenance(apiCtx)
 			e.StartClaimLoop(apiCtx)
 		}
 		return router

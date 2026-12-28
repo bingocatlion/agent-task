@@ -310,6 +310,9 @@ func dropHTTPMongoExecutionDatabase(uri, name string) (cleanupErr error) {
 		return err
 	}
 	defer func() {
+		if cleanupErr != nil {
+			cleanupErr = fmt.Errorf("%w; %s", cleanupErr, httpMongoFixtureTransactionState(client))
+		}
 		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
 		cleanupErr = errors.Join(cleanupErr, client.Disconnect(ctx))
@@ -339,4 +342,22 @@ func dropHTTPMongoExecutionDatabase(uri, name string) (cleanupErr error) {
 		}
 	}
 	return err
+}
+
+// A timed-out drop can be blocked by a transaction even after the workload
+// client disconnects. Report counters only, without server or session details.
+func httpMongoFixtureTransactionState(client *mongo.Client) string {
+	ctx, stop := context.WithTimeout(context.Background(), 3*time.Second)
+	defer stop()
+	var snapshot struct {
+		Transactions *struct {
+			Open     int64 `bson:"currentOpen"`
+			Active   int64 `bson:"currentActive"`
+			Inactive int64 `bson:"currentInactive"`
+		} `bson:"transactions"`
+	}
+	if err := client.Database("admin").RunCommand(ctx, bson.D{{Key: "serverStatus", Value: 1}}).Decode(&snapshot); err != nil || snapshot.Transactions == nil {
+		return "mongo_transactions=unverified"
+	}
+	return fmt.Sprintf("mongo_transactions=open:%d,active:%d,inactive:%d", snapshot.Transactions.Open, snapshot.Transactions.Active, snapshot.Transactions.Inactive)
 }

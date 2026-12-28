@@ -653,6 +653,9 @@ def read_events(path, target_package):
                     if cleanup:
                         attempts, sent, namespace = cleanup.groups()
                         diagnostics[name].add(f"drop:attempts={attempts}:commands_sent={sent}:namespace={namespace}")
+                    transactions = re.search(r"; mongo_transactions=(unverified|open:\d+,active:\d+,inactive:\d+)$", message)
+                    if cleanup and transactions:
+                        diagnostics[name].add(f"drop:transactions:{transactions[1]}")
                     for prefix, operation in fixture_operations.items():
                         if message.startswith(prefix):
                             kind = next((kind for text, kind in fixture_error_kinds if text in message.lower()), "other")

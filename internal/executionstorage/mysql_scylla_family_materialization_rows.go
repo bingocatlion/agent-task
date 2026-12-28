@@ -11,6 +11,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 const ScyllaMySQLFamilyReturnLineageTable = "execution_scylladb_family_return_lineage"
@@ -131,6 +132,50 @@ func familyRowValue(row MySQLReverseStageRow, column string) any {
 func familyRowString(row MySQLReverseStageRow, column string) string {
 	value, _ := familyRowValue(row, column).(string)
 	return value
+}
+
+// checkFamilyMaterializationCapacity checks the actual target catalog before
+// any mutation. Matching a SQL type alone cannot establish that its legacy
+// width holds a native identity or that the destination can store its bytes.
+func checkFamilyMaterializationCapacity(ctx context.Context, tx *sql.Tx, expected familyMaterializationRows) error {
+	type field struct{ table, column string }
+	type length struct{ characters, bytes int64 }
+	required := make(map[field]length)
+	for _, row := range expected.ordered {
+		for i, value := range row.Values {
+			key := field{row.Table, row.Columns[i]}
+			size := required[key]
+			switch value := value.(type) {
+			case string:
+				size.characters = max(size.characters, int64(utf8.RuneCountInString(value)))
+				size.bytes = max(size.bytes, int64(len(value)))
+			case []byte:
+				size.bytes = max(size.bytes, int64(len(value)))
+			default:
+				continue
+			}
+			required[key] = size
+		}
+	}
+	columns, err := tx.QueryContext(ctx, `SELECT TABLE_NAME, COLUMN_NAME, CHARACTER_MAXIMUM_LENGTH, CHARACTER_OCTET_LENGTH
+		FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND CHARACTER_OCTET_LENGTH IS NOT NULL
+		ORDER BY TABLE_NAME, COLUMN_NAME`)
+	if err != nil {
+		return err
+	}
+	defer columns.Close()
+	for columns.Next() {
+		var key field
+		var availableCharacters sql.NullInt64
+		var availableBytes int64
+		if err := columns.Scan(&key.table, &key.column, &availableCharacters, &availableBytes); err != nil {
+			return err
+		}
+		if want := required[key]; want.bytes > availableBytes || availableCharacters.Valid && want.characters > availableCharacters.Int64 {
+			return fmt.Errorf("MySQL family materialization target capacity insufficient for %s.%s", key.table, key.column)
+		}
+	}
+	return columns.Err()
 }
 
 func readFamilyMaterializationRows(ctx context.Context, tx *sql.Tx, expected familyMaterializationRows) ([]MySQLReverseStageRow, error) {

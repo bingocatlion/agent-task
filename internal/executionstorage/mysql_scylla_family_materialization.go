@@ -130,6 +130,9 @@ func materializeFamilyReturn(ctx context.Context, db *sql.DB, intent ScyllaMySQL
 	if err := checkMySQLReverseRowCatalog(ctx, tx, catalog); err != nil {
 		return zero, err
 	}
+	if err := checkFamilyMaterializationCapacity(ctx, tx, expected); err != nil {
+		return zero, err
+	}
 	if err := checkFamilyReturnSideEffects(ctx, tx); err != nil {
 		return zero, err
 	}

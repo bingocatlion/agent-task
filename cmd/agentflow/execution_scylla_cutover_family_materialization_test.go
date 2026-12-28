@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +30,9 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 	const writer = "'reverse_e2e_writer'@'%'"
 	database := quoteReverseCandidateFixtureName(f.binding.Database)
 	journal := database + "." + executionstorage.ScyllaMySQLFamilyReturnRowsTable
-	relations := []string{"runs", "run_dispatch_keys", "run_nodes", "run_events", "runner_tasks", "runner_task_events", executionstorage.ScyllaMySQLFamilyReturnLineageTable}
+	relations := []string{"runs", "run_dispatch_keys", "run_nodes", "run_events",
+		"run_artifacts", "run_artifact_blobs", "run_artifact_blob_chunks",
+		"runner_tasks", "runner_task_events", executionstorage.ScyllaMySQLFamilyReturnLineageTable}
 
 	prepareScyllaFamilyMySQLMaterializationFixture(t, f)
 	f.exec(t, "REVOKE INSERT ON "+stage+" FROM "+writer)
@@ -76,6 +79,14 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 	if _, err := execute(executionstorage.ScyllaMySQLFamilyApply, strings.Repeat("1", 64), "", nil); err == nil {
 		t.Fatal("typed family restore accepted an unrelated archive stage pin")
 	}
+	f.exec(t, "ALTER TABLE run_artifacts MODIFY id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL")
+	if _, err := execute(executionstorage.ScyllaMySQLFamilyApply, stageSHA, "", nil); err == nil ||
+		!strings.Contains(err.Error(), "target capacity insufficient for run_artifacts.id") {
+		t.Fatalf("typed family restore did not identify the narrow artifact identity column: %v", err)
+	}
+	count(0, "SELECT COUNT(*) FROM "+journal)
+	count(1, "SELECT COUNT(*) FROM runs")
+	f.exec(t, "ALTER TABLE run_artifacts MODIFY id VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL")
 	lateRefusal := errors.New("fixture stops typed family restore commit")
 	if _, err := execute(executionstorage.ScyllaMySQLFamilyApply, stageSHA, "", lateRefusal); !errors.Is(err, lateRefusal) {
 		t.Fatalf("late source failure did not roll back typed family restore: %v", err)
@@ -123,7 +134,7 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 		return proof, err
 	}
 	view, err := checkRepo()
-	if err != nil || view.Runs != 2 || view.Dispatches != 1 || view.RunnerTasks != 1 || view.RunnerEvents != 1 ||
+	if err != nil || view.Runs != 2 || view.Dispatches != 1 || view.Artifacts != 1 || view.RunnerTasks != 1 || view.RunnerEvents != 1 ||
 		view.Lineage != 2 || view.UnpublishedAttempts != 1 || view.MaterializationRowsSHA256 != applied.RowsSHA256 {
 		t.Fatalf("typed family restore repository readback failed: %v", err)
 	}
@@ -173,17 +184,20 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 
 func prepareScyllaFamilyMySQLMaterializationFixture(t *testing.T, f reverseCandidateFixture) {
 	t.Helper()
-	// The fixture has the legacy baseline shape. Install the optional Runner
-	// history schema and the exact physical keys required by the family return.
-	for _, release := range []string{migrations.ExecutionMySQLScyllaRunnerHistoryRelease, migrations.ExecutionMySQLScyllaFamilyReturnRowsRelease} {
+	// Reuse the release DDL. The legacy SQL catalog cannot hold the native
+	// artifact identifiers without the audited 053 widening.
+	for _, release := range []string{
+		migrations.ExecutionMySQLScyllaReverseRelease,
+		migrations.ExecutionMySQLScyllaRunnerHistoryRelease,
+		migrations.ExecutionMySQLScyllaNativeIssueReverseRelease,
+		migrations.ExecutionMySQLScyllaFamilyReturnRowsRelease,
+	} {
 		for _, ddl := range strings.Split(release, ";") {
 			if strings.TrimSpace(ddl) != "" {
 				f.exec(t, ddl)
 			}
 		}
 	}
-	f.exec(t, "ALTER TABLE run_dispatch_keys MODIFY created_at DATETIME(6) NOT NULL")
-	f.exec(t, "ALTER TABLE run_artifacts DROP PRIMARY KEY, ADD PRIMARY KEY (run_id,id)")
 }
 
 func scyllaFamilyMySQLFixtureRows(t *testing.T) []executionstorage.MySQLReverseStageRow {
@@ -241,6 +255,20 @@ func scyllaFamilyMySQLFixtureRows(t *testing.T) []executionstorage.MySQLReverseS
 		"run_id": root, "seq": int64(1), "event_id": "event-stage", "node_id": "", "type": "run.finished",
 		"message": "settled", "payload": json.RawMessage(event), "ts": instant,
 	}))
+	body := []byte{'x', 0, 0xff, 'z'}
+	blobID := domain.RunnerOutputBlobID("family-runner-task", "report.bin", 1)
+	sha := scyllaReverseReceiptDigest(body)
+	add(executionstorage.NewMySQLReverseStageRow("run_artifact_blobs", map[string]any{
+		"run_id": root, "id": blobID, "size": int64(len(body)), "digest": sha,
+	}))
+	add(executionstorage.NewMySQLReverseStageRow("run_artifact_blob_chunks", map[string]any{
+		"run_id": root, "blob_id": blobID, "sequence": int64(0), "data": body,
+	}))
+	add(executionstorage.NewMySQLReverseStageRow("run_artifacts", map[string]any{
+		"run_id": root, "id": "artifact-sc-" + blobID, "node_id": "child", "attempt": int64(2),
+		"name": "report.bin", "path": "report.bin", "media_type": "application/octet-stream", "size_bytes": int64(len(body)),
+		"sha256": sha, "repository_dir": "", "content": "", "blob_id": blobID, "created_at": instant,
+	}))
 	add(executionstorage.NewScyllaMySQLRunnerHistoryRow("runner_tasks", map[string]any{
 		"id": "family-runner-task", "runner_id": "family-runner", "provider": "script", "status": "success",
 		"lease_owner": "", "lease_until": nil, "desired_state": "", "attempt": int64(1), "max_attempts": int64(1),
@@ -295,6 +323,10 @@ func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverse
 		awaitReverseCandidateFixtureClients(t, target.admin)
 		raw, err := command(action, stageSHA, appliedSHA).CombinedOutput()
 		if err != nil {
+			safe := regexp.MustCompile(`MySQL reverse candidate operation failed \(error [0-9]+\)|MySQL family materialization target capacity insufficient for [a-z_]+\.[a-z_]+`)
+			if reason := safe.Find(raw); len(reason) != 0 {
+				t.Fatalf("typed family restore command %s refused: %s", action, reason)
+			}
 			for _, reason := range []string{
 				"MySQL family materialization differs", "MySQL reverse candidate account has privileges",
 				"MySQL reverse relation", "MySQL reverse column", "MySQL family run scope already contains data",

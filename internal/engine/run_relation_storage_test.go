@@ -4,6 +4,8 @@ package engine
 
 import (
 	"errors"
+	"net/url"
+	"os"
 	"testing"
 
 	"agentflow/internal/domain"
@@ -24,6 +26,24 @@ func TestMySQLRunRelationsUseSelectedExecutionStores(t *testing.T) {
 	testRunRelationsUseSelectedExecutionStores(t, openMySQLExecutionAccountFixture(t))
 }
 
+func TestPostgresRunRelationsUseSelectedExecutionStores(t *testing.T) {
+	dsn := os.Getenv("MANTIS_EXECUTION_TEST_POSTGRES_RUN_RELATIONS_DSN")
+	if dsn == "" {
+		t.Skip("isolated loopback PostgreSQL fixture required")
+	}
+	target, err := url.Parse(dsn)
+	if err != nil || target.Hostname() != "127.0.0.1" || target.Path != "/mantis_test_run_relations" ||
+		target.Query().Get("sslmode") != "verify-full" {
+		t.Fatal("run relations test requires a dedicated PostgreSQL database with verified TLS")
+	}
+	selected, err := repo.OpenPostgresExecution(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	testRunRelationsUseSelectedExecutionStores(t, selected)
+}
+
 func testRunRelationsUseSelectedExecutionStores(t *testing.T, selected *repo.Store) {
 	t.Helper()
 	primary, err := repo.OpenTest()
@@ -31,7 +51,7 @@ func testRunRelationsUseSelectedExecutionStores(t *testing.T, selected *repo.Sto
 		t.Fatal(err)
 	}
 	t.Cleanup(primary.Close)
-	const projectID = "welcome"
+	const projectID = "run-relations-project"
 	wf := domain.WorkflowDefinition{ID: "relation-wf", Nodes: []domain.WorkflowNode{{ID: "work", Type: "script", Script: "false"}}}
 	e := NewWithExecutionRuntime(primary, runtime.NewManager(t.TempDir()), nil, nil, ExecutionConfiguration{Issues: selected.IssuesRepo},
 		ExecutionRuntimeStores{Lifecycle: selected.RunsRepo, Admission: selected.RunsRepo, Artifacts: selected.RunsRepo})
@@ -40,6 +60,13 @@ func testRunRelationsUseSelectedExecutionStores(t *testing.T, selected *repo.Sto
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
+		}
+	}
+	for _, store := range []*repo.Store{primary, selected} {
+		const ownerID = 83471
+		save(t, store.PutUser(domain.User{ID: ownerID, LoginName: "run-relation-owner"}))
+		for _, id := range []string{projectID, "primary-project", "other-project", "moved-during-delivery"} {
+			save(t, store.PutProject(domain.Project{ID: id, Name: id, OwnerID: ownerID}))
 		}
 	}
 	seed := func(t *testing.T, tag string, edit func(*domain.Issue, *domain.Issue, *domain.Task)) domain.Run {
@@ -121,6 +148,39 @@ func testRunRelationsUseSelectedExecutionStores(t *testing.T, selected *repo.Sto
 		assertStatus(t, selected, run, "todo", "failed")
 		assertStatus(t, primary, run, "todo", "failed")
 	})
+	t.Run("worker failure persists task without an HTTP read", func(t *testing.T) {
+		run := seed(t, "failed-terminal", func(_, _ *domain.Issue, task *domain.Task) { task.Status = "running" })
+		run.Status = "running"
+		save(t, selected.PutRun(run))
+		e.finishAt(run.ID, run.Generation, "failed", "fixture failure")
+		assertStatus(t, selected, run, "todo", "failed")
+		assertStatus(t, primary, run, "todo", "failed")
+	})
+	t.Run("terminal outcome cannot change a task after its issue moved", func(t *testing.T) {
+		run := seed(t, "moved-terminal", func(issue, _ *domain.Issue, task *domain.Task) {
+			issue.ProjectID, task.Status = "other-project", "running"
+		})
+		run.Status = "running"
+		save(t, selected.PutRun(run))
+		e.finishAt(run.ID, run.Generation, "failed", "fixture failure")
+		if got, _ := selected.RunState(run.ID); got.Status != "failed" {
+			t.Fatalf("moved issue prevented settlement of its original Run: %s", got.Status)
+		}
+		assertStatus(t, selected, run, "todo", "running")
+		assertStatus(t, primary, run, "todo", "failed")
+	})
+	t.Run("queued cancellation persists task without an HTTP read", func(t *testing.T) {
+		run := seed(t, "queued-cancel", func(_, _ *domain.Issue, task *domain.Task) { task.Status = "queued" })
+		run.Status = "queued"
+		run.Nodes["work"].Status = "pending"
+		save(t, selected.PutRun(run))
+		save(t, e.Cancel(run.ID))
+		if got, _ := selected.RunState(run.ID); got.Status != "cancelled" {
+			t.Fatalf("queued run status=%s, want cancelled", got.Status)
+		}
+		assertStatus(t, selected, run, "todo", "cancelled")
+		assertStatus(t, primary, run, "todo", "failed")
+	})
 	t.Run("late projection cannot reverse a terminal result", func(t *testing.T) {
 		run := seed(t, "late", nil)
 		stale := run
@@ -179,13 +239,13 @@ func testRunRelationsUseSelectedExecutionStores(t *testing.T, selected *repo.Sto
 			assertStatus(t, primary, run, "todo", "failed")
 			registered := selected.MRDeliveryStatesMap([]domain.MRDeliveryKey{key})
 			if tag != "delivery" {
-				assertStatus(t, selected, run, "todo", "failed")
+				assertStatus(t, selected, run, "todo", "completed")
 				if len(registered) != 0 {
 					t.Fatal("a late delivery registered MR facts after the Issue changed")
 				}
 				return
 			}
-			assertStatus(t, selected, run, "done", "failed")
+			assertStatus(t, selected, run, "done", "completed")
 			if got := registered[key]; got.IssueID != run.ExecutionContext.IssueID || got.State != "opened" {
 				t.Fatalf("the selected store did not record the MR for the linked Issue: %+v", got)
 			}

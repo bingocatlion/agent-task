@@ -188,6 +188,8 @@ type RunsRepo struct {
 	notifications      *NotificationsRepo
 	*BotInteractionsRepo
 	nativeFamilyAPI *MySQLNativeFamilyChildLifecycle
+	// The dedicated MySQL Worker can write Runs but has read-only Issue Tasks.
+	nativeFamilyWorker bool
 }
 
 // RunnersRepo owns the CLI runner registry, runner tasks and runner events.

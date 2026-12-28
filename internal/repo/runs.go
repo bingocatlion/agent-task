@@ -1270,7 +1270,8 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *runDis
 	// Under MySQL REPEATABLE READ, a missing run ID takes a gap lock.
 	// A dispatch waiting on the workspace owner could then block the holder's
 	// insert. READ COMMITTED lets the owner row serialize these dispatches.
-	if lockKey != "" || workspaceAdmission || dispatch != nil || hasIssueDispatchTask(run) || run.IssueDispatchGeneration != 0 {
+	if lockKey != "" || workspaceAdmission || dispatch != nil || hasIssueDispatchTask(run) || run.IssueDispatchGeneration != 0 ||
+		(r.writesTerminalTaskStatus() && domain.TerminalRunStatus(run.Status)) {
 		opts = r.admissionTxOptions()
 	}
 	beforeBegin := timing.start()
@@ -1565,7 +1566,13 @@ func (r *RunsRepo) persistRunWithProjectLock(tx *gorm.DB, run domain.Run, curren
 			return err
 		}
 	}
-	return writeRunArtifacts(tx, run)
+	if err := writeRunArtifacts(tx, run); err != nil {
+		return err
+	}
+	if current.ID != "" && current.Status != run.Status {
+		return r.persistTerminalTaskStatus(tx, run)
+	}
+	return nil
 }
 
 func runNodeRowValues(runID, id string, node *domain.NodeRun) map[string]any {

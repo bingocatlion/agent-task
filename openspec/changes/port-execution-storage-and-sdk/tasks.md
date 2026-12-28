@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 普通关系库在 Run 成功、失败或取消时，在同一次事务中写入关联任务终态。写入时核对任务绑定和需求当前项目。Worker 受限账号沿用原有授权。双 SQLite 复现失败和排队取消的任务状态滞后，修订后定向回归两轮共 106 个测试通过事件。已验证任务更新失败时 Run 一并回滚，重试可提交。真 MySQL 与 PostgreSQL TLS 复验待完成。
   - LOOP 成功交付改由所选关系库提交需求和 MR 记录。查询外部 MR 后，在事务内重新核对需求项目和手动重新打开的时间，迟到结果不能覆盖需求或留下 MR 记录。双 SQLite 验证正常交付、查询期间迁移、查询期间人工重新打开和原有 MR 归档回归。两轮共 44 个测试通过事件。
   - 人工通过、重试、恢复和删除使用所选执行库的需求与任务记录。工蜂关闭状态以所选项目为准，项目已迁移或任务已绑定其他运行时拒绝修改对应记录。任务状态写入同时核对数据库里的运行状态及需求归属。双 SQLite 的八个新场景和既有回归两轮通过，共 62 个测试通过事件。真实 MySQL 专项待复验。
   - 修订提交 `493e063c` 在真实 MySQL 8.4.13 通过 48 项原仓储、22 项应用及三项引擎契约。已核对新增运行控制的 11 个子场景、12 份覆盖明细合并、归档摘要和两套夹具清理。 [MySQL 回执](mantis-mysql-application-52386456990-receipt.json) [复验作业](https://github.com/bingocatlion/agent-task/actions/runs/52386456990/job/162039805515)

@@ -56,6 +56,7 @@ func OpenMySQLNativeFamilyWorker(ctx context.Context, dsn string, intent executi
 		return nil, nil, err
 	}
 	lifecycle.runtimeAuthority = &receipt
+	store.RunsRepo.nativeFamilyWorker = true
 	return store, lifecycle, nil
 }
 

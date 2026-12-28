@@ -545,8 +545,8 @@ func (r *RunsRepo) checkParentAdmission(tx *gorm.DB, run *domain.Run) error {
 	return nil
 }
 
-// CancelQueuedRun settles a queued run as cancelled-before-start. It takes
-// only the run row: promotion re-checks the status on that same row.
+// CancelQueuedRun settles a queued run and its task before publishing the
+// cancellation. Promotion re-checks the Run's status under the same row lock.
 func (r *RunsRepo) CancelQueuedRun(id string) (bool, error) {
 	cancelled := false
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
@@ -557,8 +557,19 @@ func (r *RunsRepo) CancelQueuedRun(id string) (bool, error) {
 		if row.Status != "queued" {
 			return nil
 		}
+		if err := tx.Model(&runRow{}).Where("id = ?", id).Updates(map[string]any{
+			"status": "cancelled", "admission_state": "unstarted",
+			"revision": gorm.Expr("revision + 1"), "updated_at": time.Now().UTC(),
+		}).Error; err != nil {
+			return err
+		}
+		run := runFromRow(row)
+		run.Status = "cancelled"
+		if err := r.persistTerminalTaskStatus(tx, run); err != nil {
+			return err
+		}
 		cancelled = true
-		return tx.Model(&runRow{}).Where("id = ?", id).Updates(map[string]any{"status": "cancelled", "admission_state": "unstarted", "revision": gorm.Expr("revision + 1"), "updated_at": time.Now().UTC()}).Error
-	})
-	return cancelled, err
+		return nil
+	}, r.admissionTxOptions()...)
+	return cancelled && err == nil, err
 }

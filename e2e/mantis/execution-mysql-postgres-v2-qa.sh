@@ -433,7 +433,7 @@ if [[ -n $relational_contract ]]; then
     export MANTIS_EXECUTION_TEST_INSIGHT_REPLAY_POSTGRES_DSN="$contract_postgres_dsn"
   elif [[ $mode == execution-continuity ]]; then
     phase=continuity-schemas
-    packages=(./internal/httpapi ./cmd/agentflow ./internal/repo)
+    packages=(./internal/httpapi ./cmd/agentflow ./internal/repo ./internal/engine)
     tests=(TestRelationalExecutionContinuity TestMySQLRunnerRejectsExpiredAndPriorLeaseWrites TestMySQLExecutionReleaseLifecycle)
     tests+=(TestPostgresArtifactBlobInterruptedUpload TestPostgresExecutionRunPages TestPostgresWorkspaceCheckpointChunks)
     tests+=(TestIssueHistoryUsesSelectedPostgres TestCatalogApprovalUsesSelectedPostgres
@@ -441,6 +441,7 @@ if [[ -n $relational_contract ]]; then
       TestIssueDispatchUsesSelectedPostgres TestConversationDeliveryUsesSelectedPostgres
       TestIssueClarifyUsesSelectedPostgres TestConversationWorkspaceUsesSelectedPostgres)
     tests+=(TestPostgresAntigravityRunnerModelProbeUsesSelectedAccount TestPostgresTrackerPublishUsesSelectedExecutionStores)
+    tests+=(TestPostgresRunRelationsUseSelectedExecutionStores)
     lease_db=mantis_test_mysql_continuity_lease
     audit_db=mantis_test_mysql_continuity_audit
     mysql_root_query "$(<"$scratch/source.cid")" >"$scratch/continuity-databases.log" 2>&1 <<SQL
@@ -453,7 +454,7 @@ SQL
     export MANTIS_EXECUTION_TEST_POSTGRES_CONTINUITY_DSN="$contract_postgres_dsn"
     # Continuity must start from an empty catalog. Keep write-heavy HTTP
     # contracts on separate, fully migrated databases in the same cluster.
-    for kind in ISSUE_HISTORY CATALOG; do
+    for kind in ISSUE_HISTORY CATALOG RUN_RELATIONS; do
       database="mantis_test_${kind,,}"
       docker_local 20s exec "$postgres" createdb -h "$postgres_home/socket" -p "$pg_port" \
         -U fixture_admin "$database" >>"$scratch/continuity-postgres-databases.log" 2>&1
@@ -559,7 +560,7 @@ packages = {"agentflow/internal/repo"}
 if mode not in {"repository-contracts", "repository-transactions"}:
     packages.add("agentflow/internal/httpapi")
 if mode == "execution-continuity":
-    packages.add("agentflow/cmd/agentflow")
+    packages.update({"agentflow/cmd/agentflow", "agentflow/internal/engine"})
 package_pass = Counter()
 test_pass = Counter()
 subtests = Counter()
@@ -608,6 +609,17 @@ elif mode == "execution-continuity":
         continuity = f"TestRelationalExecutionContinuity/{backend}"
         required_subtests.update((continuity, continuity + "/SelectedReplay", continuity + "/SelectedRuleReplayScope"))
     required_subtests.update(("TestPostgresExecutionRunPages/logs", "TestPostgresExecutionRunPages/telemetry"))
+    required_subtests.update(
+        f"TestPostgresRunRelationsUseSelectedExecutionStores/{name}" for name in (
+            "pass_updates_selected_links", "alternate_lifecycle_supplies_its_issue_store",
+            "selected_closed_issue_blocks_control", "primary_closed_issue_does_not_block_retry",
+            "task_owned_by_another_run_stays_intact", "moved_selected_issue_blocks_control",
+            "worker_failure_persists_task_without_an_HTTP_read", "queued_cancellation_persists_task_without_an_HTTP_read",
+            "terminal_outcome_cannot_change_a_task_after_its_issue_moved",
+            "late_projection_cannot_reverse_a_terminal_result", "delivery", "delivery-moved", "delivery-reopened",
+            "delete_preserves_terminal_outcome_in_selected_store",
+        )
+    )
 missing_subtests = sorted(test for test in required_subtests if subtests[test] != 1)
 passed = (status == "0" and package_pass == Counter(packages) and test_pass == Counter(expected)
           and not failed and not skipped and not missing_subtests)

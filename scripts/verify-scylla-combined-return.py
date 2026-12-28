@@ -37,6 +37,7 @@ FAILURE_CATEGORIES = re.compile(
     r"combined SQL 067 (?:api|worker) startup exited: (?:process-context-ended|runtime-session|runtime-authority|"
     r"unexpected-source-account|unexpected-source-credentials|source-fence|predecessor-connection|access-denied|"
     r"permission-denied|missing-file|uncategorized)|"
+    r"panic: test timed out after [0-9]+m(?:[0-9]+s)?|"
     r"cutover fixture timed out waiting for combined SQL 067 (?:api|worker) listener|"
     r"combined SQL 067 did not prove role refusal before API startup|"
     r"combined SQL 067 Run reached [a-z_]+ before review|"

@@ -63,12 +63,14 @@ class CombinedReturnVerdictTests(unittest.TestCase):
                 "SQL067_PHASE wrong-role-refused",
                 "SQL067_PHASE api-start",
                 "combined SQL 067 api startup exited: source-fence placeholder-secret",
+                "panic: test timed out after 20m0s",
                 "could not restore predecessor fixture relation run_logs (MySQL error 3105) placeholder-secret",
             ],
         )
         self.assertFalse(result["passed"])
         self.assertEqual(result["runtime_phases"], ["wrong-role-refused", "api-start"])
         self.assertIn("combined SQL 067 api startup exited: source-fence", result["failure_categories"])
+        self.assertIn("panic: test timed out after 20m0s", result["failure_categories"])
         self.assertNotIn("placeholder-secret", str(result))
 
 

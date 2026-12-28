@@ -2021,7 +2021,9 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 1. 在 ScyllaDB 停写且两套 MySQL 前置库冻结后，运行 `plan-scylladb-cutover-execution-return` 和 `archive-scylladb-cutover-execution-return`。复核原生行、两个运行范围的项目成员、负责人和审批人，并把校验值绑定同一份经审核的私有归档。
 2. 使用 `plan-scylladb-cutover-execution-mysql` 绑定普通行、家族行及谱系，按 SQL 059 的 `(run_id, id)` 保留原产物。旧运行以已归档的冻结快照为准，保留原遥测字段。原生内联工作流保存在 Run 快照中。
 3. 在隔离 MySQL 用独立只读账号运行 `verify-scylladb-cutover-execution-mysql-authority`。核对项目成员和历史账号、原工作流修订及联合清单的摘要。删除一个普通运行引用的旧修订时，联合核验应拒绝，家族范围的核验仍可独立重放。
-4. 联合清单记录仍需需求锚点、检查点或结算证据的运行。正式回迁还需把两类业务行绑定到同一受审计的目标事务，复核已有历史，并在回滚验证后完成真实 API 和 Worker 重启及新写入。
+4. `verify-scylladb-cutover-execution-mysql-authority` 返回联合清单的 `projectionSha256` 和目标权限的 `authoritySha256`。用两者分别核对 `FAMILY_RETURN_PROJECTION_SHA256` 和 `FAMILY_TARGET_AUTHORITY_SHA256`。源端 `seal-scylladb-cutover-family-return` 在原不可逆停写凭证中登记联合清单范围，独立核验按原计划、归档和清单重放。已经按家族清单封存的源库会拒绝改用联合摘要。
+5. 继续使用 SQL 066 暂存、独立核验和中止，使用 SQL 067 事务写入、仓储读回和精确回滚。每一步重算联合清单并核对独立 MySQL 权限、源端停写和目标账本。联合写入仍要求普通 Run 和 Runner 历史完整。需要原生 Issue 锚点或检查点的运行，以及没有对应 SQL 历史的派发预留状态，应先补齐源证据及目标表示。
+6. 完整验收继续复核原库已有历史，验证真实 API 和 Worker 重启及接管后的新写入，核对回滚和最终同提交的发布证据。
 
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 

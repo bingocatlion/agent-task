@@ -1,0 +1,48 @@
+{
+  "sourceCommit": "6b84ce94453b15f7cec7fe953b4415e925053777",
+  "job": "https://github.com/bingocatlion/agent-task/actions/runs/52249452360/job/161577527721",
+  "artifact": {
+    "id": 18032801200,
+    "archiveSHA256": "a9875c1b0d09379444f894c39edff6f99b98b6abf357030f38b5c25dd75fed26",
+    "verified": true
+  },
+  "test": "TestMySQLScyllaIssueDispatchReportHistory",
+  "fixtureExit": 1,
+  "checkpoints": {
+    "historical_insight": true,
+    "same_runner": true,
+    "ordinary_runtime": true,
+    "report_directory": true,
+    "report_scope": true,
+    "insight": true,
+    "family_plan": true,
+    "family_runtime": true,
+    "family_return_plan": true,
+    "family_return_archive": true,
+    "family_mysql_authority": false,
+    "ordinary_mysql_projection": true,
+    "ordinary_mysql_runner_history": true,
+    "execution_mysql_projection": true,
+    "execution_mysql_authority": false,
+    "family_mysql_repository": false,
+    "family_mysql_rows": false,
+    "family_mysql_archive_stored": false,
+    "family_mysql_stage": false,
+    "family_source_fence": false,
+    "family_runner_history": true,
+    "family_mysql_projection": true,
+    "native_report": true,
+    "scoped_run_census": true,
+    "original_runs": true,
+    "mixed_insight": true,
+    "business_report": true
+  },
+  "ordinaryCLICoveredBlocks": 113,
+  "cleanup": {
+    "authorityExit": 0,
+    "fixtureExit": 0,
+    "ownedContainersRemaining": 0,
+    "ownedNetworksRemaining": 0
+  },
+  "outcome": "Source ordinary and family projections matched the archived evidence. The target authority receipt and materialization checks were absent. The artifact did not preserve the database rejection reason."
+}

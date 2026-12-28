@@ -202,6 +202,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 		return [2]int{parent.Revision, child.Revision}
 	}
 	priorRevisions := readOld()
+	t.Log("SQL067_PHASE historical-family-readable")
 	var bind struct{ Code string }
 	call(http.MethodPost, "/api/runners/bind-codes", nil, &bind, http.StatusOK)
 	if bind.Code == "" {
@@ -225,6 +226,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 		return false
 	})
 	call(http.MethodPut, "/api/runners/"+runnerID+"/shared-projects", map[string][]string{"projectIds": {project}}, nil, http.StatusOK)
+	t.Log("SQL067_PHASE runner-enrolled")
 	dispatch := func(key string) map[string]string {
 		return map[string]string{"projectId": project, "workflowId": workflow, "dispatchKey": key, "runnerId": runnerID}
 	}
@@ -235,6 +237,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 		if run.ID == "" || run.ExecutionContext.ExecutionRunnerID != runnerID {
 			t.Fatal("combined SQL 067 did not persist the selected Runner on the new dispatch")
 		}
+		t.Log("SQL067_PHASE dispatch-created")
 		path := "/api/runs/" + run.ID
 		awaitCutoverFixture(t, ctx, "combined SQL 067 real Runner output", func() bool {
 			runner.runningLog(t)
@@ -251,17 +254,26 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 		review := run.Nodes["review"]
 		call(http.MethodPost, path+"/approve", domain.HumanDecision{NodeID: "review", Context: "SQL 067 Runner acceptance",
 			Expected: &domain.NodeDecisionExpectation{Status: review.Status, Attempt: review.Attempt, ReworkCount: review.ReworkCount}}, nil, http.StatusOK)
+		t.Log("SQL067_PHASE approval-committed")
 		awaitCutoverFixture(t, ctx, "combined SQL 067 approved Run and cleanup", func() bool {
 			call(http.MethodGet, path, nil, &run, http.StatusOK)
 			if run.Status != "succeeded" || run.Nodes["review"] == nil || run.Nodes["review"].Approval == nil || run.Nodes["review"].Approval.UserID != myScyllaFixtureUser {
 				return false
 			}
-			var cleaned bool
-			if err := target.admin.QueryRowContext(ctx, `SELECT workspace_cleaned_at IS NOT NULL FROM runs WHERE id=?`, run.ID).Scan(&cleaned); err != nil {
+			var cleaned, checkpoint bool
+			var admission, cleanupTask string
+			err := target.admin.QueryRowContext(ctx, `SELECT workspace_cleaned_at IS NOT NULL, COALESCE(admission_state,''),
+				EXISTS (SELECT 1 FROM run_workspace_checkpoints WHERE run_id=? AND saved_at IS NOT NULL AND lease_until IS NULL AND archive_chunks>0),
+				COALESCE((SELECT status FROM runner_tasks
+				WHERE JSON_UNQUOTE(JSON_EXTRACT(payload,'$.runId'))=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.action'))=?
+				ORDER BY created_at DESC,id DESC LIMIT 1),'') FROM runs WHERE id=?`, run.ID, run.ID, domain.RunnerTaskActionCleanupRun, run.ID).
+				Scan(&cleaned, &admission, &checkpoint, &cleanupTask)
+			if err != nil {
 				t.Fatalf("combined SQL 067 Run cleanup could not be read: %T", err)
 			}
-			return cleaned
+			return cleaned && checkpoint && cleanupTask == domain.RunnerTaskSuccess && (admission == "released" || admission == "unstarted")
 		})
+		t.Log("SQL067_PHASE checkpoint-and-cleanup-verified")
 		return run
 	}
 	first := execute("sql067-proof-1")

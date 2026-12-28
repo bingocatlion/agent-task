@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -233,6 +234,25 @@ func testScyllaFamilyRuntimeSessions(t *testing.T, target reverseCandidateFixtur
 	if created, fresh, err := apiStore.CreateDispatchedRun(run, dispatch); err != nil || !fresh || created.ID != newRun {
 		t.Fatalf("combined API did not commit a new dispatch: %v", err)
 	}
+	checkpointAt := time.Now().UTC()
+	if _, err := workerStore.BeginWorkspaceCheckpointSave(original.ID, checkpointAt); !errors.Is(err, executionstorage.ErrScyllaMySQLRuntimeAuthority) {
+		t.Fatalf("combined Worker could alter the predecessor checkpoint: %v", err)
+	}
+	var denied *mysql.MySQLError
+	if _, err := apiStore.BeginWorkspaceCheckpointSave(newRun, checkpointAt); !errors.As(err, &denied) || denied.Number != 1142 {
+		t.Fatalf("combined API checkpoint write did not return MySQL permission denial: %v", err)
+	}
+	lease, err := workerStore.BeginWorkspaceCheckpointSave(newRun, checkpointAt)
+	if err != nil {
+		t.Fatalf("combined Worker could not claim the new workspace checkpoint: %v", err)
+	}
+	const checkpoint = "combined runtime checkpoint bytes"
+	if err := workerStore.SaveWorkspaceCheckpointStream(newRun, lease, checkpointAt, strings.NewReader(checkpoint)); err != nil {
+		t.Fatalf("combined Worker could not save the new workspace checkpoint: %v", err)
+	}
+	if err := workerStore.FinishWorkspaceCheckpointSave(newRun, lease, checkpointAt, checkpointAt, ""); err != nil {
+		t.Fatalf("combined Worker could not release its checkpoint lease: %v", err)
+	}
 	apiStore.Close()
 	workerStore.Close()
 	apiStore, workerStore = open(apiDSN, "api"), open(workerDSN, "worker")
@@ -247,8 +267,17 @@ func testScyllaFamilyRuntimeSessions(t *testing.T, target reverseCandidateFixtur
 	if apiStore.EngineInstanceControlURL("combined-worker-1") != workerURL {
 		t.Fatal("reopened API did not read the original Worker heartbeat")
 	}
+	archive, err := apiStore.OpenWorkspaceCheckpointArchive(newRun)
+	if err != nil {
+		t.Fatalf("reopened API could not read the preserved workspace: %v", err)
+	}
+	content, readErr := io.ReadAll(io.LimitReader(archive, 1024))
+	if closeErr := archive.Close(); readErr != nil || closeErr != nil || string(content) != checkpoint {
+		t.Fatalf("reopened API did not read the exact checkpoint bytes: %v %v", readErr, closeErr)
+	}
 	if err := workerStore.DeleteEngineInstance("combined-worker-1"); err != nil {
 		t.Fatalf("reopened Worker could not remove its old heartbeat: %v", err)
 	}
 	t.Log("SCYLLA_FAMILY_MYSQL_RUNTIME_SESSIONS verified TLS, role and source refusal, original dispatch, new write and reopened stores")
+	t.Log("SCYLLA_FAMILY_MYSQL_RUNTIME_CHECKPOINT verified Worker-only lease and chunks, protected history and API read after reopening")
 }

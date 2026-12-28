@@ -65,12 +65,10 @@ func newScyllaMySQLFirstWriteGrantManifest(i ScyllaMySQLOrdinaryReturnIntent, ca
 	}
 	workerMutations := firstWriteWorkerMutations
 	if checkpoints {
-		if !slices.Contains(tables, "run_workspace_checkpoints") || !slices.Contains(tables, "run_workspace_checkpoint_chunks") {
+		workerMutations = scyllaCheckpointWorkerMutations(tables)
+		if workerMutations == nil {
 			return zero, errFirstWriteGrantRelease
 		}
-		workerMutations = maps.Clone(workerMutations)
-		workerMutations["run_workspace_checkpoints"] = []string{"INSERT", "UPDATE"}
-		workerMutations["run_workspace_checkpoint_chunks"] = []string{"INSERT", "DELETE"}
 	}
 	tables = append(tables, mySQLExecutionReleaseHistory, scyllaMySQLActivationBaselineTable, scyllaMySQLOrdinaryReturnTable, scyllaMySQLFirstWriteTable)
 	slices.Sort(tables)
@@ -122,6 +120,16 @@ var firstWriteAPIMutations = map[string][]string{
 var firstWriteWorkerMutations = map[string][]string{
 	"engine_instances": {"INSERT", "UPDATE", "DELETE"},
 	"run_asset_pins":   {"INSERT", "UPDATE"},
+}
+
+func scyllaCheckpointWorkerMutations(tables []string) map[string][]string {
+	if !slices.Contains(tables, "run_workspace_checkpoints") || !slices.Contains(tables, "run_workspace_checkpoint_chunks") {
+		return nil
+	}
+	worker := maps.Clone(firstWriteWorkerMutations)
+	worker["run_workspace_checkpoints"] = []string{"INSERT", "UPDATE"}
+	worker["run_workspace_checkpoint_chunks"] = []string{"INSERT", "DELETE"}
+	return worker
 }
 
 func catalogContainsFirstWriteTables(tables []string) bool {

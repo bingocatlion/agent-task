@@ -93,7 +93,8 @@ def verdict(proof, status, fixture):
         "skipped": skipped, "failed": failed, "checks": checks, "unexpected_terminal": other_terminal,
         "cleaned_up": cleaned, "removed_mysql_containers": removed_count,
         "cleanup_receipts": sorted(required_cleanup & cleanup_lines),
-        "runtime_phases": re.findall(r"\bSQL067_PHASE (wrong-role-refused|(?:api|worker)-(?:start|listening))\b", test_log),
+        "runtime_phases": re.findall(r"\bSQL067_PHASE (wrong-role-refused|(?:api|worker)-(?:start|listening)|"
+                                     r"historical-family-readable|runner-enrolled|dispatch-created|approval-committed|checkpoint-and-cleanup-verified)\b", test_log),
         "fixture_progress": [name for name, marker in PROGRESS.items() if marker in test_log],
         "fixture_locations": [] if passed else list(dict.fromkeys(FIXTURE_LOCATIONS.findall(test_log))),
         "failure_categories": [] if passed else sorted(set(FAILURE_CATEGORIES.findall(test_log))),

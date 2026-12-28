@@ -69,6 +69,10 @@ func TestScyllaFamilyRuntimeGrantsKeepJournalReadOnly(t *testing.T) {
 			intent.CatalogTables = append(intent.CatalogTables, table)
 		}
 	}
+	if _, err := PlanScyllaMySQLFamilyRuntimeGrants(intent, candidate); !errors.Is(err, ErrScyllaMySQLFamilyRuntimeAuthority) {
+		t.Fatalf("runtime grant plan without checkpoint storage: %v", err)
+	}
+	intent.CatalogTables = append(intent.CatalogTables, "run_workspace_checkpoints", "run_workspace_checkpoint_chunks")
 	plan, err := PlanScyllaMySQLFamilyRuntimeGrants(intent, candidate)
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +89,10 @@ func TestScyllaFamilyRuntimeGrantsKeepJournalReadOnly(t *testing.T) {
 	assertGrant(plan.API, "run_dispatch_keys", "INSERT", "SELECT", "UPDATE")
 	assertGrant(plan.Worker, "run_dispatch_keys", "SELECT")
 	assertGrant(plan.Worker, "engine_instances", "DELETE", "INSERT", "SELECT", "UPDATE")
+	assertGrant(plan.API, "run_workspace_checkpoints", "SELECT")
+	assertGrant(plan.API, "run_workspace_checkpoint_chunks", "SELECT")
+	assertGrant(plan.Worker, "run_workspace_checkpoints", "INSERT", "SELECT", "UPDATE")
+	assertGrant(plan.Worker, "run_workspace_checkpoint_chunks", "DELETE", "INSERT", "SELECT")
 	pin := strings.Repeat("a", 64)
 	applied := ScyllaMySQLFamilyMaterializationReceipt{Kind: familyMaterializationKind, Version: 1, StageSHA256: pin, AppliedAt: time.Now().UTC()}
 	materialization, err := mysqlReverseReceiptSHA256(applied)
@@ -121,6 +129,26 @@ func TestScyllaFamilyRuntimeGrantsKeepJournalReadOnly(t *testing.T) {
 				t.Fatalf("runtime role returned %q with %v, want %v", grant.Role, err, attempt.want)
 			}
 		})
+	}
+	previous := plan
+	previous.Version = 1
+	previous.Worker.Tables = slices.Clone(plan.Worker.Tables)
+	for i, table := range previous.Worker.Tables {
+		if table.Table == "run_workspace_checkpoints" || table.Table == "run_workspace_checkpoint_chunks" {
+			previous.Worker.Tables[i].Privileges = []string{"SELECT"}
+		}
+	}
+	legacy := journal
+	legacy.authority.GrantManifestSHA256, err = mysqlReverseReceiptSHA256(previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacySHA, err := mysqlReverseReceiptSHA256(legacy.authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scyllaMySQLFamilyRuntimeRole(legacy, "worker", legacySHA, pin, identity, intent.WorkerAccount, intent.CatalogTables); !errors.Is(err, ErrScyllaMySQLFamilyRuntimeAuthority) {
+		t.Fatalf("old checkpoint read-only authority was unexpectedly accepted: %v", err)
 	}
 	slices.Reverse(intent.CatalogTables)
 	reversed, err := PlanScyllaMySQLFamilyRuntimeGrants(intent, candidate)

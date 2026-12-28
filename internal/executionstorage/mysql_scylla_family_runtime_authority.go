@@ -44,8 +44,8 @@ type ScyllaMySQLFamilyRuntimeGrants struct {
 	Worker  ScyllaMySQLFirstWriteRoleGrants `json:"worker"`
 }
 
-// PlanScyllaMySQLFamilyRuntimeGrants reuses the ordinary execution grant
-// profile while granting only SELECT on the SQL 067 terminal journal.
+// PlanScyllaMySQLFamilyRuntimeGrants includes the Worker mutations required to
+// save a workspace before cleanup. Both roles can only read the SQL 067 journal.
 func PlanScyllaMySQLFamilyRuntimeGrants(intent ScyllaMySQLFamilyRuntimeIntent, candidate MySQLReverseCandidate) (ScyllaMySQLFamilyRuntimeGrants, error) {
 	if candidate.validate() != nil || !distinctScyllaFamilyRuntimeAccounts(candidate, intent.APIAccount, intent.WorkerAccount) {
 		return ScyllaMySQLFamilyRuntimeGrants{}, ErrScyllaMySQLFamilyRuntimeAuthority
@@ -58,6 +58,10 @@ func planScyllaMySQLFamilyRuntimeGrants(catalog []string, api, worker string) (S
 	if !catalogContainsFirstWriteTables(catalog) {
 		return plan, ErrScyllaMySQLFamilyRuntimeAuthority
 	}
+	workerMutations := scyllaCheckpointWorkerMutations(catalog)
+	if workerMutations == nil {
+		return plan, ErrScyllaMySQLFamilyRuntimeAuthority
+	}
 	tables := append(slices.Clone(catalog), mySQLExecutionReleaseHistory, ScyllaMySQLFamilyReturnRowsTable)
 	for _, table := range catalog {
 		if !scyllaMySQLBusinessTablePattern.MatchString(table) || strings.HasPrefix(table, "execution_") || table == mySQLExecutionReleaseHistory {
@@ -65,12 +69,12 @@ func planScyllaMySQLFamilyRuntimeGrants(catalog []string, api, worker string) (S
 		}
 	}
 	slices.Sort(tables)
-	plan.Version = 1
+	plan.Version = 2
 	plan.API = ScyllaMySQLFirstWriteRoleGrants{Role: "api", Account: api, TLS: "required"}
 	plan.Worker = ScyllaMySQLFirstWriteRoleGrants{Role: "worker", Account: worker, TLS: "required"}
 	for _, table := range slices.Compact(tables) {
 		plan.API.Tables = append(plan.API.Tables, firstWriteTableGrant(table, firstWriteAPIMutations))
-		plan.Worker.Tables = append(plan.Worker.Tables, firstWriteTableGrant(table, firstWriteWorkerMutations))
+		plan.Worker.Tables = append(plan.Worker.Tables, firstWriteTableGrant(table, workerMutations))
 	}
 	return plan, nil
 }

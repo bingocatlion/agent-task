@@ -1,0 +1,32 @@
+{
+  "source_commit": "49f7fc2628349741831d154f17b7199ef9d791dd",
+  "run": 52345572103,
+  "platform_status": "completed",
+  "platform_conclusion": "failure",
+  "jobs": {
+    "success": 103,
+    "failure": 2
+  },
+  "failed_jobs": [
+    {
+      "name": "Go statement coverage",
+      "id": 161925939425,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52345572103/job/161925939425"
+    },
+    {
+      "name": "platform-required",
+      "id": 161928734740,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52345572103/job/161928734740"
+    }
+  ],
+  "coverage_job": 161925939425,
+  "covered_statements": 144608,
+  "total_statements": 171428,
+  "required_statements": 145371,
+  "required_percent": 84.8,
+  "additional_statements_required": 763,
+  "statement_coverage_percent": 84.3549,
+  "artifact_id": 18073619570,
+  "artifact_digest": "sha256:6e76371529fa28e6a80d5a9246b3c42b2509d5d09c8a0bf84a25a20d20e90219",
+  "coverage_verified": true
+}

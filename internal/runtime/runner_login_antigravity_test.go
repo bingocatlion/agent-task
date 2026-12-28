@@ -86,6 +86,60 @@ func agyFileLoginFixture(t *testing.T) string {
 	return path
 }
 
+func TestAntigravityRunnerLoginReusesAgentPrivateHome(t *testing.T) {
+	for _, driver := range []string{"native", "docker"} {
+		t.Run(driver, func(t *testing.T) {
+			source := agyFileLoginFixture(t)
+			workspace := t.TempDir()
+			var sandbox Sandbox = &localSandbox{workspace: workspace, driver: driver}
+			if driver == "docker" {
+				sandbox = &dockerSandbox{workspace: workspace}
+			}
+			command := CommandSpec{Provider: AgentCLIAntigravity, PrivateHome: true, PrivateHomeKey: AgentCLIPrivateHomeKey(AgentCLIAntigravity, "reviewer")}
+			name := PrivateHomeName(command)
+			privateRoot := filepath.Join(workspace, ".agentflow", "private-home", name)
+			agentDir := filepath.Join(privateRoot, ".gemini", "antigravity-cli")
+			if err := os.MkdirAll(agentDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			const mcpConfig = `{"mcpServers":{}}`
+			mcpFile := filepath.Join(privateRoot, "mcp.json")
+			if err := os.WriteFile(mcpFile, []byte(mcpConfig), 0600); err != nil {
+				t.Fatal(err)
+			}
+			env, cleanup, err := PrepareRunnerAgentCLILogin(sandbox, command)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantHome := privateRoot
+			wantTmp := filepath.Join(workspace, ".agentflow", "tmp", name)
+			if driver == "docker" {
+				wantHome = "/workspace/.agentflow/private-home/" + name
+				wantTmp = "/workspace/.agentflow/tmp/" + name
+			}
+			if env["HOME"] != wantHome || env["TMPDIR"] != wantTmp || env["SSH_CONNECTION"] == "" {
+				t.Fatal("account login did not use the prepared agent home and sandbox-local temp directory")
+			}
+			staged := filepath.Join(agentDir, antigravityTokenFile)
+			if got, err := os.ReadFile(staged); err != nil || !sameAgyFixtureJSON(got, []byte(agyOriginalLogin)) {
+				t.Fatal("machine account was not staged in the prepared agent home")
+			}
+			if err := cleanup(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(staged); !os.IsNotExist(err) {
+				t.Fatal("staged account credential survived cleanup")
+			}
+			if got, err := os.ReadFile(mcpFile); err != nil || string(got) != mcpConfig {
+				t.Fatal("account cleanup changed the agent's existing MCP configuration")
+			}
+			if got, err := os.ReadFile(source); err != nil || !sameAgyFixtureJSON(got, []byte(agyOriginalLogin)) {
+				t.Fatal("starting and closing the invocation changed the host login")
+			}
+		})
+	}
+}
+
 func TestAntigravityRunnerLoginLifecycle(t *testing.T) {
 	source := agyFileLoginFixture(t)
 	root := t.TempDir()

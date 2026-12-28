@@ -890,10 +890,16 @@ jobs:
           cmp -s "$docker_workspace/containers-before.txt" "$docker_workspace/containers-clean.txt"
           jq -e --arg source "$GITHUB_SHA" --arg profile "$docker_workspace_sha" '
             .status == "passed" and .source_commit == $source and .coverage_sha256 == $profile and
-            .cases == ["TestConversationWorkspaceOpenPreparesRunnerBeforeListing", "TestConversationWorkspaceOpensBindsAndIsReused",
-              "TestDeletingConversationRemovesItsWorkspace", "TestDockerSandboxResourceLimitsOnLiveDaemon",
-              "TestPersonalWorkspaceDockerWritesAndPublishes", "TestRoleDeliverablesAreCollectedWhenTheDispatchEnds",
-              "TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount", "TestSOPReusesConversationCheckoutInDocker",
+            .cases == [
+              "TestAntigravityRunnerLoginReusesAgentPrivateHome", "TestConversationWorkspaceOpenPreparesRunnerBeforeListing",
+              "TestConversationWorkspaceOpensBindsAndIsReused", "TestDeletingConversationRemovesItsWorkspace",
+              "TestDockerSOPUsesCLIExecutableByTaskUser", "TestDockerSandboxResourceLimitsOnLiveDaemon",
+              "TestDockerWorkspacePreviewServiceOutlivesConversation", "TestDockerWorkspaceRecoversExternallyStoppedOrRemovedContainer",
+              "TestDockerWorkspaceRecreatesLegacyMaskedContainer", "TestDockerWorkspaceScriptPreservesNonRootUser",
+              "TestDockerWorkspaceScriptsAndAgentsShareEnvironment", "TestPersonalWorkspaceDockerWritesAndPublishes",
+              "TestPrepareRepositoryRetainsCreatedWorkBranch", "TestRoleDeliverablesAreCollectedWhenTheDispatchEnds",
+              "TestRunnerDockerWorkspaceControlsPreviewService", "TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount",
+              "TestRunnerWorkspacePreviewRequiresReusableFrozenSandbox", "TestSOPReusesConversationCheckoutInDocker",
               "TestSOPReusesRunnerConversationCheckoutInDocker", "TestWorkspacePreparationRefreshesIdleLegacyDocker",
               "TestWorkspaceTerminalDockerBashPromptAndTabCompletion", "TestWorkspaceTerminalDockerRealPTY"]
           ' "$docker_workspace/docker-workspace-proof.json"

@@ -33,6 +33,7 @@ func testScyllaFamilyRuntimeAuthority(t *testing.T, target reverseCandidateFixtu
 		}
 		config.User, config.Passwd = name, rand.Text()
 		target.exec(t, "CREATE USER "+account+" IDENTIFIED BY '"+config.Passwd+"' ACCOUNT LOCK")
+		target.exec(t, "GRANT SHOW DATABASES ON *.* TO "+account)
 		for _, scope := range []string{database + ".*", "performance_schema.threads", "performance_schema.replication_connection_configuration"} {
 			target.exec(t, "GRANT SELECT ON "+scope+" TO "+account)
 		}
@@ -77,8 +78,8 @@ func testScyllaFamilyRuntimeAuthority(t *testing.T, target reverseCandidateFixtu
 	}
 	target.exec(t, "ALTER USER "+writer+" ACCOUNT UNLOCK")
 	target.exec(t, "GRANT UPDATE ON "+journal+" TO "+worker)
-	if _, err := process(writerDSN, true, source); err == nil {
-		t.Fatal("runtime authority accepted a Worker that can change the journal")
+	if _, err := process(writerDSN, true, source); err == nil || !strings.Contains(err.Error(), "exact locked API and Worker grants") {
+		t.Fatalf("runtime authority did not identify the Worker's excess journal privilege: %v", err)
 	}
 	target.exec(t, "REVOKE UPDATE ON "+journal+" FROM "+worker)
 	if _, err := process(writerDSN, true, lateRefusal); !errors.Is(err, refused) {

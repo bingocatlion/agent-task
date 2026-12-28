@@ -1,0 +1,42 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "sourceCommit": "71c8e3fe8070df09b5e3c746da0dc30a4c3946b1",
+  "sourceTree": "0f2ff089f2d316ea4fb66c238baa3850bd48437a",
+  "workflowCommit": "1348353805b7c319d30694ecab02c94bb9ac9784",
+  "runId": 52282376327,
+  "platform": "linux/arm64",
+  "scyllaImage": "scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e",
+  "mysqlImage": "mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a",
+  "protectedRollback": {
+    "jobId": 161686154284,
+    "artifactId": 18045807349,
+    "artifactSHA256": "ff1e945f4d78dffafeae78eaa0fac60a88083382576b719f3f9f70e5dcf02ef0",
+    "status": "passed",
+    "verifiedWitnesses": 31,
+    "skipped": 0,
+    "failed": 0,
+    "testExit": 0,
+    "harnessExit": 0,
+    "cleanupExit": 0,
+    "evidence": [
+      "Native v46 family, ordinary Runner history, and deleted dispatch",
+      "Permanent source fence and independent target authority",
+      "Exact frozen MySQL predecessor and combined materialization readback",
+      "Drift refusal, exact replay, rollback preserving original rows, and archive abort"
+    ]
+  },
+  "liveProcesses": {
+    "jobId": 161686154280,
+    "artifactId": 18044229913,
+    "artifactSHA256": "3507df71a79e74c765c5f1a93fa4ea73568a43a10b1d1baddfbb2820cd1a5718",
+    "status": "failed_after_runtime_authorization",
+    "retainedHistoryVerified": true,
+    "runtimeAuthorizationVerified": true,
+    "runtimeProcessesVerified": false,
+    "testExit": 1,
+    "harnessExit": 1,
+    "cleanupExit": 0
+  },
+  "releaseQualification": "pending"
+}

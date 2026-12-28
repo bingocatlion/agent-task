@@ -2034,7 +2034,9 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 12. 进程启动须独立重核不可逆的源停写凭证和两套冻结 MySQL。每次建立目标 MySQL 连接时，通过 TLS 验证服务端，并核对物理库身份、终态裁决、账号及逐表权限。重启继续依据不可变裁决，保留首次恢复后正常写入的状态。
 13. 验收两个真实服务进程。核对迁回的原历史、Run ID、派发与审批证据，再执行新派发和 Runner 结算。重启后复核新旧记录。行为验收、精确回滚、整仓覆盖率及物理容量均需最终提交的证据。
 
-首轮双库夹具复制 `run_logs` 时直接写入了 MySQL 自动生成列，数据库返回 3105。测试没有进入 SQL 067 写入，已按原制品核对资源清理。修订夹具复制原可写字段并由 MySQL 从 `payload` 重新生成日志级别与遥测来源。当前同提交真库复验并行核对原历史保护回滚和目标启写后的真实进程。 [首轮回执](https://github.com/bingocatlion/agent-task/actions/runs/52277682074/job/161670423135) · [复验运行](https://github.com/bingocatlion/agent-task/actions/runs/52282376327)
+首轮双库夹具复制 `run_logs` 时直接写入了 MySQL 自动生成列，数据库返回 3105。测试没有进入 SQL 067 写入，已按原制品核对资源清理。修订夹具复制原可写字段并由 MySQL 从 `payload` 重新生成日志级别与遥测来源。随后从同一提交并行验收原历史保护回滚和目标启写后的真实进程。 [首轮回执](https://github.com/bingocatlion/agent-task/actions/runs/52277682074/job/161670423135) · [复验运行](https://github.com/bingocatlion/agent-task/actions/runs/52282376327)
+
+`71c8e3fe` 的双库回滚专项通过 31 项证据，确认两套历史合并、漂移拒绝、精确重放及回滚后原行仍在。配对启写试验确认联合历史及独立裁决，停在真实服务验收阶段。Platform 已登记原生回归、回滚和真实进程三项。相同提交的 ARM64 覆盖制品须绑定各自的通过结果与三套 MySQL 容器和 ScyllaDB 资源清理。 [认证双库验收回执](mantis-combined-mysql-predecessor-52282376327-receipt.json) · [CI 矩阵复验](https://github.com/bingocatlion/agent-task/actions/runs/52287755516)
 
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 

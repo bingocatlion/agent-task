@@ -185,21 +185,56 @@ func TestCutoverOrdinaryProjectionKeepsArchivedWorkflowRevision(t *testing.T) {
 	second.ID = "ordinary-run-b"
 	head, history := native(0, newHead), native(archived.Revision, archived)
 	runs := map[string]domain.Run{first.ID: first, second.ID: second}
-	workflows, err := cutoverOrdinaryWorkflowRevisions(runs, []ScyllaMySQLReverseNativeRow{head, history})
-	if err != nil || len(workflows) != 1 || workflows[0].Revision != archived.Revision || workflows[0].Nodes[0].Script != archived.Nodes[0].Script {
+	workflows, inline, err := cutoverOrdinaryWorkflowRevisions(runs, []ScyllaMySQLReverseNativeRow{head, history})
+	if err != nil || inline != 0 || len(workflows) != 1 || workflows[0].Revision != archived.Revision || workflows[0].Nodes[0].Script != archived.Nodes[0].Script {
 		t.Fatalf("ordinary history was displaced by the current workflow: %v", err)
 	}
-	if _, err := cutoverOrdinaryWorkflowRevisions(runs, []ScyllaMySQLReverseNativeRow{head}); !errors.Is(err, errCutoverFamilyWorkflow) {
+	legacy := first
+	legacy.ExecutionContext.WorkflowID, legacy.ExecutionContext.WorkflowVersion = "", 0
+	runs[first.ID] = legacy
+	if definitions, inline, err := cutoverOrdinaryWorkflowRevisions(runs, []ScyllaMySQLReverseNativeRow{head, history}); err != nil ||
+		inline != 0 || len(definitions) != 1 || definitions[0].Revision != archived.Revision ||
+		runs[first.ID].ExecutionContext.WorkflowID != "" || runs[first.ID].ExecutionContext.WorkflowVersion != 0 {
+		t.Fatalf("legacy Run did not keep its original context and frozen revision: %v", err)
+	}
+	inlineRun := legacy
+	inlineRun.WorkflowID, inlineRun.WorkflowSnapshot.ID = "inline-workflow", "inline-workflow"
+	inlineRun.WorkflowSnapshot.Version, inlineRun.WorkflowSnapshot.Revision = 0, 0
+	inlineRun.WorkflowSnapshot.PublishedRevision, inlineRun.WorkflowSnapshot.Status = 0, ""
+	runs[inlineRun.ID] = inlineRun
+	if definitions, inline, err := cutoverOrdinaryWorkflowRevisions(runs, []ScyllaMySQLReverseNativeRow{head, history}); err != nil ||
+		inline != 1 || len(definitions) != 1 || definitions[0].ID != archived.ID {
+		t.Fatalf("inline legacy workflow incorrectly required or created a catalog revision: %v", err)
+	}
+	inlineRun.WorkflowSnapshot.Status = "published"
+	if _, _, err := cutoverOrdinaryWorkflowRevisions(map[string]domain.Run{inlineRun.ID: inlineRun}, nil); !errors.Is(err, errCutoverFamilyWorkflow) {
+		t.Fatalf("accepted a claimed publication with no exact revision: %v", err)
+	}
+	runs[first.ID] = legacy
+	for name, context := range map[string]domain.TelemetryContext{
+		"partial":            {ProjectID: archived.ProjectID, WorkflowID: archived.ID},
+		"different workflow": {ProjectID: archived.ProjectID, WorkflowID: "other", WorkflowVersion: archived.Version},
+		"different version":  {ProjectID: archived.ProjectID, WorkflowID: archived.ID, WorkflowVersion: archived.Version + 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inconsistent := first
+			inconsistent.ExecutionContext = context
+			if _, _, err := cutoverOrdinaryWorkflowRevisions(map[string]domain.Run{first.ID: inconsistent}, []ScyllaMySQLReverseNativeRow{history}); !errors.Is(err, errCutoverFamilyWorkflow) {
+				t.Fatalf("accepted inconsistent workflow scope: %v", err)
+			}
+		})
+	}
+	if _, _, err := cutoverOrdinaryWorkflowRevisions(runs, []ScyllaMySQLReverseNativeRow{head}); !errors.Is(err, errCutoverFamilyWorkflow) {
 		t.Fatalf("current head satisfied an absent original revision: %v", err)
 	}
 	conflict := archived
 	conflict.Nodes = newHead.Nodes
-	if _, err := cutoverOrdinaryWorkflowRevisions(runs, []ScyllaMySQLReverseNativeRow{native(0, conflict), history}); !errors.Is(err, errCutoverFamilyWorkflow) {
+	if _, _, err := cutoverOrdinaryWorkflowRevisions(runs, []ScyllaMySQLReverseNativeRow{native(0, conflict), history}); !errors.Is(err, errCutoverFamilyWorkflow) {
 		t.Fatalf("conflicting archived workflow copies were accepted: %v", err)
 	}
 	second.ExecutionContext.ProjectID = "other-project"
 	runs[second.ID] = second
-	if _, err := cutoverOrdinaryWorkflowRevisions(runs, []ScyllaMySQLReverseNativeRow{history}); !errors.Is(err, errCutoverFamilyWorkflow) {
+	if _, _, err := cutoverOrdinaryWorkflowRevisions(runs, []ScyllaMySQLReverseNativeRow{history}); !errors.Is(err, errCutoverFamilyWorkflow) {
 		t.Fatalf("another project accepted the private archived workflow: %v", err)
 	}
 }

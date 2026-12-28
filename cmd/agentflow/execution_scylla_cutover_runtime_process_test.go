@@ -1071,7 +1071,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			ordinary.ImportedCommands < 1 || ordinary.FamilyCommands != prepared.RootRuns ||
 			ordinary.Relations["runs"] < 2 || ordinary.Relations["run_dispatch_keys"] != ordinary.Relations["runs"] ||
 			ordinary.Relations["run_artifact_blobs"] < 2 || len(ordinary.RowsSHA256) != 64 ||
-			ordinary.WorkflowRevisions < 1 || len(ordinary.WorkflowsSHA256) != 64 ||
+			ordinary.WorkflowRevisions < 1 || ordinary.InlineWorkflowRuns < 1 || len(ordinary.WorkflowsSHA256) != 64 ||
 			len(ordinary.RunnerRowsSHA256) != 64 || ordinary.RunnerRelations["runner_tasks"] < len(ordinaryTasks) ||
 			ordinary.RunnerRelations["runner_task_events"] < 2 || ordinary.Relations["run_logs"] < 2 {
 			t.Logf("Ordinary projection counts imported=%d family=%d runs=%d dispatch=%d blobs=%d tasks=%d events=%d logs=%d",
@@ -1089,6 +1089,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 					return err
 				}
 				var present = make(map[string]bool)
+				var legacyScope *domain.TelemetryContext
 				for _, row := range projection.Rows {
 					if row.Table == "runs" {
 						column := slices.Index(row.Columns, "id")
@@ -1100,15 +1101,29 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 							return errors.New("ordinary Run projection repeats or loses an identity")
 						}
 						present[id] = true
+						if id == historicalRunID {
+							scopeColumn := slices.Index(row.Columns, "execution_context")
+							if scopeColumn < 0 {
+								return errors.New("ordinary Run projection has no execution context column")
+							}
+							var scope domain.TelemetryContext
+							if err := json.Unmarshal(row.Values[scopeColumn].(json.RawMessage), &scope); err != nil {
+								return err
+							}
+							legacyScope = &scope
+						}
 					}
 				}
-				if !present[first.ID] || !present[second.ID] || present[parent.ID] || present[child.ID] {
+				if !present[first.ID] || !present[second.ID] || !present[historicalRunID] || present[parent.ID] || present[child.ID] {
 					return errors.New("ordinary Run projection changed the boundary between original ordinary and family runs")
 				}
-				for _, original := range historical {
-					if present[original.ID] {
-						return errors.New("ordinary Run projection duplicated historically imported SQL data")
-					}
+				if legacyScope == nil || legacyScope.RunID != historicalRunID ||
+					legacyScope.WorkflowID != "" || legacyScope.WorkflowVersion != 0 ||
+					historical[0].ExecutionContext.WorkflowID != "" || historical[0].ExecutionContext.WorkflowVersion != 0 {
+					return errors.New("ordinary MySQL projection changed the pre-v29 native Run workflow context")
+				}
+				if present[myScyllaFixtureRun] || present["run-sc-"+originalAddress] {
+					return errors.New("ordinary Run projection duplicated historically imported SQL data")
 				}
 				approvals := make(map[string]bool)
 				for _, row := range projection.Rows {

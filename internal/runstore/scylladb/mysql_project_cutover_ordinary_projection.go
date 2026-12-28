@@ -14,7 +14,7 @@ import (
 	"agentflow/internal/workflowstore"
 )
 
-const cutoverOrdinaryMySQLProjectionKind = "scylladb-mysql-cutover-ordinary-projection-v4"
+const cutoverOrdinaryMySQLProjectionKind = "scylladb-mysql-cutover-ordinary-projection-v5"
 
 type MySQLScyllaCutoverOrdinaryProjectionReceipt struct {
 	Kind                 string         `json:"kind"`
@@ -24,6 +24,7 @@ type MySQLScyllaCutoverOrdinaryProjectionReceipt struct {
 	RowsSHA256           string         `json:"rowsSha256"`
 	Relations            map[string]int `json:"relations"`
 	WorkflowRevisions    int            `json:"workflowRevisions"`
+	InlineWorkflowRuns   int            `json:"inlineWorkflowRuns"`
 	WorkflowsSHA256      string         `json:"workflowsSha256"`
 	RunnerRowsSHA256     string         `json:"runnerRowsSha256"`
 	RunnerRelations      map[string]int `json:"runnerRelations"`
@@ -127,11 +128,11 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLOrdinaryRows(planSHA2
 	if err := codec.projectCutoverRunArtifacts(ordinary, native[artifactBlobTable], native[artifactChunkTable]); err != nil {
 		return zero, fmt.Errorf("ordinary Run artifact projection: %w", err)
 	}
-	workflows, err := cutoverOrdinaryWorkflowRevisions(ordinary, native[workflowTable])
+	workflows, inline, err := cutoverOrdinaryWorkflowRevisions(ordinary, native[workflowTable])
 	if err != nil {
 		return zero, err
 	}
-	proof.WorkflowRevisions = len(workflows)
+	proof.WorkflowRevisions, proof.InlineWorkflowRuns = len(workflows), inline
 	proof.WorkflowsSHA256, err = hashMySQLScyllaReport(workflows)
 	if err != nil {
 		return zero, err
@@ -207,15 +208,31 @@ func projectCutoverOrdinaryRun(codec *scyllaReverseCodec, command runCommand, id
 	return run, false, nil
 }
 
-func cutoverOrdinaryWorkflowRevisions(runs map[string]domain.Run, rows []ScyllaMySQLReverseNativeRow) ([]domain.WorkflowDefinition, error) {
+func cutoverOrdinaryWorkflowRevisions(runs map[string]domain.Run, rows []ScyllaMySQLReverseNativeRow) ([]domain.WorkflowDefinition, int, error) {
 	ids := make(map[string]bool)
 	required := make(map[cutoverFamilyWorkflowKey]bool)
+	inline := make(map[string]bool)
 	for _, run := range runs {
-		snapshot := run.WorkflowSnapshot
-		if !validProjectID(run.WorkflowID) || run.WorkflowID != snapshot.ID ||
-			run.ExecutionContext.WorkflowID != run.WorkflowID || run.ExecutionContext.WorkflowVersion != snapshot.Version ||
-			snapshot.Version < 1 || snapshot.Revision < 1 {
-			return nil, fmt.Errorf("ordinary Run workflow projection: %w: Run workflow coordinates", errCutoverFamilyWorkflow)
+		snapshot, scope := run.WorkflowSnapshot, run.ExecutionContext
+		if !validProjectID(run.WorkflowID) || run.WorkflowID != snapshot.ID {
+			return nil, 0, fmt.Errorf("ordinary Run workflow projection: %w: Run workflow coordinates", errCutoverFamilyWorkflow)
+		}
+		// Earlier native submissions kept the coordinates only in the
+		// verified graph. Preserve that context while rejecting partial or
+		// inconsistent coordinates when a submitter supplied them.
+		legacy := scope.WorkflowID == "" && scope.WorkflowVersion == 0
+		if !legacy && (scope.WorkflowID != run.WorkflowID || scope.WorkflowVersion != snapshot.Version) {
+			return nil, 0, fmt.Errorf("ordinary Run workflow projection: %w: Run workflow coordinates", errCutoverFamilyWorkflow)
+		}
+		// The original offline Worker could submit a complete inline
+		// workflow. It has no published catalog revision to install.
+		if legacy && snapshot.Version == 0 && snapshot.Revision == 0 && snapshot.PublishedRevision == 0 &&
+			snapshot.Status == "" && !snapshot.Generic && snapshot.ProjectID == scope.ProjectID && len(snapshot.Nodes) > 0 {
+			inline[run.ID] = true
+			continue
+		}
+		if snapshot.Version < 1 || snapshot.Revision < 1 {
+			return nil, 0, fmt.Errorf("ordinary Run workflow projection: %w: invalid catalog revision", errCutoverFamilyWorkflow)
 		}
 		ids[snapshot.ID] = true
 		required[familyWorkflowKey(snapshot)] = true
@@ -227,22 +244,25 @@ func cutoverOrdinaryWorkflowRevisions(runs map[string]domain.Run, rows []ScyllaM
 		}
 		definition, present, err := cutoverFamilyWorkflowDefinition(row)
 		if err != nil {
-			return nil, fmt.Errorf("ordinary Run workflow projection: %w", err)
+			return nil, 0, fmt.Errorf("ordinary Run workflow projection: %w", err)
 		}
 		key := familyWorkflowKey(definition)
 		if !present || !required[key] {
 			continue
 		}
 		if prior, exists := selected[key]; exists && !workflowstore.SameRevision(prior, definition) {
-			return nil, fmt.Errorf("ordinary Run workflow projection: %w: conflicting copies of exact workflow revision", errCutoverFamilyWorkflow)
+			return nil, 0, fmt.Errorf("ordinary Run workflow projection: %w: conflicting copies of exact workflow revision", errCutoverFamilyWorkflow)
 		}
 		selected[key] = definition
 	}
 	for _, run := range runs {
+		if inline[run.ID] {
+			continue
+		}
 		definition, found := selected[familyWorkflowKey(run.WorkflowSnapshot)]
 		if !found || !matchesFamilyWorkflowRun(definition, run) {
-			return nil, fmt.Errorf("ordinary Run workflow projection: %w: missing or conflicting archived revision", errCutoverFamilyWorkflow)
+			return nil, 0, fmt.Errorf("ordinary Run workflow projection: %w: missing or conflicting archived revision", errCutoverFamilyWorkflow)
 		}
 	}
-	return sortedCutoverWorkflowDefinitions(selected), nil
+	return sortedCutoverWorkflowDefinitions(selected), len(inline), nil
 }

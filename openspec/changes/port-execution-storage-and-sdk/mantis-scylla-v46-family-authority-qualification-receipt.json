@@ -59,5 +59,74 @@
   "archive_to_target_end_to_end": false,
   "durable_source_fence": false,
   "exact_workflow_and_runner_transfer": false,
-  "target_stage_or_rollback_verified": false
+  "target_stage_or_rollback_verified": false,
+  "archive_to_target_account_authority": {
+    "source_commit": "db46cb19a0f6b2cdb9c36ef05c3f2c8f3e39db32",
+    "run_id": 52213459619,
+    "job_id": 161462528835,
+    "artifact_id": 18018406597,
+    "artifact_sha256": "b03eb92b788120ffb9f57b61683ffccdc08e5a7b0f7ecefb0128d20d920dabd3",
+    "scylla_image": "scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e",
+    "mysql_image": "mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a",
+    "checks": {
+      "historical_insight": true,
+      "same_runner": true,
+      "ordinary_runtime": true,
+      "report_directory": true,
+      "report_scope": true,
+      "insight": true,
+      "family_plan": true,
+      "family_runtime": true,
+      "family_return_plan": true,
+      "family_return_archive": true,
+      "family_mysql_authority": true,
+      "family_mysql_projection": true,
+      "native_report": true,
+      "scoped_run_census": true,
+      "original_runs": true,
+      "mixed_insight": true,
+      "business_report": true
+    },
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "passed": true
+  },
+  "workflow_and_runner_projection_candidate": {
+    "source_commit": "b204d1c009e1046042b27a236c0433188213dd3a",
+    "source_tree": "fc070790906b6101df1f2288928643637187cbe2",
+    "run_id": 52218386437,
+    "offline_runner_projection": "passed",
+    "authenticated_mysql_and_scylla": "in_progress",
+    "durable_source_fence": "open",
+    "target_stage_or_rollback_verified": false
+  },
+  "mysql_workflow_history_authority": {
+    "source_commit": "b204d1c009e1046042b27a236c0433188213dd3a",
+    "source_tree": "fc070790906b6101df1f2288928643637187cbe2",
+    "run_id": 52218386437,
+    "job_id": 161478278405,
+    "artifact_id": 18018709059,
+    "artifact_sha256": "7e3fa66528f8840ecb18519e53aff0393ec6167510bd152e541d990803728f83",
+    "tests": {
+      "TestScyllaFamilyMySQLAuthorityCommandInputs": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate": {
+        "run": 1,
+        "pass": 1
+      }
+    },
+    "mysql_image": "mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a",
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "passed": true
+  },
+  "cleanup_projection_candidate": {
+    "source_commit": "dd8896457c76559738a54f502b8c1fb1d54512de",
+    "source_tree": "adde87e05e72031fd30a5194efbecffe30c575cf",
+    "run_id": 52219422217,
+    "local_runner_cleanup_projection": "passed",
+    "authenticated_runner_archive_to_mysql": "in_progress"
+  }
 }

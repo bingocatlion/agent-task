@@ -54,8 +54,10 @@ func (d cutoverFamilyDependencies) captureRun(run domain.Run) error {
 
 // captureOrdinary collects only accounts proved by a native ordinary command.
 // Imported aliases and family heads are already covered by their own audit.
-func (d cutoverFamilyDependencies) captureOrdinary(row ScyllaMySQLReverseNativeRow) error {
-	if row.text("command_state") != commandActive || len(row.cell("mysql_dispatch_origin")) != 0 {
+func (d cutoverFamilyDependencies) captureOrdinary(row ScyllaMySQLReverseNativeRow, includeDeleted bool) error {
+	active := row.text("command_state") == commandActive && len(row.cell("mysql_dispatch_origin")) == 0
+	deleted := includeDeleted && isCutoverNativeDeleted(row)
+	if !active && !deleted {
 		return nil
 	}
 	project := row.text("project_id")

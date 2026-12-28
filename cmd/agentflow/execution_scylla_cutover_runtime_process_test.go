@@ -25,6 +25,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/projectstore"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runstore/scylladb"
 
 	"github.com/gocql/gocql"
@@ -986,11 +987,54 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		}
 		combinedMaterialization := os.Getenv("MANTIS_EXECUTION_TEST_SCYLLA_COMBINED_MATERIALIZATION") == "1"
 		const sealedKey = "cutover-native-sealed-before-run"
+		const deletedKey = "cutover-native-deleted-after-run"
+		var deletedRunID string
 		if combinedMaterialization {
 			var denial struct{ Code string }
 			call(http.MethodPost, "/api/runs/dispatch/"+sealedKey+"/seal?projectId="+project, nil, &denial, http.StatusGone)
 			if denial.Code != "dispatch_key_sealed" {
 				t.Fatal("native API did not reserve the original dispatch key without creating a Run")
+			}
+		}
+		if combinedMaterialization && os.Getenv("MANTIS_EXECUTION_TEST_SCYLLA_DELETED_DISPATCH") == "1" {
+			deleted := execute(deletedKey)
+			deletedRunID = deleted.ID
+			call(http.MethodGet, "/api/runners/tasks", nil, &observedTasks, http.StatusOK)
+			for _, task := range observedTasks {
+				if task.RunID == deletedRunID {
+					ordinaryTasks[task.ID] = task
+				}
+			}
+			if len(ordinaryTasks) != 6 {
+				t.Fatal("source did not retain the deleted Run's original terminal Runner tasks")
+			}
+			returned, err := connectReverseMySQL(ctx, "verify v46 native deletion", reverseMySQLReaderEnv, candidate.readerDSN)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var runs *scylladb.RunsRepo
+			candidateConfig := f.candidate
+			candidateConfig.Administrator.Password = ""
+			runtime, err := scylladb.OpenMySQLScyllaCutoverRuntime(ctx, candidateConfig,
+				auditorRole, auditorPassword, cutoverFixtureAPIRole, apiPassword, f.sourceReader, returned, authorization,
+				scyllaReverseReceiptDigest(nativeOutput), "api", func(startup context.Context, conn *gocql.Session) (func(), error) {
+					var err error
+					runs, err = scylladb.OpenRunsRepo(startup, conn, cfg.Keyspace)
+					return nil, err
+				})
+			closeErr := returned.Close()
+			if err != nil {
+				t.Fatalf("admit v46 Run repository for native deletion: %v", err)
+			}
+			defer runtime.Close()
+			if closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			deleteErr := runs.DeleteRun(deletedRunID)
+			_, replayErr := runs.RunForDispatch(project, deletedKey, "")
+			runtime.Close()
+			if deleteErr != nil || !errors.Is(replayErr, runstore.ErrRunDispatchDeleted) {
+				t.Fatalf("native deletion did not retain the original dispatch refusal: %v, %v", deleteErr, replayErr)
 			}
 		}
 		runner.stop(t)
@@ -1078,7 +1122,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		if err != nil || json.Unmarshal(ordinaryRaw, &ordinary) != nil || ordinary.PlanSHA256 != planDigest ||
 			ordinary.ArchiveSHA256 != archiveReceipt.ArchiveSHA256 || ordinary.NativeSnapshotSHA256 != prepared.NativeSnapshotSHA256 ||
 			ordinary.ImportedCommands < 1 || ordinary.FamilyCommands != prepared.RootRuns ||
-			ordinary.Relations["runs"] < 2 || ordinary.Relations["run_dispatch_keys"] != ordinary.Relations["runs"]+ordinary.ProjectedSeals ||
+			ordinary.Relations["runs"] < 2 || ordinary.Relations["run_dispatch_keys"] != ordinary.Relations["runs"]+ordinary.ProjectedSeals+ordinary.ProjectedDeletions ||
 			ordinary.Relations["run_artifact_blobs"] < 2 || len(ordinary.RowsSHA256) != 64 ||
 			ordinary.WorkflowRevisions < 1 || ordinary.InlineWorkflowRuns < 1 || len(ordinary.WorkflowsSHA256) != 64 ||
 			len(ordinary.RunnerRowsSHA256) != 64 || ordinary.RunnerRelations["runner_tasks"] < len(ordinaryTasks) ||
@@ -1103,6 +1147,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 				var present = make(map[string]bool)
 				var legacyScope *domain.TelemetryContext
 				var sealedDispatch bool
+				var deletedDispatch bool
 				for _, row := range projection.Rows {
 					if row.Table == "run_dispatch_keys" && row.Values[slices.Index(row.Columns, "dispatch_key")] == sealedKey {
 						created, ok := row.Values[slices.Index(row.Columns, "created_at")].(time.Time)
@@ -1110,6 +1155,12 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 							return errors.New("ordinary MySQL projection changed the original sealed dispatch key or source clock")
 						}
 						sealedDispatch = true
+					}
+					if row.Table == "run_dispatch_keys" && row.Values[slices.Index(row.Columns, "dispatch_key")] == deletedKey {
+						if row.Values[slices.Index(row.Columns, "run_id")] != deletedRunID {
+							return errors.New("ordinary MySQL projection changed the original deleted Run ID")
+						}
+						deletedDispatch = true
 					}
 					if row.Table == "runs" {
 						column := slices.Index(row.Columns, "id")
@@ -1136,6 +1187,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 				}
 				if combinedMaterialization && !sealedDispatch {
 					return errors.New("ordinary MySQL projection lost the original native dispatch seal")
+				}
+				if deletedRunID != "" && (!deletedDispatch || present[deletedRunID] || !slices.Contains(projection.DeletedRunIDs, deletedRunID)) {
+					return errors.New("ordinary MySQL projection lost the deleted dispatch or recreated the deleted Run")
 				}
 				if !present[first.ID] || !present[second.ID] || !present[historicalRunID] || present[parent.ID] || present[child.ID] {
 					return errors.New("ordinary Run projection changed the boundary between original ordinary and family runs")
@@ -1335,7 +1389,8 @@ func checkCutoverOrdinaryRunnerProjection(projection scylladb.MySQLScyllaCutover
 		}
 	}
 	for id, task := range original {
-		if !projected[id] || task.NodeID != "" && (!events[id] || !shellLogs[id]) {
+		deleted := slices.Contains(projection.DeletedRunIDs, task.RunID)
+		if !projected[id] || task.NodeID != "" && (!events[id] || (!deleted && !shellLogs[id]) || (deleted && shellLogs[id])) {
 			return errors.New("ordinary MySQL projection lost a source Runner task, Shell event or scoped log")
 		}
 	}

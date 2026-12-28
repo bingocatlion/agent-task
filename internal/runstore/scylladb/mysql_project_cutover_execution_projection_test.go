@@ -43,21 +43,21 @@ func TestCutoverExecutionAuthorityKeepsOrdinaryRunActors(t *testing.T) {
 		}
 	}
 	keys := newCutoverFamilyDependencies()
-	if err := keys.captureOrdinary(native(run, nil, decision)); err != nil {
+	if err := keys.captureOrdinary(native(run, nil, decision), false); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(keys.accounts, map[int64]bool{5: true, 7: true, 11: true}) || !reflect.DeepEqual(keys.projects, map[string]bool{project: true}) {
 		t.Fatal("ordinary authority lost its owner, historical approver or current decision actor")
 	}
 	keys = newCutoverFamilyDependencies()
-	if err := keys.captureOrdinary(native(run, []byte("approved MySQL alias"), decision)); err != nil || len(keys.accounts) != 0 {
+	if err := keys.captureOrdinary(native(run, []byte("approved MySQL alias"), decision), false); err != nil || len(keys.accounts) != 0 {
 		t.Fatalf("ordinary authority claimed an imported alias: %v", err)
 	}
-	if err := keys.captureOrdinary(native(run, nil, fixedNativeApprovalEvidence{})); err != nil || len(keys.accounts) != 2 {
+	if err := keys.captureOrdinary(native(run, nil, fixedNativeApprovalEvidence{}), false); err != nil || len(keys.accounts) != 2 {
 		t.Fatalf("a pending gate supplied a fictitious approver: %v", err)
 	}
 	run.ExecutionContext.ProjectID = "different-project"
-	if err := keys.captureOrdinary(native(run, nil, decision)); !errors.Is(err, errCutoverFamilyReturnDependencies) {
+	if err := keys.captureOrdinary(native(run, nil, decision), false); !errors.Is(err, errCutoverFamilyReturnDependencies) {
 		t.Fatalf("mismatched source command project was accepted: %v", err)
 	}
 }
@@ -103,7 +103,7 @@ func TestCutoverExecutionAuthorityMergesScopesAndRejectsConflicts(t *testing.T) 
 
 func TestCutoverExecutionReturnRequiresCompleteOrdinaryHistory(t *testing.T) {
 	ready := MySQLScyllaCutoverOrdinaryProjectionReceipt{ImportedCommands: 6, FamilyCommands: 2, RunnerTimelineRuns: 3,
-		SealedCommands: 1, ProjectedSeals: 1}
+		SealedCommands: 1, ProjectedSeals: 1, DeletedCommands: 1, ProjectedDeletions: 1}
 	if err := checkCutoverExecutionReturnReady(ready); err != nil {
 		t.Fatalf("settled execution inventory was rejected: %v", err)
 	}
@@ -114,7 +114,7 @@ func TestCutoverExecutionReturnRequiresCompleteOrdinaryHistory(t *testing.T) {
 		{"unsettled", func(r *MySQLScyllaCutoverOrdinaryProjectionReceipt) { r.UnsettledCommands = 1 }},
 		{"missing Runner evidence", func(r *MySQLScyllaCutoverOrdinaryProjectionReceipt) { r.RunnerDeferredRuns = 1 }},
 		{"sealed reservation without its clock", func(r *MySQLScyllaCutoverOrdinaryProjectionReceipt) { r.ProjectedSeals = 0 }},
-		{"deleted reservation", func(r *MySQLScyllaCutoverOrdinaryProjectionReceipt) { r.DeletedCommands = 1 }},
+		{"deleted reservation without its dispatch row", func(r *MySQLScyllaCutoverOrdinaryProjectionReceipt) { r.ProjectedDeletions = 0 }},
 		{"abandoned reservation", func(r *MySQLScyllaCutoverOrdinaryProjectionReceipt) { r.AbandonedCommands = 1 }},
 	} {
 		t.Run(test.name, func(t *testing.T) {

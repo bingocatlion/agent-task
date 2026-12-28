@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"time"
 
 	"agentflow/internal/domain"
@@ -35,6 +37,7 @@ type MySQLScyllaCutoverOrdinaryProjectionReceipt struct {
 	SealedCommands       int            `json:"sealedCommands"`
 	ProjectedSeals       int            `json:"projectedSeals,omitempty"`
 	DeletedCommands      int            `json:"deletedCommands"`
+	ProjectedDeletions   int            `json:"projectedDeletions,omitempty"`
 	AbandonedCommands    int            `json:"abandonedCommands"`
 	RunnerTimelineRuns   int            `json:"runnerTimelineRuns"`
 	RunnerDeferredRuns   int            `json:"runnerDeferredRuns"`
@@ -43,13 +46,18 @@ type MySQLScyllaCutoverOrdinaryProjectionReceipt struct {
 }
 
 type MySQLScyllaCutoverOrdinaryProjection struct {
-	Receipt    MySQLScyllaCutoverOrdinaryProjectionReceipt
-	Rows       []executionstorage.MySQLReverseStageRow `json:"-"`
-	RunnerRows []executionstorage.MySQLReverseStageRow `json:"-"`
-	Workflows  []domain.WorkflowDefinition             `json:"-"`
+	Receipt       MySQLScyllaCutoverOrdinaryProjectionReceipt
+	Rows          []executionstorage.MySQLReverseStageRow `json:"-"`
+	RunnerRows    []executionstorage.MySQLReverseStageRow `json:"-"`
+	Workflows     []domain.WorkflowDefinition             `json:"-"`
+	DeletedRunIDs []string                                `json:"-"`
 }
 
 var errCutoverOrdinaryProjection = errors.New("ScyllaDB native ordinary Run projection differs from its archived dispatch or graph")
+
+func isCutoverNativeDeleted(row ScyllaMySQLReverseNativeRow) bool {
+	return row.text("command_state") == commandDeleted && len(row.cell("mysql_dispatch_origin")) == 0
+}
 
 // ProjectMySQLOrdinaryRows binds settled native ordinary Runs to the verified
 // archive. Historical SQL aliases remain in their original SQL history. The
@@ -73,6 +81,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLOrdinaryRows(planSHA2
 	ordinary := make(map[string]domain.Run)
 	ordinaryCommands := make(map[string]ScyllaMySQLReverseNativeRow)
 	imported := make(map[string]bool)
+	deleted := make(map[string]bool)
 	sealClocks := make(map[string]int64, len(archive.OrdinarySealClocks))
 	for _, seal := range archive.OrdinarySealClocks {
 		sealClocks[seal.Address] = seal.WriteMicros
@@ -114,6 +123,25 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLOrdinaryRows(planSHA2
 			}
 		case command.state == commandDeleted:
 			proof.DeletedCommands++
+			if archive.Plan.OrdinaryDeletedDispatches == 0 {
+				continue
+			}
+			run, pending, err := decodeCutoverOrdinaryRun(command, id, row)
+			if err != nil || pending || family.graphs[id] != "" || ordinary[id].ID != "" || deleted[id] {
+				return zero, errors.Join(errCutoverOrdinaryProjection, err)
+			}
+			// A deleted Issue Run may also have a durable Issue deletion
+			// receipt. Keep the combined handoff closed until it is covered.
+			if run.ExecutionContext.IssueID != "" || issueRunKeyPattern.MatchString(command.key) || len(row.cell("issue_deletion_id")) != 0 {
+				continue
+			}
+			if err := codec.add("run_dispatch_keys", map[string]any{"project_id": command.projectID, "dispatch_key": command.key,
+				"run_id": id, "fingerprint": command.fingerprint, "created_at": codec.date("run_dispatch_keys.created_at", run.CreatedAt)}); err != nil {
+				return zero, err
+			}
+			ordinaryCommands[id] = row
+			deleted[id] = true
+			proof.ProjectedDeletions++
 		case command.state == commandAbandoned:
 			proof.AbandonedCommands++
 		case command.state == commandActive:
@@ -125,7 +153,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLOrdinaryRows(planSHA2
 				proof.UnsettledCommands++
 				continue
 			}
-			if family.graphs[id] != "" || ordinary[id].ID != "" {
+			if family.graphs[id] != "" || ordinary[id].ID != "" || deleted[id] {
 				return zero, errCutoverOrdinaryProjection
 			}
 			ordinary[id] = run
@@ -135,7 +163,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLOrdinaryRows(planSHA2
 		}
 	}
 	for id := range imported {
-		if ordinary[id].ID != "" || family.graphs[id] != "" {
+		if ordinary[id].ID != "" || family.graphs[id] != "" || deleted[id] {
 			return zero, errCutoverOrdinaryProjection
 		}
 	}
@@ -166,12 +194,11 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLOrdinaryRows(planSHA2
 	}
 	proof.RowsSHA256, proof.Relations = digest, relations
 	proof.RequiredTextWidths, proof.ProjectedTimeCells = codec.widening, codec.projection
-	return MySQLScyllaCutoverOrdinaryProjection{Receipt: proof, Rows: ordered, RunnerRows: runnerRows, Workflows: workflows}, nil
+	return MySQLScyllaCutoverOrdinaryProjection{Receipt: proof, Rows: ordered, RunnerRows: runnerRows, Workflows: workflows,
+		DeletedRunIDs: slices.Sorted(maps.Keys(deleted))}, nil
 }
 
-func projectCutoverOrdinaryRun(codec *scyllaReverseCodec, command runCommand, id string, row ScyllaMySQLReverseNativeRow,
-	proof *MySQLScyllaCutoverOrdinaryProjectionReceipt,
-) (domain.Run, bool, error) {
+func decodeCutoverOrdinaryRun(command runCommand, id string, row ScyllaMySQLReverseNativeRow) (domain.Run, bool, error) {
 	var run domain.Run
 	payload := row.cell("run_payload")
 	generation := row.number("lease_generation")
@@ -191,6 +218,17 @@ func projectCutoverOrdinaryRun(codec *scyllaReverseCodec, command runCommand, id
 	if err != nil || !bytes.Equal(canonical, payload) {
 		return domain.Run{}, false, errors.Join(errors.New("ScyllaDB ordinary Run graph differs from its canonical archived bytes"), err)
 	}
+	run.Generation = int(generation)
+	return run, false, nil
+}
+
+func projectCutoverOrdinaryRun(codec *scyllaReverseCodec, command runCommand, id string, row ScyllaMySQLReverseNativeRow,
+	proof *MySQLScyllaCutoverOrdinaryProjectionReceipt,
+) (domain.Run, bool, error) {
+	run, pending, err := decodeCutoverOrdinaryRun(command, id, row)
+	if err != nil || pending {
+		return run, pending, err
+	}
 	var cursor int64
 	if script := row.cell("native_script"); len(script) != 0 {
 		evidence, err := readFixedNativeScriptEvidence(script)
@@ -203,12 +241,11 @@ func projectCutoverOrdinaryRun(codec *scyllaReverseCodec, command runCommand, id
 		}
 		proof.RunnerTimelineRuns++
 	}
-	run.Generation = int(generation)
 	bucket := runstore.PlatformAdmissionBucketKey
 	if run.ConcurrencyExempt {
 		bucket = runstore.RunnerAdmissionBucketKey(run.ExecutionContext.ExecutionRunnerID)
 	}
-	if err := codec.addRunRow(run, payload, bucket, "", cursor, cursor); err != nil {
+	if err := codec.addRunRow(run, row.cell("run_payload"), bucket, "", cursor, cursor); err != nil {
 		return domain.Run{}, false, err
 	}
 	if err := codec.add("run_dispatch_keys", map[string]any{"project_id": command.projectID,

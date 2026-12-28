@@ -57,14 +57,14 @@ func NewScyllaMySQLFamilyLineageRow(cells map[string]any) (MySQLReverseStageRow,
 }
 
 type familyMaterializationRows struct {
-	ordered []MySQLReverseStageRow
-	runs    []string
-	tasks   []string
-	seals   []MySQLReverseStageRow
-	digest  string
+	ordered          []MySQLReverseStageRow
+	runs             []string
+	tasks            []string
+	closedDispatches []MySQLReverseStageRow
+	digest           string
 }
 
-func bindFamilyMaterializationRows(stageSHA, projectionSHA string, rows []MySQLReverseStageRow) (familyMaterializationRows, error) {
+func bindFamilyMaterializationRows(stageSHA, projectionSHA string, rows []MySQLReverseStageRow, deletedRunIDs []string) (familyMaterializationRows, error) {
 	var zero familyMaterializationRows
 	binding := []string{familyMaterializationKind, stageSHA, projectionSHA}
 	digest, _, ordered, err := bindMySQLReverseStageRows(scyllaMySQLFamilyMaterializationRelations, binding, rows)
@@ -92,7 +92,15 @@ func bindFamilyMaterializationRows(stageSHA, projectionSHA string, rows []MySQLR
 			tasks[id] = true
 		}
 	}
-	var seals []MySQLReverseStageRow
+	deleted := make(map[string]bool, len(deletedRunIDs))
+	for _, id := range deletedRunIDs {
+		if id == "" || runs[id] || deleted[id] {
+			return zero, errFamilyMaterialization
+		}
+		deleted[id] = true
+	}
+	var closedDispatches []MySQLReverseStageRow
+	seenDeletions := make(map[string]bool, len(deleted))
 	for _, row := range ordered {
 		switch row.Table {
 		case "runs":
@@ -104,7 +112,7 @@ func bindFamilyMaterializationRows(stageSHA, projectionSHA string, rows []MySQLR
 				RunID string `json:"runId"`
 			}
 			body, ok := familyRowValue(row, "payload").(json.RawMessage)
-			if !ok || json.Unmarshal(body, &payload) != nil || !runs[payload.RunID] {
+			if !ok || json.Unmarshal(body, &payload) != nil || !runs[payload.RunID] && !deleted[payload.RunID] {
 				return zero, errFamilyMaterialization
 			}
 		case "runner_task_events":
@@ -113,14 +121,21 @@ func bindFamilyMaterializationRows(stageSHA, projectionSHA string, rows []MySQLR
 			}
 		case "run_dispatch_keys":
 			id := familyRowString(row, "run_id")
-			if id == "" && familyRowString(row, "fingerprint") == "" &&
-				familyRowString(row, "project_id") != "" && familyRowString(row, "dispatch_key") != "" {
-				seals = append(seals, row)
+			if runs[id] {
 				continue
 			}
-			if !runs[id] {
+			if familyRowString(row, "project_id") == "" || familyRowString(row, "dispatch_key") == "" {
 				return zero, errFamilyMaterialization
 			}
+			fingerprint := familyRowString(row, "fingerprint")
+			switch {
+			case id == "" && fingerprint == "":
+			case deleted[id] && !seenDeletions[id] && migrationDigestPattern.MatchString(fingerprint):
+				seenDeletions[id] = true
+			default:
+				return zero, errFamilyMaterialization
+			}
+			closedDispatches = append(closedDispatches, row)
 		case ScyllaMySQLFamilyReturnLineageTable:
 			sealed, sealedOK := familyRowValue(row, "sealed").(bool)
 			current, currentOK := familyRowValue(row, "current_attachment").(bool)
@@ -134,10 +149,13 @@ func bindFamilyMaterializationRows(stageSHA, projectionSHA string, rows []MySQLR
 			}
 		}
 	}
-	if len(runs) == 0 && len(seals) == 0 {
+	if len(runs) == 0 && len(closedDispatches) == 0 || len(seenDeletions) != len(deleted) {
 		return zero, errFamilyMaterialization
 	}
-	return familyMaterializationRows{ordered: ordered, runs: slices.Sorted(maps.Keys(runs)), tasks: slices.Sorted(maps.Keys(tasks)), seals: seals, digest: digest}, nil
+	runScope := slices.Sorted(maps.Keys(runs))
+	runScope = append(runScope, slices.Sorted(maps.Keys(deleted))...)
+	return familyMaterializationRows{ordered: ordered, runs: runScope, tasks: slices.Sorted(maps.Keys(tasks)),
+		closedDispatches: closedDispatches, digest: digest}, nil
 }
 
 func familyRowValue(row MySQLReverseStageRow, column string) any {
@@ -198,7 +216,17 @@ func checkFamilyMaterializationCapacity(ctx context.Context, tx *sql.Tx, expecte
 
 func readFamilyMaterializationRows(ctx context.Context, tx *sql.Tx, expected familyMaterializationRows) ([]MySQLReverseStageRow, error) {
 	var rows []MySQLReverseStageRow
+	seenDispatches := make(map[[2]string]bool)
 	visit := func(row MySQLReverseStageRow) error {
+		// A deleted dispatch can be found by both its original Run ID and its
+		// composite key. Both reads use the same SQL snapshot and primary key.
+		if row.Table == "run_dispatch_keys" {
+			key := [2]string{familyRowString(row, "project_id"), familyRowString(row, "dispatch_key")}
+			if seenDispatches[key] {
+				return nil
+			}
+			seenDispatches[key] = true
+		}
 		if len(rows) == len(expected.ordered) {
 			return errFamilyMaterialization
 		}
@@ -230,13 +258,13 @@ func readFamilyMaterializationRows(ctx context.Context, tx *sql.Tx, expected fam
 			}
 		}
 		if relation.name == "run_dispatch_keys" {
-			for batch := range slices.Chunk(expected.seals, 256) {
+			for batch := range slices.Chunk(expected.closedDispatches, 256) {
 				selected := relation
 				selected.selectRows = query + " WHERE (CAST(`project_id` AS BINARY), CAST(`dispatch_key` AS BINARY)) IN (" +
 					strings.Repeat("(?,?),", len(batch)-1) + "(?,?)) ORDER BY " + order
 				selected.selectArgs = make([]any, 0, len(batch)*2)
-				for _, seal := range batch {
-					selected.selectArgs = append(selected.selectArgs, familyRowString(seal, "project_id"), familyRowString(seal, "dispatch_key"))
+				for _, dispatch := range batch {
+					selected.selectArgs = append(selected.selectArgs, familyRowString(dispatch, "project_id"), familyRowString(dispatch, "dispatch_key"))
 				}
 				if err := visitMySQLReverseBaselineRelation(ctx, tx, selected, visit); err != nil {
 					return nil, err

@@ -41,6 +41,7 @@ type ScyllaMySQLFamilyReturnSourceEvidence struct {
 	Dependencies                           ScyllaMySQLFamilyDependencies
 	Workflows                              []domain.WorkflowDefinition
 	Rows                                   []MySQLReverseStageRow
+	DeletedRunIDs                          []string
 }
 
 // ScyllaMySQLFamilyReturnSource calls use only while the confirmed source

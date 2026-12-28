@@ -106,7 +106,7 @@ func materializeFamilyReturn(ctx context.Context, db *sql.DB, intent ScyllaMySQL
 	read ScyllaMySQLFamilyRepositoryReader,
 ) (ScyllaMySQLFamilyMaterializationReceipt, error) {
 	var zero ScyllaMySQLFamilyMaterializationReceipt
-	expected, err := bindFamilyMaterializationRows(stageSHA, intent.ProjectionSHA256, evidence.Rows)
+	expected, err := bindFamilyMaterializationRows(stageSHA, intent.ProjectionSHA256, evidence.Rows, evidence.DeletedRunIDs)
 	if err != nil {
 		return zero, err
 	}

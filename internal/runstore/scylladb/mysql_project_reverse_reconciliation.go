@@ -286,6 +286,12 @@ func readScyllaReconciliationRun(project string, row ScyllaMySQLReverseNativeRow
 }
 
 func readScyllaReconciliationRunWithCheckpoints(project string, row ScyllaMySQLReverseNativeRow, issue *scyllaIssueDispatchReceipt, checkpoints reverseCheckpointInventory) (scyllaReconciliationRun, error) {
+	return readScyllaReconciliationRunState(project, row, issue, checkpoints, commandActive)
+}
+
+func readScyllaReconciliationRunState(project string, row ScyllaMySQLReverseNativeRow, issue *scyllaIssueDispatchReceipt,
+	checkpoints reverseCheckpointInventory, state string,
+) (scyllaReconciliationRun, error) {
 	var out scyllaReconciliationRun
 	var admission fixedRunAdmissionEvidence
 	out.key, out.fingerprint, out.issue = row.text("dispatch_key"), row.text("fingerprint"), issue
@@ -297,7 +303,7 @@ func readScyllaReconciliationRunWithCheckpoints(project string, row ScyllaMySQLR
 	address, err := scyllaReconciliationRunAddress(project, out.key, issue)
 	generation := row.number("lease_generation")
 	if err != nil || address != runIDPrefix+row.text("command_id") || !validMySQLHistorySHA256(out.fingerprint) ||
-		row.text("project_id") != project || row.text("command_state") != commandActive || row.text("lease_owner") != "" ||
+		row.text("project_id") != project || row.text("command_state") != state || row.text("lease_owner") != "" ||
 		row.number("lease_until_ms") != 0 || generation < 0 || generation > math.MaxInt ||
 		decodeRunGraph(row.cell("run_payload"), &out.run) != nil || out.run.ID != address ||
 		!domain.TerminalRunStatus(out.run.Status) || row.text("run_status") != out.run.Status ||

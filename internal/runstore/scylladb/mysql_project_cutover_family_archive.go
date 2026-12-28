@@ -121,6 +121,10 @@ func (archive MySQLScyllaCutoverFamilyArchive) Verify(planSHA256 string) error {
 		len(archive.OrdinarySealClocks) > 0 && archive.OrdinaryDependencies == nil {
 		return errCutoverOrdinarySealClock
 	}
+	if plan.OrdinaryDeletedDispatches < 0 || plan.OrdinaryDeletedDispatches > plan.NativeRows ||
+		plan.OrdinaryDeletedDispatches > 0 && archive.OrdinaryDependencies == nil {
+		return errCutoverFamilyReturnDependencies
+	}
 	dependencyKeys, ordinaryKeys := newCutoverFamilyDependencies(), newCutoverFamilyDependencies()
 	sealed := make(map[string]gocql.UUID)
 	tables, err := cutoverFamilyReturnTables()
@@ -133,7 +137,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) Verify(planSHA256 string) error {
 		return err
 	}
 	ids := make(map[gocql.UUID]bool, len(tables))
-	var count, nativeBytes int
+	var count, nativeBytes, deletedDispatches int
 	for i, table := range tables {
 		captured := archive.Tables[i]
 		if captured.Name != table.name || captured.ID == (gocql.UUID{}) || ids[captured.ID] || len(captured.Rows) > plan.NativeRows-count {
@@ -174,7 +178,10 @@ func (archive MySQLScyllaCutoverFamilyArchive) Verify(planSHA256 string) error {
 						return err
 					}
 				}
-				if err := ordinaryKeys.captureOrdinary(native); err != nil {
+				if plan.OrdinaryDeletedDispatches > 0 && isCutoverNativeDeleted(native) {
+					deletedDispatches++
+				}
+				if err := ordinaryKeys.captureOrdinary(native, plan.OrdinaryDeletedDispatches > 0); err != nil {
 					return err
 				}
 			}
@@ -188,6 +195,9 @@ func (archive MySQLScyllaCutoverFamilyArchive) Verify(planSHA256 string) error {
 	}
 	if count != plan.NativeRows || hex.EncodeToString(digest.Sum(nil)) != plan.NativeSnapshotSHA256 {
 		return errors.New("ScyllaDB family archive does not reproduce the verified source snapshot")
+	}
+	if deletedDispatches != plan.OrdinaryDeletedDispatches {
+		return errCutoverFamilyReturnDependencies
 	}
 	if archive.Dependencies != nil {
 		verified, err := dependencyKeys.verify(*archive.Dependencies)

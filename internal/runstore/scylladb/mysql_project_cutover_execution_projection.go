@@ -28,10 +28,11 @@ type MySQLScyllaCutoverExecutionProjectionReceipt struct {
 }
 
 type MySQLScyllaCutoverExecutionProjection struct {
-	Receipt      MySQLScyllaCutoverExecutionProjectionReceipt
-	Dependencies executionstorage.ScyllaMySQLFamilyDependencies `json:"-"`
-	Workflows    []domain.WorkflowDefinition                    `json:"-"`
-	Rows         []executionstorage.MySQLReverseStageRow        `json:"-"`
+	Receipt       MySQLScyllaCutoverExecutionProjectionReceipt
+	Dependencies  executionstorage.ScyllaMySQLFamilyDependencies `json:"-"`
+	Workflows     []domain.WorkflowDefinition                    `json:"-"`
+	Rows          []executionstorage.MySQLReverseStageRow        `json:"-"`
+	DeletedRunIDs []string                                       `json:"-"`
 }
 
 const cutoverExecutionMySQLProjectionKind = "scylladb-mysql-cutover-execution-projection-v1"
@@ -92,7 +93,8 @@ func (archive MySQLScyllaCutoverFamilyArchive) projectMySQLExecutionRows(planSHA
 		return result, fmt.Errorf("ScyllaDB execution projection has conflicting rows across the two Run scopes: %w", err)
 	}
 	receipt.RowsSHA256, receipt.Relations = digest, relations
-	return MySQLScyllaCutoverExecutionProjection{Receipt: receipt, Dependencies: deps, Workflows: workflows, Rows: rows}, nil
+	return MySQLScyllaCutoverExecutionProjection{Receipt: receipt, Dependencies: deps, Workflows: workflows, Rows: rows,
+		DeletedRunIDs: ordinary.DeletedRunIDs}, nil
 }
 
 func checkCutoverExecutionReturnReady(ordinary MySQLScyllaCutoverOrdinaryProjectionReceipt) error {
@@ -100,9 +102,9 @@ func checkCutoverExecutionReturnReady(ordinary MySQLScyllaCutoverOrdinaryProject
 		return fmt.Errorf("ScyllaDB execution return has %d unsettled commands and %d runs requiring additional Runner evidence",
 			ordinary.UnsettledCommands, ordinary.RunnerDeferredRuns)
 	}
-	if ordinary.SealedCommands != ordinary.ProjectedSeals || ordinary.DeletedCommands != 0 || ordinary.AbandonedCommands != 0 {
+	if ordinary.SealedCommands != ordinary.ProjectedSeals || ordinary.DeletedCommands != ordinary.ProjectedDeletions || ordinary.AbandonedCommands != 0 {
 		return fmt.Errorf("ScyllaDB execution return requires MySQL dispatch history for %d sealed, %d deleted and %d abandoned commands",
-			ordinary.SealedCommands-ordinary.ProjectedSeals, ordinary.DeletedCommands, ordinary.AbandonedCommands)
+			ordinary.SealedCommands-ordinary.ProjectedSeals, ordinary.DeletedCommands-ordinary.ProjectedDeletions, ordinary.AbandonedCommands)
 	}
 	return nil
 }

@@ -105,10 +105,14 @@ func (codec *scyllaReverseCodec) projectCutoverOrdinaryRunnerHistory(commands ma
 	}
 	seen := make(map[string]bool)
 	converted := make(map[string]bool)
+	deferred := make(map[string]bool)
 	var projected []executionstorage.MySQLReverseStageRow
 	for id, row := range commands {
 		raw := row.cell("native_script")
 		if len(raw) == 0 {
+			if isCutoverNativeDeleted(row) && len(row.cell("native_checkpoint")) != 0 {
+				deferred[id] = true
+			}
 			continue
 		}
 		script, err := readFixedNativeScriptEvidence(raw)
@@ -118,14 +122,18 @@ func (codec *scyllaReverseCodec) projectCutoverOrdinaryRunnerHistory(commands ma
 		// The v46 family archive omits native Issue anchors and retained
 		// checkpoint chunks. Their original Runner history needs that evidence.
 		if issueRunKeyPattern.MatchString(row.text("dispatch_key")) || len(row.cell("native_checkpoint")) != 0 || script.lastReworkCheckpoint() != nil {
-			proof.RunnerDeferredRuns++
+			deferred[id] = true
 			continue
 		}
-		item, err := readScyllaReconciliationRun(row.text("project_id"), row, nil)
+		state := commandActive
+		if isCutoverNativeDeleted(row) {
+			state = commandDeleted
+		}
+		item, err := readScyllaReconciliationRunState(row.text("project_id"), row, nil, reverseCheckpointInventory{}, state)
 		if err != nil {
 			return nil, fmt.Errorf("settled ordinary Run evidence: %w", err)
 		}
-		rows, err := codec.projectCutoverOrdinaryRunTasks(item, tickets[id], partitions, seen)
+		rows, err := codec.projectCutoverOrdinaryRunTasks(item, tickets[id], partitions, seen, state == commandActive)
 		if err != nil {
 			return nil, err
 		}
@@ -133,15 +141,23 @@ func (codec *scyllaReverseCodec) projectCutoverOrdinaryRunnerHistory(commands ma
 		converted[id] = true
 	}
 	for _, row := range native[taskAuthorityTable] {
-		if row.number("cursor") == 0 && converted[row.text("run_id")] && !seen[row.text("task_id")] {
+		if row.number("cursor") != 0 || seen[row.text("task_id")] {
+			continue
+		}
+		runID := row.text("run_id")
+		if converted[runID] {
 			return nil, fmt.Errorf("%w: detached task for a converted Run", errCutoverRunnerHistory)
 		}
+		if command := commands[runID]; isCutoverNativeDeleted(command) {
+			deferred[runID] = true
+		}
 	}
+	proof.RunnerDeferredRuns = len(deferred)
 	return projected, nil
 }
 
 func (codec *scyllaReverseCodec) projectCutoverOrdinaryRunTasks(item scyllaReconciliationRun, ticket FixedAdmissionTicket,
-	partitions map[string][]ScyllaMySQLReverseNativeRow, seen map[string]bool,
+	partitions map[string][]ScyllaMySQLReverseNativeRow, seen map[string]bool, retainTimeline bool,
 ) ([]executionstorage.MySQLReverseStageRow, error) {
 	var projected []executionstorage.MySQLReverseStageRow
 	if item.neverLeased != nil {
@@ -192,9 +208,11 @@ func (codec *scyllaReverseCodec) projectCutoverOrdinaryRunTasks(item scyllaRecon
 		} else if err := span.checkContinuedTask(item.run, state, task, item.script, item.cleanup.WorkspaceIdentity); err != nil {
 			return nil, err
 		}
-		for _, event := range events {
-			if err := codec.addRunnerTimelineEvent(runCommand{run: item.run}, state, span, event); err != nil {
-				return nil, err
+		if retainTimeline {
+			for _, event := range events {
+				if err := codec.addRunnerTimelineEvent(runCommand{run: item.run}, state, span, event); err != nil {
+					return nil, err
+				}
 			}
 		}
 		rows, err := projectCutoverRunnerRows(task, events)

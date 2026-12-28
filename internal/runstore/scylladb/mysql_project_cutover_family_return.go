@@ -37,6 +37,7 @@ type MySQLScyllaCutoverFamilyReturnPlan struct {
 	DependencySHA256          string `json:"dependencySha256,omitempty"`
 	OrdinaryDependencySHA256  string `json:"ordinaryDependencySha256,omitempty"`
 	OrdinarySealClocksSHA256  string `json:"ordinarySealClocksSha256,omitempty"`
+	OrdinaryDeletedDispatches int    `json:"ordinaryDeletedDispatches,omitempty"`
 }
 
 // PlanMySQLScyllaCutoverFamilyReturn uses the two frozen MySQL stores and the
@@ -63,7 +64,7 @@ func readMySQLScyllaCutoverFamilyReturn(ctx context.Context, candidate MySQLScyl
 			if err != nil || observed != familySHA256 {
 				return errors.New("ScyllaDB family return differs from the independently verified v46 receipt")
 			}
-			result, err = target.planCutoverFamilyReturn(ctx, cutoverSHA256, familySHA256, includeOrdinary, includeOrdinary, archive)
+			result, err = target.planCutoverFamilyReturn(ctx, cutoverSHA256, familySHA256, includeOrdinary, includeOrdinary, includeOrdinary, archive)
 			return err
 		})
 	if err != nil {
@@ -99,7 +100,7 @@ func cutoverFamilyReturnTables() ([]catalogTable, error) {
 }
 
 func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cutoverSHA256, familySHA256 string,
-	includeOrdinary, includeSealClocks bool, archive *MySQLScyllaCutoverFamilyArchive,
+	includeOrdinary, includeSealClocks, includeDeleted bool, archive *MySQLScyllaCutoverFamilyArchive,
 ) (MySQLScyllaCutoverFamilyReturnPlan, error) {
 	var zero MySQLScyllaCutoverFamilyReturnPlan
 	tables, err := cutoverFamilyReturnTables()
@@ -127,6 +128,9 @@ func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cu
 	}
 	if includeSealClocks {
 		inventory.ordinarySeals = make(map[string]gocql.UUID)
+	}
+	if includeDeleted {
+		inventory.ordinaryDeleted = make(map[string]bool)
 	}
 	capture := inventory.capture
 	var observe func(catalogTable, gocql.UUID)
@@ -196,7 +200,8 @@ func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cu
 	return MySQLScyllaCutoverFamilyReturnPlan{Kind: "scylladb-mysql-cutover-family-return-plan", Format: cutoverFamilyReturnSnapshotFormat,
 		CatalogVersion: version, VerifiedCutoverSHA256: cutoverSHA256, VerifiedFamilySHA256: familySHA256, NativeSnapshotSHA256: first.digest,
 		NativeRows: first.rows, RootRuns: len(inventory.commands), ChildRuns: children, SealedUnpublishedAttempts: sealed,
-		DependencySHA256: dependencySHA, OrdinaryDependencySHA256: ordinarySHA, OrdinarySealClocksSHA256: clockSHA}, nil
+		DependencySHA256: dependencySHA, OrdinaryDependencySHA256: ordinarySHA, OrdinarySealClocksSHA256: clockSHA,
+		OrdinaryDeletedDispatches: len(inventory.ordinaryDeleted)}, nil
 }
 
 type cutoverFamilyReturnInventory struct {
@@ -206,6 +211,7 @@ type cutoverFamilyReturnInventory struct {
 	dependencies                *cutoverFamilyDependencies
 	ordinaryDependencies        *cutoverFamilyDependencies
 	ordinarySeals               map[string]gocql.UUID
+	ordinaryDeleted             map[string]bool
 }
 
 func (i cutoverFamilyReturnInventory) capture(table string, columns []string, cells []reverseSourceCell) error {
@@ -236,7 +242,10 @@ func (i cutoverFamilyReturnInventory) capture(table string, columns []string, ce
 			i.commands[root] = true
 		}
 		if i.ordinaryDependencies != nil {
-			return i.ordinaryDependencies.captureOrdinary(row)
+			if i.ordinaryDeleted != nil && isCutoverNativeDeleted(row) {
+				i.ordinaryDeleted[row.text("command_id")] = true
+			}
+			return i.ordinaryDependencies.captureOrdinary(row, i.ordinaryDeleted != nil)
 		}
 	case runFamilyChildrenTable:
 		child := row.text("child_id")

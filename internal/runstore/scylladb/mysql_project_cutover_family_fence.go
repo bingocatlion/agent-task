@@ -81,7 +81,7 @@ func withMySQLScyllaCutoverFamilyFence(ctx context.Context, candidate MySQLScyll
 			}
 			check := func(ctx context.Context) error {
 				plan, err := target.planCutoverFamilyReturn(ctx, cutoverSHA256, familySHA256,
-					archive.OrdinaryDependencies != nil, archive.Plan.OrdinarySealClocksSHA256 != "", nil)
+					archive.OrdinaryDependencies != nil, archive.Plan.OrdinarySealClocksSHA256 != "", archive.Plan.OrdinaryDeletedDispatches > 0, nil)
 				if err != nil {
 					return err
 				}
@@ -166,6 +166,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) cutoverMySQLReturnSource(planSHA,
 		return evidence, "", err
 	}
 	evidence.Dependencies, evidence.Workflows, evidence.Rows = combined.Dependencies, combined.Workflows, combined.Rows
+	evidence.DeletedRunIDs = combined.DeletedRunIDs
 	return evidence, cutoverExecutionMySQLProjectionKind, nil
 }
 
@@ -239,7 +240,9 @@ func decodeCutoverFamilyReturnFence(raw []byte) (MySQLScyllaCutoverFamilyFenceRe
 		plan.RootRuns < 0 || plan.ChildRuns < 0 || plan.SealedUnpublishedAttempts < 0 || plan.RootRuns > plan.NativeRows ||
 		plan.ChildRuns > plan.NativeRows || plan.SealedUnpublishedAttempts > plan.NativeRows ||
 		plan.OrdinaryDependencySHA256 != "" && !validMySQLHistorySHA256(plan.OrdinaryDependencySHA256) ||
-		plan.OrdinarySealClocksSHA256 != "" && (plan.OrdinaryDependencySHA256 == "" || !validMySQLHistorySHA256(plan.OrdinarySealClocksSHA256)) {
+		plan.OrdinarySealClocksSHA256 != "" && (plan.OrdinaryDependencySHA256 == "" || !validMySQLHistorySHA256(plan.OrdinarySealClocksSHA256)) ||
+		plan.OrdinaryDeletedDispatches < 0 || plan.OrdinaryDeletedDispatches > plan.NativeRows ||
+		plan.OrdinaryDeletedDispatches > 0 && plan.OrdinaryDependencySHA256 == "" {
 		return zero, errCutoverFamilyReturnFence
 	}
 	for _, digest := range []string{found.SourceIdentitySHA256, found.VerifiedNativeReportSHA256, found.PlanSHA256, found.ArchiveSHA256,

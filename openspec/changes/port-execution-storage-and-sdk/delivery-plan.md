@@ -2027,7 +2027,9 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 7. 恢复冻结前置 MySQL 的历史后，运行 `verify-scylladb-cutover-execution-mysql-history`。用同一只读事务复核 SQL 067 写入回执和目标历史行。新旧行必须按原键完整存在。同键重叠、缺行、额外行或历史内容漂移均应拒绝。回执绑定原有审计、目标身份和完整库存摘要。
 8. 在 API 和 Worker 两个专用 MySQL 账号仍锁定时，运行 `authorize-scylladb-cutover-execution-mysql-runtime`。命令须收到上一步的历史回执摘要、目标 TLS 身份摘要和两个账号。只允许授权账号向 SQL 067 账本追加记录。核验逐表权限及 TLS 要求，拒绝全局、继承或代理权限。`verify-scylladb-cutover-execution-mysql-runtime` 可由独立只读账号重查并返回同一裁决。
 9. 启写裁决和离线回滚共用 SQL 067 账本的终态槽及目标锁。源端复核失败时回滚整个授权事务。任一终态提交后拒绝进入另一条路径。旧二进制遇到未知终态也必须拒绝离线操作。
-10. 单独验收 API 和 Worker 启动。进程须核对已确认的裁决、不可逆源停写、目标 TLS、物理库身份与各自的登录权限。两种进程应读回原历史，重启后保持原 ID、派发结果和审批证据，再用真实 Runner 完成一项新派发。回滚验证必须核对原历史。最终发布按同提交构建、覆盖率和物理容量验收。
+10. 使用专用 `MANTIS_EXECUTION_MYSQL_SCYLLA_RUNTIME_DSN`、`TLS_CA_FILE`、`AUTHORITY_SHA256` 和 `FAMILY_SOURCE_BINDING_FILE` 配置 SQL 067 运行时。这些设置使用同一 `MANTIS_EXECUTION_MYSQL_SCYLLA_RUNTIME_` 前缀。API 和 Worker 分别使用裁决指定的账号。绑定文件使用私有权限，包含原生归档位置、源库回执摘要及审核账号名。常规 MySQL 启动继续检查离线迁移标记。
+11. 进程启动须独立重核不可逆的源停写凭证和两套冻结 MySQL。每次建立目标 MySQL 连接时，通过 TLS 验证服务端，并核对物理库身份、终态裁决、账号及逐表权限。重启继续依据不可变裁决，保留首次恢复后正常写入的状态。
+12. 验收两个真实服务进程。核对迁回的原历史、Run ID、派发与审批证据，再执行新派发和 Runner 结算。重启后复核新旧记录。行为验收、精确回滚、整仓覆盖率及物理容量均需最终提交的证据。
 
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 

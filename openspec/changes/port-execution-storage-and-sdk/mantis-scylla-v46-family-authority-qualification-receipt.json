@@ -96,7 +96,7 @@
     "source_tree": "fc070790906b6101df1f2288928643637187cbe2",
     "run_id": 52218386437,
     "offline_runner_projection": "passed",
-    "authenticated_mysql_and_scylla": "in_progress",
+    "authenticated_mysql_and_scylla": "failed_at_source_workflow_revision",
     "durable_source_fence": "open",
     "target_stage_or_rollback_verified": false
   },
@@ -150,5 +150,47 @@
       "cleanup_exit": 0,
       "passed": true
     }
+  },
+  "real_runner_archive_projection": {
+    "source_commit": "b204d1c009e1046042b27a236c0433188213dd3a",
+    "run_id": 52218386437,
+    "job_id": 161478278770,
+    "artifact_id": 18020465756,
+    "artifact_sha256": "ed0a0d97c6c853a6bda412a4423af3f3760728940d89f00e142d77a175ec2680",
+    "fixture_exit": 1,
+    "cleanup_exit": 0,
+    "checks": {
+      "historical_insight": true,
+      "same_runner": true,
+      "ordinary_runtime": true,
+      "report_directory": true,
+      "report_scope": true,
+      "insight": true,
+      "family_plan": true,
+      "family_runtime": true,
+      "family_return_plan": true,
+      "family_return_archive": true,
+      "family_mysql_authority": false,
+      "family_runner_history": true,
+      "family_mysql_projection": true,
+      "native_report": true,
+      "scoped_run_census": true,
+      "original_runs": true,
+      "mixed_insight": true,
+      "business_report": true
+    },
+    "family_failure_categories": [
+      "ScyllaDB family archive cannot bind a Run to its exact workflow revision"
+    ],
+    "passed": false
+  },
+  "source_fence_candidate": {
+    "source_commit": "8692089cc0de7da1f5fe9d9837575cb596c0a1d5",
+    "source_tree": "9569f7ea1da59b626ed18e2e2b455c16f3585537",
+    "run_id": 52221575801,
+    "unit_and_authenticated_ci": "in_progress",
+    "actual_source_fence_verified": false,
+    "runtime_refusal_verified": false,
+    "target_stage_or_rollback_verified": false
   }
 }

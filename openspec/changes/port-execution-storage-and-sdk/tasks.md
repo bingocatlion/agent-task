@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - `8e69ea45` 已通过真实 MySQL 8.4.13 的 48 项原仓储契约和独立空实例回迁测试。核对账号和项目权限、原子历史写入、只读读回、回滚及无关行保留。两个数据库夹具均已清理。与 `35d3dac0` 整仓基线比较，独立回迁用例命中 83 条此前未覆盖且源码未变的语句。 [真实 MySQL 专项](https://github.com/bingocatlion/agent-task/actions/runs/52343167251/job/161891445026) [验收回执](mantis-mysql-family-authority-52343167251-receipt.json)
   - MySQL 验收补入独立空实例回迁。原 48 项仓储合同继续执行，新增精确目标账号和项目权限、已归档工作流版本、真实业务行原子提交、只读回查、回滚和无关行保留。整仓作业要求核对顶层测试、回滚子测试、断言回执及两个夹具的清理后才合并覆盖。已验证证据解析会拒绝缺少回滚回执的输入。 [真实 MySQL 专项](https://github.com/bingocatlion/agent-task/actions/runs/52339428150)
   - 真实 MySQL 8.4.13 执行契约从 35 项扩展到 48 项。首轮 46 项通过，进化队列并发提交触发 MySQL 1213，通知目标切换用例与其他测试争抢全局队列。资产门锁沿用 Runner 门锁的事务插入方式，避免已有键上的共享锁升级。通知用例单独建库。SQLite 进化并发和发布回归五轮共 10 个通过事件。修订版 `d6140ff2` 在真实 MySQL 上八组 48 项全部通过，已核对归档摘要和夹具清理。 [首轮真库作业](https://github.com/bingocatlion/agent-task/actions/runs/52327721556/job/161838456454) [MySQL 通过作业](https://github.com/bingocatlion/agent-task/actions/runs/52330094374/job/161846635479) [MySQL 回执](mantis-mysql-adapter-52330094374-receipt.json)
   - SOP 执行器模型列表和可用凭据统一读取选定执行账号。双 SQLite 回归复现旧列表和新运行凭据判定不一致。修复后选定模型及可用状态一致，撤销选定凭据不会重新使用旧库凭据。相关 HTTP 与引擎测试三轮共 39 个通过事件。
@@ -237,6 +238,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - `e79be3c0` MongoDB 三机预验完成四轮对照、选主、失去多数派和恢复。两轮候选的服务端新建 p95 为 66.321 ms 和 68.794 ms。四轮 400 个原 Run 均结算，恢复后复核原 Run 和派发键，并结算 1 个探针。真实 Runner 已退出，凭证已撤销，三个测试夹具已清理。最终发布制品仍需同提交复验。 [物理预验回执](mantis-mongodb-e79be3c0-rf3-preflight-receipt.json)
   - `e79be3c0` 制品的三机 WireGuard、SSH、Docker 镜像和私网路由预检通过。MongoDB 初次启动被临时 keyfile 字符集拦截。改用标准 Base64 后，三台验收服务均进入 active，A/B/B/A 对照进程已启动。ScyllaDB 三个成员已完成准备，待 MongoDB 完成压测、故障恢复和资源清理后再启动。 [候选制品](mantis-integrated-rf3-build-52326502891-receipt.json)
   - `f5893b2d` 的 MongoDB Runner 作业三项中两项通过。Hub 审批回写用例在删除测试库时失败，三次删除请求已发出，库仍可见。外层夹具正常退出并清理。修订版在断开数据库前等待执行工作区维护结束，并在清理失败时记录脱敏事务计数。独立复验已启动。 [原作业](https://github.com/bingocatlion/agent-task/actions/runs/52333563634/job/161858531815) [复验](https://github.com/bingocatlion/agent-task/actions/runs/52338236149)
   - 已将真实 MySQL、Docker 和本地归档工作流三个独立明细与 `35d3dac0` 基线的未变更源码匹配，去重后新增 88 条已执行语句。该对照用于诊断覆盖缺口，发布门槛仍以同提交的整仓 CI 汇总为准。 [诊断明细](mantis-mysql-adapter-52330094374-receipt.json)

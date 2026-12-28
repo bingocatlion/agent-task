@@ -14,6 +14,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
+	"agentflow/internal/projectstore"
 	"agentflow/internal/repo"
 	"agentflow/internal/runstore"
 
@@ -192,6 +193,15 @@ func testScyllaFamilyRuntimeSessions(t *testing.T, target reverseCandidateFixtur
 	dispatch := runstore.Dispatch{ProjectID: "family-return", DispatchKey: "combined-runtime-dispatch", Fingerprint: strings.Repeat("f", 64)}
 	run := domain.Run{ID: newRun, Kind: "workflow", WorkflowID: original.WorkflowID, Status: "queued",
 		CreatedAt: time.Now().UTC(), ExecutionContext: domain.TelemetryContext{RunID: newRun, ProjectID: dispatch.ProjectID}}
+	if _, fresh, err := apiStore.CreateDispatchedRun(run, dispatch); fresh || !errors.Is(err, projectstore.ErrProjectArchived) {
+		t.Fatalf("combined API did not enforce the original project archive: %v", err)
+	}
+	const activeProject = "combined-active-project"
+	if err := apiStore.PutProject(domain.Project{ID: activeProject, Name: "Active project after return", OwnerID: 71001}); err != nil {
+		t.Fatalf("combined API could not save the active test project: %v", err)
+	}
+	dispatch.ProjectID, run.ExecutionContext.ProjectID = activeProject, activeProject
+	run.WorkflowID = ""
 	if created, fresh, err := apiStore.CreateDispatchedRun(run, dispatch); err != nil || !fresh || created.ID != newRun {
 		t.Fatalf("combined API did not commit a new dispatch: %v", err)
 	}

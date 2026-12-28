@@ -292,6 +292,71 @@ func TestAntigravityRunnerModelProbeGroupsAdvertisedEfforts(t *testing.T) {
 	}
 }
 
+func TestAntigravityRunnerModelProbeUsesSelectedAccount(t *testing.T) {
+	testAntigravityRunnerModelProbeUsesSelectedAccount(t, cvAStore(t))
+}
+
+func TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount(t *testing.T) {
+	testAntigravityRunnerModelProbeUsesSelectedAccount(t, openSelectedMySQLFixture(t))
+}
+
+func testAntigravityRunnerModelProbeUsesSelectedAccount(t *testing.T, selected *repo.Store) {
+	t.Helper()
+	primary := cvAStore(t)
+	const provider = runtime.AgentCLIAntigravity
+	owner := domain.User{ID: 731701, LoginName: "selected-agy-owner"}
+	save := func(store *repo.Store, models []domain.CLIModel) {
+		t.Helper()
+		if err := store.PutUser(owner); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.UpdateUserCredentials(owner.ID, repo.UserCredentialUpdate{
+			AgentCLICredentials: map[string]repo.AgentCLICredentialUpdate{provider: {Models: &models}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(primary, []domain.CLIModel{{ID: "primary-agy-model"}})
+	save(selected, []domain.CLIModel{{ID: "selected-agy-model"}})
+	runner := domain.Runner{
+		ID: "selected-agy-models", OwnerUserID: owner.ID, Status: domain.RunnerStatusOffline,
+		RunnerVersion: domain.RunnerVersionCLISettings,
+		Runtimes:      []domain.RunnerRuntime{{Provider: provider, AuthMode: domain.RuntimeAuthLocal}},
+	}
+	if err := selected.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	h := &runnersHandlers{deps: &deps{repo: primary, runnerStore: selected.RunnersRepo, accountStore: selected.UsersRepo}}
+	probe := func(t *testing.T, user domain.User, code int, want string) {
+		t.Helper()
+		c, w := workbenchContext(user, http.MethodPost, "/", bytes.NewBufferString(`{"provider":"agy","useSaved":true}`))
+		c.Params = gin.Params{{Key: "id", Value: runner.ID}}
+		h.probeRunnerModels(c)
+		var result cliModelProbeResult
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || w.Code != code {
+			t.Fatalf("probe status %d, want %d: %s (decode %v)", w.Code, code, w.Body, err)
+		}
+		if want == "" && len(result.Models) != 0 {
+			t.Fatalf("probe returned saved models for an unavailable account or catalog: %s", w.Body)
+		}
+		if want != "" && (result.Source != "saved" || len(result.Models) != 1 || result.Models[0].ID != want) {
+			t.Fatalf("probe did not use the selected account's saved catalog: %s", w.Body)
+		}
+	}
+	t.Run("selected catalog", func(t *testing.T) {
+		probe(t, owner, http.StatusOK, "selected-agy-model")
+	})
+	t.Run("stale login with the same numeric identity", func(t *testing.T) {
+		stale := owner
+		stale.LoginName = "previous-agy-owner"
+		probe(t, stale, http.StatusServiceUnavailable, "")
+	})
+	t.Run("cleared catalog", func(t *testing.T) {
+		save(selected, []domain.CLIModel{})
+		probe(t, owner, http.StatusServiceUnavailable, "")
+	})
+}
+
 func TestAntigravityGenerationUsesLiveRunnerCatalog(t *testing.T) {
 	h, owner := workbenchFixture(t)
 	h.generate = func(context.Context, string, domain.User) (string, error) { return "test reply", nil }

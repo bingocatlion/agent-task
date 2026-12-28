@@ -889,7 +889,8 @@ jobs:
               ],
               http: [
                 "TestAssistantEffortMySQLRoundTrip", "TestBusinessDomainsPermissionsAndCurrentAttribution",
-                "TestMySQLHTTPPinnedDispatchUsesBatch", "TestMySQLImportTAPDRepositoryBranches", "TestMySQLPreviewDownloadAPI"
+                "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount", "TestMySQLHTTPPinnedDispatchUsesBatch",
+                "TestMySQLImportTAPDRepositoryBranches", "TestMySQLPreviewDownloadAPI"
               ],
               engine: ["TestMySQLExecutionCredentialsRespectSelectedAccountAuthority", "TestMySQLLoopRetroUsesSelectedExecutionStorage"]
             } and

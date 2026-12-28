@@ -80,6 +80,7 @@ jobs:
       APP_HTTP_PLAN: |
         TestAssistantEffortMySQLRoundTrip
         TestBusinessDomainsPermissionsAndCurrentAttribution
+        TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount
         TestMySQLHTTPPinnedDispatchUsesBatch
         TestMySQLImportTAPDRepositoryBranches
         TestMySQLPreviewDownloadAPI

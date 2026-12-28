@@ -20,7 +20,7 @@ import (
 
 func (h *runnersHandlers) probeRunnerModels(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
-	runner, ok := h.runnerModelOwner(c)
+	runner, login, ok := h.runnerModelOwner(c)
 	if !ok {
 		return
 	}
@@ -39,8 +39,12 @@ func (h *runnersHandlers) probeRunnerModels(c *gin.Context) {
 	var saved []domain.CLIModel
 	if req.UseSaved {
 		saved = runner.LoginModels[provider]
-		if provider == runtime.AgentCLIAntigravity && h.repo != nil && !h.fixedExecution {
-			stored, _ := h.repo.User(runner.OwnerUserID)
+		if provider == runtime.AgentCLIAntigravity && !h.fixedExecution {
+			stored, available := h.assistantAccount(runner.OwnerUserID, login)
+			if !available {
+				c.JSON(http.StatusServiceUnavailable, cliModelProbeResult{Error: "当前账号模型目录暂不可用"})
+				return
+			}
 			saved = assistantEngineCustomModels(stored, provider)
 		}
 	}
@@ -57,22 +61,22 @@ func (h *runnersHandlers) probeRunnerModels(c *gin.Context) {
 	c.JSON(status, result)
 }
 
-func (h *runnersHandlers) runnerModelOwner(c *gin.Context) (domain.Runner, bool) {
+func (h *runnersHandlers) runnerModelOwner(c *gin.Context) (domain.Runner, string, bool) {
 	user, ok := h.requestUser(c.Request, true)
 	if !ok || user.ID <= 0 {
 		c.JSON(http.StatusUnauthorized, cliModelProbeResult{Error: "请先登录后管理账号模型"})
-		return domain.Runner{}, false
+		return domain.Runner{}, "", false
 	}
 	runner, found := h.runnerRegistry().Runner(strings.TrimSpace(c.Param("id")))
 	if !found {
 		c.JSON(http.StatusNotFound, cliModelProbeResult{Error: "执行机器不存在"})
-		return domain.Runner{}, false
+		return domain.Runner{}, "", false
 	}
 	if runner.OwnerUserID != user.ID {
 		c.JSON(http.StatusForbidden, cliModelProbeResult{Error: "只能管理自己绑定的执行机器的账号模型"})
-		return domain.Runner{}, false
+		return domain.Runner{}, "", false
 	}
-	return runner, true
+	return runner, user.LoginName, true
 }
 
 func runnerHasSeparateLoginModels(provider string) bool {
@@ -81,7 +85,7 @@ func runnerHasSeparateLoginModels(provider string) bool {
 
 func (h *runnersHandlers) saveRunnerLoginModels(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
-	runner, ok := h.runnerModelOwner(c)
+	runner, _, ok := h.runnerModelOwner(c)
 	if !ok {
 		return
 	}

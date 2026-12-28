@@ -1051,6 +1051,38 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		if replay, err := ordinaryCommand().CombinedOutput(); err != nil || !bytes.Equal(replay, ordinaryRaw) {
 			t.Fatalf("v46 ordinary native Run projection changed after offline replay: %v", err)
 		}
+		if err := visitApprovedScyllaFamilyArchive(archivePath, planDigest, archiveReceipt.ArchiveSHA256,
+			func(archive scylladb.MySQLScyllaCutoverFamilyArchive) error {
+				projection, err := archive.ProjectMySQLOrdinaryRows(planDigest, archiveReceipt.ArchiveSHA256)
+				if err != nil {
+					return err
+				}
+				var present = make(map[string]bool)
+				for _, row := range projection.Rows {
+					if row.Table == "runs" {
+						column := slices.Index(row.Columns, "id")
+						if column < 0 {
+							return errors.New("ordinary Run projection has no identity column")
+						}
+						id, ok := row.Values[column].(string)
+						if !ok || present[id] {
+							return errors.New("ordinary Run projection repeats or loses an identity")
+						}
+						present[id] = true
+					}
+				}
+				if !present[first.ID] || !present[second.ID] || present[parent.ID] || present[child.ID] {
+					return errors.New("ordinary Run projection changed the boundary between original ordinary and family runs")
+				}
+				for _, original := range historical {
+					if present[original.ID] {
+						return errors.New("ordinary Run projection duplicated historically imported SQL data")
+					}
+				}
+				return nil
+			}); err != nil {
+			t.Fatalf("v46 ordinary native Run identity proof failed: %v", err)
+		}
 		t.Log("RECOMMISSION_CUTOVER_ORDINARY_MYSQL_PROJECTION verified settled ordinary rows, dispatches and artifacts apart from imported aliases and family roots")
 		var target reverseCandidateFixture
 		var authorityDigest string

@@ -146,7 +146,7 @@ func projectCutoverOrdinaryRun(codec *scyllaReverseCodec, command runCommand, id
 	}
 	canonical, err := encodeRunGraph(run)
 	if err != nil || !bytes.Equal(canonical, payload) {
-		return domain.Run{}, false, errCutoverOrdinaryProjection
+		return domain.Run{}, false, errors.Join(errors.New("ScyllaDB ordinary Run graph differs from its canonical archived bytes"), err)
 	}
 	var cursor int64
 	if script := row.cell("native_script"); len(script) != 0 {

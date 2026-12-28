@@ -127,6 +127,28 @@
     "source_tree": "adde87e05e72031fd30a5194efbecffe30c575cf",
     "run_id": 52219422217,
     "local_runner_cleanup_projection": "passed",
-    "authenticated_runner_archive_to_mysql": "in_progress"
+    "authenticated_runner_archive_to_mysql": "in_progress",
+    "mysql_workflow_history_authority": {
+      "source_commit": "dd8896457c76559738a54f502b8c1fb1d54512de",
+      "source_tree": "adde87e05e72031fd30a5194efbecffe30c575cf",
+      "run_id": 52219422217,
+      "job_id": 161481574946,
+      "artifact_id": 18018224677,
+      "artifact_sha256": "16cc5e7936252d48e1a6b7827e7d432b3dc4fec53407d8076d58476013ed9a84",
+      "tests": {
+        "TestScyllaFamilyMySQLAuthorityCommandInputs": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate": {
+          "run": 1,
+          "pass": 1
+        }
+      },
+      "mysql_image": "mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "passed": true
+    }
   }
 }

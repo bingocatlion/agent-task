@@ -225,9 +225,32 @@ func testScyllaFamilyRuntimeSessions(t *testing.T, target reverseCandidateFixtur
 	if _, fresh, err := apiStore.CreateDispatchedRun(run, dispatch); fresh || !errors.Is(err, projectstore.ErrProjectArchived) {
 		t.Fatalf("combined API did not enforce the original project archive: %v", err)
 	}
-	const activeProject = "combined-active-project"
-	if err := apiStore.PutProject(domain.Project{ID: activeProject, Name: "Active project after return", OwnerID: 71001}); err != nil {
+	const activeProject, revokedProject = "combined-active-project", "combined-revoked-project"
+	const ownerID, runnerID = 71001, "combined-runtime-shared-runner"
+	if err := apiStore.PutProject(domain.Project{ID: activeProject, Name: "Active project after return", OwnerID: ownerID}); err != nil {
 		t.Fatalf("combined API could not save the active test project: %v", err)
+	}
+	if err := apiStore.PutProject(domain.Project{ID: revokedProject, Name: "Project with a former Runner share", OwnerID: ownerID}); err != nil {
+		t.Fatalf("combined API could not save the second test project: %v", err)
+	}
+	if err := apiStore.RegisterRunner(domain.Runner{ID: runnerID, Name: "Combined authority fixture Runner", OwnerUserID: ownerID,
+		Status: domain.RunnerStatusOnline, SharedProjectIDs: []string{activeProject, revokedProject}}, false); err != nil {
+		t.Fatalf("combined API could not register a Runner: %v", err)
+	}
+	if _, err := target.admin.ExecContext(t.Context(), "INSERT INTO user_project_runner_prefs (user_id,project_id,default_runner_id,selection_mode) VALUES (?,?,?,''),(?,?,?,'')",
+		ownerID, activeProject, runnerID, ownerID, revokedProject, runnerID); err != nil {
+		t.Fatalf("could not seed the Runner preferences: %v", err)
+	}
+	var denied *mysql.MySQLError
+	if err := workerStore.DB.Exec("DELETE FROM user_project_runner_prefs WHERE user_id=? AND project_id=?", ownerID, revokedProject).Error; !errors.As(err, &denied) || denied.Number != 1142 {
+		t.Fatalf("combined Worker preference deletion did not return MySQL permission denial: %v", err)
+	}
+	if err := apiStore.SetRunnerSharedProjects(runnerID, ownerID, []string{activeProject}); err != nil {
+		t.Fatalf("combined API could not replace the Runner shares: %v", err)
+	}
+	var revoked int
+	if err := target.admin.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM user_project_runner_prefs WHERE user_id=? AND project_id=?", ownerID, revokedProject).Scan(&revoked); err != nil || revoked != 0 {
+		t.Fatalf("Runner sharing did not remove the revoked preference: count=%d error=%v", revoked, err)
 	}
 	dispatch.ProjectID, run.ExecutionContext.ProjectID = activeProject, activeProject
 	run.WorkflowID = ""
@@ -238,7 +261,6 @@ func testScyllaFamilyRuntimeSessions(t *testing.T, target reverseCandidateFixtur
 	if _, err := workerStore.BeginWorkspaceCheckpointSave(original.ID, checkpointAt); !errors.Is(err, executionstorage.ErrScyllaMySQLRuntimeAuthority) {
 		t.Fatalf("combined Worker could alter the predecessor checkpoint: %v", err)
 	}
-	var denied *mysql.MySQLError
 	if _, err := apiStore.BeginWorkspaceCheckpointSave(newRun, checkpointAt); !errors.As(err, &denied) || denied.Number != 1142 {
 		t.Fatalf("combined API checkpoint write did not return MySQL permission denial: %v", err)
 	}
@@ -267,6 +289,9 @@ func testScyllaFamilyRuntimeSessions(t *testing.T, target reverseCandidateFixtur
 	if apiStore.EngineInstanceControlURL("combined-worker-1") != workerURL {
 		t.Fatal("reopened API did not read the original Worker heartbeat")
 	}
+	if runner := apiStore.ProjectDefaultRunner(ownerID, activeProject); runner.ID != runnerID || len(runner.SharedProjectIDs) != 1 || runner.SharedProjectIDs[0] != activeProject {
+		t.Fatal("reopened API lost the retained project preference or restored the revoked share")
+	}
 	archive, err := apiStore.OpenWorkspaceCheckpointArchive(newRun)
 	if err != nil {
 		t.Fatalf("reopened API could not read the preserved workspace: %v", err)
@@ -280,4 +305,5 @@ func testScyllaFamilyRuntimeSessions(t *testing.T, target reverseCandidateFixtur
 	}
 	t.Log("SCYLLA_FAMILY_MYSQL_RUNTIME_SESSIONS verified TLS, role and source refusal, original dispatch, new write and reopened stores")
 	t.Log("SCYLLA_FAMILY_MYSQL_RUNTIME_CHECKPOINT verified Worker-only lease and chunks, protected history and API read after reopening")
+	t.Log("SCYLLA_FAMILY_MYSQL_RUNTIME_RUNNER_SHARE verified API-only preference cleanup and retained share after reopening")
 }

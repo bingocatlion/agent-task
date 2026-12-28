@@ -49,7 +49,7 @@ FAILURE_CATEGORIES = re.compile(
     r"could not restore predecessor fixture relation [a-z_]+ \(MySQL error \d{1,5}(?=\W)|"
     r"SQL067_FAILURE (?:historical-parent|historical-child|runner-bind|runner-list|runner-share|"
     r"new-dispatch|run-await-review|run-approve|run-await-cleanup|dispatch-replay) "
-    r"(?:transport|status-[1-5][0-9]{2}-expected-[1-5][0-9]{2}|decode|identity-or-state|lineage|approval|missing-code)\b|"
+    r"(?:transport|status-[1-5][0-9]{2}-expected-[1-5][0-9]{2}|mysql-[0-9]{1,5}|decode|identity-or-state|lineage|approval|missing-code)\b|"
     r"combined SQL 067 authority [a-z-]+ (?:refused|failed)|"
     r"combined SQL 067 (?:api|worker) startup exited: (?:process-context-ended|runtime-session|runtime-authority|"
     r"unexpected-source-account|unexpected-source-credentials|source-fence|predecessor-connection|access-denied|"

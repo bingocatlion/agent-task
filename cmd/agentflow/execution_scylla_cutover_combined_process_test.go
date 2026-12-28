@@ -8,10 +8,12 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -24,6 +26,8 @@ import (
 )
 
 const scyllaCombinedProcessFixtureEnv = "MANTIS_EXECUTION_TEST_SCYLLA_COMBINED_RUNTIME_PROCESSES"
+
+var combinedSQL067MySQLError = regexp.MustCompile(`^Error ([0-9]{1,5}) `)
 
 func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing.T, ctx context.Context, target reverseCandidateFixture,
 	command func(string, string, string) *exec.Cmd, stageSHA, appliedSHA, historySHA string, source scyllaMySQLFamilyRuntimeSourceBinding,
@@ -181,6 +185,14 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 		}
 		defer response.Body.Close()
 		if response.StatusCode != status {
+			if response.StatusCode == http.StatusInternalServerError {
+				var detail struct{ Error string }
+				if json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&detail) == nil {
+					if match := combinedSQL067MySQLError.FindStringSubmatch(detail.Error); match != nil {
+						t.Logf("SQL067_FAILURE %s mysql-%s", step, match[1])
+					}
+				}
+			}
 			t.Fatalf("SQL067_FAILURE %s status-%d-expected-%d", step, response.StatusCode, status)
 		}
 		if output != nil && json.NewDecoder(response.Body).Decode(output) != nil {

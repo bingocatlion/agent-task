@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -44,8 +45,8 @@ type ScyllaMySQLFamilyRuntimeGrants struct {
 	Worker  ScyllaMySQLFirstWriteRoleGrants `json:"worker"`
 }
 
-// PlanScyllaMySQLFamilyRuntimeGrants includes the Worker mutations required to
-// save a workspace before cleanup. Both roles can only read the SQL 067 journal.
+// PlanScyllaMySQLFamilyRuntimeGrants includes Worker checkpoint writes and API
+// cleanup of preferences revoked by Runner sharing. The journal is read-only.
 func PlanScyllaMySQLFamilyRuntimeGrants(intent ScyllaMySQLFamilyRuntimeIntent, candidate MySQLReverseCandidate) (ScyllaMySQLFamilyRuntimeGrants, error) {
 	if candidate.validate() != nil || !distinctScyllaFamilyRuntimeAccounts(candidate, intent.APIAccount, intent.WorkerAccount) {
 		return ScyllaMySQLFamilyRuntimeGrants{}, ErrScyllaMySQLFamilyRuntimeAuthority
@@ -55,13 +56,16 @@ func PlanScyllaMySQLFamilyRuntimeGrants(intent ScyllaMySQLFamilyRuntimeIntent, c
 
 func planScyllaMySQLFamilyRuntimeGrants(catalog []string, api, worker string) (ScyllaMySQLFamilyRuntimeGrants, error) {
 	var plan ScyllaMySQLFamilyRuntimeGrants
-	if !catalogContainsFirstWriteTables(catalog) {
+	const runnerPreferences = "user_project_runner_prefs"
+	if !catalogContainsFirstWriteTables(catalog) || !slices.Contains(catalog, runnerPreferences) {
 		return plan, ErrScyllaMySQLFamilyRuntimeAuthority
 	}
 	workerMutations := scyllaCheckpointWorkerMutations(catalog)
 	if workerMutations == nil {
 		return plan, ErrScyllaMySQLFamilyRuntimeAuthority
 	}
+	apiMutations := maps.Clone(firstWriteAPIMutations)
+	apiMutations[runnerPreferences] = []string{"DELETE"}
 	tables := append(slices.Clone(catalog), mySQLExecutionReleaseHistory, ScyllaMySQLFamilyReturnRowsTable)
 	for _, table := range catalog {
 		if !scyllaMySQLBusinessTablePattern.MatchString(table) || strings.HasPrefix(table, "execution_") || table == mySQLExecutionReleaseHistory {
@@ -69,11 +73,11 @@ func planScyllaMySQLFamilyRuntimeGrants(catalog []string, api, worker string) (S
 		}
 	}
 	slices.Sort(tables)
-	plan.Version = 2
+	plan.Version = 3
 	plan.API = ScyllaMySQLFirstWriteRoleGrants{Role: "api", Account: api, TLS: "required"}
 	plan.Worker = ScyllaMySQLFirstWriteRoleGrants{Role: "worker", Account: worker, TLS: "required"}
 	for _, table := range slices.Compact(tables) {
-		plan.API.Tables = append(plan.API.Tables, firstWriteTableGrant(table, firstWriteAPIMutations))
+		plan.API.Tables = append(plan.API.Tables, firstWriteTableGrant(table, apiMutations))
 		plan.Worker.Tables = append(plan.Worker.Tables, firstWriteTableGrant(table, workerMutations))
 	}
 	return plan, nil

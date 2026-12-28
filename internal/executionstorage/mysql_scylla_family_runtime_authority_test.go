@@ -73,6 +73,10 @@ func TestScyllaFamilyRuntimeGrantsKeepJournalReadOnly(t *testing.T) {
 		t.Fatalf("runtime grant plan without checkpoint storage: %v", err)
 	}
 	intent.CatalogTables = append(intent.CatalogTables, "run_workspace_checkpoints", "run_workspace_checkpoint_chunks")
+	if _, err := PlanScyllaMySQLFamilyRuntimeGrants(intent, candidate); !errors.Is(err, ErrScyllaMySQLFamilyRuntimeAuthority) {
+		t.Fatalf("runtime grant plan without project Runner preferences: %v", err)
+	}
+	intent.CatalogTables = append(intent.CatalogTables, "user_project_runner_prefs")
 	plan, err := PlanScyllaMySQLFamilyRuntimeGrants(intent, candidate)
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +97,8 @@ func TestScyllaFamilyRuntimeGrantsKeepJournalReadOnly(t *testing.T) {
 	assertGrant(plan.API, "run_workspace_checkpoint_chunks", "SELECT")
 	assertGrant(plan.Worker, "run_workspace_checkpoints", "INSERT", "SELECT", "UPDATE")
 	assertGrant(plan.Worker, "run_workspace_checkpoint_chunks", "DELETE", "INSERT", "SELECT")
+	assertGrant(plan.API, "user_project_runner_prefs", "DELETE", "SELECT")
+	assertGrant(plan.Worker, "user_project_runner_prefs", "SELECT")
 	pin := strings.Repeat("a", 64)
 	applied := ScyllaMySQLFamilyMaterializationReceipt{Kind: familyMaterializationKind, Version: 1, StageSHA256: pin, AppliedAt: time.Now().UTC()}
 	materialization, err := mysqlReverseReceiptSHA256(applied)
@@ -131,11 +137,11 @@ func TestScyllaFamilyRuntimeGrantsKeepJournalReadOnly(t *testing.T) {
 		})
 	}
 	previous := plan
-	previous.Version = 1
-	previous.Worker.Tables = slices.Clone(plan.Worker.Tables)
-	for i, table := range previous.Worker.Tables {
-		if table.Table == "run_workspace_checkpoints" || table.Table == "run_workspace_checkpoint_chunks" {
-			previous.Worker.Tables[i].Privileges = []string{"SELECT"}
+	previous.Version = 2
+	previous.API.Tables = slices.Clone(plan.API.Tables)
+	for i, table := range previous.API.Tables {
+		if table.Table == "user_project_runner_prefs" {
+			previous.API.Tables[i].Privileges = []string{"SELECT"}
 		}
 	}
 	legacy := journal
@@ -147,8 +153,8 @@ func TestScyllaFamilyRuntimeGrantsKeepJournalReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := scyllaMySQLFamilyRuntimeRole(legacy, "worker", legacySHA, pin, identity, intent.WorkerAccount, intent.CatalogTables); !errors.Is(err, ErrScyllaMySQLFamilyRuntimeAuthority) {
-		t.Fatalf("old checkpoint read-only authority was unexpectedly accepted: %v", err)
+	if _, err := scyllaMySQLFamilyRuntimeRole(legacy, "api", legacySHA, pin, identity, intent.APIAccount, intent.CatalogTables); !errors.Is(err, ErrScyllaMySQLFamilyRuntimeAuthority) {
+		t.Fatalf("old Runner sharing read-only authority was unexpectedly accepted: %v", err)
 	}
 	slices.Reverse(intent.CatalogTables)
 	reversed, err := PlanScyllaMySQLFamilyRuntimeGrants(intent, candidate)

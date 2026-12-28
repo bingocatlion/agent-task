@@ -542,8 +542,28 @@
       "source_commit": "d7ad6dbe54ad5437a2c7334cad4ad59609a2ebcf",
       "source_tree": "3adb8737aa419f4d5c8b5da708feaf0e2b686f5e",
       "run_id": 52233853880,
-      "verification": "in_progress",
-      "scope": "Install the existing 053, 054 and 059 target schema in the fixture, reject undersized text or binary cells before mutation, and verify unmodified 76-character native artifact ID and binary payload with SQL archive readback separately witnessed."
+      "verification": "isolated_mysql_passed_combined_in_progress",
+      "scope": "Install the existing 053, 054 and 059 target schema in the fixture, reject undersized text or binary cells before mutation, and verify unmodified 76-character native artifact ID and binary payload with SQL archive readback separately witnessed.",
+      "isolated_mysql": {
+        "job_id": 161527577616,
+        "artifact_id": 18025985754,
+        "artifact_sha256": "2862d42ce38103712c18b92a6b24df13c41d48f172b0c2db11f9b08a052c38b8",
+        "tests": {
+          "TestScyllaFamilyMySQLAuthorityCommandInputs": {
+            "run": 1,
+            "pass": 1
+          },
+          "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate": {
+            "run": 1,
+            "pass": 1
+          }
+        },
+        "rows_witness": 1,
+        "nil_pointer_panics": 0,
+        "fixture_exit": 0,
+        "cleanup_exit": 0,
+        "scope": "Real MySQL 8.4 transactions and ordinary repository readback with exact native artifact identifier, binary contents and rollback. Source recheck uses a controlled callback."
+      }
     }
   }
 }

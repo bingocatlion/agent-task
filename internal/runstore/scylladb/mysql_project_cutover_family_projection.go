@@ -165,6 +165,11 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLFamilyRows(planSHA256
 	if err != nil {
 		return zero, err
 	}
+	cleanupRows, err := projectCutoverFamilyCleanup(runs, inventory.heads, native[runFamilyTable], native[taskAuthorityTable])
+	if err != nil {
+		return zero, err
+	}
+	runner.rows = append(runner.rows, cleanupRows...)
 	binding = append(binding, runner.receiptsSHA)
 	runnerSHA, runnerRelations, runnerRows, err := executionstorage.BindScyllaMySQLRunnerHistoryRows(binding, runner.rows)
 	if err != nil {

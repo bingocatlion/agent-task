@@ -282,6 +282,10 @@ func (r *RunnerTasksRepo) workspaceCleanupTaskReceipt(ctx context.Context, expec
 	if err != nil {
 		return fixedNativeCleanupReceipt{}, err
 	}
+	return row.workspaceCleanupReceipt(expected)
+}
+
+func (row scyllaTaskRow) workspaceCleanupReceipt(expected domain.RunnerTask) (fixedNativeCleanupReceipt, error) {
 	if !row.terminal() {
 		return fixedNativeCleanupReceipt{}, ErrFixedNativeCleanupPending
 	}

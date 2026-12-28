@@ -96,7 +96,10 @@ func restoreScyllaPredecessorFixture(t *testing.T, target reverseCandidateFixtur
 	for _, table := range []string{"runs", "run_dispatch_keys", "run_nodes", "run_events", "run_logs", "run_telemetry",
 		"run_artifacts", "run_artifact_blobs", "run_artifact_blob_chunks", "issue_dispatch_attempts", "runner_tasks", "runner_task_events"} {
 		name := quoteReverseCandidateFixtureName(table)
-		rows, err := source.QueryContext(ctx, "SELECT * FROM "+name)
+		// The destination derives stored observation index columns from the
+		// exact copied payload. MySQL rejects explicit generated-column values.
+		writable := scyllaPredecessorFixtureColumns(t, source, table)
+		rows, err := source.QueryContext(ctx, "SELECT "+strings.Join(writable, ",")+" FROM "+name)
 		if err != nil {
 			t.Fatalf("could not read predecessor fixture relation %s: %T", table, err)
 		}
@@ -167,6 +170,28 @@ func restoreScyllaPredecessorFixture(t *testing.T, target reverseCandidateFixtur
 		t.Fatal("could not commit restored predecessor fixture rows")
 	}
 	return counts
+}
+
+func scyllaPredecessorFixtureColumns(t *testing.T, source *sql.Tx, table string) []string {
+	t.Helper()
+	rows, err := source.QueryContext(t.Context(), `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+		WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND GENERATION_EXPRESSION='' ORDER BY ORDINAL_POSITION`, table)
+	if err != nil {
+		t.Fatalf("could not read writable predecessor columns for %s: %T", table, err)
+	}
+	defer rows.Close()
+	var columns []string
+	for rows.Next() {
+		var column string
+		if err := rows.Scan(&column); err != nil {
+			t.Fatalf("could not decode writable predecessor columns for %s: %T", table, err)
+		}
+		columns = append(columns, quoteReverseCandidateFixtureName(column))
+	}
+	if err := rows.Err(); err != nil || len(columns) == 0 {
+		t.Fatalf("missing writable predecessor columns for %s: %T", table, err)
+	}
+	return columns
 }
 
 func classifyScyllaPredecessorRunCollision(t *testing.T, destination *sql.Tx, id any, historicalRunID string) string {

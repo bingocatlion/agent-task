@@ -4,8 +4,10 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,6 +22,7 @@ func testScyllaFamilyProtectedMySQLMaterialization(t *testing.T, f reverseCandid
 	const reader, writer = "'reverse_e2e_reader'@'%'", "'reverse_e2e_writer'@'%'"
 	database := quoteReverseCandidateFixtureName(f.binding.Database)
 	journal := database + "." + executionstorage.ScyllaMySQLFamilyReturnRowsTable
+	verifyScyllaPredecessorGeneratedColumns(t, f.admin)
 	evidence.Rows = scyllaFamilyMySQLFixtureRows(t)
 	evidence.DeletedRunIDs = []string{"discarded-family-run"}
 	prior := evidence.Rows[0]
@@ -111,4 +114,27 @@ func testScyllaFamilyProtectedMySQLMaterialization(t *testing.T, f reverseCandid
 		t.Fatalf("independent reader did not reproduce the protected rollback: %v", err)
 	}
 	t.Log("SCYLLA_FAMILY_MYSQL_ROWS verified atomic typed apply, protected exact overlap, drift refusal and original Run after rollback")
+}
+
+func verifyScyllaPredecessorGeneratedColumns(t *testing.T, db *sql.DB) {
+	t.Helper()
+	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for _, relation := range []struct{ name, generated string }{{"run_logs", "level"}, {"run_telemetry", "adapter"}} {
+		var expression string
+		if err := tx.QueryRowContext(t.Context(), `SELECT GENERATION_EXPRESSION FROM information_schema.COLUMNS
+			WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?`, relation.name, relation.generated).Scan(&expression); err != nil || expression == "" {
+			t.Fatalf("predecessor fixture lacks the generated %s.%s column: %v", relation.name, relation.generated, err)
+		}
+		columns := scyllaPredecessorFixtureColumns(t, tx, relation.name)
+		if !slices.Contains(columns, "`payload`") || slices.Contains(columns, quoteReverseCandidateFixtureName(relation.generated)) {
+			t.Fatalf("predecessor copy did not keep the payload and exclude %s.%s", relation.name, relation.generated)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
 }

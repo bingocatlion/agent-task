@@ -6,12 +6,16 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/executionstorage"
+
+	"github.com/go-sql-driver/mysql"
 )
 
 func testScyllaCutoverRetainedHistoryCommands(t *testing.T, target reverseCandidateFixture, predecessorDSN string,
@@ -84,19 +88,43 @@ func restoreScyllaPredecessorFixture(t *testing.T, target reverseCandidateFixtur
 			rows.Close()
 			t.Fatalf("could not read predecessor fixture columns for %s", table)
 		}
+		columnTypes, err := rows.ColumnTypes()
+		if err != nil {
+			rows.Close()
+			t.Fatalf("could not read predecessor fixture column types for %s", table)
+		}
 		values, bindings := make([]any, len(columns)), make([]any, len(columns))
+		parameters := make([]string, len(columns))
 		for i, column := range columns {
 			columns[i] = quoteReverseCandidateFixtureName(column)
 			bindings[i] = &values[i]
+			parameters[i] = "?"
+			if columnTypes[i].DatabaseTypeName() == "JSON" {
+				parameters[i] = "CAST(? AS JSON)"
+			}
 		}
-		insert := "INSERT INTO " + name + " (" + strings.Join(columns, ",") + ") VALUES (?" + strings.Repeat(",?", len(columns)-1) + ")"
+		insert := "INSERT INTO " + name + " (" + strings.Join(columns, ",") + ") VALUES (" + strings.Join(parameters, ",") + ")"
 		for rows.Next() {
 			if err := rows.Scan(bindings...); err != nil {
 				rows.Close()
 				t.Fatalf("could not decode predecessor fixture relation %s: %T", table, err)
 			}
+			for i, value := range values {
+				switch cell := value.(type) {
+				case []byte:
+					if columnTypes[i].DatabaseTypeName() == "JSON" {
+						values[i] = string(cell)
+					}
+				case time.Time:
+					values[i] = cell.Format("2006-01-02 15:04:05.000000")
+				}
+			}
 			if _, err := destination.ExecContext(ctx, insert, values...); err != nil {
 				rows.Close()
+				var serverError *mysql.MySQLError
+				if errors.As(err, &serverError) {
+					t.Fatalf("could not restore predecessor fixture relation %s (MySQL error %d)", table, serverError.Number)
+				}
 				t.Fatalf("could not restore predecessor fixture relation %s: %T", table, err)
 			}
 			counts[table]++

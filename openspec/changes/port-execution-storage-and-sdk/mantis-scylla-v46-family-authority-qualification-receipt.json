@@ -228,6 +228,36 @@
     "unit_job_ids": [
       161488497293,
       161488497669
-    ]
+    ],
+    "isolated_mysql_authority": {
+      "source_commit": "8692089cc0de7da1f5fe9d9837575cb596c0a1d5",
+      "run_id": 52221575801,
+      "job_id": 161488497669,
+      "artifact_id": 18019244583,
+      "artifact_sha256": "ccf15f7212bfeee79805b0bf100460f18f6b464907897c71e2c8f6cf24c89ea0",
+      "tests": {
+        "TestScyllaFamilyMySQLAuthorityCommandInputs": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate": {
+          "run": 1,
+          "pass": 1
+        }
+      },
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "passed": true
+    }
+  },
+  "sql_archive_stage_candidate": {
+    "source_commit": "ed8620f34599046eb05a48cdef4f2cfe509e26ac",
+    "source_tree": "6a433009411a9e816ba87c74b8306a994a8407e6",
+    "run_id": 52224186980,
+    "release": 66,
+    "authenticated_isolated_mysql": "in_progress",
+    "authenticated_archive_import": "in_progress",
+    "ordinary_runtime_rows_materialized": false,
+    "production_rollback_verified": false
   }
 }

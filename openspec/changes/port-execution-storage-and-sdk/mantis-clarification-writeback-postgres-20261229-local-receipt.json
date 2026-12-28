@@ -1,0 +1,29 @@
+{
+  "source_commit": "eaca806baede151c1fdb041e96e3c21a0cf1909c",
+  "baseline": "98431d08eaa68014557fa5d98185fa4ec59b1f27",
+  "source_files_sha256": {
+    "internal/httpapi/issue_routes.go": "a1d1a5a47b48375ddb9f8c6886282501463483eb8aa2bf7f59a2519cc3345d4f",
+    "internal/httpapi/bot_clarify.go": "a1e5925d02156b8218367cc1bbcfd96f2089084b55adc9ff9c88e4749a219e81",
+    "internal/httpapi/issue_tracker_publish.go": "848a53ea05cd57cbf10a778c8b915184b2e03eb0071d113335f6b0bf7a85d5ea",
+    "internal/httpapi/issue_clarification_writeback_test.go": "6774e86302014b1166116083f987478ae5d04b2e7e08819971e54d0b4752bb6f",
+    "internal/tracker/service.go": "a71c4c0a91fe0164c5dcb74540803a21237277534817617376308f414669103d"
+  },
+  "run_environment": "local darwin/arm64, isolated loopback PostgreSQL 16.15",
+  "runtime_role": "fixture_runtime",
+  "tls": "TLSv1.3",
+  "tls_mode": "verify-full",
+  "cleartext_denied": true,
+  "failure_reproduced": {
+    "primary_provider_calls": 3,
+    "selected_provider_calls": 0
+  },
+  "tests_passed": [
+    "TestPostgresClarificationWriteBackUsesSelectedAuthority",
+    "TestPostgresClarificationWriteBackUsesSelectedAuthority/preserves_concurrent_issue_edit",
+    "TestPostgresClarificationWriteBackUsesSelectedAuthority/refuses_a_late_result_after_a_project_move",
+    "TestPostgresClarificationWriteBackUsesSelectedAuthority/refuses_a_superseded_summary"
+  ],
+  "test_event_stream_sha256": "34156dd888507ae831a9ab093b84ee4d374e55aef5418435dcc32d667d7bfbad",
+  "fixture_exit": 0,
+  "cleanup_exit": 0
+}

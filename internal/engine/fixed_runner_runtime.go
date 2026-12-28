@@ -216,27 +216,6 @@ func validateFixedRunnerAgent(wf domain.WorkflowDefinition, node domain.Workflow
 	return nil
 }
 
-func (e *Engine) checkGongfengIssue(run domain.Run) error {
-	if !e.fixedRunnerRuntime {
-		return forbidClosedGongfengIssue(e.repo, run)
-	}
-	id := strings.TrimSpace(run.ExecutionContext.IssueID)
-	if id == "" {
-		return nil
-	}
-	if e.executionConfiguration.Issues == nil {
-		return fmt.Errorf("%w: issue-linked execution requires an issue reader", ErrFixedRunnerFeatureUnavailable)
-	}
-	issue, found := e.executionIssue(id)
-	if !found || issue.ID != id || issue.ProjectID != run.ExecutionContext.ProjectID {
-		return apperr.New(apperr.NotFound, "当前项目需求不存在")
-	}
-	if issue.GongfengClosed() {
-		return errGongfengIssueClosed
-	}
-	return nil
-}
-
 func (e *Engine) platformRunnerPrivilegedSandbox(ctx context.Context) (bool, error) {
 	if e.repo == nil {
 		return false, nil

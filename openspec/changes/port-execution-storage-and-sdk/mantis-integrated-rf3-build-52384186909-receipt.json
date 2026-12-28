@@ -1,0 +1,15 @@
+{
+  "source_commit": "4adf914c7f80b838e6c218e33af2525b7b9e8056",
+  "source_tree": "5f5ac5c5462f9e2b546c50985448cb099b1a6d81",
+  "inner_archive_sha256": "c17503c2704d34d68d139ad43b353ad1e3ad99976c7c75fdf7ecffae97920520",
+  "execution_sha256": "85781a03344d72594381e5b719fe1408a22c555914ec4ea5902562852c6c6d38",
+  "runner_sha256": "1738856e29ce8664e6f3a9005ef7f43d86c9eedc3cff3f2b4bbbff2a72ceec30",
+  "artifact_id": 18089090144,
+  "artifact_zip_sha256": "462f30dad7f77cfcc95cf2766900de6dce9b0d4b8e0ca539d2e976de8370e5c0",
+  "run": 52384186909,
+  "job": 162032104716,
+  "workflow_commit": "59bc66a672a83f485e40fbb1ac4cdcdc9bb1ea27",
+  "size": 57957779,
+  "platform": "linux/amd64",
+  "independently_verified": true
+}

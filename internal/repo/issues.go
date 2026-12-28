@@ -21,6 +21,11 @@ import (
 
 var _ issuestore.Store = (*IssuesRepo)(nil)
 
+// IssueRecords returns the issue authority paired with this run store.
+func (r *RunsRepo) IssueRecords() *IssuesRepo {
+	return r.issues
+}
+
 // TaskRecords shares the task rows owned by issue lifecycle operations.
 func (r *IssuesRepo) TaskRecords() *TasksRepo {
 	return r.tasks

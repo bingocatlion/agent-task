@@ -180,18 +180,6 @@ func isMaxTurnsErr(err error) bool {
 
 var errGongfengIssueClosed = fmt.Errorf("工蜂 Issue 已关闭，不能触发 LOOP")
 
-func forbidClosedGongfengIssue(st *repo.Store, r domain.Run) error {
-	id := strings.TrimSpace(r.ExecutionContext.IssueID)
-	if id == "" {
-		return nil
-	}
-	issue, ok := st.Issue(id)
-	if ok && issue.GongfengClosed() {
-		return errGongfengIssueClosed
-	}
-	return nil
-}
-
 func nodeRejects(node domain.WorkflowNode) bool {
 	return node.RejectTo != "" && (node.OnFailure == "" || node.OnFailure == "reject")
 }

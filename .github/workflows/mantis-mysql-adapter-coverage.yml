@@ -89,6 +89,7 @@ jobs:
         TestMySQLExecutionCredentialsRespectSelectedAccountAuthority
         TestMySQLLoopRetroUsesSelectedExecutionStorage
         TestMySQLRunControlsUseSelectedWorkflowCatalog
+        TestMySQLRunRelationsUseSelectedExecutionStores
     steps:
       - uses: actions/checkout@v7.0.1
         with:

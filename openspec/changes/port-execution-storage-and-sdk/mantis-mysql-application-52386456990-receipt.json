@@ -1,0 +1,87 @@
+{
+  "source_commit": "493e063c07ed48bd5a149f3039db51fe44af56fc",
+  "run": 52386456990,
+  "job": 162039805515,
+  "artifact_id": 18088332065,
+  "artifact_digest": "sha256:878e18fcc3351e2bdade60d422f0fb3e955b81b8b90f34aebb0da13223806dd5",
+  "mysql_version": "8.4.13",
+  "mysql_image": "mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5",
+  "coverage_sha256": "7ff52577dfe9803bd8469fa29cc67eed353dcbd1907fb59c380ae14bcf46f1f3",
+  "independently_verified": true,
+  "fixture_cleanup": true,
+  "existing_adapter_cases": 48,
+  "application_contracts": {
+    "repository": [
+      "TestAnalyticsMultiRepositoryMRCounts",
+      "TestAssistantMessageSendPreference",
+      "TestBusinessDeliveryMetrics",
+      "TestBusinessDomainDeliveryBatchesAndGormColumns",
+      "TestConversationWorkspaceRunsInAnalytics",
+      "TestDeleteIssue",
+      "TestIssueDeletionStatesHistory",
+      "TestMRMergeAnalytics",
+      "TestProjectCredentialStorageAndRotation",
+      "TestProjectTriggerConfigSingleton",
+      "TestProviderUserCredentials",
+      "TestPutSyncedIssuePreservesCurrentLifecycle",
+      "TestScheduleJobDispatchLimitPersistence",
+      "TestScheduleJobExecutionsPruneAndFollowJobDelete",
+      "TestSharedScheduleImmutableVersions"
+    ],
+    "http": [
+      "TestAssistantEffortMySQLRoundTrip",
+      "TestBusinessDomainsPermissionsAndCurrentAttribution",
+      "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount",
+      "TestMySQLHTTPPinnedDispatchUsesBatch",
+      "TestMySQLImportTAPDRepositoryBranches",
+      "TestMySQLPreviewDownloadAPI",
+      "TestMySQLTrackerPublishUsesSelectedExecutionStores"
+    ],
+    "engine": [
+      "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority",
+      "TestMySQLLoopRetroUsesSelectedExecutionStorage",
+      "TestMySQLRunControlsUseSelectedWorkflowCatalog"
+    ]
+  },
+  "tracker_statuses": {
+    "/api/sync/create 403": 2,
+    "/api/sync/create 200": 2,
+    "/api/sync/create 409": 2,
+    "/api/issues 200": 1
+  },
+  "engine_cases": [
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/same_numeric_ID_with_different_login",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/provider_read_failure",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/wrong_provider_identity",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/selected_account_is_missing",
+    "TestMySQLLoopRetroUsesSelectedExecutionStorage",
+    "TestMySQLLoopRetroUsesSelectedExecutionStorage/default_legacy_storage",
+    "TestMySQLLoopRetroUsesSelectedExecutionStorage/selected_lifecycle_and_timeline",
+    "TestMySQLLoopRetroUsesSelectedExecutionStorage/explicit_timeline_uses_selected_run_scope_and_filters_nodes",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/recovery_waits_for_selected_gate",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_script_can_be_passed",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_gate_reject_resets_selected_descendants",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/retry_overlays_only_selected_bindings",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_retry_recovers_selected_dependencies",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/refresh_preserves_frozen_sandbox_and_outcomes",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/frozen_script_survives_catalog_edit",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_run_requires_matching_selected_definition",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_run_requires_matching_selected_definition/missing",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_run_requires_matching_selected_definition/different_graph",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_run_requires_matching_selected_definition/private_to_other_project"
+  ],
+  "runner_probe_cases": [
+    "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount/selected_catalog",
+    "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount/stale_login_with_the_same_numeric_identity",
+    "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount/cleared_catalog"
+  ],
+  "isolated_authority": [
+    "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate",
+    "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate/archive_stage_and_rollback"
+  ],
+  "coverage_baseline": "49f7fc2628349741831d154f17b7199ef9d791dd",
+  "comparable_engine_additional_statements": 0,
+  "comparable_application_additional_statements": 4
+}

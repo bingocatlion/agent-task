@@ -7,6 +7,8 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 人工通过、重试、恢复和删除使用所选执行库的需求与任务记录。工蜂关闭状态以所选项目为准，项目已迁移或任务已绑定其他运行时拒绝修改对应记录。任务状态写入同时核对数据库里的运行状态及需求归属。双 SQLite 的八个新场景和既有回归两轮通过，共 62 个测试通过事件。真实 MySQL 专项待复验。
+  - 修订提交 `493e063c` 在真实 MySQL 8.4.13 通过 48 项原仓储、22 项应用及三项引擎契约。已核对新增运行控制的 11 个子场景、12 份覆盖明细合并、归档摘要和两套夹具清理。 [MySQL 回执](mantis-mysql-application-52386456990-receipt.json) [复验作业](https://github.com/bingocatlion/agent-task/actions/runs/52386456990/job/162039805515)
   - 恢复、人工通过、驳回、重试和更新 LOOP 都使用所选执行库的定义。已冻结的节点和沙箱优先。旧运行缺少匹配定义时保留已有节点结果，拒绝自动完成。双 SQLite 复现旧代码六个场景失败，修订版定向回归两轮共 42 个测试通过事件。另有 108 个本地回归通过事件，MySQL 真库用例交由 CI。
   - 已保存 Runner 模型和外部单据写入通过 PostgreSQL 16.15 的 TLS 连续性专项。独立复核精确提交下 17 项测试及 14 个子场景、五种独立账号的 verify-full、明文和错误密码拒绝、覆盖率归档及夹具清理。 [连续性回执](mantis-relational-continuity-52379185882-receipt.json) [PostgreSQL TLS 专项](https://github.com/bingocatlion/agent-task/actions/runs/52379185882/job/162015003292)
   - 手动同步及新建外部单据使用选定执行库的需求、项目、仓库和 MCP 配置。关系库在一个事务内核对原需求与当前项目写权限，再保存外部编号、复制图片并按原运行历史规则处理草稿。双 SQLite 经实际 HTTP 路由和受控 MCP 验证 TAPD、工蜂、只读拒绝、同 ID 异项目、图片与原 Run 保留、外部编号冲突和中途编辑或撤权。五项定向测试各通过两轮。旧源码可复现从主库取错项目。真实 MySQL 8.4.13 专项保留 48 项原仓储、22 项应用和两项引擎契约，核对外部单据 HTTP 拒绝及成功结果，并验证两套夹具已清理。 [MySQL 回执](mantis-mysql-application-52378663694-receipt.json) [MySQL 专项](https://github.com/bingocatlion/agent-task/actions/runs/52378663694/job/162013184675)
@@ -248,6 +250,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - `4adf914c` 的 Linux amd64 候选制品通过独立校验，核对 Execution 和 Runner 的实际文件、无覆盖率插桩、Git 源码树以及内外归档摘要。此候选仍待三机复验。 [制品回执](mantis-integrated-rf3-build-52384186909-receipt.json) [发布模式构建](https://github.com/bingocatlion/agent-task/actions/runs/52384186909/job/162032104716)
   - `9fe94344` 的真实沙箱复验通过 24 项测试。Codex 与 Claude Code 的原生及 Docker 续期隔离八种路径全部通过。已独立核对制品和覆盖率摘要、测试事件、容器清理及主机命名空间设置恢复。对照上一整仓明细，未变源码中新命中 97 条语句。 [Docker 回执](mantis-docker-52369094049-receipt.json) [复验作业](https://github.com/bingocatlion/agent-task/actions/runs/52369094049/job/161980345830)
   - 既有真库通知与回写验收加入整仓覆盖率汇总。包括 SQLite、PostgreSQL TLS、MySQL、MongoDB 选主、ScyllaDB RF3，以及真实 Runner 审核通知和 `tasks.md` 回写。独立复验三个作业均通过，已核对同提交、归档摘要、测试事件、PostgreSQL TLS、MongoDB 选主、ScyllaDB TLS 三成员夹具、Runner 审批及清理。与上一整仓未变源码对照，本批可比新增命中为 0。最终三台独立机器的验收继续保留。 [通知和回写回执](mantis-notification-relay-52371730197-receipt.json) [真实验收](https://github.com/bingocatlion/agent-task/actions/runs/52371730197)
   - `351fb260` 沙箱作业首轮 23 项通过，续期隔离矩阵 8 个场景通过 6 个。Codex 与 Claude Code 的 Docker 对话都在夹具安装阶段失败，容器 root 无法读取任务账号的私有挂载。已改为通过标准输入装入该测试脚本，保留沙箱原权限。核对容器清理及主机命名空间设置恢复。 [首轮回执](mantis-docker-52366844565-failure-receipt.json) [首轮作业](https://github.com/bingocatlion/agent-task/actions/runs/52366844565/job/161972587396)

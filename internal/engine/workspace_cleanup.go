@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"strings"
 	"time"
 )
 
@@ -502,22 +501,16 @@ func (e *Engine) DeleteRun(runID string) error {
 }
 
 func (e *Engine) settleDeletedRunTasks(run domain.Run) error {
-	if e.repo == nil {
-		return nil
-	}
 	status := map[string]string{"succeeded": "completed", "failed": "failed", "cancelled": "cancelled"}[run.Status]
-	if status == "" {
+	records := e.runTaskRecords()
+	if status == "" || records == nil {
 		return nil
 	}
-	contextTaskID := strings.TrimSpace(run.ExecutionContext.TaskID)
-	for _, task := range e.repo.Tasks() {
-		if task.RunID != run.ID && (contextTaskID == "" || task.ID != contextTaskID) {
+	for _, task := range records.Tasks() {
+		if task.Status == status || !taskBelongsToRun(run, task) {
 			continue
 		}
-		if task.Status == status {
-			continue
-		}
-		if err := e.repo.UpdateTaskStatus(task, status); err != nil {
+		if err := records.UpdateTaskStatusFromRun(task, run, status); err != nil {
 			return fmt.Errorf("settle task %s before deleting run %s: %w", task.ID, run.ID, err)
 		}
 	}

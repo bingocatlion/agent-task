@@ -3,7 +3,6 @@ package engine
 import (
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
 	"agentflow/internal/runstore"
 	"context"
 	"errors"
@@ -304,7 +303,7 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 	r.CancelRequested = false
 	r.PauseRequested = false
 	r.Status = "running"
-	return e.persistControlDecision(runID, r, func() { markRunRelationsRunning(e.repo, r) })
+	return e.persistControlDecision(runID, r, func() { e.markRunRelationsRunning(r) })
 }
 
 func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...NodeExpectation) error {
@@ -723,7 +722,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	r.PauseRequested = false
 	r.Status = "running"
 	return e.persistControlDecision(runID, r, func() {
-		markRunRelationsRunning(e.repo, r)
+		e.markRunRelationsRunning(r)
 		e.cancelLiveChildRuns(stale)
 	})
 }
@@ -930,7 +929,7 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 		appendControlTelemetry(&r, "", "run.resumed", message)
 		return e.persistControlDecision(runID, r, func() {
 			if r.Status == "running" {
-				markRunRelationsRunning(e.repo, r)
+				e.markRunRelationsRunning(r)
 			}
 		})
 	}
@@ -986,7 +985,7 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 	}
 	e.event(&r, paused[0], "run.resumed", message)
 	appendControlTelemetry(&r, paused[0], "run.resumed", message)
-	return e.persistControlDecision(runID, r, func() { markRunRelationsRunning(e.repo, r) })
+	return e.persistControlDecision(runID, r, func() { e.markRunRelationsRunning(r) })
 }
 
 // RefreshRunSOP replaces a stopped Run's frozen graph with the latest
@@ -1083,26 +1082,6 @@ func resumeUnpausedGraph(r *domain.Run) (bool, error) {
 
 func isScriptNode(node domain.WorkflowNode) bool {
 	return node.Type == "script" || node.Type == "command"
-}
-
-func markRunRelationsRunning(st *repo.Store, r domain.Run) {
-	if st == nil {
-		return
-	}
-	if issueID := r.ExecutionContext.IssueID; issueID != "" {
-		if issue, found := st.Issue(issueID); found && issue.Status != "done" && issue.Status != "closed" {
-			issue.Status = "in_progress"
-			issue.UpdatedAt = time.Now().UTC()
-			_ = st.PutIssue(issue)
-		}
-	}
-	if taskID := r.ExecutionContext.TaskID; taskID != "" {
-		if task, found := st.Task(taskID); found {
-			task.Status = "running"
-			task.UpdatedAt = time.Now().UTC()
-			_ = st.PutTask(task)
-		}
-	}
 }
 
 func (e *Engine) DeclineRetry(runID, nodeID string, expected ...NodeExpectation) error {

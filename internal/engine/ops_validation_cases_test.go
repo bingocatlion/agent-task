@@ -200,14 +200,18 @@ func TestRunOperationsAdditionalValidationAndSettling(t *testing.T) {
 	}
 
 	issue := domain.Issue{ID: "ops-relation-issue", ProjectID: "platform", Title: "Issue", Status: "todo"}
-	task := domain.Task{ID: "ops-relation-task", Status: "queued"}
+	task := domain.Task{ID: "ops-relation-task", IssueID: issue.ID, RunID: "ops-relation-run", Status: "queued"}
 	if err := st.PutIssue(issue); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.PutTask(task); err != nil {
 		t.Fatal(err)
 	}
-	markRunRelationsRunning(st, domain.Run{ExecutionContext: domain.TelemetryContext{IssueID: issue.ID, TaskID: task.ID}})
+	linkedRun := domain.Run{ID: task.RunID, Status: "running", ExecutionContext: domain.TelemetryContext{IssueID: issue.ID, TaskID: task.ID}}
+	if err := st.PutRun(linkedRun); err != nil {
+		t.Fatal(err)
+	}
+	e.markRunRelationsRunning(linkedRun)
 	updatedIssue, _ := st.Issue(issue.ID)
 	updatedTask, _ := st.Task(task.ID)
 	if updatedIssue.Status != "in_progress" || updatedTask.Status != "running" {
@@ -217,7 +221,7 @@ func TestRunOperationsAdditionalValidationAndSettling(t *testing.T) {
 	if err := st.PutIssue(issue); err != nil {
 		t.Fatal(err)
 	}
-	markRunRelationsRunning(st, domain.Run{ExecutionContext: domain.TelemetryContext{IssueID: issue.ID}})
+	e.markRunRelationsRunning(domain.Run{ID: task.RunID, ExecutionContext: domain.TelemetryContext{IssueID: issue.ID}})
 	if unchanged, _ := st.Issue(issue.ID); unchanged.Status != "done" {
 		t.Fatalf("closed relation changed=%+v", unchanged)
 	}

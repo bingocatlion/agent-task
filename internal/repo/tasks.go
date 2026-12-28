@@ -97,12 +97,33 @@ func (r *TasksRepo) PutTask(v domain.Task) error {
 // UpdateTaskStatus reconciles an existing task without re-creating it if its
 // issue and execution history were deleted in the meantime.
 func (r *TasksRepo) UpdateTaskStatus(v domain.Task, status string) error {
-	v.Status, v.UpdatedAt = status, time.Now().UTC()
+	return updateTaskStatus(r.taskStatusQuery(v), v, status)
+}
+
+// UpdateTaskStatusFromRun also fences changes made by Run controls against
+// a newer Run outcome or a move of the linked issue to another project.
+func (r *TasksRepo) UpdateTaskStatusFromRun(v domain.Task, run domain.Run, status string) error {
+	query := r.taskStatusQuery(v).
+		Where("EXISTS (SELECT 1 FROM runs WHERE id = ? AND status = ?)", run.ID, run.Status)
+	if projectID := run.ExecutionContext.ProjectID; projectID != "" && v.IssueID != "" {
+		legacyProject := r.sqlColumnJSONText("i.payload", "projectId")
+		query = query.Where("EXISTS (SELECT 1 FROM issues AS i WHERE i.id = ? AND COALESCE(NULLIF(i.project_id, ''), NULLIF("+
+			legacyProject+", 'null'), '') = ?)", v.IssueID, projectID)
+	}
+	return updateTaskStatus(query, v, status)
+}
+
+func (r *TasksRepo) taskStatusQuery(v domain.Task) *gorm.DB {
 	query := r.DB.Model(&taskRow{}).Where("id = ? AND issue_id = ? AND COALESCE(run_id, '') = ?", v.ID, v.IssueID, v.RunID)
 	if v.RunID == "" {
 		query = query.Where(r.hasNoManagedDispatchAttempt())
 	}
-	return query.Updates(map[string]any{"status": v.Status, "payload": mustJSON(v), "updated_at": timePtr(v.UpdatedAt)}).Error
+	return query
+}
+
+func updateTaskStatus(query *gorm.DB, task domain.Task, status string) error {
+	task.Status, task.UpdatedAt = status, time.Now().UTC()
+	return query.Updates(map[string]any{"status": task.Status, "payload": mustJSON(task), "updated_at": timePtr(task.UpdatedAt)}).Error
 }
 
 // createTask uses the task's primary key as the cross-instance idempotency key.

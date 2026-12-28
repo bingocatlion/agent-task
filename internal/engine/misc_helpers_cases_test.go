@@ -298,10 +298,10 @@ func TestNodeOutcomeDecisionAndTransitionBranches(t *testing.T) {
 	if err := st.PutIssue(closedIssue); err != nil {
 		t.Fatal(err)
 	}
-	if !errors.Is(forbidClosedGongfengIssue(st, domain.Run{ExecutionContext: domain.TelemetryContext{IssueID: closedIssue.ID}}), errGongfengIssueClosed) {
+	if !errors.Is(New(st, nil).checkGongfengIssue(domain.Run{ExecutionContext: domain.TelemetryContext{IssueID: closedIssue.ID}}), errGongfengIssueClosed) {
 		t.Fatal("closed Gongfeng issue accepted")
 	}
-	if err := forbidClosedGongfengIssue(st, domain.Run{ExecutionContext: domain.TelemetryContext{IssueID: "missing"}}); err != nil {
+	if err := New(st, nil).checkGongfengIssue(domain.Run{ExecutionContext: domain.TelemetryContext{IssueID: "missing"}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {

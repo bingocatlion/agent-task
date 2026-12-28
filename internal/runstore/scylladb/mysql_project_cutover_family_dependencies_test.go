@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/executionstorage"
 )
 
 func TestScyllaCutoverFamilyDependencyCensus(t *testing.T) {
@@ -29,10 +30,10 @@ func TestScyllaCutoverFamilyDependencyCensus(t *testing.T) {
 		len(keys.accounts) != 2 || !keys.accounts[7] || !keys.accounts[9] {
 		t.Fatal("the native graph did not identify the project, run owner and approver")
 	}
-	dependencies := MySQLScyllaCutoverFamilyDependencies{
-		Projects: []MySQLScyllaCutoverFamilyProject{{ID: "family-project", OwnerID: 7,
+	dependencies := executionstorage.ScyllaMySQLFamilyDependencies{
+		Projects: []executionstorage.ScyllaMySQLFamilyProject{{ID: "family-project", OwnerID: 7,
 			Members: []domain.ProjectMember{{UserID: 8, Role: domain.ProjectRoleMember}}}},
-		Accounts: []MySQLScyllaCutoverFamilyAccount{
+		Accounts: []executionstorage.ScyllaMySQLFamilyAccount{
 			{ID: 7, CanonicalName: "owner", State: accountActive},
 			{ID: 8, CanonicalName: "member", State: accountActive},
 			{ID: 9, CanonicalName: "reviewer", State: accountRetired},
@@ -44,12 +45,12 @@ func TestScyllaCutoverFamilyDependencyCensus(t *testing.T) {
 	}
 	for _, scenario := range []struct {
 		name   string
-		mutate func(*MySQLScyllaCutoverFamilyDependencies)
+		mutate func(*executionstorage.ScyllaMySQLFamilyDependencies)
 	}{
-		{"foreign project", func(s *MySQLScyllaCutoverFamilyDependencies) { s.Projects[0].ID = "other-project" }},
-		{"missing approver", func(s *MySQLScyllaCutoverFamilyDependencies) { s.Accounts = s.Accounts[:2] }},
-		{"ambiguous login", func(s *MySQLScyllaCutoverFamilyDependencies) { s.Accounts[2].CanonicalName = "owner" }},
-		{"staged account", func(s *MySQLScyllaCutoverFamilyDependencies) { s.Accounts[2].State = accountStaged }},
+		{"foreign project", func(s *executionstorage.ScyllaMySQLFamilyDependencies) { s.Projects[0].ID = "other-project" }},
+		{"missing approver", func(s *executionstorage.ScyllaMySQLFamilyDependencies) { s.Accounts = s.Accounts[:2] }},
+		{"ambiguous login", func(s *executionstorage.ScyllaMySQLFamilyDependencies) { s.Accounts[2].CanonicalName = "owner" }},
+		{"staged account", func(s *executionstorage.ScyllaMySQLFamilyDependencies) { s.Accounts[2].State = accountStaged }},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			altered := dependencies

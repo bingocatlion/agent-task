@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore/scylladb"
 )
 
@@ -128,10 +130,7 @@ func processLocalScyllaCutoverFamilyArchive(driver, action string, out io.Writer
 	if action == planScyllaCutoverFamilyMySQL {
 		var projection scylladb.MySQLScyllaCutoverFamilyProjection
 		expected := os.Getenv(scyllaCutoverFamilyArchiveDigest)
-		_, err := visitScyllaCutoverFamilyArchive(path, plan, func(archive scylladb.MySQLScyllaCutoverFamilyArchive, receipt scyllaCutoverFamilyArchiveReceipt) error {
-			if expected != receipt.ArchiveSHA256 {
-				return errors.New("ScyllaDB family projection differs from the verified archive file digest")
-			}
+		err := visitApprovedScyllaFamilyArchive(path, plan, expected, func(archive scylladb.MySQLScyllaCutoverFamilyArchive) error {
 			var err error
 			projection, err = archive.ProjectMySQLFamilyRows(plan, expected)
 			return err
@@ -142,6 +141,48 @@ func processLocalScyllaCutoverFamilyArchive(driver, action string, out io.Writer
 		return writeExecutionMigrationReport(out, action, projection.Receipt)
 	}
 	receipt, err := readScyllaCutoverFamilyArchive(path, plan)
+	if err != nil {
+		return err
+	}
+	return writeExecutionMigrationReport(out, action, receipt)
+}
+
+func visitApprovedScyllaFamilyArchive(path, plan, expected string, visit func(scylladb.MySQLScyllaCutoverFamilyArchive) error) error {
+	_, err := visitScyllaCutoverFamilyArchive(path, plan, func(archive scylladb.MySQLScyllaCutoverFamilyArchive, receipt scyllaCutoverFamilyArchiveReceipt) error {
+		if expected != receipt.ArchiveSHA256 {
+			return errors.New("ScyllaDB family archive differs from the verified archive file digest")
+		}
+		return visit(archive)
+	})
+	return err
+}
+
+func (db executionDatabase) verifyScyllaFamilyMySQLAuthority(ctx context.Context, out io.Writer) error {
+	const action = verifyScyllaCutoverFamilyMySQLACL
+	if db.driver != "scylladb" {
+		return fmt.Errorf("%s requires -db-driver scylladb", action)
+	}
+	if db.mysql != "" || db.mysqlReverseWriter != "" || db.mysqlReverseHandoff != "" || db.mysqlReverseSource != "" {
+		return fmt.Errorf("%s requires only dedicated MySQL verifier credentials via %s", action, reverseMySQLReaderEnv)
+	}
+	path, plan, digest := os.Getenv(scyllaCutoverFamilyArchivePath), os.Getenv(scyllaCutoverFamilyPlanDigest), os.Getenv(scyllaCutoverFamilyArchiveDigest)
+	if path == "" {
+		return fmt.Errorf("%s requires %s", action, scyllaCutoverFamilyArchivePath)
+	}
+	var receipt executionstorage.ScyllaMySQLFamilyAuthorityReceipt
+	err := visitApprovedScyllaFamilyArchive(path, plan, digest, func(archive scylladb.MySQLScyllaCutoverFamilyArchive) error {
+		if archive.Dependencies == nil {
+			return errors.New("MySQL family verification requires an archive with approved project and account dependencies")
+		}
+		reader, err := connectReverseMySQL(ctx, action, reverseMySQLReaderEnv, db.mysqlReverseReader)
+		if err != nil {
+			return err
+		}
+		defer reader.Close()
+		receipt, err = executionstorage.VerifyScyllaMySQLFamilyAuthority(ctx, reader, db.reverseCandidate,
+			plan, digest, archive.Plan.DependencySHA256, *archive.Dependencies)
+		return err
+	})
 	if err != nil {
 		return err
 	}

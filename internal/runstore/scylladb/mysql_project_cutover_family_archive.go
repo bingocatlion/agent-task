@@ -12,6 +12,8 @@ import (
 	"errors"
 	"slices"
 
+	"agentflow/internal/executionstorage"
+
 	"github.com/gocql/gocql"
 )
 
@@ -21,11 +23,11 @@ const cutoverFamilyArchiveKind = "scylladb-mysql-cutover-family-return-archive-v
 // identities for offline projection. The contents can include Runner input,
 // execution results and artifacts and must be stored as private data.
 type MySQLScyllaCutoverFamilyArchive struct {
-	Kind         string                                `json:"kind"`
-	Keyspace     string                                `json:"keyspace"`
-	Plan         MySQLScyllaCutoverFamilyReturnPlan    `json:"plan"`
-	Tables       []scyllaCutoverFamilyArchiveTable     `json:"tables"`
-	Dependencies *MySQLScyllaCutoverFamilyDependencies `json:"dependencies,omitempty"`
+	Kind         string                                          `json:"kind"`
+	Keyspace     string                                          `json:"keyspace"`
+	Plan         MySQLScyllaCutoverFamilyReturnPlan              `json:"plan"`
+	Tables       []scyllaCutoverFamilyArchiveTable               `json:"tables"`
+	Dependencies *executionstorage.ScyllaMySQLFamilyDependencies `json:"dependencies,omitempty"`
 	nativeBytes  int
 }
 

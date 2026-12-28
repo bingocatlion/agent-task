@@ -27,6 +27,7 @@ const (
 	archiveScyllaCutoverFamilyReturn    = "archive-scylladb-cutover-family-return"
 	verifyScyllaCutoverFamilyArchive    = "verify-scylladb-cutover-family-archive"
 	planScyllaCutoverFamilyMySQL        = "plan-scylladb-cutover-family-mysql"
+	verifyScyllaCutoverFamilyMySQLACL   = "verify-scylladb-cutover-family-mysql-authority"
 	scyllaCutoverFamilyReturnDigest     = scyllaCutoverRuntimeEnv + "FAMILY_CATALOG_SHA256"
 	scyllaCutoverFamilyPlanDigest       = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_PLAN_SHA256"
 	scyllaCutoverFamilyArchivePath      = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_ARCHIVE"

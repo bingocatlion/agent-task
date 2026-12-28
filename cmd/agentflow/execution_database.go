@@ -92,6 +92,9 @@ func (db executionDatabase) administer(ctx context.Context, action string, out i
 	if action == verifyScyllaCutoverFamilyArchive || action == planScyllaCutoverFamilyMySQL {
 		return processLocalScyllaCutoverFamilyArchive(db.driver, action, out)
 	}
+	if action == verifyScyllaCutoverFamilyMySQLACL {
+		return db.verifyScyllaFamilyMySQLAuthority(ctx, out)
+	}
 	if action == installScyllaCutoverBusinessDomains || action == verifyScyllaCutoverBusinessDomains ||
 		action == installScyllaCutoverBusinessScope || action == verifyScyllaCutoverBusinessScope ||
 		action == installScyllaCutoverInsight || action == verifyScyllaCutoverInsight ||

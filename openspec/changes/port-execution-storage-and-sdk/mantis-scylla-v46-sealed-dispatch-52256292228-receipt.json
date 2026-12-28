@@ -1,0 +1,54 @@
+{
+  "sourceCommit": "d7cff0969c970362aebc91682a042fbc641407c4",
+  "job": "https://github.com/bingocatlion/agent-task/actions/runs/52256292228/job/161599609903",
+  "artifact": {
+    "id": 18035911430,
+    "archiveSHA256": "c0e4c7aea8e0b01f6194031d8518bf05a8938a577e70a5b45ed5290f6c3e0b42",
+    "verified": true
+  },
+  "test": "TestMySQLScyllaIssueDispatchReportHistory",
+  "checks": {
+    "historical_insight": true,
+    "same_runner": true,
+    "ordinary_runtime": true,
+    "report_directory": true,
+    "report_scope": true,
+    "insight": true,
+    "family_plan": true,
+    "family_runtime": true,
+    "family_return_plan": true,
+    "family_return_archive": true,
+    "family_mysql_authority": true,
+    "ordinary_mysql_projection": true,
+    "ordinary_mysql_runner_history": true,
+    "execution_mysql_projection": true,
+    "execution_mysql_rows": true,
+    "execution_mysql_authority": true,
+    "family_mysql_repository": true,
+    "family_mysql_rows": true,
+    "family_mysql_archive_stored": true,
+    "family_mysql_stage": true,
+    "family_source_fence": true,
+    "family_runner_history": true,
+    "family_mysql_projection": true,
+    "native_report": true,
+    "scoped_run_census": true,
+    "original_runs": true,
+    "mixed_insight": true,
+    "business_report": true
+  },
+  "inventory": {
+    "unsettled": 0,
+    "missingRunnerEvidence": 0,
+    "sealedDispatches": 1,
+    "deletedDispatches": 0,
+    "abandonedDispatches": 0
+  },
+  "cleanup": {
+    "authorityExit": 0,
+    "fixtureExit": 0,
+    "ownedContainersRemaining": 0,
+    "ownedNetworksRemaining": 0
+  },
+  "scope": "Authenticated ScyllaDB v46 source and isolated MySQL combined materialization, including the original native dispatch seal, SQL repository readback, exact rollback and stage abort. API and Worker startup and subsequent writes remain acceptance requirements."
+}

@@ -2,9 +2,10 @@ package httpapi
 
 import (
 	"fmt"
-	"github.com/gin-gonic/gin"
 	"strings"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 func (h *assistantHandlers) validateSessionIssue(c *gin.Context, projectID, issueID string, userID int64) error {
@@ -61,8 +62,9 @@ func (h *assistantHandlers) issueConversations(c *gin.Context) {
 		c.JSON(401, gin.H{"error": "请先登录"})
 		return
 	}
-	issue, ok := h.repo.Issue(c.Param("id"))
-	if !ok {
+	issueID := c.Param("id")
+	issue, ok := h.issueStorage().Issue(issueID)
+	if !ok || issue.ID != issueID {
 		c.JSON(404, gin.H{"error": "需求不存在"})
 		return
 	}
@@ -71,5 +73,6 @@ func (h *assistantHandlers) issueConversations(c *gin.Context) {
 		return
 	}
 	c.Set("assistantIssueID", issue.ID)
+	c.Set("assistantIssueProjectID", issue.ProjectID)
 	h.listSessions(c)
 }

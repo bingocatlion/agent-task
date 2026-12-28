@@ -123,13 +123,13 @@ func TestSharedConversationUsesSelectedExecutionStorage(t *testing.T) {
 				}
 				return data
 			}
-			list := func() []domain.AssistantSession {
+			list := func(id string, want int) []domain.AssistantSession {
 				t.Helper()
-				c, w := workbenchContext(owner, "GET", "/api/assistant/sessions", bytes.NewBuffer(nil))
-				c.Set("assistantIssueID", issueID)
-				h.listSessions(c)
+				c, w := workbenchContext(owner, http.MethodGet, "/api/issues/"+id+"/conversations", bytes.NewBuffer(nil))
+				c.Params = gin.Params{{Key: "id", Value: id}}
+				h.issueConversations(c)
 				var items []domain.AssistantSession
-				if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &items) != nil {
+				if w.Code != want || want == http.StatusOK && json.Unmarshal(w.Body.Bytes(), &items) != nil {
 					t.Fatalf("invalid session list %d: %s", w.Code, w.Body)
 				}
 				return items
@@ -138,7 +138,16 @@ func TestSharedConversationUsesSelectedExecutionStorage(t *testing.T) {
 			if got.IssueID != issueID || !strings.Contains(got.DisplayTitle, "Selected issue") || got.RunStatus != "waiting" {
 				t.Fatalf("view did not use the selected run and issue: %+v", got)
 			}
-			if items := list(); len(items) != 1 || items[0].ID != session.ID || items[0].IssueID != issueID {
+			if err := h.repo.PutAssistantSession(owner.ID, domain.AssistantSession{
+				ID: "legacy-linked-chat", ProjectID: foreign, IssueID: issueID,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.repo.PutIssue(domain.Issue{ID: "legacy-only-issue", ProjectID: project, Title: "Legacy only", Status: "todo"}); err != nil {
+				t.Fatal(err)
+			}
+			list("legacy-only-issue", http.StatusNotFound)
+			if items := list(issueID, http.StatusOK); len(items) != 1 || items[0].ID != session.ID || items[0].IssueID != issueID {
 				t.Fatalf("selected issue filter did not return its shared session: %+v", items)
 			}
 			if _, err := selected.PatchIssue(issueID, func(issue *domain.Issue) error {
@@ -151,7 +160,7 @@ func TestSharedConversationUsesSelectedExecutionStorage(t *testing.T) {
 			if got.IssueID != "" || got.DisplayTitle != "Selected input" {
 				t.Fatalf("moved issue leaked into the session: %+v", got)
 			}
-			if items := list(); len(items) != 0 {
+			if items := list(issueID, http.StatusOK); len(items) != 1 || items[0].ID != "legacy-linked-chat" {
 				t.Fatalf("moved issue still exposed the former session: %+v", items)
 			}
 			// Simulate a new execution-store snapshot. PutRun preserves the

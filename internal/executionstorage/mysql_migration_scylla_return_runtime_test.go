@@ -31,6 +31,19 @@ func TestScyllaMySQLOrdinaryReturnMarkersRefuseConfiguredStartup(t *testing.T) {
 	}
 }
 
+func TestScyllaMySQLFamilyReturnMarkersRefuseOrdinaryStartup(t *testing.T) {
+	for _, marker := range []string{ScyllaMySQLFamilyReturnStageTable, ScyllaMySQLFamilyReturnRowsTable, ScyllaMySQLFamilyReturnLineageTable} {
+		t.Run(marker, func(t *testing.T) {
+			db := sql.OpenDB(ordinaryReturnFenceTestConnector{marker: marker})
+			defer db.Close()
+			if err := CheckMySQLReverseRuntimeStartup(t.Context(), db, nil); err == nil ||
+				err.Error() != "ScyllaDB family return MySQL candidate is fenced for offline staging" {
+				t.Fatalf("ordinary startup did not detect the exact family return fence: %v", err)
+			}
+		})
+	}
+}
+
 type ordinaryReturnFenceTestConnector struct {
 	marker string
 }
@@ -57,9 +70,10 @@ func (c ordinaryReturnFenceTestConnection) QueryContext(_ context.Context, query
 		marked = marked || arg.Value == c.marker
 	}
 	if strings.Contains(query, "SELECT @@GLOBAL.server_uuid") {
+		family := c.marker == ScyllaMySQLFamilyReturnStageTable || c.marker == ScyllaMySQLFamilyReturnRowsTable || c.marker == ScyllaMySQLFamilyReturnLineageTable
 		return &ordinaryReturnFenceTestRow{
-			columns: []string{"uuid", "database", "account", "marked", "mongo", "mongo_family", "scylla", "writable", "no_roles"},
-			values:  []driver.Value{"server-uuid", "candidate", "prospective@%", false, false, false, marked, true, true},
+			columns: []string{"uuid", "database", "account", "marked", "mongo", "mongo_family", "scylla", "scylla_family", "writable", "no_roles"},
+			values:  []driver.Value{"server-uuid", "candidate", "prospective@%", false, false, false, marked && !family, marked && family, true, true},
 		}, nil
 	}
 	if strings.Contains(query, "FROM information_schema.TABLES") {

@@ -871,7 +871,7 @@ jobs:
           cmp -s "$docker_workspace/containers-before.txt" "$docker_workspace/containers-clean.txt"
           jq -e --arg source "$GITHUB_SHA" --arg profile "$docker_workspace_sha" '
             .status == "passed" and .source_commit == $source and .coverage_sha256 == $profile and
-            .cases == ["TestConversationWorkspaceOpenPreparesRunnerCheckout", "TestConversationWorkspaceOpensBindsAndIsReused",
+            .cases == ["TestConversationWorkspaceOpenPreparesRunnerBeforeListing", "TestConversationWorkspaceOpensBindsAndIsReused",
               "TestDeletingConversationRemovesItsWorkspace", "TestDockerSandboxResourceLimitsOnLiveDaemon",
               "TestPersonalWorkspaceDockerWritesAndPublishes", "TestRoleDeliverablesAreCollectedWhenTheDispatchEnds",
               "TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount", "TestSOPReusesConversationCheckoutInDocker",

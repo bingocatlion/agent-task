@@ -208,22 +208,21 @@ func fakeRunnerConnection(t *testing.T, hub *runnerControlHub, runnerID string, 
 	}()
 }
 
-// On a cloud runner the checkout only exists after a prepare request. Opening
-// a workspace in a fresh chat used to list a directory that did not exist yet.
-func TestConversationWorkspaceOpenPreparesRunnerCheckout(t *testing.T) {
-	hostConversationWorkspace(t)
+// A fresh Runner workspace starts empty. The API must prepare that pinned
+// workspace before reading its file tree or handing the conversation over.
+func TestConversationWorkspaceOpenPreparesRunnerBeforeListing(t *testing.T) {
 	h, owner := workbenchFixture(t)
-	configureConversationSandbox(t, h)
-	if err := h.repo.PutRepository(domain.Repository{ID: "repo-web", ProjectID: "workbench", Name: "web", CloneURL: "https://git.example.com/team/web.git", DefaultBranch: "main"}); err != nil {
+	const runnerID = "conversation-runner"
+	if err := h.repo.PutRunner(domain.Runner{
+		ID: runnerID, OwnerUserID: owner.ID, RunnerVersion: domain.RunnerVersionConversationWorkspace,
+		Status: domain.RunnerStatusOnline,
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.repo.PutAssistantSession(owner.ID, domain.AssistantSession{ID: "chat-runner", ProjectID: "workbench"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.repo.PutRunner(domain.Runner{ID: "cloud-runner", RunnerVersion: domain.RunnerVersionConversationWorkspace, Status: domain.RunnerStatusOnline}); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.repo.SetDefaultRunner(owner.ID, "cloud-runner", time.Now().UTC()); err != nil {
+	target := domain.AssistantExecutionTarget{Pool: domain.ExecutionModeRunner, RunnerID: runnerID}
+	if err := h.repo.PutAssistantSession(owner.ID, domain.AssistantSession{
+		ID: "chat-runner", ProjectID: "workbench", ExecutionTarget: &target,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	en := engine.New(h.repo, runtime.NewManager(t.TempDir()))
@@ -234,13 +233,13 @@ func TestConversationWorkspaceOpenPreparesRunnerCheckout(t *testing.T) {
 	var mu sync.Mutex
 	var operations []string
 	prepared := false
-	fakeRunnerConnection(t, hub, "cloud-runner", func(request domain.RunnerWorkspaceRequest) domain.RunnerWorkspaceResponse {
+	fakeRunnerConnection(t, hub, runnerID, func(request domain.RunnerWorkspaceRequest) domain.RunnerWorkspaceResponse {
 		mu.Lock()
 		defer mu.Unlock()
 		operations = append(operations, request.Operation)
 		switch request.Operation {
 		case domain.RunnerWorkspaceOperationPrepare:
-			if request.RefreshCleanRepositories || request.PreparationInvocation == nil || len(request.PreparationInvocation.Repositories) != 1 {
+			if request.RefreshCleanRepositories || request.PreparationInvocation == nil || len(request.PreparationInvocation.Repositories) != 0 {
 				return domain.RunnerWorkspaceResponse{Status: 400, Error: "unexpected prepare request"}
 			}
 			prepared = true
@@ -250,22 +249,22 @@ func TestConversationWorkspaceOpenPreparesRunnerCheckout(t *testing.T) {
 			if !prepared {
 				return domain.RunnerWorkspaceResponse{Status: 404, Error: "stat /runner/workspaces/" + request.RunID + ": no such file or directory"}
 			}
-			return domain.RunnerWorkspaceResponse{Payload: json.RawMessage(`{"entries":[{"path":"web/README.md","name":"README.md","type":"file","size":6}],"truncated":false}`)}
+			return domain.RunnerWorkspaceResponse{Payload: json.RawMessage(`{"entries":[{"path":"runner-ready.txt","name":"runner-ready.txt","type":"file","size":6}],"truncated":false}`)}
 		}
 		return domain.RunnerWorkspaceResponse{Status: 409, Error: "not simulated"}
 	})
-	s := &AgentToolSession{Mode: AgentToolAssistant, ProjectID: "workbench", UserID: owner.ID, User: owner, ChatSessionID: "chat-runner", ChatOwnerID: owner.ID}
+	s := &AgentToolSession{Mode: AgentToolAssistant, ProjectID: "workbench", UserID: owner.ID, User: owner, ChatSessionID: "chat-runner", ChatOwnerID: owner.ID, ExecutionRunnerID: runnerID}
 	raw, err := gateway.callMainBotWorkspace(context.Background(), s, "workbench_workspace_open", map[string]any{})
 	if err != nil {
 		t.Fatalf("first open on a runner failed: %v", err)
 	}
-	if !strings.Contains(raw, "web/README.md") {
-		t.Fatalf("open must list the checkout: %s", raw)
+	if !strings.Contains(raw, "runner-ready.txt") || !strings.Contains(raw, `"handoff":true`) {
+		t.Fatalf("open must list the prepared runner workspace: %s", raw)
 	}
 	mu.Lock()
 	defer mu.Unlock()
 	if len(operations) < 2 || operations[0] != domain.RunnerWorkspaceOperationPrepare || operations[1] != domain.RunnerWorkspaceOperationTree {
-		t.Fatalf("checkout must precede listing: %v", operations)
+		t.Fatalf("runner preparation must precede listing: %v", operations)
 	}
 }
 

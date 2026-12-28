@@ -70,7 +70,7 @@ jobs:
           grep -Fxq 2 "$output/cgroup-version.txt"
           status=0
           go test -mod=readonly -p=1 ./internal/engine ./internal/httpapi ./internal/runner ./internal/runtime -count=1 -timeout=7m -json \
-            -run '^(TestSOPReusesConversationCheckoutInDocker|TestWorkspacePreparationRefreshesIdleLegacyDocker|TestSOPReusesRunnerConversationCheckoutInDocker|TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount|TestWorkspaceTerminalDockerBashPromptAndTabCompletion|TestWorkspaceTerminalDockerRealPTY|TestDockerSandboxResourceLimitsOnLiveDaemon|TestConversationWorkspaceOpenPreparesRunnerCheckout|TestConversationWorkspaceOpensBindsAndIsReused|TestDeletingConversationRemovesItsWorkspace|TestPersonalWorkspaceDockerWritesAndPublishes|TestRoleDeliverablesAreCollectedWhenTheDispatchEnds)$' \
+            -run '^(TestSOPReusesConversationCheckoutInDocker|TestWorkspacePreparationRefreshesIdleLegacyDocker|TestSOPReusesRunnerConversationCheckoutInDocker|TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount|TestWorkspaceTerminalDockerBashPromptAndTabCompletion|TestWorkspaceTerminalDockerRealPTY|TestDockerSandboxResourceLimitsOnLiveDaemon|TestConversationWorkspaceOpenPreparesRunnerBeforeListing|TestConversationWorkspaceOpensBindsAndIsReused|TestDeletingConversationRemovesItsWorkspace|TestPersonalWorkspaceDockerWritesAndPublishes|TestRoleDeliverablesAreCollectedWhenTheDispatchEnds)$' \
             -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$output/docker-workspace.cover" >"$output/tests.jsonl" || status=$?
           python3 -B - "$output" "$status" <<'PYTHON'
           from collections import Counter
@@ -84,7 +84,7 @@ jobs:
           spec = {
               "agentflow/internal/engine": {"TestSOPReusesConversationCheckoutInDocker", "TestWorkspacePreparationRefreshesIdleLegacyDocker"},
               "agentflow/internal/httpapi": {
-                  "TestConversationWorkspaceOpenPreparesRunnerCheckout",
+                  "TestConversationWorkspaceOpenPreparesRunnerBeforeListing",
                   "TestConversationWorkspaceOpensBindsAndIsReused",
                   "TestDeletingConversationRemovesItsWorkspace",
                   "TestPersonalWorkspaceDockerWritesAndPublishes",

@@ -7,8 +7,9 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 已保存 Runner 模型和外部单据写入均加入 PostgreSQL TLS 关系库连续性专项。测试沿用独立运行账号和适配器实际表，验证结果待同提交核对。
   - 手动同步及新建外部单据使用选定执行库的需求、项目、仓库和 MCP 配置。关系库在一个事务内核对原需求与当前项目写权限，再保存外部编号、复制图片并按原运行历史规则处理草稿。双 SQLite 经实际 HTTP 路由和受控 MCP 验证 TAPD、工蜂、只读拒绝、同 ID 异项目、图片与原 Run 保留、外部编号冲突和中途编辑或撤权。五项定向测试各通过两轮；旧源码可复现从主库取错项目。真实 MySQL 专项待完成。
-  - 普通 Runner 的 Antigravity 已保存模型从选定执行账号读取，并复核本次登录与该账号一致。同 ID 双 SQLite 验证选定模型、旧登录、清空目录和原实时探测行为。五项定向测试两轮通过，旧实现复现三个场景读出主库模型。已加入真实 MySQL HTTP 专项。
+  - 普通 Runner 的 Antigravity 已保存模型从选定执行账号读取，并复核本次登录与该账号一致。同 ID 双 SQLite 验证选定模型、旧登录、清空目录和原实时探测行为。五项定向测试两轮通过，旧实现复现三个场景读出主库模型。真实 MySQL 8.4.13 通过 Runner 探测和三个子场景，并保留原 48 项、21 项应用及两项引擎契约；覆盖率、归档摘要及夹具清理已复核。 [MySQL 回执](mantis-mysql-application-52376361541-receipt.json) [MySQL 专项](https://github.com/bingocatlion/agent-task/actions/runs/52376361541/job/162005295607)
   - LOOP 复盘读取选定运行仓储和该运行的时间线。显式时间线优先，选定库缺少运行时不会复用主库记录。双 SQLite 夹具涵盖同 ID 异项目、仅主库存在、仅选定库存在、节点过滤和旧库兼容。五项定向测试及子场景各通过两轮，旧源码可复现读出主库的同 ID 运行。 真实 MySQL 8.4.13 专项复验通过 48 项原仓储契约、20 项应用契约和两项引擎契约。已独立核对七个引擎子场景、原始归档及两个夹具清理。 [MySQL 回执](mantis-mysql-application-52372974836-receipt.json) [真实 MySQL 引擎复验](https://github.com/bingocatlion/agent-task/actions/runs/52372974836/job/161993694188)
   - 会话结束后的 PR/MR 登记沿用工作区使用的执行库账号、Git 令牌和主机授权。向提供方查询及写回前复核当前账号和项目权限。原实现可复现查询旧库令牌与丢失项目权限后仍访问提供方。七项回归及六个拒绝子场景各通过两轮，涵盖 GitHub、GitLab、令牌撤销和过期、提供方变更、同 ID 错账号、项目撤权和查询期间撤权。移除写回前复核后可复现迟到结果修改原工作区需求。
   - 执行器启动、模型选项和凭据提示统一使用选定执行账号。沙箱规则读取选定需求并校验项目归属。旧实现复现同 ID 账号借用旧库凭据、选库沙箱规则失效及凭据提示归属错误。双 SQLite 定向共 7 项各通过两轮。鉴权 MySQL 8.4.13 复验保留原 48 项及 20 项应用契约，并通过新增引擎契约与四个子场景。已复算 12 份合并覆盖率明细并核对两个夹具清理。 [MySQL 回执](mantis-mysql-application-52366268356-receipt.json) [引擎复验](https://github.com/bingocatlion/agent-task/actions/runs/52366268356/job/161970626332)

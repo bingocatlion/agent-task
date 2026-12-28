@@ -27,6 +27,10 @@ func TestMySQLTrackerPublishUsesSelectedExecutionStores(t *testing.T) {
 	testTrackerPublishUsesSelectedExecutionStores(t, openSelectedMySQLFixture(t))
 }
 
+func TestPostgresTrackerPublishUsesSelectedExecutionStores(t *testing.T) {
+	testTrackerPublishUsesSelectedExecutionStores(t, openSelectedPostgresFixture(t))
+}
+
 func testTrackerPublishUsesSelectedExecutionStores(t *testing.T, selected *repo.Store) {
 	t.Helper()
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")

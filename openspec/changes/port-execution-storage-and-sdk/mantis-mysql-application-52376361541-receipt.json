@@ -1,0 +1,67 @@
+{
+  "source_commit": "dee258447b088d2bdd3635c1c25480507b506da6",
+  "run": 52376361541,
+  "job": 162005295607,
+  "artifact_id": 18083149743,
+  "artifact_digest": "sha256:63fcae531a6df76265f01b77caad9c9a1c3788dc18ae1ca2abdcfb2fd2782d33",
+  "mysql_version": "8.4.13",
+  "mysql_image": "mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5",
+  "coverage_sha256": "fcd9e0f6e229e5853c32757cc3e1516260e06aa0b833d467cee81ba98c31f73d",
+  "independently_verified": true,
+  "fixture_cleanup": true,
+  "existing_adapter_cases": 48,
+  "application_contracts": {
+    "repository": [
+      "TestAnalyticsMultiRepositoryMRCounts",
+      "TestAssistantMessageSendPreference",
+      "TestBusinessDeliveryMetrics",
+      "TestBusinessDomainDeliveryBatchesAndGormColumns",
+      "TestConversationWorkspaceRunsInAnalytics",
+      "TestDeleteIssue",
+      "TestIssueDeletionStatesHistory",
+      "TestMRMergeAnalytics",
+      "TestProjectCredentialStorageAndRotation",
+      "TestProjectTriggerConfigSingleton",
+      "TestProviderUserCredentials",
+      "TestPutSyncedIssuePreservesCurrentLifecycle",
+      "TestScheduleJobDispatchLimitPersistence",
+      "TestScheduleJobExecutionsPruneAndFollowJobDelete",
+      "TestSharedScheduleImmutableVersions"
+    ],
+    "http": [
+      "TestAssistantEffortMySQLRoundTrip",
+      "TestBusinessDomainsPermissionsAndCurrentAttribution",
+      "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount",
+      "TestMySQLHTTPPinnedDispatchUsesBatch",
+      "TestMySQLImportTAPDRepositoryBranches",
+      "TestMySQLPreviewDownloadAPI"
+    ],
+    "engine": [
+      "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority",
+      "TestMySQLLoopRetroUsesSelectedExecutionStorage"
+    ]
+  },
+  "engine_cases": [
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/same_numeric_ID_with_different_login",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/provider_read_failure",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/wrong_provider_identity",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/selected_account_is_missing",
+    "TestMySQLLoopRetroUsesSelectedExecutionStorage",
+    "TestMySQLLoopRetroUsesSelectedExecutionStorage/default_legacy_storage",
+    "TestMySQLLoopRetroUsesSelectedExecutionStorage/selected_lifecycle_and_timeline",
+    "TestMySQLLoopRetroUsesSelectedExecutionStorage/explicit_timeline_uses_selected_run_scope_and_filters_nodes"
+  ],
+  "runner_probe_cases": [
+    "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount/selected_catalog",
+    "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount/stale_login_with_the_same_numeric_identity",
+    "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount/cleared_catalog"
+  ],
+  "isolated_authority": [
+    "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate",
+    "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate/archive_stage_and_rollback"
+  ],
+  "coverage_baseline": "49f7fc2628349741831d154f17b7199ef9d791dd",
+  "comparable_engine_additional_statements": 0,
+  "comparable_application_additional_statements": 3
+}

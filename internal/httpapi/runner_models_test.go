@@ -300,6 +300,10 @@ func TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount(t *testing.T) {
 	testAntigravityRunnerModelProbeUsesSelectedAccount(t, openSelectedMySQLFixture(t))
 }
 
+func TestPostgresAntigravityRunnerModelProbeUsesSelectedAccount(t *testing.T) {
+	testAntigravityRunnerModelProbeUsesSelectedAccount(t, openSelectedPostgresFixture(t))
+}
+
 func testAntigravityRunnerModelProbeUsesSelectedAccount(t *testing.T, selected *repo.Store) {
 	t.Helper()
 	primary := cvAStore(t)

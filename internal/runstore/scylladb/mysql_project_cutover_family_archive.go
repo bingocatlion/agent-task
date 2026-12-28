@@ -23,12 +23,13 @@ const cutoverFamilyArchiveKind = "scylladb-mysql-cutover-family-return-archive-v
 // identities for offline projection. The contents can include Runner input,
 // execution results and artifacts and must be stored as private data.
 type MySQLScyllaCutoverFamilyArchive struct {
-	Kind         string                                          `json:"kind"`
-	Keyspace     string                                          `json:"keyspace"`
-	Plan         MySQLScyllaCutoverFamilyReturnPlan              `json:"plan"`
-	Tables       []scyllaCutoverFamilyArchiveTable               `json:"tables"`
-	Dependencies *executionstorage.ScyllaMySQLFamilyDependencies `json:"dependencies,omitempty"`
-	nativeBytes  int
+	Kind                 string                                          `json:"kind"`
+	Keyspace             string                                          `json:"keyspace"`
+	Plan                 MySQLScyllaCutoverFamilyReturnPlan              `json:"plan"`
+	Tables               []scyllaCutoverFamilyArchiveTable               `json:"tables"`
+	Dependencies         *executionstorage.ScyllaMySQLFamilyDependencies `json:"dependencies,omitempty"`
+	OrdinaryDependencies *executionstorage.ScyllaMySQLFamilyDependencies `json:"ordinaryDependencies,omitempty"`
+	nativeBytes          int
 }
 
 type scyllaCutoverFamilyArchiveTable struct {
@@ -45,7 +46,7 @@ func cutoverFamilySnapshotHeader(keyspace, cutoverSHA256, familySHA256 string) [
 // when they still match the independently reviewed offline plan. It does not
 // write to either database or grant production cutover authority.
 func ArchiveMySQLScyllaCutoverFamilyReturn(ctx context.Context, candidate MySQLScyllaCandidate, auditorRole, auditorPassword, apiRole,
-	cutoverSHA256, nativeReportSHA256, familySHA256, planSHA256 string, original, returned *sql.DB,
+	cutoverSHA256, nativeReportSHA256, familySHA256, planSHA256 string, original, returned *sql.DB, includeOrdinary bool,
 ) (MySQLScyllaCutoverFamilyArchive, error) {
 	var zero MySQLScyllaCutoverFamilyArchive
 	if !validMySQLHistorySHA256(planSHA256) {
@@ -53,7 +54,7 @@ func ArchiveMySQLScyllaCutoverFamilyReturn(ctx context.Context, candidate MySQLS
 	}
 	archive := MySQLScyllaCutoverFamilyArchive{Kind: cutoverFamilyArchiveKind, Keyspace: candidate.Administrator.Keyspace}
 	plan, err := readMySQLScyllaCutoverFamilyReturn(ctx, candidate, auditorRole, auditorPassword, apiRole, cutoverSHA256,
-		nativeReportSHA256, familySHA256, original, returned, &archive)
+		nativeReportSHA256, familySHA256, original, returned, includeOrdinary, &archive)
 	if err != nil {
 		return zero, err
 	}
@@ -110,10 +111,12 @@ func (archive MySQLScyllaCutoverFamilyArchive) Verify(planSHA256 string) error {
 		!validMySQLHistorySHA256(plan.NativeSnapshotSHA256) || plan.RootRuns < 0 || plan.ChildRuns < 0 || plan.SealedUnpublishedAttempts < 0 {
 		return errors.New("invalid ScyllaDB family archive scope")
 	}
-	if (archive.Dependencies == nil) != (plan.DependencySHA256 == "") {
+	if (archive.Dependencies == nil) != (plan.DependencySHA256 == "") ||
+		(archive.OrdinaryDependencies == nil) != (plan.OrdinaryDependencySHA256 == "") ||
+		archive.OrdinaryDependencies != nil && archive.Dependencies == nil {
 		return errCutoverFamilyReturnDependencies
 	}
-	dependencyKeys := newCutoverFamilyDependencies()
+	dependencyKeys, ordinaryKeys := newCutoverFamilyDependencies(), newCutoverFamilyDependencies()
 	tables, err := cutoverFamilyReturnTables()
 	if err != nil || len(tables) != len(archive.Tables) {
 		return errors.New("ScyllaDB family archive differs from the exact v46 table inventory")
@@ -158,6 +161,11 @@ func (archive MySQLScyllaCutoverFamilyArchive) Verify(planSHA256 string) error {
 					return err
 				}
 			}
+			if archive.OrdinaryDependencies != nil && table.name == runCommandTable {
+				if err := ordinaryKeys.captureOrdinary(ScyllaMySQLReverseNativeRow{Columns: columns, Cells: row}); err != nil {
+					return err
+				}
+			}
 			rows = append(rows, reverseSourceRowDigest(cells))
 		}
 		count += len(rows)
@@ -172,6 +180,12 @@ func (archive MySQLScyllaCutoverFamilyArchive) Verify(planSHA256 string) error {
 	if archive.Dependencies != nil {
 		verified, err := dependencyKeys.verify(*archive.Dependencies)
 		if err != nil || verified != plan.DependencySHA256 {
+			return errCutoverFamilyReturnDependencies
+		}
+	}
+	if archive.OrdinaryDependencies != nil {
+		verified, err := ordinaryKeys.verify(*archive.OrdinaryDependencies)
+		if err != nil || verified != plan.OrdinaryDependencySHA256 {
 			return errCutoverFamilyReturnDependencies
 		}
 	}

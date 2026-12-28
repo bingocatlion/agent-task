@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package scylladb
+
+import (
+	"encoding/json"
+	"errors"
+	"reflect"
+	"slices"
+	"testing"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/executionstorage"
+)
+
+func TestCutoverExecutionAuthorityKeepsOrdinaryRunActors(t *testing.T) {
+	const project, dispatch = "ordinary-project", "native-root"
+	id, err := RunIDForDispatch(project, dispatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := domain.Run{ID: id, ExecutionContext: domain.TelemetryContext{RunID: id, ProjectID: project, ResponsibleUserID: 5},
+		Nodes: map[string]*domain.NodeRun{"approved": {Approval: &domain.NodeApproval{UserID: 7}}}}
+	marshal := func(value any) []byte {
+		t.Helper()
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	decision := fixedNativeApprovalEvidence{Decision: &fixedNativeApprovalDecision{Approver: domain.NodeApproval{UserID: 11}}}
+	native := func(run domain.Run, imported []byte, approval fixedNativeApprovalEvidence) ScyllaMySQLReverseNativeRow {
+		return ScyllaMySQLReverseNativeRow{
+			Columns: []string{`"command_state"`, `"command_id"`, `"project_id"`, `"dispatch_key"`,
+				`"run_payload"`, `"mysql_dispatch_origin"`, `"native_approval"`},
+			Cells: [][]byte{[]byte(commandActive), []byte(id[len(runIDPrefix):]), []byte(project), []byte(dispatch),
+				marshal(run), imported, marshal(approval)},
+		}
+	}
+	keys := newCutoverFamilyDependencies()
+	if err := keys.captureOrdinary(native(run, nil, decision)); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(keys.accounts, map[int64]bool{5: true, 7: true, 11: true}) || !reflect.DeepEqual(keys.projects, map[string]bool{project: true}) {
+		t.Fatal("ordinary authority lost its owner, historical approver or current decision actor")
+	}
+	keys = newCutoverFamilyDependencies()
+	if err := keys.captureOrdinary(native(run, []byte("approved MySQL alias"), decision)); err != nil || len(keys.accounts) != 0 {
+		t.Fatalf("ordinary authority claimed an imported alias: %v", err)
+	}
+	if err := keys.captureOrdinary(native(run, nil, fixedNativeApprovalEvidence{})); err != nil || len(keys.accounts) != 2 {
+		t.Fatalf("a pending gate supplied a fictitious approver: %v", err)
+	}
+	run.ExecutionContext.ProjectID = "different-project"
+	if err := keys.captureOrdinary(native(run, nil, decision)); !errors.Is(err, errCutoverFamilyReturnDependencies) {
+		t.Fatalf("mismatched source command project was accepted: %v", err)
+	}
+}
+
+func TestCutoverExecutionAuthorityMergesScopesAndRejectsConflicts(t *testing.T) {
+	shared := executionstorage.ScyllaMySQLFamilyProject{ID: "shared", OwnerID: 2, Members: []domain.ProjectMember{{UserID: 3, Role: domain.ProjectRoleMember}}}
+	owner := executionstorage.ScyllaMySQLFamilyAccount{ID: 2, CanonicalName: "owner", State: accountActive}
+	family := executionstorage.ScyllaMySQLFamilyDependencies{
+		Projects: []executionstorage.ScyllaMySQLFamilyProject{shared}, Accounts: []executionstorage.ScyllaMySQLFamilyAccount{owner},
+	}
+	ordinary := executionstorage.ScyllaMySQLFamilyDependencies{
+		Projects: []executionstorage.ScyllaMySQLFamilyProject{{ID: "ordinary", OwnerID: 5}, shared},
+		Accounts: []executionstorage.ScyllaMySQLFamilyAccount{owner, {ID: 5, CanonicalName: "ordinary", State: accountActive}},
+	}
+	prior := domain.WorkflowDefinition{ID: "workflow", ProjectID: shared.ID, Version: 1, Revision: 1,
+		Nodes: []domain.WorkflowNode{{ID: "proof", Type: "script", Script: "printf original"}}}
+	newer := prior
+	newer.Revision = 2
+	dependencies, workflows, err := mergeCutoverExecutionAuthority(family, ordinary, []domain.WorkflowDefinition{prior},
+		[]domain.WorkflowDefinition{newer, prior})
+	if err != nil || len(dependencies.Projects) != 2 || dependencies.Projects[0].ID != "ordinary" ||
+		len(dependencies.Accounts) != 2 || dependencies.Accounts[0] != owner || len(workflows) != 2 ||
+		workflows[0].Revision != 1 || workflows[1].Revision != 2 {
+		t.Fatalf("combined authority lost a scope or revision: %v", err)
+	}
+	ordinary.Accounts[1].CanonicalName = owner.CanonicalName
+	if _, _, err := mergeCutoverExecutionAuthority(family, ordinary, nil, nil); err == nil {
+		t.Fatal("combined roster accepted the same historical login for different accounts")
+	}
+	ordinary.Accounts[1].CanonicalName = "ordinary"
+	ordinary.Projects[1].Members = []domain.ProjectMember{{UserID: 3, Role: domain.ProjectRoleViewer}}
+	if _, _, err := mergeCutoverExecutionAuthority(family, ordinary, nil, nil); err == nil {
+		t.Fatal("combined roster accepted conflicting project membership")
+	}
+	ordinary.Projects[1] = shared
+	conflict := prior
+	conflict.Nodes = slices.Clone(prior.Nodes)
+	conflict.Nodes[0].Script = "printf conflicting"
+	if _, _, err := mergeCutoverExecutionAuthority(family, ordinary, []domain.WorkflowDefinition{prior}, []domain.WorkflowDefinition{conflict}); err == nil {
+		t.Fatal("combined roster accepted conflicting definitions for one frozen workflow revision")
+	}
+}

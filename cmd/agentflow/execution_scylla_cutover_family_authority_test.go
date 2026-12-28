@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +140,7 @@ func testScyllaFamilyArchiveMySQLAuthority(t *testing.T, binary, dsn, originalUU
 	t.Helper()
 	var dependencies executionstorage.ScyllaMySQLFamilyDependencies
 	var workflows []domain.WorkflowDefinition
+	var mixed scylladb.MySQLScyllaCutoverExecutionProjection
 	if err := visitApprovedScyllaFamilyArchive(path, archiveReceipt.PlanSHA256, archiveReceipt.ArchiveSHA256,
 		func(archive scylladb.MySQLScyllaCutoverFamilyArchive) error {
 			if archive.Dependencies != nil {
@@ -146,6 +148,9 @@ func testScyllaFamilyArchiveMySQLAuthority(t *testing.T, binary, dsn, originalUU
 			}
 			var err error
 			workflows, err = archive.MySQLFamilyWorkflowRevisions(archiveReceipt.PlanSHA256)
+			if err == nil && archive.OrdinaryDependencies != nil {
+				mixed, err = archive.ProjectMySQLExecutionRows(archiveReceipt.PlanSHA256, archiveReceipt.ArchiveSHA256)
+			}
 			return err
 		}); err != nil || len(dependencies.Accounts) == 0 || len(dependencies.Projects) == 0 {
 		t.Fatalf("family archive must retain source-authorized SQL dependencies: %v", err)
@@ -153,14 +158,18 @@ func testScyllaFamilyArchiveMySQLAuthority(t *testing.T, binary, dsn, originalUU
 	f := prepareScyllaReverseCandidateBootstrap(t, dsn, originalUUID)
 	f.exec(t, "GRANT SHOW DATABASES ON *.* TO 'reverse_e2e_reader'@'%'")
 	f.exec(t, "ALTER USER 'reverse_e2e_reader'@'%' ACCOUNT UNLOCK")
-	for _, account := range dependencies.Accounts {
+	seeds, workflowSeeds := dependencies, workflows
+	if mixed.Receipt.Kind != "" {
+		seeds, workflowSeeds = mixed.Dependencies, mixed.Workflows
+	}
+	for _, account := range seeds.Accounts {
 		if account.State != "active" {
 			t.Fatal("disposable family should only reference active source accounts")
 		}
 		mysqlExecFixture(t, f.admin, `INSERT INTO users (id,login_name,platform_role,created_at,updated_at)
 			VALUES (?,?,?,UTC_TIMESTAMP(),UTC_TIMESTAMP())`, account.ID, account.CanonicalName, account.PlatformRole)
 	}
-	for _, project := range dependencies.Projects {
+	for _, project := range seeds.Projects {
 		payload, err := json.Marshal(domain.Project{ID: project.ID, ArchivedAt: project.ArchivedAt, ArchivedBy: project.ArchivedBy})
 		if err != nil {
 			t.Fatal(err)
@@ -175,13 +184,13 @@ func testScyllaFamilyArchiveMySQLAuthority(t *testing.T, binary, dsn, originalUU
 	if len(workflows) < 2 {
 		t.Fatal("archive did not bind the root and child workflow revisions")
 	}
-	for _, workflow := range workflows {
+	for _, workflow := range workflowSeeds {
 		seedMySQLFamilyWorkflowRevision(t, f, workflow)
 	}
-	run := func() ([]byte, error) {
+	run := func(action string) ([]byte, error) {
 		t.Helper()
 		awaitReverseCandidateFixtureClients(t, f.admin)
-		cmd := exec.CommandContext(t.Context(), binary, "-db-driver=scylladb", "-db-action="+verifyScyllaCutoverFamilyMySQLACL,
+		cmd := exec.CommandContext(t.Context(), binary, "-db-driver=scylladb", "-db-action="+action,
 			"-db-reverse-candidate-server-uuid="+f.binding.ServerUUID, "-db-reverse-candidate-database="+f.binding.Database,
 			"-db-reverse-candidate-writer-account="+f.binding.WriterAccount, "-db-reverse-candidate-reader-account="+f.binding.ReaderAccount)
 		cmd.Dir = filepath.Dir(path)
@@ -190,7 +199,7 @@ func testScyllaFamilyArchiveMySQLAuthority(t *testing.T, binary, dsn, originalUU
 			scyllaCutoverFamilyArchiveDigest + "=" + archiveReceipt.ArchiveSHA256}
 		return cmd.CombinedOutput()
 	}
-	raw, err := run()
+	raw, err := run(verifyScyllaCutoverFamilyMySQLACL)
 	if err != nil {
 		const mismatch = "MySQL family candidate workflow revision differs from the approved archive"
 		for _, reason := range []string{"head metadata", "head scope", "head definition", "history metadata", "history definition", "duplicate history", "no exact head or history"} {
@@ -213,12 +222,47 @@ func testScyllaFamilyArchiveMySQLAuthority(t *testing.T, binary, dsn, originalUU
 		otherRole = ""
 	}
 	mysqlExecFixture(t, f.admin, "UPDATE users SET platform_role=? WHERE id=?", otherRole, first.ID)
-	if changed, err := run(); err == nil || !bytes.Contains(changed, []byte("account identity or platform role differs")) || json.Valid(changed) {
+	if changed, err := run(verifyScyllaCutoverFamilyMySQLACL); err == nil || !bytes.Contains(changed, []byte("account identity or platform role differs")) || json.Valid(changed) {
 		t.Fatal("archive-bound command did not refuse changed MySQL authority without producing a receipt")
 	}
 	mysqlExecFixture(t, f.admin, "UPDATE users SET platform_role=? WHERE id=?", first.PlatformRole, first.ID)
-	if replay, err := run(); err != nil || !bytes.Equal(replay, raw) {
+	if replay, err := run(verifyScyllaCutoverFamilyMySQLACL); err != nil || !bytes.Equal(replay, raw) {
 		t.Fatal("independent MySQL replay did not preserve the original archive authority receipt")
+	}
+	if mixed.Receipt.Kind != "" {
+		mixedRaw, err := run(verifyScyllaCutoverExecutionMySQLACL)
+		var combined scyllaCutoverExecutionMySQLAuthorityReceipt
+		expected, marshalErr := json.Marshal(mixed.Receipt)
+		if err != nil || marshalErr != nil || json.Unmarshal(mixedRaw, &combined) != nil ||
+			combined.Kind != "scylladb-mysql-cutover-execution-authority" || combined.ProjectionSHA256 != scyllaReverseReceiptDigest(append(expected, '\n')) ||
+			combined.Authority.PlanSHA256 != receipt.PlanSHA256 || combined.Authority.ArchiveSHA256 != receipt.ArchiveSHA256 ||
+			combined.Authority.DependencySHA256 != mixed.Receipt.DependencySHA256 || combined.Authority.WorkflowsSHA256 != mixed.Receipt.WorkflowsSHA256 ||
+			combined.Authority.Accounts != len(seeds.Accounts) || combined.Authority.Projects != len(seeds.Projects) ||
+			combined.Authority.WorkflowRevisions != len(workflowSeeds) || combined.Authority.CandidateIdentitySHA256 != receipt.CandidateIdentitySHA256 {
+			t.Fatalf("combined MySQL authority did not match the approved ScyllaDB execution scope: %v", err)
+		}
+		ordinaryOnly := slices.IndexFunc(workflowSeeds, func(definition domain.WorkflowDefinition) bool {
+			return !slices.ContainsFunc(workflows, func(family domain.WorkflowDefinition) bool {
+				return family.ID == definition.ID && family.Version == definition.Version && family.Revision == definition.Revision
+			})
+		})
+		if ordinaryOnly < 0 {
+			t.Fatal("combined authority fixture did not retain an independent ordinary workflow")
+		}
+		deleted := workflowSeeds[ordinaryOnly]
+		mysqlExecFixture(t, f.admin, `DELETE FROM definition_revisions WHERE kind='workflow' AND entity_id=? AND version=? AND revision=?`,
+			deleted.ID, deleted.Version, deleted.Revision)
+		if altered, err := run(verifyScyllaCutoverExecutionMySQLACL); err == nil || !bytes.Contains(altered, []byte("no exact head or history")) || json.Valid(altered) {
+			t.Fatal("combined MySQL authority accepted a missing ordinary workflow revision")
+		}
+		if unchanged, err := run(verifyScyllaCutoverFamilyMySQLACL); err != nil || !bytes.Equal(unchanged, raw) {
+			t.Fatal("ordinary workflow drift changed the family-only authority")
+		}
+		seedMySQLFamilyWorkflowRevision(t, f, deleted)
+		if again, err := run(verifyScyllaCutoverExecutionMySQLACL); err != nil || !bytes.Equal(again, mixedRaw) {
+			t.Fatal("independent MySQL replay changed the combined authority receipt")
+		}
+		t.Log("RECOMMISSION_CUTOVER_EXECUTION_MYSQL_AUTHORITY verified combined project, account and workflow data on isolated MySQL")
 	}
 	t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_AUTHORITY verified the exact ScyllaDB archive through an independent MySQL verifier")
 	return f, scyllaReverseReceiptDigest(raw)

@@ -87,7 +87,7 @@ func withMySQLScyllaCutoverFamilyFence(ctx context.Context, candidate MySQLScyll
 				return errCutoverFamilyReturnFence
 			}
 			check := func(ctx context.Context) error {
-				plan, err := target.planCutoverFamilyReturn(ctx, cutoverSHA256, familySHA256, nil)
+				plan, err := target.planCutoverFamilyReturn(ctx, cutoverSHA256, familySHA256, archive.OrdinaryDependencies != nil, nil)
 				if err != nil {
 					return err
 				}
@@ -203,7 +203,8 @@ func decodeCutoverFamilyReturnFence(raw []byte) (MySQLScyllaCutoverFamilyFenceRe
 	if plan.Kind != "scylladb-mysql-cutover-family-return-plan" || plan.Format != cutoverFamilyReturnSnapshotFormat ||
 		plan.CatalogVersion != scyllaCutoverRunFamilyVersion || plan.NativeRows < 0 || plan.NativeRows > reverseSourceMaxRows ||
 		plan.RootRuns < 0 || plan.ChildRuns < 0 || plan.SealedUnpublishedAttempts < 0 || plan.RootRuns > plan.NativeRows ||
-		plan.ChildRuns > plan.NativeRows || plan.SealedUnpublishedAttempts > plan.NativeRows {
+		plan.ChildRuns > plan.NativeRows || plan.SealedUnpublishedAttempts > plan.NativeRows ||
+		plan.OrdinaryDependencySHA256 != "" && !validMySQLHistorySHA256(plan.OrdinaryDependencySHA256) {
 		return zero, errCutoverFamilyReturnFence
 	}
 	for _, digest := range []string{found.SourceIdentitySHA256, found.VerifiedNativeReportSHA256, found.PlanSHA256, found.ArchiveSHA256,

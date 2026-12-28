@@ -16,42 +16,46 @@ import (
 )
 
 const (
-	installScyllaCutoverBusinessDomains = "install-scylladb-cutover-business-domains"
-	verifyScyllaCutoverBusinessDomains  = "verify-scylladb-cutover-business-domains"
-	installScyllaCutoverBusinessScope   = "install-scylladb-cutover-business-scope"
-	verifyScyllaCutoverBusinessScope    = "verify-scylladb-cutover-business-scope"
-	installScyllaCutoverInsight         = "install-scylladb-cutover-insight"
-	verifyScyllaCutoverInsight          = "verify-scylladb-cutover-insight"
-	installScyllaCutoverNativeReport    = "install-scylladb-cutover-native-report"
-	verifyScyllaCutoverNativeReport     = "verify-scylladb-cutover-native-report"
-	installScyllaCutoverRunFamily       = "install-scylladb-cutover-run-family"
-	verifyScyllaCutoverRunFamily        = "verify-scylladb-cutover-run-family"
-	planScyllaCutoverFamilyReturn       = "plan-scylladb-cutover-family-return"
-	archiveScyllaCutoverFamilyReturn    = "archive-scylladb-cutover-family-return"
-	sealScyllaCutoverFamilyReturn       = "seal-scylladb-cutover-family-return"
-	verifyScyllaCutoverFamilyFence      = "verify-scylladb-cutover-family-fence"
-	verifyScyllaCutoverFamilyArchive    = "verify-scylladb-cutover-family-archive"
-	planScyllaCutoverFamilyMySQL        = "plan-scylladb-cutover-family-mysql"
-	planScyllaCutoverOrdinaryMySQL      = "plan-scylladb-cutover-ordinary-mysql"
-	verifyScyllaCutoverFamilyMySQLACL   = "verify-scylladb-cutover-family-mysql-authority"
-	stageScyllaCutoverFamilyMySQL       = "stage-scylladb-cutover-family-mysql"
-	verifyScyllaCutoverFamilyMySQLStage = "verify-scylladb-cutover-family-mysql-stage"
-	abortScyllaCutoverFamilyMySQLStage  = "abort-scylladb-cutover-family-mysql-stage"
-	applyScyllaCutoverFamilyRows        = "apply-scylladb-cutover-family-mysql-rows"
-	verifyScyllaCutoverFamilyRows       = "verify-scylladb-cutover-family-mysql-rows"
-	readScyllaCutoverFamilyMySQLRepo    = "verify-scylladb-cutover-family-mysql-repository"
-	rollbackScyllaCutoverFamilyRows     = "rollback-scylladb-cutover-family-mysql-rows"
-	scyllaCutoverFamilyAppliedDigest    = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_APPLIED_SHA256"
-	scyllaCutoverFamilyTargetWriterEnv  = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_WRITER_DSN"
-	scyllaCutoverFamilyTargetReaderEnv  = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_READER_DSN"
-	scyllaCutoverFamilyAuthorityDigest  = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_AUTHORITY_SHA256"
-	scyllaCutoverFamilyStageDigest      = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_STAGE_SHA256"
-	scyllaCutoverFamilyReturnDigest     = scyllaCutoverRuntimeEnv + "FAMILY_CATALOG_SHA256"
-	scyllaCutoverFamilyPlanDigest       = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_PLAN_SHA256"
-	scyllaCutoverFamilyArchivePath      = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_ARCHIVE"
-	scyllaCutoverFamilyArchiveDigest    = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_ARCHIVE_SHA256"
-	scyllaCutoverFamilyProjectionDigest = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_PROJECTION_SHA256"
-	scyllaCutoverFamilyFenceDigest      = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_FENCE_SHA256"
+	installScyllaCutoverBusinessDomains  = "install-scylladb-cutover-business-domains"
+	verifyScyllaCutoverBusinessDomains   = "verify-scylladb-cutover-business-domains"
+	installScyllaCutoverBusinessScope    = "install-scylladb-cutover-business-scope"
+	verifyScyllaCutoverBusinessScope     = "verify-scylladb-cutover-business-scope"
+	installScyllaCutoverInsight          = "install-scylladb-cutover-insight"
+	verifyScyllaCutoverInsight           = "verify-scylladb-cutover-insight"
+	installScyllaCutoverNativeReport     = "install-scylladb-cutover-native-report"
+	verifyScyllaCutoverNativeReport      = "verify-scylladb-cutover-native-report"
+	installScyllaCutoverRunFamily        = "install-scylladb-cutover-run-family"
+	verifyScyllaCutoverRunFamily         = "verify-scylladb-cutover-run-family"
+	planScyllaCutoverFamilyReturn        = "plan-scylladb-cutover-family-return"
+	planScyllaCutoverExecutionReturn     = "plan-scylladb-cutover-execution-return"
+	archiveScyllaCutoverFamilyReturn     = "archive-scylladb-cutover-family-return"
+	archiveScyllaCutoverExecutionReturn  = "archive-scylladb-cutover-execution-return"
+	sealScyllaCutoverFamilyReturn        = "seal-scylladb-cutover-family-return"
+	verifyScyllaCutoverFamilyFence       = "verify-scylladb-cutover-family-fence"
+	verifyScyllaCutoverFamilyArchive     = "verify-scylladb-cutover-family-archive"
+	planScyllaCutoverFamilyMySQL         = "plan-scylladb-cutover-family-mysql"
+	planScyllaCutoverOrdinaryMySQL       = "plan-scylladb-cutover-ordinary-mysql"
+	planScyllaCutoverExecutionMySQL      = "plan-scylladb-cutover-execution-mysql"
+	verifyScyllaCutoverFamilyMySQLACL    = "verify-scylladb-cutover-family-mysql-authority"
+	verifyScyllaCutoverExecutionMySQLACL = "verify-scylladb-cutover-execution-mysql-authority"
+	stageScyllaCutoverFamilyMySQL        = "stage-scylladb-cutover-family-mysql"
+	verifyScyllaCutoverFamilyMySQLStage  = "verify-scylladb-cutover-family-mysql-stage"
+	abortScyllaCutoverFamilyMySQLStage   = "abort-scylladb-cutover-family-mysql-stage"
+	applyScyllaCutoverFamilyRows         = "apply-scylladb-cutover-family-mysql-rows"
+	verifyScyllaCutoverFamilyRows        = "verify-scylladb-cutover-family-mysql-rows"
+	readScyllaCutoverFamilyMySQLRepo     = "verify-scylladb-cutover-family-mysql-repository"
+	rollbackScyllaCutoverFamilyRows      = "rollback-scylladb-cutover-family-mysql-rows"
+	scyllaCutoverFamilyAppliedDigest     = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_APPLIED_SHA256"
+	scyllaCutoverFamilyTargetWriterEnv   = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_WRITER_DSN"
+	scyllaCutoverFamilyTargetReaderEnv   = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_READER_DSN"
+	scyllaCutoverFamilyAuthorityDigest   = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_AUTHORITY_SHA256"
+	scyllaCutoverFamilyStageDigest       = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_STAGE_SHA256"
+	scyllaCutoverFamilyReturnDigest      = scyllaCutoverRuntimeEnv + "FAMILY_CATALOG_SHA256"
+	scyllaCutoverFamilyPlanDigest        = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_PLAN_SHA256"
+	scyllaCutoverFamilyArchivePath       = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_ARCHIVE"
+	scyllaCutoverFamilyArchiveDigest     = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_ARCHIVE_SHA256"
+	scyllaCutoverFamilyProjectionDigest  = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_PROJECTION_SHA256"
+	scyllaCutoverFamilyFenceDigest       = scyllaCutoverRuntimeEnv + "FAMILY_RETURN_FENCE_SHA256"
 )
 
 func (db executionDatabase) writeScyllaCutoverBusinessDomains(ctx context.Context, action string, out io.Writer) error {
@@ -155,20 +159,20 @@ func (db executionDatabase) writeScyllaCutoverBusinessDomains(ctx context.Contex
 				os.Getenv(scyllaCutoverFamilyStageDigest), action == abortScyllaCutoverFamilyMySQLStage)
 			return stageErr
 		})
-	case archiveScyllaCutoverFamilyReturn:
+	case archiveScyllaCutoverFamilyReturn, archiveScyllaCutoverExecutionReturn:
 		path, plan := os.Getenv(scyllaCutoverFamilyArchivePath), os.Getenv(scyllaCutoverFamilyPlanDigest)
 		if strings.TrimSpace(path) == "" {
 			return fmt.Errorf("%s requires an explicit private output path via %s", action, scyllaCutoverFamilyArchivePath)
 		}
 		var archive scylladb.MySQLScyllaCutoverFamilyArchive
 		archive, err = scylladb.ArchiveMySQLScyllaCutoverFamilyReturn(ctx, candidate, auditor, auditorPassword, api, cutoverSHA256,
-			predecessor, os.Getenv(scyllaCutoverFamilyReturnDigest), plan, original, returned)
+			predecessor, os.Getenv(scyllaCutoverFamilyReturnDigest), plan, original, returned, action == archiveScyllaCutoverExecutionReturn)
 		if err == nil {
 			receipt, err = writeScyllaCutoverFamilyArchive(path, plan, archive)
 		}
-	case planScyllaCutoverFamilyReturn:
+	case planScyllaCutoverFamilyReturn, planScyllaCutoverExecutionReturn:
 		receipt, err = scylladb.PlanMySQLScyllaCutoverFamilyReturn(ctx, candidate, auditor, auditorPassword, api, cutoverSHA256,
-			predecessor, os.Getenv(scyllaCutoverFamilyReturnDigest), original, returned)
+			predecessor, os.Getenv(scyllaCutoverFamilyReturnDigest), original, returned, action == planScyllaCutoverExecutionReturn)
 	case installScyllaCutoverRunFamily, verifyScyllaCutoverRunFamily:
 		receipt, err = scylladb.MaintainMySQLScyllaCutoverRunFamily(ctx, candidate, auditor, auditorPassword, api, cutoverSHA256, predecessor, original, returned)
 	case installScyllaCutoverNativeReport, verifyScyllaCutoverNativeReport:

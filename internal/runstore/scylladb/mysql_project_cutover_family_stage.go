@@ -59,23 +59,32 @@ func mySQLScyllaFamilyMaterializationSource(candidate MySQLScyllaCandidate, audi
 		_, err := withMySQLScyllaCutoverFamilyFence(ctx, candidate, auditorRole, auditorPassword, apiRole, cutoverSHA256,
 			nativeReportSHA256, familySHA256, intent.PlanSHA256, intent.ArchiveSHA256, intent.ProjectionSHA256, intent.FenceSHA256,
 			archive, original, returned, func(evidence executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, projection MySQLScyllaCutoverFamilyProjection, recheck func(context.Context) error) error {
-				evidence.Rows = make([]executionstorage.MySQLReverseStageRow, 0, len(projection.Rows)+len(projection.RunnerRows)+len(projection.Attempts))
-				evidence.Rows = append(evidence.Rows, projection.Rows...)
-				evidence.Rows = append(evidence.Rows, projection.RunnerRows...)
-				for _, attempt := range projection.Attempts {
-					row, err := executionstorage.NewScyllaMySQLFamilyLineageRow(map[string]any{
-						"root_run_id": attempt.RootRunID, "child_run_id": attempt.ChildRunID, "parent_run_id": attempt.ParentRunID, "node_id": attempt.NodeID,
-						"project_id": attempt.ProjectID, "workflow_id": attempt.WorkflowID, "attempt": int64(attempt.Attempt), "operation_id": attempt.Operation.String(),
-						"workflow_generation": attempt.WorkflowGeneration, "workflow_fingerprint": attempt.WorkflowFingerprint,
-						"sealed": attempt.Sealed, "current_attachment": attempt.CurrentAttachment,
-					})
-					if err != nil {
-						return err
-					}
-					evidence.Rows = append(evidence.Rows, row)
+				var err error
+				evidence.Rows, err = cutoverMySQLFamilyRows(projection)
+				if err != nil {
+					return err
 				}
 				return use(evidence, recheck)
 			})
 		return err
 	}
+}
+
+func cutoverMySQLFamilyRows(projection MySQLScyllaCutoverFamilyProjection) ([]executionstorage.MySQLReverseStageRow, error) {
+	rows := make([]executionstorage.MySQLReverseStageRow, 0, len(projection.Rows)+len(projection.RunnerRows)+len(projection.Attempts))
+	rows = append(rows, projection.Rows...)
+	rows = append(rows, projection.RunnerRows...)
+	for _, attempt := range projection.Attempts {
+		row, err := executionstorage.NewScyllaMySQLFamilyLineageRow(map[string]any{
+			"root_run_id": attempt.RootRunID, "child_run_id": attempt.ChildRunID, "parent_run_id": attempt.ParentRunID, "node_id": attempt.NodeID,
+			"project_id": attempt.ProjectID, "workflow_id": attempt.WorkflowID, "attempt": int64(attempt.Attempt), "operation_id": attempt.Operation.String(),
+			"workflow_generation": attempt.WorkflowGeneration, "workflow_fingerprint": attempt.WorkflowFingerprint,
+			"sealed": attempt.Sealed, "current_attachment": attempt.CurrentAttachment,
+		})
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
 }

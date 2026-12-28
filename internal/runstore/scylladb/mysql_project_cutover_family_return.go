@@ -34,20 +34,21 @@ type MySQLScyllaCutoverFamilyReturnPlan struct {
 	ChildRuns                 int    `json:"childRuns"`
 	SealedUnpublishedAttempts int    `json:"sealedUnpublishedAttempts"`
 	DependencySHA256          string `json:"dependencySha256,omitempty"`
+	OrdinaryDependencySHA256  string `json:"ordinaryDependencySha256,omitempty"`
 }
 
 // PlanMySQLScyllaCutoverFamilyReturn uses the two frozen MySQL stores and the
 // exact independently read v46 receipt to authenticate a new snapshot domain.
 // The prior v26 return fence remains part of the original authority checks.
 func PlanMySQLScyllaCutoverFamilyReturn(ctx context.Context, candidate MySQLScyllaCandidate, auditorRole, auditorPassword, apiRole,
-	cutoverSHA256, nativeReportSHA256, familySHA256 string, original, returned *sql.DB,
+	cutoverSHA256, nativeReportSHA256, familySHA256 string, original, returned *sql.DB, includeOrdinary bool,
 ) (MySQLScyllaCutoverFamilyReturnPlan, error) {
 	return readMySQLScyllaCutoverFamilyReturn(ctx, candidate, auditorRole, auditorPassword, apiRole, cutoverSHA256,
-		nativeReportSHA256, familySHA256, original, returned, nil)
+		nativeReportSHA256, familySHA256, original, returned, includeOrdinary, nil)
 }
 
 func readMySQLScyllaCutoverFamilyReturn(ctx context.Context, candidate MySQLScyllaCandidate, auditorRole, auditorPassword, apiRole,
-	cutoverSHA256, nativeReportSHA256, familySHA256 string, original, returned *sql.DB, archive *MySQLScyllaCutoverFamilyArchive,
+	cutoverSHA256, nativeReportSHA256, familySHA256 string, original, returned *sql.DB, includeOrdinary bool, archive *MySQLScyllaCutoverFamilyArchive,
 ) (MySQLScyllaCutoverFamilyReturnPlan, error) {
 	var result MySQLScyllaCutoverFamilyReturnPlan
 	if candidate.Administrator.Password != "" || !validMySQLHistorySHA256(nativeReportSHA256) || !validMySQLHistorySHA256(familySHA256) {
@@ -60,7 +61,7 @@ func readMySQLScyllaCutoverFamilyReturn(ctx context.Context, candidate MySQLScyl
 			if err != nil || observed != familySHA256 {
 				return errors.New("ScyllaDB family return differs from the independently verified v46 receipt")
 			}
-			result, err = target.planCutoverFamilyReturn(ctx, cutoverSHA256, familySHA256, archive)
+			result, err = target.planCutoverFamilyReturn(ctx, cutoverSHA256, familySHA256, includeOrdinary, archive)
 			return err
 		})
 	if err != nil {
@@ -96,7 +97,7 @@ func cutoverFamilyReturnTables() ([]catalogTable, error) {
 }
 
 func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cutoverSHA256, familySHA256 string,
-	archive *MySQLScyllaCutoverFamilyArchive,
+	includeOrdinary bool, archive *MySQLScyllaCutoverFamilyArchive,
 ) (MySQLScyllaCutoverFamilyReturnPlan, error) {
 	var zero MySQLScyllaCutoverFamilyReturnPlan
 	tables, err := cutoverFamilyReturnTables()
@@ -118,6 +119,10 @@ func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cu
 	header := cutoverFamilySnapshotHeader(keyspace, cutoverSHA256, familySHA256)
 	inventory := cutoverFamilyReturnInventory{commands: map[string]bool{}, heads: map[string]bool{}, partitions: map[string]bool{},
 		graphs: map[string]string{}, receipts: map[string]string{}, locators: map[string]familyChildLocator{}, dependencies: &dependencyKeys}
+	ordinaryKeys := newCutoverFamilyDependencies()
+	if includeOrdinary {
+		inventory.ordinaryDependencies = &ordinaryKeys
+	}
 	capture := inventory.capture
 	var observe func(catalogTable, gocql.UUID)
 	if archive != nil {
@@ -144,6 +149,14 @@ func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cu
 	if err != nil {
 		return zero, err
 	}
+	var ordinaryDependencies executionstorage.ScyllaMySQLFamilyDependencies
+	var ordinarySHA string
+	if includeOrdinary {
+		ordinaryDependencies, ordinarySHA, err = target.readFamilyReturnDependencies(ctx, ordinaryKeys)
+		if err != nil {
+			return zero, err
+		}
+	}
 	second, err := target.digestReverseSnapshotTables(ctx, version, header, tables, nil, nil)
 	if err != nil || second != first {
 		return zero, errors.New("ScyllaDB family return changed between independent native snapshot scans")
@@ -152,15 +165,24 @@ func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cu
 	if err != nil || secondDependencySHA != dependencySHA {
 		return zero, errCutoverFamilyReturnDependencies
 	}
+	if includeOrdinary {
+		_, secondOrdinarySHA, err := target.readFamilyReturnDependencies(ctx, ordinaryKeys)
+		if err != nil || secondOrdinarySHA != ordinarySHA {
+			return zero, errCutoverFamilyReturnDependencies
+		}
+	}
 	if err := target.checkHandoffWriteDrain(ctx, scope, names); err != nil {
 		return zero, err
 	}
 	if archive != nil {
 		archive.Dependencies = &dependencies
+		if includeOrdinary {
+			archive.OrdinaryDependencies = &ordinaryDependencies
+		}
 	}
 	return MySQLScyllaCutoverFamilyReturnPlan{Kind: "scylladb-mysql-cutover-family-return-plan", Format: cutoverFamilyReturnSnapshotFormat,
 		CatalogVersion: version, VerifiedCutoverSHA256: cutoverSHA256, VerifiedFamilySHA256: familySHA256, NativeSnapshotSHA256: first.digest,
-		NativeRows: first.rows, RootRuns: len(inventory.commands), ChildRuns: children, SealedUnpublishedAttempts: sealed, DependencySHA256: dependencySHA}, nil
+		NativeRows: first.rows, RootRuns: len(inventory.commands), ChildRuns: children, SealedUnpublishedAttempts: sealed, DependencySHA256: dependencySHA, OrdinaryDependencySHA256: ordinarySHA}, nil
 }
 
 type cutoverFamilyReturnInventory struct {
@@ -168,6 +190,7 @@ type cutoverFamilyReturnInventory struct {
 	graphs, receipts            map[string]string // entry ID → owning root
 	locators                    map[string]familyChildLocator
 	dependencies                *cutoverFamilyDependencies
+	ordinaryDependencies        *cutoverFamilyDependencies
 }
 
 func (i cutoverFamilyReturnInventory) capture(table string, columns []string, cells []reverseSourceCell) error {
@@ -191,6 +214,9 @@ func (i cutoverFamilyReturnInventory) capture(table string, columns []string, ce
 				return errCutoverFamilyReturnLineage
 			}
 			i.commands[root] = true
+		}
+		if i.ordinaryDependencies != nil {
+			return i.ordinaryDependencies.captureOrdinary(row)
 		}
 	case runFamilyChildrenTable:
 		child := row.text("child_id")

@@ -159,7 +159,8 @@ func main() {
 	if *cutoverRuntimeRole != "" && !isMySQLMigrationCutoverAction(*dbAction) && !reverseAction {
 		log.Fatal("-db-cutover-runtime-role requires a PostgreSQL migration cutover or reverse migration action")
 	}
-	familyMySQLAction := *dbAction == verifyScyllaCutoverFamilyMySQLACL || isScyllaCutoverFamilyMySQLTargetAction(*dbAction)
+	familyMySQLAction := *dbAction == verifyScyllaCutoverFamilyMySQLACL || *dbAction == verifyScyllaCutoverExecutionMySQLACL ||
+		isScyllaCutoverFamilyMySQLTargetAction(*dbAction)
 	if !reverseCandidateAction && (*dbReverseSHA != "" || !familyMySQLAction &&
 		(*dbReverseUUID != "" || *dbReverseDatabase != "" || *dbReverseWriter != "" || *dbReverseReader != "")) {
 		log.Fatal("reverse candidate flags require a reverse migration or ScyllaDB family MySQL action")

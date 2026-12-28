@@ -998,7 +998,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		}
 		t.Log("RECOMMISSION_CUTOVER_RUN_FAMILY_RUNTIME verified v46 install, independent receipt, original Runner, nested approval and cleanup")
 		familyReturnPlan := func(digest string) *exec.Cmd {
-			cmd := catalogCommand(planScyllaCutoverFamilyReturn, "")
+			cmd := catalogCommand(planScyllaCutoverExecutionReturn, "")
 			cmd.Env = append(cmd.Env, scyllaCutoverBusinessDigest+"="+scyllaReverseReceiptDigest(nativeOutput), scyllaCutoverFamilyReturnDigest+"="+digest)
 			return cmd
 		}
@@ -1007,7 +1007,8 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		var prepared scylladb.MySQLScyllaCutoverFamilyReturnPlan
 		if err != nil || json.Unmarshal(plan, &prepared) != nil || prepared.CatalogVersion != 46 || prepared.RootRuns != 1 || prepared.ChildRuns != 1 ||
 			prepared.SealedUnpublishedAttempts != 0 || prepared.VerifiedFamilySHA256 != scyllaReverseReceiptDigest(familyReceiptRaw) ||
-			len(prepared.NativeSnapshotSHA256) != 64 || len(prepared.DependencySHA256) != 64 || prepared.NativeRows <= 2 {
+			len(prepared.NativeSnapshotSHA256) != 64 || len(prepared.DependencySHA256) != 64 ||
+			len(prepared.OrdinaryDependencySHA256) != 64 || prepared.NativeRows <= 2 {
 			t.Fatalf("v46 offline family return preflight did not bind the original root and child: %v: %s", err, redact.Replace(string(plan)))
 		}
 		if replay, err := familyReturnPlan(scyllaReverseReceiptDigest(familyReceiptRaw)).CombinedOutput(); err != nil || !bytes.Equal(replay, plan) {
@@ -1016,7 +1017,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		t.Log("RECOMMISSION_CUTOVER_FAMILY_RETURN_PLAN verified read-only v46 snapshot, original Runner release, exact lineage and replay")
 		archivePath := filepath.Join(t.TempDir(), "v46-family.json")
 		planDigest := scyllaReverseReceiptDigest(plan)
-		archiveCommand := catalogCommand(archiveScyllaCutoverFamilyReturn, "")
+		archiveCommand := catalogCommand(archiveScyllaCutoverExecutionReturn, "")
 		archiveCommand.Env = append(archiveCommand.Env, scyllaCutoverBusinessDigest+"="+scyllaReverseReceiptDigest(nativeOutput),
 			scyllaCutoverFamilyReturnDigest+"="+scyllaReverseReceiptDigest(familyReceiptRaw), scyllaCutoverFamilyPlanDigest+"="+planDigest,
 			scyllaCutoverFamilyArchivePath+"="+archivePath)
@@ -1124,6 +1125,24 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		}
 		t.Log("RECOMMISSION_CUTOVER_ORDINARY_MYSQL_RUNNER_HISTORY verified original Runner tasks, sparse events and Shell logs")
 		t.Log("RECOMMISSION_CUTOVER_ORDINARY_MYSQL_PROJECTION verified settled ordinary rows, dispatches and artifacts apart from imported aliases and family roots")
+		if changed, err := mysqlCommand(planScyllaCutoverExecutionMySQL, strings.Repeat("0", 64)).CombinedOutput(); err == nil || !bytes.Contains(changed, []byte("verified archive file digest")) {
+			t.Fatal("v46 combined MySQL projection accepted a different archive")
+		}
+		mixedPlan, err := mysqlCommand(planScyllaCutoverExecutionMySQL, archiveReceipt.ArchiveSHA256).CombinedOutput()
+		var mixed scylladb.MySQLScyllaCutoverExecutionProjectionReceipt
+		if err != nil || json.Unmarshal(mixedPlan, &mixed) != nil || mixed.PlanSHA256 != planDigest ||
+			mixed.ArchiveSHA256 != archiveReceipt.ArchiveSHA256 || mixed.NativeSnapshotSHA256 != prepared.NativeSnapshotSHA256 ||
+			mixed.FamilyProjectionSHA256 != scyllaReverseReceiptDigest(mysqlPlan) || mixed.Ordinary.RowsSHA256 != ordinary.RowsSHA256 ||
+			mixed.Relations["runs"] != ordinary.Relations["runs"]+mysqlProjection.Relations["runs"] ||
+			mixed.Relations["runner_tasks"] != ordinary.RunnerRelations["runner_tasks"]+mysqlProjection.RunnerRelations["runner_tasks"] ||
+			mixed.Relations[executionstorage.ScyllaMySQLFamilyReturnLineageTable] != 1 || len(mixed.RowsSHA256) != 64 ||
+			len(mixed.DependencySHA256) != 64 || len(mixed.WorkflowsSHA256) != 64 {
+			t.Fatalf("v46 combined MySQL projection lost the exact ordinary and family identities: %v: %s", err, redact.Replace(string(mixedPlan)))
+		}
+		if again, err := mysqlCommand(planScyllaCutoverExecutionMySQL, archiveReceipt.ArchiveSHA256).CombinedOutput(); err != nil || !bytes.Equal(again, mixedPlan) {
+			t.Fatalf("v46 combined MySQL projection changed on replay: %v", err)
+		}
+		t.Log("RECOMMISSION_CUTOVER_EXECUTION_MYSQL_PROJECTION verified ordinary and family rows and one exact authority inventory")
 		var target reverseCandidateFixture
 		var authorityDigest string
 		if dsn := os.Getenv(scyllaFamilyArchiveMySQLFixtureDSN); dsn != "" {

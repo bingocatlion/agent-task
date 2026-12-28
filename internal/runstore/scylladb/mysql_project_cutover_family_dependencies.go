@@ -4,6 +4,7 @@ package scylladb
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -28,8 +29,14 @@ func (d cutoverFamilyDependencies) capture(row ScyllaMySQLReverseNativeRow) erro
 		return nil
 	}
 	var run domain.Run
-	if decodeRunGraph(row.cell("payload"), &run) != nil || run.ID != row.text("entry_id") ||
-		!validProjectID(run.ExecutionContext.ProjectID) || !familyDependencyAccountID(run.ExecutionContext.ResponsibleUserID) {
+	if decodeRunGraph(row.cell("payload"), &run) != nil || run.ID != row.text("entry_id") {
+		return errCutoverFamilyReturnDependencies
+	}
+	return d.captureRun(run)
+}
+
+func (d cutoverFamilyDependencies) captureRun(run domain.Run) error {
+	if !validProjectID(run.ExecutionContext.ProjectID) || !familyDependencyAccountID(run.ExecutionContext.ResponsibleUserID) {
 		return errCutoverFamilyReturnDependencies
 	}
 	d.projects[run.ExecutionContext.ProjectID] = true
@@ -41,6 +48,55 @@ func (d cutoverFamilyDependencies) capture(row ScyllaMySQLReverseNativeRow) erro
 			}
 			d.accounts[node.Approval.UserID] = true
 		}
+	}
+	return nil
+}
+
+// captureOrdinary collects only accounts proved by a native ordinary command.
+// Imported aliases and family heads are already covered by their own audit.
+func (d cutoverFamilyDependencies) captureOrdinary(row ScyllaMySQLReverseNativeRow) error {
+	if row.text("command_state") != commandActive || len(row.cell("mysql_dispatch_origin")) != 0 {
+		return nil
+	}
+	project := row.text("project_id")
+	id, err := runIDForCommand(project, row.text("dispatch_key"))
+	var run domain.Run
+	if err != nil || id != runIDPrefix+row.text("command_id") ||
+		decodeRunGraph(row.cell("run_payload"), &run) != nil || run.ID != id ||
+		run.ExecutionContext.RunID != id || run.ExecutionContext.ProjectID != project ||
+		run.ExecutionContext.ParentRunID != "" {
+		return errCutoverFamilyReturnDependencies
+	}
+	if err := d.captureRun(run); err != nil {
+		return err
+	}
+	var approval *fixedNativeApprovalEvidence
+	if raw := row.cell("native_approval"); len(raw) != 0 && (json.Unmarshal(raw, &approval) != nil || approval == nil) {
+		return errCutoverFamilyReturnDependencies
+	}
+	var script fixedNativeScriptEvidence
+	if raw := row.cell("native_script"); len(raw) != 0 {
+		script, err = readFixedNativeScriptEvidence(raw)
+		if err != nil {
+			return err
+		}
+	}
+	// A pending current gate has no actor yet. Previously passed chain
+	// gates and the current decision must each name their original actor.
+	if approval != nil && approval.Decision == nil {
+		approval = nil
+	}
+	for _, gate := range reverseChainApprovals(script, approval) {
+		if gate.Decision == nil || !familyDependencyAccountID(gate.Decision.Approver.UserID) {
+			return errCutoverFamilyReturnDependencies
+		}
+		d.accounts[gate.Decision.Approver.UserID] = true
+	}
+	for _, rework := range script.Reworks {
+		if !familyDependencyAccountID(rework.Decision.UserID) {
+			return errCutoverFamilyReturnDependencies
+		}
+		d.accounts[rework.Decision.UserID] = true
 	}
 	return nil
 }

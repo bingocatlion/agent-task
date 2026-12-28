@@ -89,17 +89,19 @@ func (db executionDatabase) reverseRuntimeConfigured() bool {
 }
 
 func (db executionDatabase) administer(ctx context.Context, action string, out io.Writer) error {
-	if action == verifyScyllaCutoverFamilyArchive || action == planScyllaCutoverFamilyMySQL || action == planScyllaCutoverOrdinaryMySQL {
+	if action == verifyScyllaCutoverFamilyArchive || action == planScyllaCutoverFamilyMySQL || action == planScyllaCutoverOrdinaryMySQL ||
+		action == planScyllaCutoverExecutionMySQL {
 		return processLocalScyllaCutoverFamilyArchive(db.driver, action, out)
 	}
-	if action == verifyScyllaCutoverFamilyMySQLACL {
-		return db.verifyScyllaFamilyMySQLAuthority(ctx, out)
+	if action == verifyScyllaCutoverFamilyMySQLACL || action == verifyScyllaCutoverExecutionMySQLACL {
+		return db.verifyScyllaCutoverMySQLAuthority(ctx, action, out)
 	}
 	if action == installScyllaCutoverBusinessDomains || action == verifyScyllaCutoverBusinessDomains ||
 		action == installScyllaCutoverBusinessScope || action == verifyScyllaCutoverBusinessScope ||
 		action == installScyllaCutoverInsight || action == verifyScyllaCutoverInsight ||
 		action == installScyllaCutoverNativeReport || action == verifyScyllaCutoverNativeReport ||
 		action == installScyllaCutoverRunFamily || action == verifyScyllaCutoverRunFamily || action == planScyllaCutoverFamilyReturn ||
+		action == planScyllaCutoverExecutionReturn || action == archiveScyllaCutoverExecutionReturn ||
 		action == archiveScyllaCutoverFamilyReturn || action == sealScyllaCutoverFamilyReturn || action == verifyScyllaCutoverFamilyFence ||
 		isScyllaCutoverFamilyMySQLTargetAction(action) {
 		return db.writeScyllaCutoverBusinessDomains(ctx, action, out)

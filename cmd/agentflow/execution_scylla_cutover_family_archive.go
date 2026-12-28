@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore/scylladb"
 )
@@ -149,18 +150,23 @@ func processLocalScyllaCutoverFamilyArchive(driver, action string, out io.Writer
 		}
 		return writeExecutionMigrationReport(out, action, projection.Receipt)
 	}
-	if action == planScyllaCutoverOrdinaryMySQL {
-		var projection scylladb.MySQLScyllaCutoverOrdinaryProjection
+	if action == planScyllaCutoverOrdinaryMySQL || action == planScyllaCutoverExecutionMySQL {
 		expected := os.Getenv(scyllaCutoverFamilyArchiveDigest)
+		var report any
 		err := visitApprovedScyllaFamilyArchive(path, plan, expected, func(archive scylladb.MySQLScyllaCutoverFamilyArchive) error {
-			var err error
-			projection, err = archive.ProjectMySQLOrdinaryRows(plan, expected)
+			if action == planScyllaCutoverExecutionMySQL {
+				execution, err := archive.ProjectMySQLExecutionRows(plan, expected)
+				report = execution.Receipt
+				return err
+			}
+			projection, err := archive.ProjectMySQLOrdinaryRows(plan, expected)
+			report = projection.Receipt
 			return err
 		})
 		if err != nil {
 			return err
 		}
-		return writeExecutionMigrationReport(out, action, projection.Receipt)
+		return writeExecutionMigrationReport(out, action, report)
 	}
 	receipt, err := readScyllaCutoverFamilyArchive(path, plan)
 	if err != nil {
@@ -179,8 +185,13 @@ func visitApprovedScyllaFamilyArchive(path, plan, expected string, visit func(sc
 	return err
 }
 
-func (db executionDatabase) verifyScyllaFamilyMySQLAuthority(ctx context.Context, out io.Writer) error {
-	const action = verifyScyllaCutoverFamilyMySQLACL
+type scyllaCutoverExecutionMySQLAuthorityReceipt struct {
+	Kind             string                                             `json:"kind"`
+	ProjectionSHA256 string                                             `json:"projectionSha256"`
+	Authority        executionstorage.ScyllaMySQLFamilyAuthorityReceipt `json:"authority"`
+}
+
+func (db executionDatabase) verifyScyllaCutoverMySQLAuthority(ctx context.Context, action string, out io.Writer) error {
 	if db.driver != "scylladb" {
 		return fmt.Errorf("%s requires -db-driver scylladb", action)
 	}
@@ -191,23 +202,48 @@ func (db executionDatabase) verifyScyllaFamilyMySQLAuthority(ctx context.Context
 	if path == "" {
 		return fmt.Errorf("%s requires %s", action, scyllaCutoverFamilyArchivePath)
 	}
-	var receipt executionstorage.ScyllaMySQLFamilyAuthorityReceipt
+	var receipt any
 	err := visitApprovedScyllaFamilyArchive(path, plan, digest, func(archive scylladb.MySQLScyllaCutoverFamilyArchive) error {
 		if archive.Dependencies == nil {
-			return errors.New("MySQL family verification requires an archive with approved project and account dependencies")
+			return errors.New("MySQL cutover verification requires an archive with approved project and account dependencies")
 		}
-		workflows, err := archive.MySQLFamilyWorkflowRevisions(plan)
-		if err != nil {
-			return err
+		var workflows []domain.WorkflowDefinition
+		var projectionSum string
+		dependencies, dependencySum := *archive.Dependencies, archive.Plan.DependencySHA256
+		if action == verifyScyllaCutoverExecutionMySQLACL {
+			projection, err := archive.ProjectMySQLExecutionRows(plan, digest)
+			if err != nil {
+				return err
+			}
+			body, err := json.Marshal(projection.Receipt)
+			if err != nil {
+				return err
+			}
+			sum := sha256.Sum256(append(body, '\n'))
+			projectionSum = hex.EncodeToString(sum[:])
+			dependencies, dependencySum, workflows = projection.Dependencies, projection.Receipt.DependencySHA256, projection.Workflows
+		} else {
+			var err error
+			workflows, err = archive.MySQLFamilyWorkflowRevisions(plan)
+			if err != nil {
+				return err
+			}
 		}
 		reader, err := connectReverseMySQL(ctx, action, reverseMySQLReaderEnv, db.mysqlReverseReader)
 		if err != nil {
 			return err
 		}
 		defer reader.Close()
-		receipt, err = executionstorage.VerifyScyllaMySQLFamilyAuthority(ctx, reader, db.reverseCandidate,
-			plan, digest, archive.Plan.DependencySHA256, *archive.Dependencies, workflows)
-		return err
+		verified, err := executionstorage.VerifyScyllaMySQLFamilyAuthority(ctx, reader, db.reverseCandidate,
+			plan, digest, dependencySum, dependencies, workflows)
+		if err != nil {
+			return err
+		}
+		receipt = verified
+		if projectionSum != "" {
+			receipt = scyllaCutoverExecutionMySQLAuthorityReceipt{Kind: "scylladb-mysql-cutover-execution-authority", ProjectionSHA256: projectionSum, Authority: verified}
+		}
+		return nil
 	})
 	if err != nil {
 		return err

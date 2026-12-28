@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package main
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"maps"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"agentflow/internal/executionstorage"
+)
+
+func testScyllaCutoverRetainedHistoryCommands(t *testing.T, target reverseCandidateFixture, predecessorDSN string,
+	command func(string, string, string) *exec.Cmd, stageSHA, appliedSHA string, run func(string, string) []byte,
+) map[string]int {
+	t.Helper()
+	rejectHistory := func() {
+		t.Helper()
+		awaitReverseCandidateFixtureClients(t, target.admin)
+		raw, err := command(verifyScyllaCutoverRetainedHistory, stageSHA, appliedSHA).CombinedOutput()
+		if err == nil || !bytes.Contains(raw, []byte("does not match the retained predecessor")) || json.Valid(raw) {
+			t.Fatal("combined MySQL history verification accepted a changed predecessor")
+		}
+	}
+	rejectHistory()
+	t.Log("RECOMMISSION_CUTOVER_EXECUTION_HISTORY_GUARD verified rejection of the missing predecessor")
+
+	retained := restoreScyllaPredecessorFixture(t, target, predecessorDSN)
+	receipt := run(verifyScyllaCutoverRetainedHistory, appliedSHA)
+	var proof executionstorage.ScyllaMySQLRetainedExecutionHistoryReceipt
+	if err := json.Unmarshal(receipt, &proof); err != nil || proof.Kind != "scylladb-mysql-retained-execution-history" ||
+		proof.MaterializationSHA256 != appliedSHA || len(proof.PredecessorAuditSHA256) != 64 ||
+		len(proof.PredecessorRowsSHA256) != 64 || len(proof.TargetRowsSHA256) != 64 ||
+		!maps.Equal(proof.PredecessorRows, retained) || proof.TargetRows["runs"] <= retained["runs"] ||
+		proof.TargetRows["runner_tasks"] <= retained["runner_tasks"] || proof.TargetRows["issue_dispatch_attempts"] != retained["issue_dispatch_attempts"] {
+		t.Fatal("combined MySQL history receipt omitted predecessor or materialized rows")
+	}
+	mysqlExecFixture(t, target.admin, "UPDATE runs SET revision=revision+1 WHERE id=?", myScyllaFixtureRun)
+	rejectHistory()
+	mysqlExecFixture(t, target.admin, "UPDATE runs SET revision=revision-1 WHERE id=?", myScyllaFixtureRun)
+	if replay := run(verifyScyllaCutoverRetainedHistory, appliedSHA); !bytes.Equal(replay, receipt) {
+		t.Fatal("combined MySQL history receipt changed after restoring the original Run")
+	}
+	t.Log("RECOMMISSION_CUTOVER_EXECUTION_RETAINED_HISTORY verified frozen MySQL predecessor, merged rows, drift refusal and exact replay")
+	return retained
+}
+
+// The fixture copies execution data from the actual frozen predecessor, using
+// a separate connection from the subprocess that independently verifies it.
+func restoreScyllaPredecessorFixture(t *testing.T, target reverseCandidateFixture, predecessorDSN string) map[string]int {
+	t.Helper()
+	ctx := t.Context()
+	sourceDB := openReverseCandidateFixture(t, predecessorDSN)
+	defer sourceDB.Close()
+	var uuid string
+	if err := sourceDB.QueryRowContext(ctx, "SELECT @@GLOBAL.server_uuid").Scan(&uuid); err != nil || uuid == "" || uuid == target.binding.ServerUUID {
+		t.Fatal("could not identify a distinct MySQL predecessor for the fixture restore")
+	}
+	source, err := sourceDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		t.Fatal("could not begin a read-only MySQL predecessor fixture snapshot")
+	}
+	defer source.Rollback()
+	destination, err := target.admin.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal("could not begin the MySQL fixture restore transaction")
+	}
+	defer destination.Rollback()
+
+	counts := make(map[string]int)
+	for _, table := range []string{"runs", "run_dispatch_keys", "run_nodes", "run_events", "run_logs", "run_telemetry",
+		"run_artifacts", "run_artifact_blobs", "run_artifact_blob_chunks", "issue_dispatch_attempts", "runner_tasks", "runner_task_events"} {
+		name := quoteReverseCandidateFixtureName(table)
+		rows, err := source.QueryContext(ctx, "SELECT * FROM "+name)
+		if err != nil {
+			t.Fatalf("could not read predecessor fixture relation %s: %T", table, err)
+		}
+		columns, err := rows.Columns()
+		if err != nil || len(columns) == 0 {
+			rows.Close()
+			t.Fatalf("could not read predecessor fixture columns for %s", table)
+		}
+		values, bindings := make([]any, len(columns)), make([]any, len(columns))
+		for i, column := range columns {
+			columns[i] = quoteReverseCandidateFixtureName(column)
+			bindings[i] = &values[i]
+		}
+		insert := "INSERT INTO " + name + " (" + strings.Join(columns, ",") + ") VALUES (?" + strings.Repeat(",?", len(columns)-1) + ")"
+		for rows.Next() {
+			if err := rows.Scan(bindings...); err != nil {
+				rows.Close()
+				t.Fatalf("could not decode predecessor fixture relation %s: %T", table, err)
+			}
+			if _, err := destination.ExecContext(ctx, insert, values...); err != nil {
+				rows.Close()
+				t.Fatalf("could not restore predecessor fixture relation %s: %T", table, err)
+			}
+			counts[table]++
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			t.Fatalf("predecessor fixture snapshot ended early for %s: %T", table, err)
+		}
+		rows.Close()
+	}
+	if counts["runs"] == 0 || counts["issue_dispatch_attempts"] == 0 {
+		t.Fatal("frozen predecessor fixture lacks original Runs or Issue dispatches")
+	}
+	if err := source.Commit(); err != nil {
+		t.Fatal("could not finish the read-only predecessor snapshot")
+	}
+	if err := destination.Commit(); err != nil {
+		t.Fatal("could not commit restored predecessor fixture rows")
+	}
+	return counts
+}

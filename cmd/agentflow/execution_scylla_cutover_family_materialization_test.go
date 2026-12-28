@@ -381,7 +381,7 @@ func scyllaFamilyMySQLFixtureRows(t *testing.T) []executionstorage.MySQLReverseS
 }
 
 func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverseCandidateFixture, command func(string, string, string) *exec.Cmd,
-	stage, stageSHA string, projection scylladb.MySQLScyllaCutoverFamilyProjectionReceipt,
+	stage, stageSHA string, projection scylladb.MySQLScyllaCutoverFamilyProjectionReceipt, predecessorDSN string,
 ) {
 	t.Helper()
 	const reader = "'reverse_e2e_reader'@'%'"
@@ -484,13 +484,9 @@ func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverse
 	if replay := run(readScyllaCutoverFamilyMySQLRepo, pin); !bytes.Equal(replay, viewBytes) {
 		t.Fatal("typed family restore repository view changed on replay")
 	}
+	var retained map[string]int
 	if os.Getenv("MANTIS_EXECUTION_TEST_SCYLLA_RETENTION_PROOF") == "1" {
-		awaitReverseCandidateFixtureClients(t, target.admin)
-		raw, err := command(verifyScyllaCutoverRetainedHistory, stageSHA, pin).CombinedOutput()
-		if err == nil || !bytes.Contains(raw, []byte("does not match the retained predecessor")) || json.Valid(raw) {
-			t.Fatal("combined MySQL history verification accepted the candidate without its archived predecessor")
-		}
-		t.Log("RECOMMISSION_CUTOVER_EXECUTION_HISTORY_GUARD verified rejection of the missing predecessor")
+		retained = testScyllaCutoverRetainedHistoryCommands(t, target, predecessorDSN, command, stageSHA, pin, run)
 	}
 	t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_REPOSITORY verified ordinary dispatch replay, child lineage, approvals, Runner history and artifacts")
 	useWriter()
@@ -508,8 +504,8 @@ func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverse
 		t.Fatal("typed family rollback changed the original apply receipt")
 	}
 	for _, table := range tables {
-		if count(table) != 0 {
-			t.Fatalf("typed family rollback left rows in %s", table)
+		if count(table) != retained[table] {
+			t.Fatalf("typed family rollback changed predecessor row count in %s", table)
 		}
 		target.exec(t, "REVOKE DELETE ON "+database+"."+table+" FROM "+writer)
 	}
@@ -518,6 +514,12 @@ func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverse
 	useReader()
 	if read := run(verifyScyllaCutoverFamilyRows, pin); !bytes.Equal(read, rolledBack) {
 		t.Fatal("typed family rollback changed after independent readback")
+	}
+	if retained != nil {
+		var runID string
+		if err := target.admin.QueryRowContext(t.Context(), "SELECT id FROM runs WHERE id=?", myScyllaFixtureRun).Scan(&runID); err != nil || runID != myScyllaFixtureRun {
+			t.Fatal("combined MySQL rollback lost the predecessor Run identity")
+		}
 	}
 	t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_ROWS verified exact physical MySQL family rows and rollback from sealed ScyllaDB archive")
 }

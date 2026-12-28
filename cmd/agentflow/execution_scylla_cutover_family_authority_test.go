@@ -442,7 +442,7 @@ func testScyllaFamilyMySQLArchiveStage(t *testing.T, f reverseCandidateFixture, 
 }
 
 func testScyllaCutoverFamilyStageCommands(t *testing.T, target reverseCandidateFixture, command func(string, string, string) *exec.Cmd,
-	fenceSHA, archiveSHA string, projection scylladb.MySQLScyllaCutoverFamilyProjectionReceipt,
+	fenceSHA, archiveSHA string, projection scylladb.MySQLScyllaCutoverFamilyProjectionReceipt, predecessorDSN string,
 ) {
 	t.Helper()
 	const reader = "'reverse_e2e_reader'@'%'"
@@ -488,7 +488,7 @@ func testScyllaCutoverFamilyStageCommands(t *testing.T, target reverseCandidateF
 		t.Fatal("independent SQL stage reader changed the verified archive receipt")
 	}
 	t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_ARCHIVE_STORED verified archive stage commit and independent readback")
-	testScyllaCutoverFamilyMaterializationCommands(t, target, command, stage, pin, projection)
+	testScyllaCutoverFamilyMaterializationCommands(t, target, command, stage, pin, projection, predecessorDSN)
 	target.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
 	target.exec(t, "ALTER USER "+writer+" ACCOUNT UNLOCK")
 	aborted := run(abortScyllaCutoverFamilyMySQLStage, pin)

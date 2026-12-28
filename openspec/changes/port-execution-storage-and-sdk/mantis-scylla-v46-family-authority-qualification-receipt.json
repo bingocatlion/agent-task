@@ -577,7 +577,7 @@
       "source_commit": "d7ad6dbe54ad5437a2c7334cad4ad59609a2ebcf",
       "source_tree": "3adb8737aa419f4d5c8b5da708feaf0e2b686f5e",
       "run_id": 52233853880,
-      "verification": "isolated_mysql_passed_combined_in_progress",
+      "verification": "isolated_and_combined_family_recovery_passed",
       "scope": "Install the existing 053, 054 and 059 target schema in the fixture, reject undersized text or binary cells before mutation, and verify unmodified 76-character native artifact ID and binary payload with SQL archive readback separately witnessed.",
       "isolated_mysql": {
         "job_id": 161527577616,
@@ -598,6 +598,44 @@
         "fixture_exit": 0,
         "cleanup_exit": 0,
         "scope": "Real MySQL 8.4 transactions and ordinary repository readback with exact native artifact identifier, binary contents and rollback. Source recheck uses a controlled callback."
+      },
+      "combined_family_staging_and_rollback_verified": true,
+      "ordinary_runtime_admitted_on_restored_target": false,
+      "combined": {
+        "job_id": 161527577869,
+        "artifact_id": 18027246302,
+        "artifact_sha256": "d5ff77998490193c4f675e04477c2e39f3b6245f46d1b51df0c0d7e3c2511f6e",
+        "test": "TestMySQLScyllaIssueDispatchReportHistory",
+        "checks": {
+          "historical_insight": true,
+          "same_runner": true,
+          "ordinary_runtime": true,
+          "report_directory": true,
+          "report_scope": true,
+          "insight": true,
+          "family_plan": true,
+          "family_runtime": true,
+          "family_return_plan": true,
+          "family_return_archive": true,
+          "family_mysql_authority": true,
+          "family_mysql_repository": true,
+          "family_mysql_rows": true,
+          "family_mysql_archive_stored": true,
+          "family_mysql_stage": true,
+          "family_source_fence": true,
+          "family_runner_history": true,
+          "family_mysql_projection": true,
+          "native_report": true,
+          "scoped_run_census": true,
+          "original_runs": true,
+          "mixed_insight": true,
+          "business_report": true
+        },
+        "fixture_exit": 0,
+        "cleanup_exit": 0,
+        "failed": 0,
+        "skipped": 0,
+        "owned_resources_removed": true
       }
     },
     "ordinary_history_projection_candidate": {
@@ -617,7 +655,19 @@
         "source_commit": "68eee5f5a82abcc17e2fc0662d7f2a12114ec088",
         "source_tree": "313544e5b415f3d567ef768eaeff20002cb3ff2c",
         "run_id": 52236404338,
-        "verification": "in_progress"
+        "verification": "unit_fixture_still_noncanonical",
+        "failed_job_id": 161535608318
+      },
+      "canonical_workflow_fixture_and_ids": {
+        "source_commit": "fbf23ac0c9b8bbaa970c8f937211e656ba767dd3",
+        "source_tree": "4a6029e05f8dd2ea1f9aa161c8fc63483de77bfd",
+        "first_gate_attempt": 52237196383,
+        "current_run": 52237504729,
+        "first_gate_failure": "The package-level source gate also compiled HTTP integration tests that require generated frontend embeds.",
+        "scope": "Fast tests compile the real ScyllaDB implementation and projection unit only. Full qualification builds the real frontend and verifies ordinary versus historically imported and family IDs using the sealed authentic archive.",
+        "offline_unit": "passed",
+        "offline_unit_job_id": 161539118095,
+        "authenticated_combined_test": "in_progress"
       }
     }
   }

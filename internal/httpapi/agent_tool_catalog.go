@@ -433,24 +433,31 @@ func (h *agentToolGateway) buildCatalog(ctx context.Context, session *AgentToolS
 }
 
 func (h *agentToolGateway) listUpstreamTools(ctx context.Context, session *AgentToolSession, server domain.MCPServerDefinition) ([]mcpclient.Tool, error) {
-	key := strings.TrimSpace(server.ID) + "|" + strings.TrimSpace(server.URL)
-	if tools, ok := agentToolUpstreamCache.get(key); ok {
-		return tools, nil
-	}
 	caller := session.User
 	if server.Scope != "personal" && session.Mode == AgentToolClarify {
-		caller = h.clarifyMCPUser(domain.Issue{ProjectID: session.ProjectID}, session.User)
+		stream := &streamHandlers{deps: h.deps}
+		caller = stream.clarifyMCPUser(ctx, session.ProjectID, session.User)
 	}
-	bound, err := bindAssistantMCP(h.repo, server, caller)
+	bound, err := h.bindAssistantMCP(ctx, server, caller)
 	if err != nil {
 		return nil, err
+	}
+	key := strings.TrimSpace(server.ID) + "|" + strings.TrimSpace(server.URL)
+	// Keep credential-dependent tool schemas out of the shared cache.
+	cacheable := len(bound.Headers) == 0
+	if cacheable {
+		if tools, ok := agentToolUpstreamCache.get(key); ok {
+			return tools, nil
+		}
 	}
 	client := mcpclient.New(bound.URL, bound.Headers).WithTimeout(20 * time.Second)
 	tools, err := client.ListToolsContext(ctx)
 	if err != nil {
 		return nil, err
 	}
-	agentToolUpstreamCache.put(key, tools)
+	if cacheable {
+		agentToolUpstreamCache.put(key, tools)
+	}
 	return tools, nil
 }
 

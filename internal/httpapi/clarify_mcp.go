@@ -493,22 +493,22 @@ func clarifyMCPCallWrite(kind string, call assistantMCPCall) bool {
 	return clarifyMCPWriteName(normalizeClarifyTAPDTool(inner))
 }
 
-func (h *streamHandlers) clarifyMCPUser(issue domain.Issue, responsible domain.User) domain.User {
-	if h == nil || h.repo == nil {
+func (h *streamHandlers) clarifyMCPUser(ctx context.Context, projectID string, responsible domain.User) domain.User {
+	if h == nil || h.deps == nil || (h.projectAccess == nil && h.repo == nil) {
 		return responsible
 	}
-	project, ok := h.repo.Project(issue.ProjectID)
-	if !ok || project.OwnerID <= 0 {
+	project, ok, err := h.projectAccessStore().ProjectMembership(projectID)
+	if err != nil || !ok || project.ID != projectID || project.OwnerID <= 0 {
 		return responsible
 	}
-	owner, ok := h.repo.User(project.OwnerID)
-	if !ok || len(h.repo.GitHTTPWorkspaceHosts(owner.ID)) == 0 {
+	owner, ok := h.workspaceGitAccount(project.OwnerID, "")
+	if !ok || len(h.workspaceGitHTTPHosts(ctx, owner.ID)) == 0 {
 		return responsible
 	}
 	return owner
 }
 
-func (h *streamHandlers) dispatchClarifyMCPCall(asst *assistantHandlers, user domain.User, projectID string, call assistantMCPCall, emit func(event string, payload any)) (string, error) {
+func (h *streamHandlers) dispatchClarifyMCPCall(ctx context.Context, asst *assistantHandlers, user domain.User, projectID string, call assistantMCPCall, emit func(event string, payload any)) (string, error) {
 	if assistantPlatformServer(call.Server) && strings.TrimSpace(call.Tool) != "" && call.Tool != "tools/list" {
 		return "", fmt.Errorf("澄清只允许调用当前项目的 HTTP MCP，不能调用平台写入工具")
 	}
@@ -540,9 +540,9 @@ func (h *streamHandlers) dispatchClarifyMCPCall(asst *assistantHandlers, user do
 	}
 	caller := user
 	if server.Scope != "personal" {
-		caller = h.clarifyMCPUser(domain.Issue{ProjectID: projectID}, user)
+		caller = h.clarifyMCPUser(ctx, projectID, user)
 	}
-	return asst.callAssistantMCP(caller, projectID, call)
+	return asst.callAssistantMCPContext(ctx, caller, projectID, call)
 }
 
 func (h *streamHandlers) openClarifyToolSession(ctx context.Context, user domain.User, issue domain.Issue, cancel context.CancelFunc) (*AgentToolSession, agentToolFiles, error) {

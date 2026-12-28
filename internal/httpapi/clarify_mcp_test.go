@@ -359,13 +359,13 @@ func TestDispatchClarifyMCPCallReadOnlyTAPD(t *testing.T) {
 	}
 	h := &streamHandlers{deps: &deps{repo: st}}
 	asst := &assistantHandlers{deps: h.deps}
-	got, err := h.dispatchClarifyMCPCall(asst, user, "platform", assistantMCPCall{
+	got, err := h.dispatchClarifyMCPCall(t.Context(), asst, user, "platform", assistantMCPCall{
 		Server: "tapd-p", Tool: "comments_get", Arguments: map[string]any{"workspace_id": "101", "entry_type": "story", "entry_id": "202"},
 	}, nil)
 	if err != nil || !strings.Contains(got, "ok comments_get") {
 		t.Fatalf("read call: %q %v tools=%v", got, err, tools)
 	}
-	if _, err := h.dispatchClarifyMCPCall(asst, user, "platform", assistantMCPCall{
+	if _, err := h.dispatchClarifyMCPCall(t.Context(), asst, user, "platform", assistantMCPCall{
 		Server: "tapd-p", Tool: "comments_create", Arguments: map[string]any{"description": "nope"},
 	}, nil); err == nil || !strings.Contains(err.Error(), "只读") {
 		t.Fatalf("write should be rejected: %v", err)

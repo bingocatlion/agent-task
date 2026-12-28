@@ -214,7 +214,7 @@ func TestClarifyMCPInstructionsAndOwnership(t *testing.T) {
 	if text := h.clarifyMCPInstructionsFor(draft, worker, false); !strings.Contains(text, "尚未建单") {
 		t.Fatalf("draft instructions=%s", text)
 	}
-	if got := h.clarifyMCPUser(domain.Issue{ProjectID: projectID}, worker); got.ID != owner.ID {
+	if got := h.clarifyMCPUser(t.Context(), projectID, worker); got.ID != owner.ID {
 		t.Fatalf("clarify owner=%+v", got)
 	}
 	if len(h.clarifyHTTPMCPs(projectID, worker.ID)) != 4 {

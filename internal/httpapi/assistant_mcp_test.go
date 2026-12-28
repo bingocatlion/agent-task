@@ -12,6 +12,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/gitcredentialstore"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
@@ -73,6 +74,114 @@ func TestAssistantMCPStaysInProjectAndRejectsStdio(t *testing.T) {
 	}
 	if _, err := h.callAssistantMCP(user, "", assistantMCPCall{Server: "tapd-p"}); err == nil {
 		t.Fatal("empty project must not call MCP")
+	}
+}
+
+type assistantGitHubMCPFixture struct {
+	gitcredentialstore.Store
+	owner      int64
+	credential domain.GitHTTPCredentialSecret
+}
+
+func (f *assistantGitHubMCPFixture) GitHTTPCredentials(_ context.Context, userID int64) ([]domain.GitHTTPCredential, error) {
+	if userID != f.owner {
+		return nil, nil
+	}
+	return []domain.GitHTTPCredential{f.credential.GitHTTPCredential}, nil
+}
+
+func (f *assistantGitHubMCPFixture) GitHTTPCredentialByID(_ context.Context, userID int64, id string) (domain.GitHTTPCredentialSecret, bool, error) {
+	if userID != f.owner || id != f.credential.ID {
+		return domain.GitHTTPCredentialSecret{}, false, nil
+	}
+	return f.credential, true, nil
+}
+
+func TestAssistantMCPUsesSelectedProjectOwnerAndCredential(t *testing.T) {
+	h, actor := workbenchFixture(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	const ownerLogin = "selected-mcp-owner"
+	if err := selected.PutUser(domain.User{LoginName: ownerLogin, ID: actor.ID + 100}); err != nil {
+		t.Fatal(err)
+	}
+	owner, found := selected.UserByLoginName(ownerLogin)
+	if !found || owner.ID == actor.ID {
+		t.Fatal("selected project needs a distinct owner")
+	}
+	if err := selected.PutProject(domain.Project{ID: "workbench", Name: "Selected workbench", OwnerID: owner.ID}); err != nil {
+		t.Fatal(err)
+	}
+	credential := domain.GitHTTPCredential{Name: "GitHub", Host: "github.com", Platform: domain.GitPlatformGitHub}
+	if err := h.repo.SaveGitHTTPCredential(actor.ID, "", domain.GitHTTPCredentialSecret{GitHTTPCredential: credential, Token: "primary-fixture-token"}); err != nil {
+		t.Fatal(err)
+	}
+	const selectedToken = "selected-fixture-mcp-token"
+	credential.ID = "selected-github"
+	fixture := &assistantGitHubMCPFixture{
+		owner: owner.ID, credential: domain.GitHTTPCredentialSecret{GitHTTPCredential: credential, Token: selectedToken},
+	}
+	ExecutionHTTPStorage{Projects: selected.ProjectsRepo, Accounts: selected.UsersRepo, GitHTTPS: fixture}.configure(h.deps)
+	stream := &streamHandlers{deps: h.deps}
+	caller := stream.clarifyMCPUser(t.Context(), "workbench", actor)
+	if caller.ID != owner.ID {
+		t.Fatal("clarification used the wrong project owner")
+	}
+	server := domain.MCPServerDefinition{Name: "GitHub", URL: "https://api.githubcopilot.com/mcp/", AuthType: "github-token"}
+	if _, err := h.bindAssistantMCP(t.Context(), server, actor); err == nil {
+		t.Fatal("legacy-only GitHub credential was accepted")
+	}
+	bound, err := h.bindAssistantMCP(t.Context(), server, caller)
+	if err != nil || bound.Headers["Authorization"] != "Bearer "+selectedToken {
+		t.Fatalf("selected credential was not bound: %v", err)
+	}
+	fixture.credential.Token = ""
+	if _, err := h.bindAssistantMCP(t.Context(), server, caller); err == nil {
+		t.Fatal("cleared selected credential was accepted")
+	}
+}
+
+func TestMCPToolDiscoveryDoesNotShareAuthenticatedSchemas(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Method string `json:"method"`
+		}
+		if json.NewDecoder(r.Body).Decode(&request) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if request.Method != "tools/list" {
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
+			return
+		}
+		toolName := "read_public"
+		if r.Header.Get("Authorization") == "Bearer owner-fixture" {
+			toolName = "read_owner_only"
+		}
+		_ = json.NewEncoder(w).Encode(gin.H{"jsonrpc": "2.0", "id": 2,
+			"result": gin.H{"tools": []gin.H{{"name": toolName}}}})
+	}))
+	t.Cleanup(upstream.Close)
+	gateway := &agentToolGateway{deps: &deps{}}
+	session := &AgentToolSession{}
+	server := domain.MCPServerDefinition{ID: "test-authenticated-catalog", Name: "Test catalog", URL: upstream.URL}
+	for _, header := range []string{"", "Bearer owner-fixture", "Bearer member-fixture", ""} {
+		server.Headers = nil
+		if header != "" {
+			server.Headers = map[string]string{"Authorization": header}
+		}
+		want := "read_public"
+		if header == "Bearer owner-fixture" {
+			want = "read_owner_only"
+		}
+		tools, err := gateway.listUpstreamTools(t.Context(), session, server)
+		if err != nil || len(tools) != 1 || tools[0].Name != want {
+			t.Fatalf("discovery returned %+v, want %s: %v", tools, want, err)
+		}
 	}
 }
 

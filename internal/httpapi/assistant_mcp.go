@@ -8,12 +8,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"agentflow/internal/application"
 	"agentflow/internal/domain"
 	"agentflow/internal/mcpclient"
 	"agentflow/internal/mcpserver"
-	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
 
@@ -368,7 +368,7 @@ func (h *assistantHandlers) callAssistantMCPContext(ctx context.Context, user do
 	if transport != "http" && transport != "sse" {
 		return "", fmt.Errorf("%s 是 %s MCP，助手只代调当前项目的 HTTP MCP（如项目安装的 GitHub HTTP MCP），不能启动 stdio 命令", server.Name, transport)
 	}
-	bound, err := bindAssistantMCP(h.repo, server, user)
+	bound, err := h.bindAssistantMCP(ctx, server, user)
 	if err != nil {
 		return "", err
 	}
@@ -406,14 +406,13 @@ func (h *assistantHandlers) lookupAssistantMCP(projectID string, userID int64, r
 	return domain.MCPServerDefinition{}, false
 }
 
-func bindAssistantMCP(st *repo.Store, server domain.MCPServerDefinition, user domain.User) (domain.MCPServerDefinition, error) {
+func (d deps) bindAssistantMCP(ctx context.Context, server domain.MCPServerDefinition, user domain.User) (domain.MCPServerDefinition, error) {
 	bundle := domain.AgentAssetBundle{MCPServers: []domain.MCPServerDefinition{server}}
 	var githubErr error
 	githubToken := ""
-	if st != nil {
-		if credential, ok := st.GitHTTPCredentialForHost(context.Background(), user.ID, "github.com"); ok {
-			githubToken = credential.Token
-		}
+	if server.AuthType == "github-token" {
+		githubToken = d.assistantGitHubMCPToken(ctx, user.ID)
+		gitSecretRedactions.add("", githubToken)
 	}
 	bundle, githubErr = runtime.BindGitHubMCPHeaders(bundle, githubToken, true)
 	if githubErr != nil {
@@ -436,6 +435,36 @@ func bindAssistantMCP(st *repo.Store, server domain.MCPServerDefinition, user do
 	}
 	server.Headers = headers
 	return server, nil
+}
+
+func (d deps) assistantGitHubMCPToken(ctx context.Context, userID int64) string {
+	const host = "github.com"
+	if d.gitHTTPS == nil {
+		if d.repo != nil {
+			if credential, ok := d.repo.GitHTTPCredentialForHost(ctx, userID, host); ok {
+				return credential.Token
+			}
+		}
+		return ""
+	}
+	// The fixed GitHub MCP endpoint has its own origin check. A Git checkout
+	// allowance is independent of possession of the caller's GitHub token.
+	metadata, err := d.gitHTTPS.GitHTTPCredentials(ctx, userID)
+	if err != nil {
+		return ""
+	}
+	for _, entry := range metadata {
+		if entry.Host != host || entry.ID == "" {
+			continue
+		}
+		credential, found, err := d.gitHTTPS.GitHTTPCredentialByID(ctx, userID, entry.ID)
+		if err == nil && found && credential.ID == entry.ID && credential.Host == host &&
+			(credential.ExpiresAt.IsZero() || credential.ExpiresAt.After(time.Now())) {
+			return credential.Token
+		}
+		return ""
+	}
+	return ""
 }
 
 func redactAssistantSecrets(text string, user domain.User) string {

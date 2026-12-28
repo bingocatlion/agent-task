@@ -557,7 +557,7 @@ func (h *agentToolGateway) dispatch(ctx context.Context, session *AgentToolSessi
 	asst := h.assistant()
 	if session.Mode == AgentToolClarify {
 		stream := &streamHandlers{deps: h.deps}
-		text, err := stream.dispatchClarifyMCPCall(asst, session.User, session.ProjectID, call, nil)
+		text, err := stream.dispatchClarifyMCPCall(ctx, asst, session.User, session.ProjectID, call, nil)
 		if err != nil {
 			return "", err
 		}
@@ -676,10 +676,6 @@ func (h *agentToolGateway) lookupServer(session *AgentToolSession, ref string) (
 
 func (h *agentToolGateway) assistant() *assistantHandlers {
 	return &assistantHandlers{deps: h.deps, api: h.api}
-}
-
-func (h *agentToolGateway) clarifyMCPUser(issue domain.Issue, user domain.User) domain.User {
-	return (&streamHandlers{deps: h.deps}).clarifyMCPUser(issue, user)
 }
 
 func mcpServerName(h *agentToolGateway, session *AgentToolSession, ref string) string {

@@ -107,6 +107,17 @@ func (m *Manager) DestroyRun(runID string) error {
 
 // DestroyRunContext stops waiting for Docker when workspace cleanup is cancelled.
 func (m *Manager) DestroyRunContext(ctx context.Context, runID string) error {
+	return m.destroyRun(ctx, runID, true)
+}
+
+// DestroyNativeRunContext removes workspace files after a known native sandbox
+// has closed. Recovery without a sandbox handle must use DestroyRunContext so
+// it can also clean up a container left behind by an earlier worker.
+func (m *Manager) DestroyNativeRunContext(ctx context.Context, runID string) error {
+	return m.destroyRun(ctx, runID, false)
+}
+
+func (m *Manager) destroyRun(ctx context.Context, runID string, checkDocker bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -120,7 +131,7 @@ func (m *Manager) DestroyRunContext(ctx context.Context, runID string) error {
 	// Removing the directory alone leaves the container running against a bind
 	// that no longer exists. Docker reports such a container as active, so no
 	// prune can reclaim its writable layer afterwards.
-	if !m.workspaceInUse(id) {
+	if checkDocker && !m.workspaceInUse(id) {
 		removeDockerSandbox(ctx, dockerContainerName(id), tempDockerImageName(id))
 	}
 	_, err := m.removeMatching(ctx, func(name string) bool {

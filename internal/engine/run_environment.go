@@ -331,7 +331,14 @@ func (e *Engine) releaseRunEnvironmentContext(ctx context.Context, runID string,
 		closeErr = env.Close(ctx)
 	}
 	if destroy {
-		if err := e.sandboxes.DestroyRunContext(ctx, runID); err != nil {
+		destroyWorkspace := e.sandboxes.DestroyRunContext
+		if env != nil && closeErr == nil {
+			switch env.Driver() {
+			case "local", "bwrap", "seatbelt", domain.SandboxDriverNative:
+				destroyWorkspace = e.sandboxes.DestroyNativeRunContext
+			}
+		}
+		if err := destroyWorkspace(ctx, runID); err != nil {
 			if closeErr != nil {
 				return fmt.Errorf("close run sandbox: %v; destroy workspace: %w", closeErr, err)
 			}

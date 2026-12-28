@@ -19,6 +19,67 @@ import (
 	"agentflow/internal/runtime"
 )
 
+func TestNativeWorkspaceCleanupDoesNotRequireDocker(t *testing.T) {
+	const flag = "AGENTFLOW_TEST_NATIVE_WORKSPACE_CLEANUP_CHILD"
+	if os.Getenv(flag) != "1" {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestNativeWorkspaceCleanupDoesNotRequireDocker$")
+		cmd.Env = append(os.Environ(), flag+"=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("workspace cleanup: %v\n%s", err, out)
+		}
+		return
+	}
+	bin := t.TempDir()
+	probe := filepath.Join(t.TempDir(), "docker-called")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("AGENTFLOW_TEST_NATIVE_WORKSPACE_DOCKER_PROBE", probe)
+	const unavailableDocker = `#!/bin/sh
+printf '%s\n' "$*" >> "$AGENTFLOW_TEST_NATIVE_WORKSPACE_DOCKER_PROBE"
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(unavailableDocker), 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	manager := runtime.NewManager(t.TempDir())
+	e := New(store, manager)
+	const nativeRun = "known-local-run"
+	sandbox, err := manager.AcquireRun(t.Context(), nativeRun, domain.SandboxProfile{Driver: "local"}, runtime.SandboxRequirements{}, runtime.RunCredentials{}, runtime.SandboxResources{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.runEnvs[nativeRun] = &runEnvironment{sandbox: sandbox}
+	if err := e.releaseRunEnvironmentContext(t.Context(), nativeRun, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(sandbox.Workspace()); !os.IsNotExist(err) {
+		t.Fatalf("closed native workspace remains: %v", err)
+	}
+	if _, err := os.Stat(probe); !os.IsNotExist(err) {
+		t.Fatalf("closing a native workspace tried to contact Docker: %v", err)
+	}
+
+	const recoveredRun = "run-from-previous-worker"
+	if err := os.Mkdir(manager.RunWorkspace(recoveredRun), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.releaseRunEnvironmentContext(t.Context(), recoveredRun, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(probe); err != nil || !strings.Contains(string(got), recoveredRun) {
+		t.Fatalf("cleanup after restart skipped the inherited-container check: %q %v", got, err)
+	}
+	if _, err := os.Stat(manager.RunWorkspace(recoveredRun)); !os.IsNotExist(err) {
+		t.Fatalf("recovered workspace remains: %v", err)
+	}
+}
+
 func TestSandboxMaintenanceReapsDocker(t *testing.T) {
 	if mode := os.Getenv("AGENTFLOW_TEST_DOCKER_MAINTENANCE"); mode != "" {
 		exerciseSandboxMaintenance(t, mode)

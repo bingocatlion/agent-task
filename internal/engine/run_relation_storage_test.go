@@ -23,7 +23,8 @@ func TestRunRelationsUseSelectedExecutionStores(t *testing.T) {
 }
 
 func TestMySQLRunRelationsUseSelectedExecutionStores(t *testing.T) {
-	testRunRelationsUseSelectedExecutionStores(t, openMySQLExecutionAccountFixture(t))
+	testRunRelationsUseSelectedExecutionStores(t,
+		openMySQLExecutionFixture(t, "MANTIS_TEST_MYSQL_RUN_RELATIONS_DSN", "mantis_test_execution_run_relations"))
 }
 
 func TestPostgresRunRelationsUseSelectedExecutionStores(t *testing.T) {

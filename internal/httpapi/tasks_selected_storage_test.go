@@ -83,6 +83,9 @@ func testTaskSelectedStore(t *testing.T, selected *repo.Store) {
 
 	run.Nodes["active"].Status = "cancelled"
 	must(selected.PutRun(run))
+	if persisted, _ := selected.Task(taskID); persisted.Status != "cancelled" {
+		t.Fatalf("the last draining node did not settle the selected Task: %+v", persisted)
+	}
 	reconciler := &tasksHandlers{deps: &deps{repo: control, issueStore: selected.IssuesRepo, runHTTP: selected.RunsRepo}}
 	reconciler.settleIssueTasks(issueID)
 	reconciler.syncTasks()

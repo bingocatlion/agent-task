@@ -229,6 +229,11 @@ jobs:
           create_fixture_schema mantis_test_execution_model_accounts
           initialize_fixture_schema mantis_test_execution_model_accounts
           export MANTIS_TEST_MYSQL_EXECUTION_ACCOUNTS_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          # Relation controls may keep Runs alive for assertions. Their admission
+          # slots must not influence the separate workflow catalog contract.
+          create_fixture_schema mantis_test_execution_run_relations
+          initialize_fixture_schema mantis_test_execution_run_relations
+          export MANTIS_TEST_MYSQL_RUN_RELATIONS_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
           application_engine_pattern=$(printf '%s' "$APP_ENGINE_PLAN" | paste -sd '|')
           go test -mod=readonly -p=2 ./internal/engine -count=1 -timeout=3m -json \
             -run "^($application_engine_pattern)$" -covermode=set -coverpkg=agentflow/internal/... \

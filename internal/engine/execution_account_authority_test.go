@@ -41,20 +41,25 @@ func TestMySQLExecutionCredentialsRespectSelectedAccountAuthority(t *testing.T) 
 
 func openMySQLExecutionAccountFixture(t *testing.T) *repo.Store {
 	t.Helper()
-	dsn := os.Getenv("MANTIS_TEST_MYSQL_EXECUTION_ACCOUNTS_DSN")
+	return openMySQLExecutionFixture(t, "MANTIS_TEST_MYSQL_EXECUTION_ACCOUNTS_DSN", "mantis_test_execution_model_accounts")
+}
+
+func openMySQLExecutionFixture(t *testing.T, env, database string) *repo.Store {
+	t.Helper()
+	dsn := os.Getenv(env)
 	if dsn == "" {
-		t.Skip("isolated loopback MySQL execution account database required")
+		t.Skip("isolated loopback MySQL execution database required")
 	}
 	config, err := mysql.ParseDSN(dsn)
-	if err != nil || config.Net != "tcp" || config.DBName != "mantis_test_execution_model_accounts" {
-		t.Fatal("execution account test requires the dedicated MySQL fixture")
+	if err != nil || config.Net != "tcp" || config.DBName != database {
+		t.Fatal("execution test requires its dedicated MySQL database")
 	}
 	if host, _, err := net.SplitHostPort(config.Addr); err != nil || host != "127.0.0.1" {
-		t.Fatal("execution account test requires a loopback MySQL fixture")
+		t.Fatal("execution test requires a loopback MySQL database")
 	}
 	selected, err := repo.Open(dsn)
 	if err != nil {
-		t.Fatalf("cannot open disposable MySQL account database (%T)", err)
+		t.Fatalf("cannot open disposable MySQL database (%T)", err)
 	}
 	t.Cleanup(selected.Close)
 	return selected

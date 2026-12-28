@@ -1569,7 +1569,9 @@ func (r *RunsRepo) persistRunWithProjectLock(tx *gorm.DB, run domain.Run, curren
 	if err := writeRunArtifacts(tx, run); err != nil {
 		return err
 	}
-	if current.ID != "" && current.Status != run.Status {
+	// A failed or cancelled Run may retain active nodes while they drain.
+	// Reconcile once they settle even if the header status did not change.
+	if current.ID != "" && domain.TerminalRunStatus(run.Status) {
 		return r.persistTerminalTaskStatus(tx, run)
 	}
 	return nil

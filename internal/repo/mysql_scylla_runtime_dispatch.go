@@ -18,6 +18,7 @@ type scyllaMySQLRunScope struct {
 	project     string
 	authority   string
 	api         bool
+	combined    bool
 	historical  []string
 	historyJSON string
 }
@@ -70,7 +71,7 @@ func scyllaMySQLHistoricalRunIDs(input executionstorage.ScyllaMySQLReverseCandid
 }
 
 func (r *RunsRepo) checkScyllaMySQLRunScope(run domain.Run) error {
-	if scope := r.scyllaMySQLRuntime; scope != nil && (run.ExecutionContext.ProjectID != scope.project || scope.historicalRun(run.ID)) {
+	if scope := r.scyllaMySQLRuntime; scope != nil && (scope.historicalRun(run.ID) || !scope.combined && run.ExecutionContext.ProjectID != scope.project) {
 		return executionstorage.ErrScyllaMySQLRuntimeAuthority
 	}
 	return nil
@@ -89,7 +90,9 @@ func (r *RunsRepo) scyllaMySQLWritableRuns(query *gorm.DB) *gorm.DB {
 	if scope == nil {
 		return query
 	}
-	query = query.Where(`EXISTS (SELECT 1 FROM run_dispatch_keys d WHERE d.project_id = ? AND d.run_id = runs.id)`, scope.project)
+	if !scope.combined {
+		query = query.Where(`EXISTS (SELECT 1 FROM run_dispatch_keys d WHERE d.project_id = ? AND d.run_id = runs.id)`, scope.project)
+	}
 	if scope.historyJSON != "" {
 		query = query.Where("CAST(runs.id AS BINARY) NOT IN (SELECT CAST(historical.run_id AS BINARY) FROM "+scyllaMySQLHistoricalJSONTable+" AS historical)", scope.historyJSON)
 	} else if len(scope.historical) > 0 {

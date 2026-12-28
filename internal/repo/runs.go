@@ -1352,7 +1352,7 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *runDis
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
-			if dispatch == nil && r.scyllaMySQLRuntime != nil {
+			if dispatch == nil && r.RequiresDispatchKey() {
 				return executionstorage.ErrScyllaMySQLRuntimeAuthority
 			}
 			// A missing Run does not hold a row lock at READ COMMITTED.
@@ -1393,7 +1393,7 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *runDis
 		if err := r.persistRunWithTiming(tx, run, current, dispatchTask, timing); err != nil {
 			return err
 		}
-		if dispatch != nil && r.scyllaMySQLRuntime != nil {
+		if dispatch != nil && r.RequiresDispatchKey() {
 			return r.recordScyllaMySQLRuntimeDispatch(tx, dispatch)
 		}
 		return nil

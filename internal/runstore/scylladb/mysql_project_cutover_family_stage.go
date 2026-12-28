@@ -5,10 +5,66 @@ package scylladb
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"io"
+	"slices"
+	"unicode/utf8"
 
 	"agentflow/internal/executionstorage"
 )
+
+// ReadMySQLScyllaCutoverHistoricalRunIDs reads both frozen execution cohorts
+// under the same source fence that authorized the target migration.
+func ReadMySQLScyllaCutoverHistoricalRunIDs(ctx context.Context, candidate MySQLScyllaCandidate, auditorRole, auditorPassword, apiRole,
+	cutoverSHA, nativeReportSHA, familySHA, planSHA, archiveSHA, projectionSHA, fenceSHA string,
+	archive MySQLScyllaCutoverFamilyArchive, original, returned *sql.DB,
+) ([]string, error) {
+	var ids []string
+	_, err := withMySQLScyllaCutoverFamilyFence(ctx, candidate, auditorRole, auditorPassword, apiRole, cutoverSHA,
+		nativeReportSHA, familySHA, planSHA, archiveSHA, projectionSHA, fenceSHA, archive, original, returned,
+		func(evidence executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, check func(context.Context) error) error {
+			if evidence.ReadRetainedHistory == nil || check == nil {
+				return errors.New("combined MySQL runtime lacks its frozen execution history")
+			}
+			old, err := evidence.ReadRetainedHistory(ctx)
+			if err != nil {
+				return err
+			}
+			if ids, err = scyllaCutoverHistoricalRunIDs(old.Rows, evidence.Rows, evidence.DeletedRunIDs); err != nil {
+				return err
+			}
+			return check(ctx)
+		})
+	if err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+func scyllaCutoverHistoricalRunIDs(prior, projected []executionstorage.MySQLReverseStageRow, deleted []string) ([]string, error) {
+	ids := slices.Clone(deleted)
+	for _, rows := range [][]executionstorage.MySQLReverseStageRow{prior, projected} {
+		for _, row := range rows {
+			if row.Table != "runs" {
+				continue
+			}
+			key := slices.Index(row.Columns, "id")
+			if key < 0 || key >= len(row.Values) {
+				return nil, errors.New("combined MySQL history Run row lacks its primary key")
+			}
+			id, ok := row.Values[key].(string)
+			if !ok {
+				return nil, errors.New("combined MySQL history Run key must be a string")
+			}
+			ids = append(ids, id)
+		}
+	}
+	if slices.ContainsFunc(ids, func(id string) bool { return id == "" || !utf8.ValidString(id) || utf8.RuneCountInString(id) > 64 }) {
+		return nil, errors.New("combined MySQL history Run keys differ from the physical SQL catalog")
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids), nil
+}
 
 // ProcessMySQLScyllaCutoverFamilyStage imports or verifies the native archive
 // on a separate, offline candidate. The source and both frozen MySQL

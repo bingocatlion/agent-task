@@ -108,30 +108,33 @@ func (s scyllaMySQLRuntimeSettings) openFamily(ctx context.Context, ca []byte) (
 		os.Getenv(scyllaCutoverRuntimeEnv+"PASSWORD") != "" || os.Getenv(scyllaCutoverDecisionPasswordEnv) != "" {
 		return nil, errors.New("SQL 067 source verification requires dedicated read-only ScyllaDB credentials")
 	}
-	verify := func(ctx context.Context, fenceSHA string) error {
+	verify := func(ctx context.Context, fenceSHA string) ([]string, error) {
 		cfg, err := executionScyllaConfig(false)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if cfg.Username != "" || cfg.Password != "" {
-			return errors.New("SQL 067 source verification requires the dedicated auditor rather than ScyllaDB runtime credentials")
+			return nil, errors.New("SQL 067 source verification requires the dedicated auditor rather than ScyllaDB runtime credentials")
 		}
 		original, err := openMySQLScyllaSource(ctx)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		defer original.Close()
 		returned, err := connectReverseMySQL(ctx, "verify SQL 067 predecessor", reverseMySQLReaderEnv, strings.TrimSpace(os.Getenv(reverseMySQLReaderEnv)))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		defer returned.Close()
-		return visitApprovedScyllaFamilyArchive(binding.ArchivePath, binding.PlanSHA256, binding.ArchiveSHA256, func(archive scylladb.MySQLScyllaCutoverFamilyArchive) error {
-			_, err := scylladb.CheckMySQLScyllaCutoverFamilyFence(ctx, mysqlScyllaCandidateWithoutPassword(cfg), binding.AuditorRole,
+		var ids []string
+		err = visitApprovedScyllaFamilyArchive(binding.ArchivePath, binding.PlanSHA256, binding.ArchiveSHA256, func(archive scylladb.MySQLScyllaCutoverFamilyArchive) error {
+			var err error
+			ids, err = scylladb.ReadMySQLScyllaCutoverHistoricalRunIDs(ctx, mysqlScyllaCandidateWithoutPassword(cfg), binding.AuditorRole,
 				os.Getenv(scyllaReturnAuditorPasswordEnv), binding.SourceAPIRole, binding.CutoverSHA256, binding.NativeReportSHA256, binding.FamilySHA256,
 				binding.PlanSHA256, binding.ArchiveSHA256, binding.ProjectionSHA256, fenceSHA, archive, original, returned)
 			return err
 		})
+		return ids, err
 	}
 	return repo.OpenScyllaMySQLFamilyRuntime(ctx, s.dsn, ca, s.intent.ProcessRole, s.intent.AuthoritySHA256, verify)
 }

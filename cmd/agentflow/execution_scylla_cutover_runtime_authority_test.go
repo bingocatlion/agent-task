@@ -175,14 +175,14 @@ func testScyllaFamilyRuntimeSessions(t *testing.T, target reverseCandidateFixtur
 	defer target.exec(t, "ALTER USER "+api+" ACCOUNT LOCK")
 	defer target.exec(t, "ALTER USER "+worker+" ACCOUNT LOCK")
 	refusal := errors.New("fixture sealed source is unavailable")
-	verify := func(_ context.Context, fence string) error {
+	verify := func(_ context.Context, fence string) ([]string, error) {
 		if fence != authority.SourceFenceSHA256 {
-			return refusal
+			return nil, refusal
 		}
-		return nil
+		return []string{"family-root-stage", "family-child-stage", "discarded-family-run"}, nil
 	}
 	if store, err := repo.OpenScyllaMySQLFamilyRuntime(t.Context(), apiDSN, ca, "api", digest,
-		func(context.Context, string) error { return refusal }); !errors.Is(err, refusal) {
+		func(context.Context, string) ([]string, error) { return nil, refusal }); !errors.Is(err, refusal) {
 		if store != nil {
 			store.Close()
 		}
@@ -209,6 +209,9 @@ func testScyllaFamilyRuntimeSessions(t *testing.T, target reverseCandidateFixtur
 	original, err := apiStore.RunForDispatch("family-return", "family-original-dispatch", "")
 	if err != nil || original.ID != "family-root-stage" || original.Status != "succeeded" {
 		t.Fatalf("runtime lost original dispatch history: %v", err)
+	}
+	if workerStore.ScyllaMySQLRuntimeRunWritable(original.ID) || workerStore.ScyllaMySQLRuntimeRunWritable("discarded-family-run") {
+		t.Fatal("the combined Worker acquired write authority over frozen history")
 	}
 	const workerURL = "http://127.0.0.1:54321"
 	if err := workerStore.HeartbeatEngineInstance(repo.EngineInstance{InstanceID: "combined-worker-1", Role: "worker", ControlURL: workerURL}, time.Minute); err != nil {

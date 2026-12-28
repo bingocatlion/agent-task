@@ -10,6 +10,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
+	"agentflow/internal/runstore"
 )
 
 func TestScyllaMySQLOrdinaryRuntimeKeepsSealedRunsReadableAndUnchanged(t *testing.T) {
@@ -68,5 +69,45 @@ func TestScyllaMySQLOrdinaryRuntimeKeepsSealedRunsReadableAndUnchanged(t *testin
 	historical, err := store.RunForDispatch(project, "old", strings.Repeat("a", 64))
 	if err != nil || historical.ID != prior || historical.Revision != 17 || !historical.UpdatedAt.Equal(now) || !historical.WorkspaceCleanedAt.IsZero() {
 		t.Fatalf("sealed ordinary readback changed: %s %d %t %v", historical.ID, historical.Revision, !historical.WorkspaceCleanedAt.IsZero(), err)
+	}
+}
+
+func TestScyllaMySQLCombinedRuntimeProtectsHistoryAcrossProjects(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	const old, deleted, active = "old-ordinary-run", "old-deleted-run", "active-run"
+	now := time.Now().UTC()
+	for _, run := range []runRow{{ID: old, Status: "succeeded", Revision: 7, Updated: &now}, {ID: active, Status: "succeeded", Updated: &now}} {
+		if err := store.DB.Create(&run).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	store.RunsRepo.scyllaMySQLRuntime = &scyllaMySQLRunScope{combined: true, historical: []string{deleted, old}}
+	cleanups := store.TerminalWorkspaceCleanupRuns()
+	if len(cleanups) != 1 || cleanups[0].ID != active || !store.ScyllaMySQLRuntimeRunWritable(active) {
+		t.Fatal("combined runtime must offer cleanup for new ordinary Runs")
+	}
+	if err := store.DeleteRun(old); !errors.Is(err, executionstorage.ErrScyllaMySQLRuntimeAuthority) {
+		t.Fatalf("combined runtime could delete a frozen Run: %v", err)
+	}
+	if historical, ok := store.Run(old); !ok || historical.Revision != 7 {
+		t.Fatal("combined runtime lost the original read-only Run")
+	}
+	for _, project := range []string{"team-one", "team-two"} {
+		if err := store.PutProject(domain.Project{ID: project, Name: project}); err != nil {
+			t.Fatal(err)
+		}
+		dispatch := runstore.Dispatch{ProjectID: project, DispatchKey: "new", Fingerprint: strings.Repeat("a", 64)}
+		run := domain.Run{ID: deleted, Status: "queued", ExecutionContext: domain.TelemetryContext{ProjectID: project}}
+		if _, _, err := store.CreateDispatchedRun(run, dispatch); !errors.Is(err, executionstorage.ErrScyllaMySQLRuntimeAuthority) {
+			t.Fatalf("combined runtime reused a deleted historical identity: %v", err)
+		}
+		run.ID = "active-" + project
+		if got, fresh, err := store.CreateDispatchedRun(run, dispatch); err != nil || !fresh || got.ID != run.ID {
+			t.Fatalf("combined runtime rejected a new dispatch in %s: %v", project, err)
+		}
 	}
 }

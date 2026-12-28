@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"agentflow/internal/executionstorage"
@@ -130,21 +131,39 @@ func OpenScyllaMySQLRuntime(ctx context.Context, dsn string, caPEM []byte, i exe
 }
 
 func OpenScyllaMySQLFamilyRuntime(ctx context.Context, dsn string, caPEM []byte, role, authoritySHA string,
-	verifySource func(context.Context, string) error,
+	verifySource func(context.Context, string) ([]string, error),
 ) (*Store, error) {
+	if verifySource == nil {
+		return nil, executionstorage.ErrScyllaMySQLFamilyRuntimeAuthority
+	}
 	tables, err := MySQLExecutionCatalogTables()
 	if err != nil {
 		return nil, err
 	}
-	db, err := executionstorage.ConnectScyllaMySQLFamilyRuntime(ctx, dsn, caPEM, role, authoritySHA, tables, verifySource)
+	scope := &scyllaMySQLRunScope{combined: true}
+	db, err := executionstorage.ConnectScyllaMySQLFamilyRuntime(ctx, dsn, caPEM, role, authoritySHA, tables, func(ctx context.Context, fence string) error {
+		ids, err := verifySource(ctx, fence)
+		if err == nil {
+			scope.historical = slices.Clone(ids)
+			slices.Sort(scope.historical)
+			scope.historical = slices.Compact(scope.historical)
+		}
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
 	store, err := checkedMySQLExecution(ctx, db)
 	if err != nil {
 		db.Close()
+		return nil, err
 	}
-	return store, err
+	if err := scope.checkHistoricalRoster(ctx, db); err != nil {
+		store.Close()
+		return nil, err
+	}
+	store.RunsRepo.scyllaMySQLRuntime = scope
+	return store, nil
 }
 
 func openMySQLExecution(ctx context.Context, dsn string, check func(context.Context, *sql.DB) error) (*Store, error) {

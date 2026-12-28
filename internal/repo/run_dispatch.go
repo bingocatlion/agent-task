@@ -111,7 +111,9 @@ func (r *RunsRepo) CreateDispatchedRun(run domain.Run, dispatch runstore.Dispatc
 }
 
 // SQL also supports unkeyed execution and flexible Runner selection.
-func (r *RunsRepo) RequiresDispatchKey() bool { return r.scyllaMySQLRuntime != nil }
+func (r *RunsRepo) RequiresDispatchKey() bool {
+	return r.scyllaMySQLRuntime != nil && !r.scyllaMySQLRuntime.combined
+}
 
 func (r *RunsRepo) CreateDispatchedRunContext(ctx context.Context, run domain.Run, dispatch runstore.Dispatch) (domain.Run, bool, error) {
 	var timing *sqlDispatchTiming
@@ -134,13 +136,12 @@ func (r *RunsRepo) CreateDispatchedRunContext(ctx context.Context, run domain.Ru
 		(native.proof.ProjectID != entry.ProjectID || native.proof.ProjectID != run.ExecutionContext.ProjectID) {
 		return domain.Run{}, false, executionstorage.ErrMongoMySQLNativeFamilyAPIAuthority
 	}
-	if r.scyllaMySQLRuntime != nil {
-		scope := r.scyllaMySQLRuntime
-		if !scope.api || scope.project != entry.ProjectID || scope.project != run.ExecutionContext.ProjectID {
+	if scope := r.scyllaMySQLRuntime; scope != nil {
+		if scope.historicalRun(run.ID) || !scope.combined && (!scope.api || scope.project != entry.ProjectID || scope.project != run.ExecutionContext.ProjectID) {
 			return domain.Run{}, false, executionstorage.ErrScyllaMySQLRuntimeAuthority
 		}
 	}
-	if r.isMySQL() && r.scyllaMySQLRuntime == nil {
+	if r.isMySQL() && !r.RequiresDispatchKey() {
 		if scope, snapshotBytes := mysqlDispatchBatchScope(run, entry); snapshotBytes > 0 {
 			request := &mysqlDispatchRequest{run: run, entry: entry, snapshotBytes: snapshotBytes, timing: timing,
 				done: make(chan mysqlDispatchOutcome, 1)}

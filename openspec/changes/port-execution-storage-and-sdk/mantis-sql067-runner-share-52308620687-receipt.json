@@ -1,0 +1,25 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "source_commit": "35d3dac04c628ae60b1100eb67a838bb9d78a6cf",
+  "source_tree": "5f8c5a87743ea261f484e16919599f5668da8746",
+  "workflow_commit": "acfda2d4d62035be66484e84e7d3f8cd786146ce",
+  "run_id": 52308620687,
+  "job_id": 161773243816,
+  "artifact_id": 18054833345,
+  "artifact_sha256": "e3c9ca03bcf4ef18dd10fa172cb7e276a877102222bfdff6b6c0abd29b5f8cfb",
+  "mysql_image": "mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a",
+  "platform": "linux/arm64",
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "passed": true,
+  "verified": [
+    "Authenticated API and Worker open under the exact SQL 067 grant manifest",
+    "API replaces Runner shares and removes the revoked project preference in one transaction",
+    "Worker preference deletion is denied by MySQL",
+    "Reopened API keeps the allowed Runner preference",
+    "Worker writes and releases new checkpoints while retained history stays protected",
+    "Reopened API reads the exact checkpoint bytes"
+  ],
+  "full_live_takeover_run": 52308621317
+}

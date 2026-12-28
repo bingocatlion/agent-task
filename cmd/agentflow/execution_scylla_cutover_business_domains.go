@@ -34,6 +34,10 @@ const (
 	stageScyllaCutoverFamilyMySQL       = "stage-scylladb-cutover-family-mysql"
 	verifyScyllaCutoverFamilyMySQLStage = "verify-scylladb-cutover-family-mysql-stage"
 	abortScyllaCutoverFamilyMySQLStage  = "abort-scylladb-cutover-family-mysql-stage"
+	applyScyllaCutoverFamilyRows        = "apply-scylladb-cutover-family-mysql-rows"
+	verifyScyllaCutoverFamilyRows       = "verify-scylladb-cutover-family-mysql-rows"
+	rollbackScyllaCutoverFamilyRows     = "rollback-scylladb-cutover-family-mysql-rows"
+	scyllaCutoverFamilyAppliedDigest    = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_APPLIED_SHA256"
 	scyllaCutoverFamilyTargetWriterEnv  = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_WRITER_DSN"
 	scyllaCutoverFamilyTargetReaderEnv  = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_READER_DSN"
 	scyllaCutoverFamilyAuthorityDigest  = scyllaCutoverRuntimeEnv + "FAMILY_TARGET_AUTHORITY_SHA256"
@@ -95,9 +99,10 @@ func (db executionDatabase) writeScyllaCutoverBusinessDomains(ctx context.Contex
 				os.Getenv(scyllaCutoverFamilyFenceDigest), archive, original, returned)
 			return fenceErr
 		})
-	case stageScyllaCutoverFamilyMySQL, verifyScyllaCutoverFamilyMySQLStage, abortScyllaCutoverFamilyMySQLStage:
+	case stageScyllaCutoverFamilyMySQL, verifyScyllaCutoverFamilyMySQLStage, abortScyllaCutoverFamilyMySQLStage,
+		applyScyllaCutoverFamilyRows, verifyScyllaCutoverFamilyRows, rollbackScyllaCutoverFamilyRows:
 		path, plan, archiveSHA := os.Getenv(scyllaCutoverFamilyArchivePath), os.Getenv(scyllaCutoverFamilyPlanDigest), os.Getenv(scyllaCutoverFamilyArchiveDigest)
-		write := action != verifyScyllaCutoverFamilyMySQLStage
+		write := action != verifyScyllaCutoverFamilyMySQLStage && action != verifyScyllaCutoverFamilyRows
 		chosen, excluded := scyllaCutoverFamilyTargetReaderEnv, scyllaCutoverFamilyTargetWriterEnv
 		if write {
 			chosen, excluded = excluded, chosen
@@ -114,6 +119,13 @@ func (db executionDatabase) writeScyllaCutoverBusinessDomains(ctx context.Contex
 			FenceSHA256: os.Getenv(scyllaCutoverFamilyFenceDigest), PlanSHA256: plan, ArchiveSHA256: archiveSHA,
 			ProjectionSHA256: os.Getenv(scyllaCutoverFamilyProjectionDigest), AuthoritySHA256: os.Getenv(scyllaCutoverFamilyAuthorityDigest)}
 		err = visitApprovedScyllaFamilyArchive(path, plan, archiveSHA, func(archive scylladb.MySQLScyllaCutoverFamilyArchive) error {
+			if materialize, ok := scyllaFamilyMaterializationAction(action); ok {
+				var materializeErr error
+				receipt, materializeErr = scylladb.ProcessMySQLScyllaCutoverFamilyMaterialization(ctx, candidate, auditor, auditorPassword, api,
+					cutoverSHA256, predecessor, os.Getenv(scyllaCutoverFamilyReturnDigest), archive, original, returned, target, intent,
+					os.Getenv(scyllaCutoverFamilyStageDigest), os.Getenv(scyllaCutoverFamilyAppliedDigest), materialize)
+				return materializeErr
+			}
 			var input io.Reader
 			if action == stageScyllaCutoverFamilyMySQL {
 				file, _, err := openPrivateScyllaFamilyArchive(path)
@@ -158,4 +170,17 @@ func (db executionDatabase) writeScyllaCutoverBusinessDomains(ctx context.Contex
 		return sanitizeMySQLScyllaError(action, err)
 	}
 	return writeExecutionMigrationReport(out, action, receipt)
+}
+
+func scyllaFamilyMaterializationAction(action string) (executionstorage.ScyllaMySQLFamilyMaterializationAction, bool) {
+	switch action {
+	case applyScyllaCutoverFamilyRows:
+		return executionstorage.ScyllaMySQLFamilyApply, true
+	case verifyScyllaCutoverFamilyRows:
+		return executionstorage.ScyllaMySQLFamilyVerify, true
+	case rollbackScyllaCutoverFamilyRows:
+		return executionstorage.ScyllaMySQLFamilyRollback, true
+	default:
+		return "", false
+	}
 }

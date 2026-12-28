@@ -21,7 +21,42 @@ func ProcessMySQLScyllaCutoverFamilyStage(ctx context.Context, candidate MySQLSc
 		func(ctx context.Context, use func(executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, func(context.Context) error) error) error {
 			_, err := withMySQLScyllaCutoverFamilyFence(ctx, candidate, auditorRole, auditorPassword, apiRole, cutoverSHA256,
 				nativeReportSHA256, familySHA256, intent.PlanSHA256, intent.ArchiveSHA256, intent.ProjectionSHA256, intent.FenceSHA256,
-				archive, original, returned, use)
+				archive, original, returned, func(evidence executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, _ MySQLScyllaCutoverFamilyProjection, recheck func(context.Context) error) error {
+					return use(evidence, recheck)
+				})
+			return err
+		})
+}
+
+// ProcessMySQLScyllaCutoverFamilyMaterialization reprojects the reviewed
+// archive while holding the source fence, then restores, verifies or removes
+// the exact typed MySQL family rows and their immutable lineage receipt.
+func ProcessMySQLScyllaCutoverFamilyMaterialization(ctx context.Context, candidate MySQLScyllaCandidate, auditorRole, auditorPassword, apiRole,
+	cutoverSHA256, nativeReportSHA256, familySHA256 string, archive MySQLScyllaCutoverFamilyArchive, original, returned, destination *sql.DB,
+	intent executionstorage.ScyllaMySQLFamilyReturnStageIntent, stageSHA, appliedSHA string, action executionstorage.ScyllaMySQLFamilyMaterializationAction,
+) (executionstorage.ScyllaMySQLFamilyMaterializationReceipt, error) {
+	return executionstorage.ProcessScyllaMySQLFamilyMaterialization(ctx, destination, intent, stageSHA, appliedSHA, action,
+		func(ctx context.Context, use func(executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, func(context.Context) error) error) error {
+			_, err := withMySQLScyllaCutoverFamilyFence(ctx, candidate, auditorRole, auditorPassword, apiRole, cutoverSHA256,
+				nativeReportSHA256, familySHA256, intent.PlanSHA256, intent.ArchiveSHA256, intent.ProjectionSHA256, intent.FenceSHA256,
+				archive, original, returned, func(evidence executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, projection MySQLScyllaCutoverFamilyProjection, recheck func(context.Context) error) error {
+					evidence.Rows = make([]executionstorage.MySQLReverseStageRow, 0, len(projection.Rows)+len(projection.RunnerRows)+len(projection.Attempts))
+					evidence.Rows = append(evidence.Rows, projection.Rows...)
+					evidence.Rows = append(evidence.Rows, projection.RunnerRows...)
+					for _, attempt := range projection.Attempts {
+						row, err := executionstorage.NewScyllaMySQLFamilyLineageRow(map[string]any{
+							"root_run_id": attempt.RootRunID, "child_run_id": attempt.ChildRunID, "parent_run_id": attempt.ParentRunID, "node_id": attempt.NodeID,
+							"project_id": attempt.ProjectID, "workflow_id": attempt.WorkflowID, "attempt": int64(attempt.Attempt), "operation_id": attempt.Operation.String(),
+							"workflow_generation": attempt.WorkflowGeneration, "workflow_fingerprint": attempt.WorkflowFingerprint,
+							"sealed": attempt.Sealed, "current_attachment": attempt.CurrentAttachment,
+						})
+						if err != nil {
+							return err
+						}
+						evidence.Rows = append(evidence.Rows, row)
+					}
+					return use(evidence, recheck)
+				})
 			return err
 		})
 }

@@ -54,7 +54,7 @@ func CheckMySQLScyllaCutoverFamilyFence(ctx context.Context, candidate MySQLScyl
 func withMySQLScyllaCutoverFamilyFence(ctx context.Context, candidate MySQLScyllaCandidate, auditorRole, auditorPassword, apiRole,
 	cutoverSHA256, nativeReportSHA256, familySHA256, planSHA256, archiveSHA256, projectionSHA256, fenceSHA256 string,
 	archive MySQLScyllaCutoverFamilyArchive, original, returned *sql.DB,
-	use func(executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, func(context.Context) error) error,
+	use func(executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, MySQLScyllaCutoverFamilyProjection, func(context.Context) error) error,
 ) (MySQLScyllaCutoverFamilyFenceReceipt, error) {
 	var result MySQLScyllaCutoverFamilyFenceReceipt
 	write := candidate.Administrator.Password != ""
@@ -116,7 +116,7 @@ func withMySQLScyllaCutoverFamilyFence(ctx context.Context, candidate MySQLScyll
 			if use != nil {
 				sqlSource := executionstorage.ScyllaMySQLFamilyReturnSourceEvidence{OriginalServerUUID: sources.originalUUID,
 					ReturnedServerUUID: sources.returnedUUID, Dependencies: *archive.Dependencies, Workflows: workflows}
-				if err := use(sqlSource, func(ctx context.Context) error {
+				if err := use(sqlSource, projection, func(ctx context.Context) error {
 					if err := check(ctx); err != nil {
 						return err
 					}

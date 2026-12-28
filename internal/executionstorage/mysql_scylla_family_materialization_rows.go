@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package executionstorage
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
+
+const ScyllaMySQLFamilyReturnLineageTable = "execution_scylladb_family_return_lineage"
+
+var scyllaMySQLFamilyReturnLineage = reverseManifestRelation{
+	name:    ScyllaMySQLFamilyReturnLineageTable,
+	columns: "child_run_id:s root_run_id:s parent_run_id:s node_id:s project_id:s workflow_id:s attempt:i operation_id:s workflow_generation:i workflow_fingerprint:s sealed:b current_attachment:b",
+	order:   "child_run_id",
+}
+
+var scyllaMySQLFamilyMaterializationRelations = mysqlReverseRelationsFor(scyllaMySQLFamilyMaterializationManifest())
+
+func scyllaMySQLFamilyMaterializationManifest() []reverseManifestRelation {
+	var manifest []reverseManifestRelation
+	for _, relation := range reverseManifestRelations {
+		switch relation.name {
+		case "run_artifacts":
+			relation.order = "run_id, id"
+		case "runs", "run_dispatch_keys", "run_nodes", "run_events", "run_artifact_blobs", "run_artifact_blob_chunks", "run_logs", "run_telemetry":
+		default:
+			continue
+		}
+		manifest = append(manifest, relation)
+	}
+	for _, relation := range scyllaMySQLRunnerHistoryManifest {
+		if relation.name != "runners" {
+			manifest = append(manifest, relation)
+		}
+	}
+	return append(manifest, scyllaMySQLFamilyReturnLineage)
+}
+
+// NewScyllaMySQLFamilyLineageRow keeps attached and sealed attempts in an
+// audited SQL relation without presenting them as runnable child records.
+func NewScyllaMySQLFamilyLineageRow(cells map[string]any) (MySQLReverseStageRow, error) {
+	return newMySQLReverseStageRow(scyllaMySQLFamilyMaterializationRelations, ScyllaMySQLFamilyReturnLineageTable, cells)
+}
+
+type familyMaterializationRows struct {
+	ordered []MySQLReverseStageRow
+	runs    []string
+	tasks   []string
+	digest  string
+}
+
+func bindFamilyMaterializationRows(stageSHA, projectionSHA string, rows []MySQLReverseStageRow) (familyMaterializationRows, error) {
+	var zero familyMaterializationRows
+	binding := []string{familyMaterializationKind, stageSHA, projectionSHA}
+	digest, _, ordered, err := bindMySQLReverseStageRows(scyllaMySQLFamilyMaterializationRelations, binding, rows)
+	if err != nil {
+		return zero, err
+	}
+	runs, tasks := make(map[string]bool), make(map[string]bool)
+	for _, row := range ordered {
+		switch row.Table {
+		case "runs":
+			id := familyRowString(row, "id")
+			status := familyRowString(row, "status")
+			if id == "" || status != "succeeded" && status != "failed" && status != "cancelled" ||
+				familyRowString(row, "owner_instance_id") != "" || familyRowValue(row, "lease_until") != nil {
+				return zero, errFamilyMaterialization
+			}
+			runs[id] = true
+		case "runner_tasks":
+			id := familyRowString(row, "id")
+			status := familyRowString(row, "status")
+			if id == "" || status != "success" && status != "failed" && status != "canceled" ||
+				familyRowString(row, "lease_owner") != "" || familyRowValue(row, "lease_until") != nil {
+				return zero, errFamilyMaterialization
+			}
+			tasks[id] = true
+		}
+	}
+	if len(runs) == 0 {
+		return zero, errFamilyMaterialization
+	}
+	for _, row := range ordered {
+		switch row.Table {
+		case "runs":
+			if parent := familyRowString(row, "quota_parent_run_id"); parent != "" && !runs[parent] {
+				return zero, errFamilyMaterialization
+			}
+		case "runner_tasks":
+			var payload struct {
+				RunID string `json:"runId"`
+			}
+			body, ok := familyRowValue(row, "payload").(json.RawMessage)
+			if !ok || json.Unmarshal(body, &payload) != nil || !runs[payload.RunID] {
+				return zero, errFamilyMaterialization
+			}
+		case "runner_task_events":
+			if !tasks[familyRowString(row, "task_id")] {
+				return zero, errFamilyMaterialization
+			}
+		case ScyllaMySQLFamilyReturnLineageTable:
+			sealed, sealedOK := familyRowValue(row, "sealed").(bool)
+			current, currentOK := familyRowValue(row, "current_attachment").(bool)
+			if !sealedOK || !currentOK || !runs[familyRowString(row, "root_run_id")] || !runs[familyRowString(row, "parent_run_id")] ||
+				sealed == runs[familyRowString(row, "child_run_id")] || sealed && current {
+				return zero, errFamilyMaterialization
+			}
+		default:
+			if !runs[familyRowString(row, "run_id")] {
+				return zero, errFamilyMaterialization
+			}
+		}
+	}
+	return familyMaterializationRows{ordered: ordered, runs: slices.Sorted(maps.Keys(runs)), tasks: slices.Sorted(maps.Keys(tasks)), digest: digest}, nil
+}
+
+func familyRowValue(row MySQLReverseStageRow, column string) any {
+	if i := slices.Index(row.Columns, column); i >= 0 {
+		return row.Values[i]
+	}
+	return nil
+}
+
+func familyRowString(row MySQLReverseStageRow, column string) string {
+	value, _ := familyRowValue(row, column).(string)
+	return value
+}
+
+func readFamilyMaterializationRows(ctx context.Context, tx *sql.Tx, expected familyMaterializationRows) ([]MySQLReverseStageRow, error) {
+	var rows []MySQLReverseStageRow
+	for _, relation := range scyllaMySQLFamilyMaterializationRelations {
+		ids, scope := expected.runs, "`run_id`"
+		switch relation.name {
+		case "runs":
+			scope = "`id`"
+		case "runner_tasks":
+			scope = "JSON_UNQUOTE(JSON_EXTRACT(`payload`, '$.runId'))"
+		case "runner_task_events":
+			ids, scope = expected.tasks, "`task_id`"
+		case ScyllaMySQLFamilyReturnLineageTable:
+			scope = "`root_run_id`"
+		}
+		query, order, _ := strings.Cut(relation.selectRows, " ORDER BY ")
+		for batch := range slices.Chunk(ids, 256) {
+			selected := relation
+			selected.selectRows = query + " WHERE CAST(" + scope + " AS BINARY) IN (" + strings.Repeat("?,", len(batch)-1) + "?) ORDER BY " + order
+			selected.selectArgs = make([]any, len(batch))
+			for i, id := range batch {
+				selected.selectArgs[i] = id
+			}
+			if err := visitMySQLReverseBaselineRelation(ctx, tx, selected, func(row MySQLReverseStageRow) error {
+				if len(rows) == len(expected.ordered) {
+					return errFamilyMaterialization
+				}
+				rows = append(rows, row)
+				return nil
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return rows, nil
+}
+
+func verifyFamilyMaterializationRows(ctx context.Context, tx *sql.Tx, stageSHA, projectionSHA string,
+	expected familyMaterializationRows, present bool,
+) error {
+	observed, err := readFamilyMaterializationRows(ctx, tx, expected)
+	if err != nil {
+		return err
+	}
+	if !present {
+		if len(observed) != 0 {
+			return errors.New("MySQL family run scope already contains data")
+		}
+		return nil
+	}
+	digest, _, _, err := bindMySQLReverseStageRows(scyllaMySQLFamilyMaterializationRelations,
+		[]string{familyMaterializationKind, stageSHA, projectionSHA}, observed)
+	if err != nil || digest != expected.digest || len(observed) != len(expected.ordered) {
+		return errors.Join(errFamilyMaterialization, err)
+	}
+	return nil
+}
+
+func deleteFamilyMaterializationRow(ctx context.Context, tx *sql.Tx, row MySQLReverseStageRow) error {
+	for _, relation := range scyllaMySQLFamilyMaterializationRelations {
+		if row.Table != relation.name {
+			continue
+		}
+		terms, args := make([]string, 0, len(relation.key)), make([]any, 0, len(relation.key))
+		for _, column := range relation.key {
+			key := quoteMySQLReverseName(column)
+			if relation.kinds[slices.Index(relation.columns, column)] == "s" {
+				key = "CAST(" + key + " AS BINARY)"
+			}
+			terms = append(terms, key+"=?")
+			args = append(args, familyRowValue(row, column))
+		}
+		result, err := tx.ExecContext(ctx, "DELETE FROM "+quoteMySQLReverseName(relation.name)+" WHERE "+strings.Join(terms, " AND "), args...)
+		if err != nil {
+			return err
+		}
+		if count, err := result.RowsAffected(); err != nil || count != 1 {
+			return fmt.Errorf("MySQL family rollback did not remove exactly one %s row", row.Table)
+		}
+		return nil
+	}
+	return errFamilyMaterialization
+}

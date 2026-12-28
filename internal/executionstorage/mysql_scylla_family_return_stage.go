@@ -39,6 +39,7 @@ type ScyllaMySQLFamilyReturnSourceEvidence struct {
 	OriginalServerUUID, ReturnedServerUUID string
 	Dependencies                           ScyllaMySQLFamilyDependencies
 	Workflows                              []domain.WorkflowDefinition
+	Rows                                   []MySQLReverseStageRow
 }
 
 // ScyllaMySQLFamilyReturnSource calls use only while the confirmed source
@@ -71,22 +72,15 @@ func ProcessScyllaMySQLFamilyReturnStage(ctx context.Context, db *sql.DB, intent
 	archive io.Reader, pin string, abort bool, source ScyllaMySQLFamilyReturnSource,
 ) (ScyllaMySQLFamilyReturnStageReceipt, error) {
 	var result ScyllaMySQLFamilyReturnStageReceipt
-	if err := intent.Candidate.validate(); err != nil {
+	if err := validateFamilyReturnStageIntent(intent); err != nil {
 		return result, err
-	}
-	for _, digest := range []string{intent.FenceSHA256, intent.PlanSHA256, intent.ArchiveSHA256, intent.ProjectionSHA256, intent.AuthoritySHA256} {
-		if !migrationDigestPattern.MatchString(digest) {
-			return result, errFamilyReturnStage
-		}
 	}
 	if source == nil || db == nil || archive != nil && (abort || pin != "") || archive == nil && !migrationDigestPattern.MatchString(pin) {
 		return result, errFamilyReturnStage
 	}
 	processed := false
 	err := source(ctx, func(evidence ScyllaMySQLFamilyReturnSourceEvidence, recheck func(context.Context) error) error {
-		if processed || recheck == nil || evidence.OriginalServerUUID == evidence.ReturnedServerUUID ||
-			!mysqlReverseServerUUID.MatchString(evidence.OriginalServerUUID) || !mysqlReverseServerUUID.MatchString(evidence.ReturnedServerUUID) ||
-			intent.Candidate.ServerUUID == evidence.OriginalServerUUID || intent.Candidate.ServerUUID == evidence.ReturnedServerUUID {
+		if processed || recheck == nil || !familyReturnDestinationIsolated(intent.Candidate, evidence) {
 			return errFamilyReturnStage
 		}
 		processed = true
@@ -135,39 +129,13 @@ func processFamilyReturnStage(ctx context.Context, db *sql.DB, intent ScyllaMySQ
 	if err := checkMySQLReverseRowCatalog(ctx, tx, familyReturnStageRelations); err != nil {
 		return zero, err
 	}
-	var sideEffects bool
-	if err := tx.QueryRowContext(ctx, `SELECT
-		EXISTS (SELECT 1 FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()) OR
-		EXISTS (SELECT 1 FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()) OR
-		EXISTS (SELECT 1 FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE()) OR
-		EXISTS (SELECT 1 FROM information_schema.EVENTS WHERE EVENT_SCHEMA=DATABASE())`).Scan(&sideEffects); err != nil {
+	if err := checkFamilyReturnSideEffects(ctx, tx); err != nil {
 		return zero, err
 	}
-	if sideEffects {
-		return zero, errFamilyReturnStage
-	}
-	if err := checkScyllaMySQLFamilyAuthority(ctx, tx, evidence.Dependencies); err != nil {
-		return zero, err
-	}
-	if err := checkMySQLScyllaFamilyWorkflows(ctx, tx, evidence.Workflows); err != nil {
-		return zero, err
-	}
-	dependency, err := evidence.Dependencies.Digest()
-	if err != nil || evidence.Dependencies.Projects == nil || evidence.Dependencies.Accounts == nil || evidence.Workflows == nil {
-		return zero, errFamilyReturnStage
-	}
-	authority, err := newScyllaMySQLFamilyAuthorityReceipt(intent.Candidate, intent.PlanSHA256, intent.ArchiveSHA256, dependency, evidence.Dependencies, evidence.Workflows)
+	want, err := familyReturnVerifiedStageBaseline(ctx, tx, intent, evidence)
 	if err != nil {
 		return zero, err
 	}
-	authoritySHA, err := mysqlReverseReceiptSHA256(authority)
-	if err != nil || authoritySHA != intent.AuthoritySHA256 {
-		return zero, errFamilyReturnStage
-	}
-	want := ScyllaMySQLFamilyReturnStageReceipt{Kind: familyReturnStageKind, Version: 1, CandidateIdentitySHA256: authority.CandidateIdentitySHA256,
-		OriginalMySQLSHA256: mysqlReverseHash(evidence.OriginalServerUUID), ReturnedMySQLSHA256: mysqlReverseHash(evidence.ReturnedServerUUID),
-		FenceSHA256: intent.FenceSHA256, PlanSHA256: intent.PlanSHA256, ArchiveSHA256: intent.ArchiveSHA256,
-		ProjectionSHA256: intent.ProjectionSHA256, AuthoritySHA256: authoritySHA, ReleaseSHA256: mysqlReverseHash(migrations.ExecutionMySQLScyllaFamilyReturnStageRelease)}
 	stored, aborted, err := readFamilyReturnStage(ctx, tx, want)
 	if err != nil {
 		return zero, err
@@ -196,6 +164,9 @@ func processFamilyReturnStage(ctx context.Context, db *sql.DB, intent ScyllaMySQ
 		return zero, errFamilyReturnStage
 	}
 	if abort && aborted.AbortedAt.IsZero() {
+		if err := checkFamilyMaterializationAbort(ctx, tx, stageSHA); err != nil {
+			return zero, err
+		}
 		aborted = stored
 		aborted.AbortedAt = time.Now().UTC().Truncate(time.Microsecond)
 		if err := insertFamilyReturnReceipt(ctx, tx, -1, aborted); err != nil {
@@ -323,4 +294,66 @@ func readFamilyReturnStage(ctx context.Context, tx *sql.Tx, want ScyllaMySQLFami
 		}
 	}
 	return staged, aborted, nil
+}
+
+func validateFamilyReturnStageIntent(intent ScyllaMySQLFamilyReturnStageIntent) error {
+	if err := intent.Candidate.validate(); err != nil {
+		return err
+	}
+	for _, digest := range []string{intent.FenceSHA256, intent.PlanSHA256, intent.ArchiveSHA256, intent.ProjectionSHA256, intent.AuthoritySHA256} {
+		if !migrationDigestPattern.MatchString(digest) {
+			return errFamilyReturnStage
+		}
+	}
+	return nil
+}
+
+func familyReturnDestinationIsolated(candidate MySQLReverseCandidate, evidence ScyllaMySQLFamilyReturnSourceEvidence) bool {
+	return evidence.OriginalServerUUID != evidence.ReturnedServerUUID &&
+		mysqlReverseServerUUID.MatchString(evidence.OriginalServerUUID) && mysqlReverseServerUUID.MatchString(evidence.ReturnedServerUUID) &&
+		candidate.ServerUUID != evidence.OriginalServerUUID && candidate.ServerUUID != evidence.ReturnedServerUUID
+}
+
+func checkFamilyReturnSideEffects(ctx context.Context, tx *sql.Tx) error {
+	var sideEffects bool
+	if err := tx.QueryRowContext(ctx, `SELECT
+		EXISTS (SELECT 1 FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()) OR
+		EXISTS (SELECT 1 FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()) OR
+		EXISTS (SELECT 1 FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE()) OR
+		EXISTS (SELECT 1 FROM information_schema.EVENTS WHERE EVENT_SCHEMA=DATABASE())`).Scan(&sideEffects); err != nil {
+		return err
+	}
+	if sideEffects {
+		return errFamilyReturnStage
+	}
+	return nil
+}
+
+func familyReturnVerifiedStageBaseline(ctx context.Context, tx *sql.Tx, intent ScyllaMySQLFamilyReturnStageIntent,
+	evidence ScyllaMySQLFamilyReturnSourceEvidence,
+) (ScyllaMySQLFamilyReturnStageReceipt, error) {
+	var zero ScyllaMySQLFamilyReturnStageReceipt
+	if err := checkScyllaMySQLFamilyAuthority(ctx, tx, evidence.Dependencies); err != nil {
+		return zero, err
+	}
+	if err := checkMySQLScyllaFamilyWorkflows(ctx, tx, evidence.Workflows); err != nil {
+		return zero, err
+	}
+	dependency, err := evidence.Dependencies.Digest()
+	if err != nil || evidence.Dependencies.Projects == nil || evidence.Dependencies.Accounts == nil || evidence.Workflows == nil {
+		return zero, errFamilyReturnStage
+	}
+	authority, err := newScyllaMySQLFamilyAuthorityReceipt(intent.Candidate, intent.PlanSHA256, intent.ArchiveSHA256, dependency, evidence.Dependencies, evidence.Workflows)
+	if err != nil {
+		return zero, err
+	}
+	authoritySHA, err := mysqlReverseReceiptSHA256(authority)
+	if err != nil || authoritySHA != intent.AuthoritySHA256 {
+		return zero, errFamilyReturnStage
+	}
+	want := ScyllaMySQLFamilyReturnStageReceipt{Kind: familyReturnStageKind, Version: 1, CandidateIdentitySHA256: authority.CandidateIdentitySHA256,
+		OriginalMySQLSHA256: mysqlReverseHash(evidence.OriginalServerUUID), ReturnedMySQLSHA256: mysqlReverseHash(evidence.ReturnedServerUUID),
+		FenceSHA256: intent.FenceSHA256, PlanSHA256: intent.PlanSHA256, ArchiveSHA256: intent.ArchiveSHA256,
+		ProjectionSHA256: intent.ProjectionSHA256, AuthoritySHA256: authoritySHA, ReleaseSHA256: mysqlReverseHash(migrations.ExecutionMySQLScyllaFamilyReturnStageRelease)}
+	return want, nil
 }

@@ -1009,17 +1009,17 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			t.Fatalf("offline v46 archive verification requires no source credentials and must reproduce the same receipt: %v: %s", err, redact.Replace(string(verified)))
 		}
 		t.Log("RECOMMISSION_CUTOVER_FAMILY_RETURN_ARCHIVE verified private native archive and independent offline readback")
-		mysqlCommand := func(archiveSHA string) *exec.Cmd {
-			cmd := exec.CommandContext(ctx, f.cli.binary, "-db-driver=scylladb", "-db-action="+planScyllaCutoverFamilyMySQL)
+		mysqlCommand := func(action, archiveSHA string) *exec.Cmd {
+			cmd := exec.CommandContext(ctx, f.cli.binary, "-db-driver=scylladb", "-db-action="+action)
 			cmd.Dir = filepath.Dir(archivePath)
 			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), scyllaCutoverFamilyArchivePath + "=" + archivePath,
 				scyllaCutoverFamilyPlanDigest + "=" + planDigest, scyllaCutoverFamilyArchiveDigest + "=" + archiveSHA}
 			return cmd
 		}
-		if changed, err := mysqlCommand(strings.Repeat("0", 64)).CombinedOutput(); err == nil || !strings.Contains(string(changed), "verified archive file digest") {
+		if changed, err := mysqlCommand(planScyllaCutoverFamilyMySQL, strings.Repeat("0", 64)).CombinedOutput(); err == nil || !strings.Contains(string(changed), "verified archive file digest") {
 			t.Fatal("v46 MySQL projection accepted a different archive digest")
 		}
-		mysqlPlan, err := mysqlCommand(archiveReceipt.ArchiveSHA256).CombinedOutput()
+		mysqlPlan, err := mysqlCommand(planScyllaCutoverFamilyMySQL, archiveReceipt.ArchiveSHA256).CombinedOutput()
 		var mysqlProjection scylladb.MySQLScyllaCutoverFamilyProjectionReceipt
 		if err != nil || json.Unmarshal(mysqlPlan, &mysqlProjection) != nil || mysqlProjection.NativeSnapshotSHA256 != prepared.NativeSnapshotSHA256 ||
 			mysqlProjection.DependencySHA256 != prepared.DependencySHA256 ||
@@ -1031,11 +1031,27 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			mysqlProjection.RunnerRelations["runner_task_events"] < 1 || !slices.Contains(mysqlProjection.ApproverAccounts, identity.User.ID) {
 			t.Fatalf("v46 typed MySQL projection lost the approved native family: %v: %s", err, redact.Replace(string(mysqlPlan)))
 		}
-		if replay, err := mysqlCommand(archiveReceipt.ArchiveSHA256).CombinedOutput(); err != nil || !bytes.Equal(replay, mysqlPlan) {
+		if replay, err := mysqlCommand(planScyllaCutoverFamilyMySQL, archiveReceipt.ArchiveSHA256).CombinedOutput(); err != nil || !bytes.Equal(replay, mysqlPlan) {
 			t.Fatalf("offline v46 typed MySQL projection changed on replay: %v", err)
 		}
 		t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_PROJECTION verified typed root and child rows, dispatch, approval, artifacts and exact replay")
 		t.Log("RECOMMISSION_CUTOVER_FAMILY_RUNNER_HISTORY verified original terminal Runner task, workspace cleanup and sparse events")
+		ordinaryCommand := func() *exec.Cmd {
+			return mysqlCommand(planScyllaCutoverOrdinaryMySQL, archiveReceipt.ArchiveSHA256)
+		}
+		ordinaryRaw, err := ordinaryCommand().CombinedOutput()
+		var ordinary scylladb.MySQLScyllaCutoverOrdinaryProjectionReceipt
+		if err != nil || json.Unmarshal(ordinaryRaw, &ordinary) != nil || ordinary.PlanSHA256 != planDigest ||
+			ordinary.ArchiveSHA256 != archiveReceipt.ArchiveSHA256 || ordinary.NativeSnapshotSHA256 != prepared.NativeSnapshotSHA256 ||
+			ordinary.ImportedCommands < 1 || ordinary.FamilyCommands != prepared.RootRuns ||
+			ordinary.Relations["runs"] < 2 || ordinary.Relations["run_dispatch_keys"] != ordinary.Relations["runs"] ||
+			ordinary.Relations["run_artifact_blobs"] < 2 || len(ordinary.RowsSHA256) != 64 {
+			t.Fatalf("v46 ordinary native Run projection differs from the original archived executions: %v: %s", err, redact.Replace(string(ordinaryRaw)))
+		}
+		if replay, err := ordinaryCommand().CombinedOutput(); err != nil || !bytes.Equal(replay, ordinaryRaw) {
+			t.Fatalf("v46 ordinary native Run projection changed after offline replay: %v", err)
+		}
+		t.Log("RECOMMISSION_CUTOVER_ORDINARY_MYSQL_PROJECTION verified settled ordinary rows, dispatches and artifacts apart from imported aliases and family roots")
 		var target reverseCandidateFixture
 		var authorityDigest string
 		if dsn := os.Getenv(scyllaFamilyArchiveMySQLFixtureDSN); dsn != "" {

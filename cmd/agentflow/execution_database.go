@@ -89,7 +89,7 @@ func (db executionDatabase) reverseRuntimeConfigured() bool {
 }
 
 func (db executionDatabase) administer(ctx context.Context, action string, out io.Writer) error {
-	if action == verifyScyllaCutoverFamilyArchive || action == planScyllaCutoverFamilyMySQL {
+	if action == verifyScyllaCutoverFamilyArchive || action == planScyllaCutoverFamilyMySQL || action == planScyllaCutoverOrdinaryMySQL {
 		return processLocalScyllaCutoverFamilyArchive(db.driver, action, out)
 	}
 	if action == verifyScyllaCutoverFamilyMySQLACL {

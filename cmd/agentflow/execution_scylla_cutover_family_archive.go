@@ -149,6 +149,19 @@ func processLocalScyllaCutoverFamilyArchive(driver, action string, out io.Writer
 		}
 		return writeExecutionMigrationReport(out, action, projection.Receipt)
 	}
+	if action == planScyllaCutoverOrdinaryMySQL {
+		var projection scylladb.MySQLScyllaCutoverOrdinaryProjection
+		expected := os.Getenv(scyllaCutoverFamilyArchiveDigest)
+		err := visitApprovedScyllaFamilyArchive(path, plan, expected, func(archive scylladb.MySQLScyllaCutoverFamilyArchive) error {
+			var err error
+			projection, err = archive.ProjectMySQLOrdinaryRows(plan, expected)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		return writeExecutionMigrationReport(out, action, projection.Receipt)
+	}
 	receipt, err := readScyllaCutoverFamilyArchive(path, plan)
 	if err != nil {
 		return err

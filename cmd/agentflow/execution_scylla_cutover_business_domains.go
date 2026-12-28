@@ -32,6 +32,7 @@ const (
 	verifyScyllaCutoverFamilyFence      = "verify-scylladb-cutover-family-fence"
 	verifyScyllaCutoverFamilyArchive    = "verify-scylladb-cutover-family-archive"
 	planScyllaCutoverFamilyMySQL        = "plan-scylladb-cutover-family-mysql"
+	planScyllaCutoverOrdinaryMySQL      = "plan-scylladb-cutover-ordinary-mysql"
 	verifyScyllaCutoverFamilyMySQLACL   = "verify-scylladb-cutover-family-mysql-authority"
 	stageScyllaCutoverFamilyMySQL       = "stage-scylladb-cutover-family-mysql"
 	verifyScyllaCutoverFamilyMySQLStage = "verify-scylladb-cutover-family-mysql-stage"

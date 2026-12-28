@@ -149,7 +149,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLFamilyRows(planSHA256
 		codec.requiresTextWidth("run_dispatch_keys.run_id", root, 64)
 		codec.requiresTextWidth("run_dispatch_keys.dispatch_key", key, 128)
 	}
-	if err := codec.projectCutoverFamilyArtifacts(runs, native[artifactBlobTable], native[artifactChunkTable]); err != nil {
+	if err := codec.projectCutoverRunArtifacts(runs, native[artifactBlobTable], native[artifactChunkTable]); err != nil {
 		return zero, err
 	}
 	attempts, err := projectCutoverFamilyAttempts(runs, inventory, native[runFamilyTable])
@@ -252,7 +252,7 @@ func projectCutoverFamilyAttempts(runs map[string]domain.Run, inventory cutoverF
 	return attempts, nil
 }
 
-func (codec *scyllaReverseCodec) projectCutoverFamilyArtifacts(runs map[string]domain.Run, manifests, chunks []ScyllaMySQLReverseNativeRow) error {
+func (codec *scyllaReverseCodec) projectCutoverRunArtifacts(runs map[string]domain.Run, manifests, chunks []ScyllaMySQLReverseNativeRow) error {
 	blobs := make(map[string]ScyllaMySQLReverseNativeRow)
 	for _, row := range manifests {
 		if _, known := runs[row.text("run_id")]; known {

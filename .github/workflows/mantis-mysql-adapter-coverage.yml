@@ -76,15 +76,18 @@ jobs:
           output="$RUNNER_TEMP/mantis-mysql-adapter"
           mkdir -m 700 "$output"
           fixture="mantis-execution-mysql-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          family_fixture="$fixture-family"
           cleanup() {
             result=$?
-            if docker container inspect "$fixture" >/dev/null 2>&1; then
-              docker container rm -f -v "$fixture" >/dev/null || exit 1
-            fi
-            if docker container inspect "$fixture" >/dev/null 2>&1; then
-              exit 1
-            fi
-            printf '%s\n' 'isolated MySQL fixture removed' > "$output/fixture-cleanup.txt"
+            for container in "$fixture" "$family_fixture"; do
+              if docker container inspect "$container" >/dev/null 2>&1; then
+                docker container rm -f -v "$container" >/dev/null || exit 1
+              fi
+              if docker container inspect "$container" >/dev/null 2>&1; then
+                exit 1
+              fi
+            done
+            printf '%s\n' 'isolated MySQL fixture removed' 'isolated MySQL family authority fixture removed' > "$output/fixture-cleanup.txt"
             exit "$result"
           }
           trap cleanup EXIT
@@ -157,6 +160,27 @@ jobs:
             run_contracts "queue-$shard" "^$test_name$"
           done < <(printf '%s' "$TEST_PLAN" | grep -E "$global_queue")
           test "$shard" = 7
+
+          # Reverse authority verifies server identity and requires an otherwise empty candidate server.
+          family_schema=mantis_test_reverse_e2e_family_authority
+          docker run --detach --name "$family_fixture" -p 127.0.0.1::3306 \
+            -e MYSQL_ROOT_PASSWORD=fixture-root-only -e 'MYSQL_ROOT_HOST=%' \
+            -e MYSQL_DATABASE="$family_schema" "$MYSQL_IMAGE" --event-scheduler=OFF >/dev/null
+          family_port=$(docker port "$family_fixture" 3306/tcp | cut -d: -f2)
+          for _ in $(seq 1 45); do
+            # An explicit TCP hostname excludes the image's temporary initialization server.
+            if docker exec -e MYSQL_PWD=fixture-root-only "$family_fixture" \
+                mysql --protocol=TCP -h 127.0.0.1 -u root -N -e 'SELECT VERSION()' "$family_schema" \
+                >"$output/mysql-family-version.txt" 2>/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          grep -Fx '8.4.13' "$output/mysql-family-version.txt"
+          export MANTIS_EXECUTION_TEST_SCYLLA_FAMILY_AUTHORITY_MYSQL_DSN="root:fixture-root-only@tcp(127.0.0.1:$family_port)/$family_schema?parseTime=true"
+          go test -mod=readonly -p=2 ./cmd/agentflow -count=1 -timeout=8m -json \
+            -run '^TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate$' -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$output/family-authority.cover" >"$output/family-authority.jsonl" || status=$?
           python3 -B - "$output" "$status" <<'PYTHON'
           from collections import Counter
           from hashlib import sha256
@@ -171,7 +195,8 @@ jobs:
           package = Counter()
           skipped = set()
           from itertools import chain
-          event_files = sorted(root.glob("*.jsonl"))
+          family_events = root / "family-authority.jsonl"
+          event_files = sorted(set(root.glob("*.jsonl")) - {family_events})
           assert len(event_files) == 8
           for raw in chain.from_iterable(path.read_text().splitlines() for path in event_files):
               event = json.loads(raw)
@@ -187,9 +212,29 @@ jobs:
           bad = {case: result for case, result in actions.items() if result != {"run": 1, "pass": 1}}
           print(json.dumps({"passed": len(expected) - len(bad), "unverified": bad, "skipped": sorted(skipped)}))
           assert sys.argv[2] == "0" and package == {"pass": 8} and not bad and not skipped
+          family_test = "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate"
+          family_subtest = family_test + "/archive_stage_and_rollback"
+          family_cases = {family_test: Counter(), family_subtest: Counter()}
+          family_package = Counter()
+          proof_markers = set()
+          for event in map(json.loads, family_events.read_text().splitlines()):
+              if event.get("Package") != "agentflow/cmd/agentflow":
+                  continue
+              case, action = event.get("Test"), event["Action"]
+              if case is None and action in ("pass", "fail", "skip"):
+                  family_package[action] += 1
+              if case and action in ("run", "pass", "fail", "skip"):
+                  assert case in family_cases
+                  family_cases[case][action] += 1
+              if case == family_test and "SCYLLA_FAMILY_MYSQL_AUTHORITY verified reader-only exact replay" in event.get("Output", ""):
+                  proof_markers.add("isolated_authority")
+              if case == family_subtest and "SCYLLA_FAMILY_MYSQL_ROWS verified atomic typed apply" in event.get("Output", ""):
+                  proof_markers.add("typed_apply_readback_and_rollback")
+          assert family_package == {"pass": 1} and all(case == {"run": 1, "pass": 1} for case in family_cases.values())
+          assert proof_markers == {"isolated_authority", "typed_apply_readback_and_rollback"}
           profile = root / "mysql-adapter.cover"
           profile_inputs = sorted(root.glob("*.cover"))
-          assert len(profile_inputs) == 8
+          assert len(profile_inputs) == 9
           statements = {}
           counters = {}
           for shard in profile_inputs:
@@ -209,6 +254,7 @@ jobs:
               "mysql_content_id": (root / "mysql-content-id.txt").read_text().strip(),
               "cases": sorted(expected), "independent_admission_schemas": 5,
               "isolated_notification_claim_schema": True, "isolated_stage_g_schema": True,
+              "isolated_family_authority": {"tests": sorted(family_cases), "markers": sorted(proof_markers)},
               "schema_migration_sha256": (root / "mysql-schema-sha256.txt").read_text().strip(), "coverage_sha256": sha256(profile.read_bytes()).hexdigest(),
           }
           (root / "mysql-adapter-proof.json").write_text(json.dumps(proof, indent=2) + "\n")

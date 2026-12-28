@@ -858,10 +858,15 @@ jobs:
           mysql_profile_sha=$(sha256sum "$mysql_adapter/mysql-adapter.cover" | cut -d ' ' -f 1)
           mysql_migration_sha=$(sha256sum migrations/001_run_obs_generated_columns.sql | cut -d ' ' -f 1)
           grep -Fxq 'isolated MySQL fixture removed' "$mysql_adapter/fixture-cleanup.txt"
+          grep -Fxq 'isolated MySQL family authority fixture removed' "$mysql_adapter/fixture-cleanup.txt"
           jq -e --arg source "$GITHUB_SHA" --arg profile "$mysql_profile_sha" --arg migration "$mysql_migration_sha" '
             .status == "passed" and .source_commit == $source and .coverage_sha256 == $profile and
             .schema_migration_sha256 == $migration and .mysql_version == "8.4.13" and
             .independent_admission_schemas == 5 and .isolated_notification_claim_schema and .isolated_stage_g_schema and
+            .isolated_family_authority.tests == [
+              "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate",
+              "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate/archive_stage_and_rollback"
+            ] and .isolated_family_authority.markers == ["isolated_authority", "typed_apply_readback_and_rollback"] and
             (.cases | length == 48 and (unique | length == 48) and contains([
               "TestBotBindingMySQLConcurrentConfirmation",
               "TestBotInteractionMySQLLeaseCompetition",

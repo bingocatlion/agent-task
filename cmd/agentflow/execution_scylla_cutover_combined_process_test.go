@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -118,16 +119,37 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 		cmd.Dir = f.cli.workdir
 		return cmd
 	}
-	if out, err := runtimeCommand("api", roles.workerDSN, "127.0.0.1:0", "").CombinedOutput(); err == nil ||
+	if out, err := runtimeCommand("api", roles.workerDSN, "127.0.0.1:0", "").CombinedOutput(); err == nil || ctx.Err() != nil ||
 		bytes.Contains(out, []byte(" listening on ")) || !bytes.Contains(out, []byte("runtime session")) {
-		t.Fatal("combined SQL 067 accepted the Worker identity at the API startup entry")
+		t.Fatal("combined SQL 067 did not prove role refusal before API startup")
 	}
+	t.Log("SQL067_PHASE wrong-role-refused")
 	start := func(role, dsn, address, apiBase string) (*cutoverFixtureProcess, string) {
 		t.Helper()
+		t.Logf("SQL067_PHASE %s-start", role)
 		process := startCutoverFixtureProcess(t, runtimeCommand(role, dsn, address, apiBase), redact)
 		var addressURL string
-		awaitCutoverFixture(t, ctx, "combined MySQL "+role+" listener", func() bool {
-			for _, line := range strings.Split(process.runningLog(t), "\n") {
+		t.Cleanup(func() {
+			select {
+			case <-process.done:
+			default:
+				_ = process.cmd.Process.Signal(syscall.SIGTERM)
+				select {
+				case <-process.done:
+				case <-time.After(3 * time.Second):
+				}
+			}
+		})
+		startup, stop := context.WithTimeout(ctx, 75*time.Second)
+		defer stop()
+		awaitCutoverFixture(t, startup, "combined SQL 067 "+role+" listener", func() bool {
+			log, _ := os.ReadFile(process.log)
+			select {
+			case <-process.done:
+				t.Fatalf("combined SQL 067 %s startup exited: %s", role, combinedSQL067StartupCategory(string(log), ctx.Err()))
+			default:
+			}
+			for _, line := range strings.Split(string(log), "\n") {
 				if _, tail, found := strings.Cut(line, role+" listening on "); found && strings.HasPrefix(tail, "http://127.0.0.1:") {
 					addressURL = strings.TrimSpace(tail)
 					return true
@@ -135,6 +157,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 			}
 			return false
 		})
+		t.Logf("SQL067_PHASE %s-listening", role)
 		return process, addressURL
 	}
 	api, base := start("api", roles.apiDSN, "127.0.0.1:0", "")
@@ -265,6 +288,29 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 	worker.stop(t)
 	api.stop(t)
 	t.Log("RECOMMISSION_CUTOVER_EXECUTION_RUNTIME_PROCESSES verified real API and Worker restart, original family, native Runner, approvals and new writes")
+}
+
+func combinedSQL067StartupCategory(log string, contextErr error) string {
+	if contextErr != nil {
+		return "process-context-ended"
+	}
+	log = strings.ToLower(log)
+	for _, entry := range []struct{ text, category string }{
+		{"runtime session requires", "runtime-session"},
+		{"combined runtime authority requires", "runtime-authority"},
+		{"requires the dedicated auditor", "unexpected-source-account"},
+		{"requires dedicated read-only ScyllaDB credentials", "unexpected-source-credentials"},
+		{"source fence", "source-fence"},
+		{"verify SQL 067 predecessor", "predecessor-connection"},
+		{"access denied", "access-denied"},
+		{"permission denied", "permission-denied"},
+		{"no such file", "missing-file"},
+	} {
+		if strings.Contains(log, entry.text) {
+			return entry.category
+		}
+	}
+	return "uncategorized"
 }
 
 func seedScyllaCombinedRuntimeWorkload(t *testing.T) (project, workflow, proof string) {

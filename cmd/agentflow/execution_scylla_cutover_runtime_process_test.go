@@ -1321,6 +1321,10 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 					NativeReportSHA256: scyllaReverseReceiptDigest(nativeOutput), FamilySHA256: familyReceiptDigest,
 					AuditorRole: auditorRole, SourceAPIRole: cutoverFixtureAPIRole}
 				startCombinedRuntime = func(stageSHA, appliedSHA, historySHA string) {
+					cancel()
+					var endRuntime context.CancelFunc
+					ctx, endRuntime = context.WithTimeout(t.Context(), 4*time.Minute)
+					defer endRuntime()
 					f.testScyllaCombinedRuntimeProcesses(t, ctx, target, stageCommand, stageSHA, appliedSHA, historySHA,
 						binding, fenceDigest, candidate.readerDSN, auditorPassword, parent.ID, child.ID)
 				}

@@ -8,6 +8,7 @@ scylla_smoke=0
 cancelled_unclaimed=0
 reverse_rows=''
 report_history=0
+combined_proof=''
 workload_test=''
 runner=''
 if [[ ${1:-} == --cancelled-unclaimed ]]; then
@@ -31,6 +32,13 @@ elif [[ ${1:-} == --report-history-v2 ]]; then
 elif [[ ${1:-} == --report-history-authorize ]]; then
   report_history=3
   shift
+elif [[ ${1:-} == --report-history-combined ]]; then
+  case ${2:-} in
+    rollback|live-processes) combined_proof=$2 ;;
+    *) echo 'Choose rollback or live-processes for --report-history-combined.' >&2; exit 2 ;;
+  esac
+  report_history=3
+  shift 2
 fi
 if [[ $cancelled_unclaimed == 0 && -z $reverse_rows && $report_history == 0 && $# == 2 && $1 == --scylla-smoke && $2 == /* ]]; then
   scylla_smoke=1
@@ -62,6 +70,7 @@ else
   echo "       $0 --report-history /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
   echo "       $0 --report-history-v2 /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
   echo "       $0 --report-history-authorize /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
+  echo "       $0 --report-history-combined {rollback|live-processes} /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
   exit 2
 fi
 report_runner=${MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_RUNNER_BINARY:-}
@@ -71,7 +80,11 @@ if [[ -n $report_workload && ( -z $report_runner || $report_workload != /* || ! 
   exit 2
 fi
 if [[ -n $report_runner && ($report_history != 3 || $report_runner != /* || ! -f $report_runner || ! -x $report_runner) ]]; then
-  echo 'The report Runner requires --report-history-authorize and an absolute executable binary.' >&2
+  echo 'The report Runner requires report history authorization and an absolute executable binary.' >&2
+  exit 2
+fi
+if [[ -n $combined_proof && -z $report_workload ]]; then
+  echo 'Combined report history requires the recommission workload and Runner binaries.' >&2
   exit 2
 fi
 
@@ -80,6 +93,7 @@ controller=$script_dir/scylladb-restore-socket-fixture.py
 mysql_image=mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
 source_db=mantis_test_mysql_mongo_source
 candidate_db=mantis_test_reverse_e2e_scylla
+authority_db=mantis_test_reverse_e2e_family_archive
 mkdir -p -- "$evidence"
 entries=$(ls -Aq -- "$evidence")
 if [[ -n $entries ]]; then
@@ -92,8 +106,9 @@ scratch=$(cd -- "$scratch" && pwd -P)
 chmod 700 "$scratch"
 source_files=$scratch/mysql-source
 candidate_files=$scratch/mysql-candidate
+authority_files=$scratch/mysql-authority
 label=mantis-scylla-v27-mysql-${scratch##*.}
-source_id='' candidate_id='' network_id='' scylla_port='' test_status=125
+source_id='' candidate_id='' authority_id='' network_id='' scylla_port='' test_status=125
 
 cleanup() {
   local status=$? cleanup_status=0 id removed remaining output
@@ -109,7 +124,7 @@ cleanup() {
         cleanup_status=1
       fi
     fi
-    for id in "$candidate_id" "$source_id"; do
+    for id in "$authority_id" "$candidate_id" "$source_id"; do
       [[ -n $id ]] || continue
       if [[ $id =~ ^[0-9a-f]{64}$ ]] &&
         [[ $(docker_local container inspect --format '{{.Id}} {{index .Config.Labels "mantis.test"}}' "$id") == "$id $label" ]] &&
@@ -286,6 +301,15 @@ SQL
     cp -- "$scratch/tls/node.crt" "$candidate_files/tls-node.crt"
     cp -- "$scratch/tls/node.key" "$candidate_files/tls-node.key"
   fi
+  if [[ -n $combined_proof ]]; then
+    mkdir -- "$authority_files"
+    openssl rand -hex 24 > "$authority_files/root.password"
+    printf '[client]\npassword=%s\n' "$(cat -- "$authority_files/root.password")" > "$authority_files/client.cnf"
+    printf 'CREATE DATABASE %s;\n' "$authority_db" > "$authority_files/init.sql"
+    cp -- "$scratch/tls/ca.crt" "$authority_files/tls-ca.crt"
+    cp -- "$scratch/tls/node.crt" "$authority_files/tls-node.crt"
+    cp -- "$scratch/tls/node.key" "$authority_files/tls-node.key"
+  fi
 }
 
 prepare_scylla() {
@@ -342,6 +366,18 @@ start_mysql() {
      $event_scheduler == OFF && $flush_log == 1 && $sync_binlog == 1 && $candidate_tables == 0 ]]
   printf 'mysql_original=%s uuid=%s loopback_port=%s\n' "$source_id" "$source_uuid" "$source_port"
   printf 'mysql_candidate=%s uuid=%s loopback_port=%s\n' "$candidate_id" "$candidate_uuid" "$candidate_port"
+  if [[ -n $combined_proof ]]; then
+    authority_id=$(create_mysql authority "$authority_files" % --event-scheduler=OFF --innodb-flush-log-at-trx-commit=1 --sync-binlog=1)
+    [[ $authority_id =~ ^[0-9a-f]{64}$ && $authority_id != "$source_id" && $authority_id != "$candidate_id" ]]
+    docker_local container start "$authority_id"
+    authority_port=$(published_mysql_port "$authority_id")
+    authority_ready=$(wait_mysql "$authority_id" "$authority_db" 'SELECT VERSION(), @@GLOBAL.server_uuid, @@GLOBAL.event_scheduler, (SELECT COUNT(*) FROM performance_schema.session_status WHERE VARIABLE_NAME="Ssl_cipher" AND VARIABLE_VALUE<>""), (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE())')
+    IFS=$'\t' read -r authority_version authority_uuid authority_scheduler authority_tls authority_tables <<< "$authority_ready"
+    [[ $authority_version == 8.4.13 && -n $authority_uuid && $authority_uuid != "$source_uuid" && $authority_uuid != "$candidate_uuid" &&
+       $authority_scheduler == OFF && $authority_tls == 1 && $authority_tables == 0 &&
+       $authority_port != "$source_port" && $authority_port != "$candidate_port" ]]
+    printf 'mysql_family_authority=%s uuid=%s loopback_port=%s\n' "$authority_id" "$authority_uuid" "$authority_port"
+  fi
 }
 
 {
@@ -362,6 +398,7 @@ PY
   )
   if (( ! scylla_smoke )); then
     [[ $scylla_port != "$source_port" && $scylla_port != "$candidate_port" ]]
+    [[ -z $combined_proof || $scylla_port != "$authority_port" ]]
   fi
   printf 'scylla_loopback_port=%s\n' "$scylla_port"
   export MANTIS_EXECUTION_TEST_RESTORE_CONTROLLER_SCRATCH="$scratch"
@@ -448,6 +485,17 @@ MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_CANDIDATE_DSN="root:$(cat -- "$cand
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_SOURCE_ADMIN_DSN
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_SOURCE_READER_DSN
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_CANDIDATE_DSN
+if [[ -n $combined_proof ]]; then
+  MANTIS_EXECUTION_TEST_SCYLLA_FAMILY_ARCHIVE_MYSQL_DSN="root:$(cat -- "$authority_files/root.password")@tcp(127.0.0.1:$authority_port)/$authority_db?parseTime=true"
+  export MANTIS_EXECUTION_TEST_SCYLLA_FAMILY_ARCHIVE_MYSQL_DSN
+  export MANTIS_EXECUTION_TEST_SCYLLA_COMBINED_RUNTIME_SESSION_CA="$authority_files/tls-ca.crt"
+  export MANTIS_EXECUTION_TEST_SCYLLA_COMBINED_MATERIALIZATION=1
+  export MANTIS_EXECUTION_TEST_SCYLLA_DELETED_DISPATCH=1
+  export MANTIS_EXECUTION_TEST_SCYLLA_RETENTION_PROOF=1
+  export MANTIS_EXECUTION_TEST_SCYLLA_PRESERVE_PREDECESSOR=1
+  export MANTIS_EXECUTION_TEST_SCYLLA_COMBINED_RUNTIME_PROCESSES=0
+  if [[ $combined_proof == live-processes ]]; then export MANTIS_EXECUTION_TEST_SCYLLA_COMBINED_RUNTIME_PROCESSES=1; fi
+fi
 if [[ -n ${MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RUNTIME_RUNNER_BINARY:-} ]]; then
   export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RUNTIME_TLS_CA_FILE="$candidate_files/tls-ca.crt"
 fi
@@ -456,6 +504,7 @@ cd -- "$script_dir/../../cmd/agentflow"
 test_status=0
 test_timeout=12m
 if [[ $report_history == 3 && -n $report_runner ]]; then test_timeout=20m; fi
+if [[ $combined_proof == live-processes ]]; then test_timeout=30m; fi
 "$agentflow_test" -test.run "^$test_name\$" -test.count=1 -test.v -test.timeout="$test_timeout" > "$scratch/test.raw" 2>&1 || test_status=$?
 if [[ $test_status != 0 ]]; then exit "$test_status"; fi
 if (( report_history )); then
@@ -483,6 +532,17 @@ if (( report_history )); then
        ! grep -Fq 'SCYLLA_REPORT_RETURN_RESTORE verified the approved project change, immutable report history and independent replay' "$scratch/test.raw"; }; then
     printf 'Missing ScyllaDB report Runner settlement, reverse seal, MySQL stage or reconciliation evidence\n' >> "$scratch/test.raw"
     exit 1
+  fi
+  if [[ -n $combined_proof ]]; then
+    case $combined_proof in
+      rollback) combined_terminal='RECOMMISSION_CUTOVER_EXECUTION_PROTECTED_ROLLBACK verified original MySQL rows remain after removing newly materialized rows' ;;
+      live-processes) combined_terminal='RECOMMISSION_CUTOVER_EXECUTION_RUNTIME_PROCESSES verified real API and Worker restart, original family, native Runner, approvals and new writes' ;;
+    esac
+    if ! grep -Fq 'RECOMMISSION_CUTOVER_EXECUTION_RETAINED_HISTORY verified frozen MySQL predecessor, merged rows, drift refusal and exact replay' "$scratch/test.raw" ||
+       ! grep -Fq "$combined_terminal" "$scratch/test.raw"; then
+      printf 'Missing verified combined execution history for %s\n' "$combined_proof" >> "$scratch/test.raw"
+      exit 1
+    fi
   fi
   exit 0
 fi

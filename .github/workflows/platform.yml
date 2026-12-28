@@ -765,6 +765,11 @@ jobs:
         with:
           name: execution-scylla-native-return-go-coverage-arm64
           path: ${{ runner.temp }}/execution-scylla-native-return-coverage
+      - name: Download this run's ARM64 combined return coverage
+        uses: actions/download-artifact@v8
+        with:
+          pattern: execution-scylla-combined-return-*-arm64
+          path: ${{ runner.temp }}/execution-scylla-combined-return-coverage
       - name: Download this run's ARM64 SQL 065 coverage
         uses: actions/download-artifact@v8
         with:
@@ -1678,10 +1683,29 @@ jobs:
             ' "$native_return/process.cover"
             native_return_required+=(--require-covered-file "$file")
           done
-          native_return_profile="$RUNNER_TEMP/go-scylla-native-return-arm64.cover"
-          python3 -B scripts/admit-go-cross-arch.py "${amd64[@]}" \
+          native_return_inputs=(
             --arm64-profile "$native_return/test.cover" --arm64-profile "$native_return/report-test.cover" \
-            --arm64-profile "$native_return/process.cover" \
+            --arm64-profile "$native_return/process.cover"
+          )
+          for proof in rollback live-processes; do
+            combined="$RUNNER_TEMP/execution-scylla-combined-return-coverage/execution-scylla-combined-return-$proof-arm64"
+            grep -Fxq "commit=$GITHUB_SHA" "$combined/evidence/provenance.txt"
+            grep -Fxq "go version go$go_version linux/arm64" "$combined/evidence/provenance.txt"
+            jq -e --arg proof "$proof" '
+              .test == "TestMySQLScyllaIssueDispatchReportHistory" and .proof == $proof and
+              .fixture_exit == 0 and .test_passes == 1 and .skipped == 0 and .failed == 0 and
+              .unexpected_terminal == false and .cleaned_up == true and .removed_mysql_containers == 3 and
+              (.cleanup_receipts | sort) == ["owned_mysql_containers_remaining=0", "owned_mysql_networks_remaining=0", "scylla_cleanup=0", "test_exit=0 harness_exit=0 cleanup_exit=0"] and
+              .failure_categories == [] and .passed == true and
+              (.checks | keys) == (["combined_authority", "family_readback", "native_deletion", "native_family", "ordinary_runner_history", "retained_history", "source_fence"] +
+                (if $proof == "rollback" then ["archive_abort", "protected_rollback"] else ["runtime_authority", "runtime_processes"] end) | sort) and
+              all(.checks[]; . == true)' "$combined/evidence/combined-verdict.json"
+            awk '/^agentflow\/internal\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$combined/report-test.cover"
+            awk '/^agentflow\/cmd\/agentflow-runner\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$combined/process.cover"
+            native_return_inputs+=(--arm64-profile "$combined/report-test.cover" --arm64-profile "$combined/process.cover")
+          done
+          native_return_profile="$RUNNER_TEMP/go-scylla-native-return-arm64.cover"
+          python3 -B scripts/admit-go-cross-arch.py "${amd64[@]}" "${native_return_inputs[@]}" \
             "${native_return_required[@]}" --out "$native_return_profile" > "$RUNNER_TEMP/go-native-return-arm64-admission.json"
           if grep -qv '^mode:' "$native_return_profile"; then
             profiles+=(--profile "$native_return_profile")

@@ -12,7 +12,12 @@ jobs:
   authenticated-return:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        proof: [legacy, rollback, live-processes]
     env:
+      RETURN_PROOF: ${{ matrix.proof }}
       SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
       MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
     steps:
@@ -26,6 +31,9 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: '22'
+      - name: Check combined return evidence validation
+        if: matrix.proof == 'legacy'
+        run: python3 -B scripts/test-verify-scylla-combined-return.py
       - name: Build the embedded frontend with the pinned WASM toolchain
         run: |
           rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
@@ -93,6 +101,7 @@ jobs:
           (cd "$work" && sha256sum native/mantis-execution native/mantis-runner agentflow-restore.test scylla-workload.test) \
             > "$work/evidence/binaries.sha256"
       - name: Verify historical report staging, abort and return of canceled runs
+        if: matrix.proof == 'legacy'
         run: |
           work="$RUNNER_TEMP/scylla-native-return"
           for mode in report-history report-history-v2 cancelled-unclaimed; do
@@ -118,6 +127,7 @@ jobs:
           grep -Fq 'REVERSE_CANCELLED_UNCLAIMED verified SQL 055 history and guarded 056 Worker readback' \
             "$work/evidence/cancelled-unclaimed-test.log"
       - name: Verify settled native history and refusals before reverse staging
+        if: matrix.proof == 'legacy'
         run: |
           work="$RUNNER_TEMP/scylla-native-return"
           for mode in settled unsettled wrong-index changed-prior-task shell-chain; do
@@ -141,6 +151,7 @@ jobs:
           grep -Fq 'SCYLLA_SHELL_CHAIN_REVERSE verified original Run' \
             "$work/evidence/reverse-rows-shell-chain-test.log"
       - name: Verify native return, recommission and ordinary runtime restart
+        if: matrix.proof == 'legacy'
         run: |
           work="$RUNNER_TEMP/scylla-native-return"
           fixture_status=0
@@ -185,6 +196,7 @@ jobs:
           sys.exit(0 if passed else 1)
           PY
       - name: Verify the report history return with instrumented native binaries
+        if: matrix.proof == 'legacy'
         run: |
           work="$RUNNER_TEMP/scylla-native-return"
           fixture_status=0
@@ -246,6 +258,7 @@ jobs:
           sys.exit(0 if success else 1)
           PY
       - name: Verify coverage from the real command and runtime processes
+        if: matrix.proof == 'legacy'
         run: |
           work="$RUNNER_TEMP/scylla-native-return"
           go tool covdata textfmt -i="$work/process-counters" -o="$work/process.cover"
@@ -310,6 +323,7 @@ jobs:
           print(json.dumps(counts))
           PY
       - name: Publish verified ARM64 return profiles
+        if: matrix.proof == 'legacy'
         uses: actions/upload-artifact@v7
         with:
           name: execution-scylla-native-return-go-coverage-arm64
@@ -332,10 +346,36 @@ jobs:
           if-no-files-found: error
           overwrite: true
       - name: Preserve safe acceptance evidence
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.proof == 'legacy' }}
         uses: actions/upload-artifact@v7
         with:
           name: execution-scylla-native-return-evidence
           path: ${{ runner.temp }}/scylla-native-return/evidence/
+          if-no-files-found: ignore
+          overwrite: true
+      - name: Verify the combined predecessor and terminal decision
+        if: matrix.proof != 'legacy'
+        run: |
+          work="$RUNNER_TEMP/scylla-native-return"
+          status=0
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_RUNNER_BINARY="$work/mantis-runner" \
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_WORKLOAD_BINARY="$work/scylla-workload.test" \
+            bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --report-history-combined "$RETURN_PROOF" \
+              "$work/mantis-execution" "$work/report-test-with-coverage" "$work/combined-fixture" \
+              > "$work/combined-fixture.log" 2>&1 || status=$?
+          python3 -B scripts/verify-scylla-combined-return.py "$RETURN_PROOF" "$status" \
+            "$work/combined-fixture" "$work/evidence/combined-verdict.json"
+          go tool covdata textfmt -i="$work/process-counters" -o="$work/process.cover"
+      - name: Publish combined return coverage and safe evidence
+        if: ${{ !cancelled() && matrix.proof != 'legacy' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: execution-scylla-combined-return-${{ matrix.proof }}-arm64
+          path: |
+            ${{ runner.temp }}/scylla-native-return/report-test.cover
+            ${{ runner.temp }}/scylla-native-return/process.cover
+            ${{ runner.temp }}/scylla-native-return/evidence/provenance.txt
+            ${{ runner.temp }}/scylla-native-return/evidence/combined-verdict.json
+            ${{ runner.temp }}/scylla-native-return/evidence/binaries.sha256
           if-no-files-found: ignore
           overwrite: true

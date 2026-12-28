@@ -48,6 +48,13 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLExecutionRows(planSHA
 	if err != nil {
 		return result, err
 	}
+	return archive.projectMySQLExecutionRows(planSHA256, archiveSHA256, family)
+}
+
+func (archive MySQLScyllaCutoverFamilyArchive) projectMySQLExecutionRows(planSHA256, archiveSHA256 string,
+	family MySQLScyllaCutoverFamilyProjection,
+) (MySQLScyllaCutoverExecutionProjection, error) {
+	var result MySQLScyllaCutoverExecutionProjection
 	ordinary, err := archive.ProjectMySQLOrdinaryRows(planSHA256, archiveSHA256)
 	if err != nil {
 		return result, err
@@ -86,6 +93,18 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLExecutionRows(planSHA
 	}
 	receipt.RowsSHA256, receipt.Relations = digest, relations
 	return MySQLScyllaCutoverExecutionProjection{Receipt: receipt, Dependencies: deps, Workflows: workflows, Rows: rows}, nil
+}
+
+func checkCutoverExecutionReturnReady(ordinary MySQLScyllaCutoverOrdinaryProjectionReceipt) error {
+	if ordinary.UnsettledCommands != 0 || ordinary.RunnerDeferredRuns != 0 {
+		return fmt.Errorf("ScyllaDB execution return has %d unsettled commands and %d runs requiring additional Runner evidence",
+			ordinary.UnsettledCommands, ordinary.RunnerDeferredRuns)
+	}
+	if ordinary.SealedCommands != 0 || ordinary.DeletedCommands != 0 || ordinary.AbandonedCommands != 0 {
+		return fmt.Errorf("ScyllaDB execution return requires MySQL dispatch history for %d sealed, %d deleted and %d abandoned commands",
+			ordinary.SealedCommands, ordinary.DeletedCommands, ordinary.AbandonedCommands)
+	}
+	return nil
 }
 
 func mergeCutoverExecutionAuthority(family, ordinary executionstorage.ScyllaMySQLFamilyDependencies,

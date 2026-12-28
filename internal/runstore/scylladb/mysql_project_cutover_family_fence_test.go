@@ -42,6 +42,10 @@ func TestCutoverFamilyReturnFenceBindsCanonicalSourceDecision(t *testing.T) {
 		{"legacy version", func(f *MySQLScyllaCutoverFamilyFenceReceipt) { f.Version = 0 }},
 		{"changed native rows", func(f *MySQLScyllaCutoverFamilyFenceReceipt) { f.Plan.NativeRows++ }},
 		{"missing projection", func(f *MySQLScyllaCutoverFamilyFenceReceipt) { f.ProjectionSHA256 = "" }},
+		{"unknown projection scope", func(f *MySQLScyllaCutoverFamilyFenceReceipt) { f.ProjectionScope = "unknown" }},
+		{"combined scope without ordinary evidence", func(f *MySQLScyllaCutoverFamilyFenceReceipt) {
+			f.ProjectionScope = cutoverExecutionMySQLProjectionKind
+		}},
 		{"bad phase clock", func(f *MySQLScyllaCutoverFamilyFenceReceipt) { f.SealedAt = f.SealedAt.Add(time.Nanosecond) }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -54,5 +58,14 @@ func TestCutoverFamilyReturnFenceBindsCanonicalSourceDecision(t *testing.T) {
 	}
 	if _, err := decodeCutoverFamilyReturnFence(append(bytes.Clone(body), '\n')); !errors.Is(err, errCutoverFamilyReturnFence) {
 		t.Fatalf("noncanonical seal accepted: %v", err)
+	}
+	want.ProjectionScope = cutoverExecutionMySQLProjectionKind
+	want.Plan.OrdinaryDependencySHA256 = strings.Repeat("b", 64)
+	want.PlanSHA256, err = hashMySQLScyllaReport(want.Plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := decodeCutoverFamilyReturnFence(marshal(want)); err != nil || got != want {
+		t.Fatalf("permanent decision lost the combined scope: %v", err)
 	}
 }

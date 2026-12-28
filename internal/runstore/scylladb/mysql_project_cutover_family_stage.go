@@ -21,9 +21,7 @@ func ProcessMySQLScyllaCutoverFamilyStage(ctx context.Context, candidate MySQLSc
 		func(ctx context.Context, use func(executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, func(context.Context) error) error) error {
 			_, err := withMySQLScyllaCutoverFamilyFence(ctx, candidate, auditorRole, auditorPassword, apiRole, cutoverSHA256,
 				nativeReportSHA256, familySHA256, intent.PlanSHA256, intent.ArchiveSHA256, intent.ProjectionSHA256, intent.FenceSHA256,
-				archive, original, returned, func(evidence executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, _ MySQLScyllaCutoverFamilyProjection, recheck func(context.Context) error) error {
-					return use(evidence, recheck)
-				})
+				archive, original, returned, use)
 			return err
 		})
 }
@@ -58,14 +56,7 @@ func mySQLScyllaFamilyMaterializationSource(candidate MySQLScyllaCandidate, audi
 	return func(ctx context.Context, use func(executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, func(context.Context) error) error) error {
 		_, err := withMySQLScyllaCutoverFamilyFence(ctx, candidate, auditorRole, auditorPassword, apiRole, cutoverSHA256,
 			nativeReportSHA256, familySHA256, intent.PlanSHA256, intent.ArchiveSHA256, intent.ProjectionSHA256, intent.FenceSHA256,
-			archive, original, returned, func(evidence executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, projection MySQLScyllaCutoverFamilyProjection, recheck func(context.Context) error) error {
-				var err error
-				evidence.Rows, err = cutoverMySQLFamilyRows(projection)
-				if err != nil {
-					return err
-				}
-				return use(evidence, recheck)
-			})
+			archive, original, returned, use)
 		return err
 	}
 }

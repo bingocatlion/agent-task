@@ -136,7 +136,7 @@ const scyllaFamilyArchiveMySQLFixtureDSN = "MANTIS_EXECUTION_TEST_SCYLLA_FAMILY_
 
 func testScyllaFamilyArchiveMySQLAuthority(t *testing.T, binary, dsn, originalUUID, path string,
 	archiveReceipt scyllaCutoverFamilyArchiveReceipt, dependencySHA string,
-) (reverseCandidateFixture, string) {
+) (reverseCandidateFixture, string, string) {
 	t.Helper()
 	var dependencies executionstorage.ScyllaMySQLFamilyDependencies
 	var workflows []domain.WorkflowDefinition
@@ -229,6 +229,7 @@ func testScyllaFamilyArchiveMySQLAuthority(t *testing.T, binary, dsn, originalUU
 	if replay, err := run(verifyScyllaCutoverFamilyMySQLACL); err != nil || !bytes.Equal(replay, raw) {
 		t.Fatal("independent MySQL replay did not preserve the original archive authority receipt")
 	}
+	var mixedAuthoritySHA string
 	if mixed.Receipt.Kind != "" {
 		mixedRaw, err := run(verifyScyllaCutoverExecutionMySQLACL)
 		var combined scyllaCutoverExecutionMySQLAuthorityReceipt
@@ -241,6 +242,12 @@ func testScyllaFamilyArchiveMySQLAuthority(t *testing.T, binary, dsn, originalUU
 			combined.Authority.WorkflowRevisions != len(workflowSeeds) || combined.Authority.CandidateIdentitySHA256 != receipt.CandidateIdentitySHA256 {
 			t.Fatalf("combined MySQL authority did not match the approved ScyllaDB execution scope: %v", err)
 		}
+		authority, err := json.Marshal(combined.Authority)
+		if err != nil || combined.AuthoritySHA256 != scyllaReverseReceiptDigest(append(authority, '\n')) ||
+			combined.AuthoritySHA256 == scyllaReverseReceiptDigest(raw) {
+			t.Fatal("combined MySQL authority did not publish the distinct target stage pin")
+		}
+		mixedAuthoritySHA = combined.AuthoritySHA256
 		ordinaryOnly := slices.IndexFunc(workflowSeeds, func(definition domain.WorkflowDefinition) bool {
 			return !slices.ContainsFunc(workflows, func(family domain.WorkflowDefinition) bool {
 				return family.ID == definition.ID && family.Version == definition.Version && family.Revision == definition.Revision
@@ -265,7 +272,7 @@ func testScyllaFamilyArchiveMySQLAuthority(t *testing.T, binary, dsn, originalUU
 		t.Log("RECOMMISSION_CUTOVER_EXECUTION_MYSQL_AUTHORITY verified combined project, account and workflow data on isolated MySQL")
 	}
 	t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_AUTHORITY verified the exact ScyllaDB archive through an independent MySQL verifier")
-	return f, scyllaReverseReceiptDigest(raw)
+	return f, scyllaReverseReceiptDigest(raw), mixedAuthoritySHA
 }
 
 func seedMySQLFamilyWorkflowRevision(t *testing.T, f reverseCandidateFixture, workflow domain.WorkflowDefinition) {

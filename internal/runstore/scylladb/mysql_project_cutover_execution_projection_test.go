@@ -96,3 +96,28 @@ func TestCutoverExecutionAuthorityMergesScopesAndRejectsConflicts(t *testing.T) 
 		t.Fatal("combined roster accepted conflicting definitions for one frozen workflow revision")
 	}
 }
+
+func TestCutoverExecutionReturnRequiresCompleteOrdinaryHistory(t *testing.T) {
+	ready := MySQLScyllaCutoverOrdinaryProjectionReceipt{ImportedCommands: 6, FamilyCommands: 2, RunnerTimelineRuns: 3}
+	if err := checkCutoverExecutionReturnReady(ready); err != nil {
+		t.Fatalf("settled execution inventory was rejected: %v", err)
+	}
+	for _, test := range []struct {
+		name   string
+		change func(*MySQLScyllaCutoverOrdinaryProjectionReceipt)
+	}{
+		{"unsettled", func(r *MySQLScyllaCutoverOrdinaryProjectionReceipt) { r.UnsettledCommands = 1 }},
+		{"missing Runner evidence", func(r *MySQLScyllaCutoverOrdinaryProjectionReceipt) { r.RunnerDeferredRuns = 1 }},
+		{"sealed reservation", func(r *MySQLScyllaCutoverOrdinaryProjectionReceipt) { r.SealedCommands = 1 }},
+		{"deleted reservation", func(r *MySQLScyllaCutoverOrdinaryProjectionReceipt) { r.DeletedCommands = 1 }},
+		{"abandoned reservation", func(r *MySQLScyllaCutoverOrdinaryProjectionReceipt) { r.AbandonedCommands = 1 }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			incomplete := ready
+			test.change(&incomplete)
+			if err := checkCutoverExecutionReturnReady(incomplete); err == nil {
+				t.Fatal("combined write accepted an incomplete archive")
+			}
+		})
+	}
+}

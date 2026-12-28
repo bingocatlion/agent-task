@@ -37,6 +37,7 @@ type MySQLScyllaCutoverFamilyFenceReceipt struct {
 	PlanSHA256                 string                             `json:"planSha256"`
 	ArchiveSHA256              string                             `json:"archiveSha256"`
 	ProjectionSHA256           string                             `json:"projectionSha256"`
+	ProjectionScope            string                             `json:"projectionScope,omitempty"`
 	SealedAt                   time.Time                          `json:"sealedAt"`
 }
 
@@ -54,7 +55,7 @@ func CheckMySQLScyllaCutoverFamilyFence(ctx context.Context, candidate MySQLScyl
 func withMySQLScyllaCutoverFamilyFence(ctx context.Context, candidate MySQLScyllaCandidate, auditorRole, auditorPassword, apiRole,
 	cutoverSHA256, nativeReportSHA256, familySHA256, planSHA256, archiveSHA256, projectionSHA256, fenceSHA256 string,
 	archive MySQLScyllaCutoverFamilyArchive, original, returned *sql.DB,
-	use func(executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, MySQLScyllaCutoverFamilyProjection, func(context.Context) error) error,
+	use func(executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, func(context.Context) error) error,
 ) (MySQLScyllaCutoverFamilyFenceReceipt, error) {
 	var result MySQLScyllaCutoverFamilyFenceReceipt
 	write := candidate.Administrator.Password != ""
@@ -65,15 +66,7 @@ func withMySQLScyllaCutoverFamilyFence(ctx context.Context, candidate MySQLScyll
 		!validMySQLHistorySHA256(archive.Plan.DependencySHA256) {
 		return result, errCutoverFamilyReturnFence
 	}
-	projection, err := archive.ProjectMySQLFamilyRows(planSHA256, archiveSHA256)
-	if err != nil {
-		return result, err
-	}
-	approved, err := hashMySQLScyllaReport(projection.Receipt)
-	if err != nil || approved != projectionSHA256 {
-		return result, errCutoverFamilyReturnFence
-	}
-	workflows, err := archive.MySQLFamilyWorkflowRevisions(planSHA256)
+	evidence, scope, err := archive.cutoverMySQLReturnSource(planSHA256, archiveSHA256, projectionSHA256)
 	if err != nil {
 		return result, err
 	}
@@ -101,7 +94,7 @@ func withMySQLScyllaCutoverFamilyFence(ctx context.Context, candidate MySQLScyll
 			}
 			want := MySQLScyllaCutoverFamilyFenceReceipt{Kind: cutoverFamilyReturnFenceKind, Version: 1,
 				Keyspace: archive.Keyspace, SourceIdentitySHA256: target.identity, VerifiedNativeReportSHA256: nativeReportSHA256,
-				Plan: archive.Plan, PlanSHA256: planSHA256, ArchiveSHA256: archiveSHA256, ProjectionSHA256: projectionSHA256}
+				Plan: archive.Plan, PlanSHA256: planSHA256, ArchiveSHA256: archiveSHA256, ProjectionSHA256: projectionSHA256, ProjectionScope: scope}
 			observedFence, committed, err := target.confirmCutoverFamilyReturnFence(ctx, want, write, fenceSHA256)
 			if err != nil {
 				return err
@@ -114,9 +107,8 @@ func withMySQLScyllaCutoverFamilyFence(ctx context.Context, candidate MySQLScyll
 				}
 			}
 			if use != nil {
-				sqlSource := executionstorage.ScyllaMySQLFamilyReturnSourceEvidence{OriginalServerUUID: sources.originalUUID,
-					ReturnedServerUUID: sources.returnedUUID, Dependencies: *archive.Dependencies, Workflows: workflows}
-				if err := use(sqlSource, projection, func(ctx context.Context) error {
+				evidence.OriginalServerUUID, evidence.ReturnedServerUUID = sources.originalUUID, sources.returnedUUID
+				if err := use(evidence, func(ctx context.Context) error {
 					if err := check(ctx); err != nil {
 						return err
 					}
@@ -136,6 +128,44 @@ func withMySQLScyllaCutoverFamilyFence(ctx context.Context, candidate MySQLScyll
 		return MySQLScyllaCutoverFamilyFenceReceipt{}, err
 	}
 	return result, nil
+}
+
+func (archive MySQLScyllaCutoverFamilyArchive) cutoverMySQLReturnSource(planSHA, archiveSHA, projectionSHA string,
+) (executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, string, error) {
+	var evidence executionstorage.ScyllaMySQLFamilyReturnSourceEvidence
+	family, err := archive.ProjectMySQLFamilyRows(planSHA, archiveSHA)
+	if err != nil {
+		return evidence, "", err
+	}
+	familySHA, err := hashMySQLScyllaReport(family.Receipt)
+	if err != nil || archive.Dependencies == nil {
+		return evidence, "", errCutoverFamilyReturnFence
+	}
+	if familySHA == projectionSHA {
+		evidence.Dependencies = *archive.Dependencies
+		evidence.Workflows, err = archive.MySQLFamilyWorkflowRevisions(planSHA)
+		if err != nil {
+			return evidence, "", err
+		}
+		evidence.Rows, err = cutoverMySQLFamilyRows(family)
+		return evidence, "", err
+	}
+	if archive.OrdinaryDependencies == nil {
+		return evidence, "", errCutoverFamilyReturnFence
+	}
+	combined, err := archive.projectMySQLExecutionRows(planSHA, archiveSHA, family)
+	if err != nil {
+		return evidence, "", err
+	}
+	combinedSHA, err := hashMySQLScyllaReport(combined.Receipt)
+	if err != nil || combinedSHA != projectionSHA {
+		return evidence, "", errCutoverFamilyReturnFence
+	}
+	if err := checkCutoverExecutionReturnReady(combined.Receipt.Ordinary); err != nil {
+		return evidence, "", err
+	}
+	evidence.Dependencies, evidence.Workflows, evidence.Rows = combined.Dependencies, combined.Workflows, combined.Rows
+	return evidence, cutoverExecutionMySQLProjectionKind, nil
 }
 
 func (target *mySQLScyllaTarget) readCutoverFamilyReturnFence(ctx context.Context) ([]byte, error) {
@@ -200,6 +230,9 @@ func decodeCutoverFamilyReturnFence(raw []byte) (MySQLScyllaCutoverFamilyFenceRe
 		return zero, errCutoverFamilyReturnFence
 	}
 	plan := found.Plan
+	if found.ProjectionScope != "" && (found.ProjectionScope != cutoverExecutionMySQLProjectionKind || plan.OrdinaryDependencySHA256 == "") {
+		return zero, errCutoverFamilyReturnFence
+	}
 	if plan.Kind != "scylladb-mysql-cutover-family-return-plan" || plan.Format != cutoverFamilyReturnSnapshotFormat ||
 		plan.CatalogVersion != scyllaCutoverRunFamilyVersion || plan.NativeRows < 0 || plan.NativeRows > reverseSourceMaxRows ||
 		plan.RootRuns < 0 || plan.ChildRuns < 0 || plan.SealedUnpublishedAttempts < 0 || plan.RootRuns > plan.NativeRows ||

@@ -188,6 +188,7 @@ func visitApprovedScyllaFamilyArchive(path, plan, expected string, visit func(sc
 type scyllaCutoverExecutionMySQLAuthorityReceipt struct {
 	Kind             string                                             `json:"kind"`
 	ProjectionSHA256 string                                             `json:"projectionSha256"`
+	AuthoritySHA256  string                                             `json:"authoritySha256"`
 	Authority        executionstorage.ScyllaMySQLFamilyAuthorityReceipt `json:"authority"`
 }
 
@@ -241,7 +242,13 @@ func (db executionDatabase) verifyScyllaCutoverMySQLAuthority(ctx context.Contex
 		}
 		receipt = verified
 		if projectionSum != "" {
-			receipt = scyllaCutoverExecutionMySQLAuthorityReceipt{Kind: "scylladb-mysql-cutover-execution-authority", ProjectionSHA256: projectionSum, Authority: verified}
+			body, err := json.Marshal(verified)
+			if err != nil {
+				return err
+			}
+			sum := sha256.Sum256(append(body, '\n'))
+			receipt = scyllaCutoverExecutionMySQLAuthorityReceipt{Kind: "scylladb-mysql-cutover-execution-authority",
+				ProjectionSHA256: projectionSum, AuthoritySHA256: hex.EncodeToString(sum[:]), Authority: verified}
 		}
 		return nil
 	})

@@ -1159,9 +1159,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		}
 		t.Log("RECOMMISSION_CUTOVER_EXECUTION_MYSQL_PROJECTION verified ordinary and family rows and one exact authority inventory")
 		var target reverseCandidateFixture
-		var authorityDigest string
+		var authorityDigest, mixedAuthorityDigest string
 		if dsn := os.Getenv(scyllaFamilyArchiveMySQLFixtureDSN); dsn != "" {
-			target, authorityDigest = testScyllaFamilyArchiveMySQLAuthority(t, f.cli.binary, dsn, candidate.binding.ServerUUID, archivePath,
+			target, authorityDigest, mixedAuthorityDigest = testScyllaFamilyArchiveMySQLAuthority(t, f.cli.binary, dsn, candidate.binding.ServerUUID, archivePath,
 				archiveReceipt, prepared.DependencySHA256)
 		}
 		fenceCommand := func(action, password, projection, fence string) *exec.Cmd {
@@ -1173,14 +1173,28 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 				scyllaCutoverFamilyProjectionDigest+"="+projection, scyllaCutoverFamilyFenceDigest+"="+fence)
 			return cmd
 		}
-		projectionDigest := scyllaReverseReceiptDigest(mysqlPlan)
+		familyProjectionDigest := scyllaReverseReceiptDigest(mysqlPlan)
+		projectionDigest, projectionScope := familyProjectionDigest, ""
+		expectedRows := mysqlProjection
+		combinedMaterialization := os.Getenv("MANTIS_EXECUTION_TEST_SCYLLA_COMBINED_MATERIALIZATION") == "1"
+		if combinedMaterialization {
+			if mixedAuthorityDigest == "" {
+				t.Fatal("combined return fixture requires isolated target MySQL authority")
+			}
+			authorityDigest = mixedAuthorityDigest
+			projectionDigest = scyllaReverseReceiptDigest(mixedPlan)
+			projectionScope = combinedProjection.Kind
+			expectedRows.Relations, expectedRows.RunnerRelations = combinedProjection.Relations, combinedProjection.Relations
+			t.Logf("Combined return inventory unsettled=%d deferred=%d sealed=%d deleted=%d abandoned=%d",
+				ordinary.UnsettledCommands, ordinary.RunnerDeferredRuns, ordinary.SealedCommands, ordinary.DeletedCommands, ordinary.AbandonedCommands)
+		}
 		reportControl("cutover-run-family-return-seal")
 		reject(fenceCommand(sealScyllaCutoverFamilyReturn, adminPassword, strings.Repeat("0", 64), ""), "source fence differs")
 		sealed, err := fenceCommand(sealScyllaCutoverFamilyReturn, adminPassword, projectionDigest, "").CombinedOutput()
 		var fence scylladb.MySQLScyllaCutoverFamilyFenceReceipt
 		if err != nil || json.Unmarshal(sealed, &fence) != nil || fence.Kind != "scylladb-mysql-cutover-family-source-fence" ||
 			fence.Plan != prepared || fence.PlanSHA256 != planDigest || fence.ArchiveSHA256 != archiveReceipt.ArchiveSHA256 ||
-			fence.ProjectionSHA256 != projectionDigest || len(fence.SourceIdentitySHA256) != 64 || fence.SealedAt.IsZero() {
+			fence.ProjectionSHA256 != projectionDigest || fence.ProjectionScope != projectionScope || len(fence.SourceIdentitySHA256) != 64 || fence.SealedAt.IsZero() {
 			t.Fatalf("v46 source fence did not seal the exact reviewed return: %v: %s", err, redact.Replace(string(sealed)))
 		}
 		if replay, err := fenceCommand(sealScyllaCutoverFamilyReturn, adminPassword, projectionDigest, "").CombinedOutput(); err != nil || !bytes.Equal(replay, sealed) {
@@ -1191,6 +1205,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		fenceDigest := scyllaReverseReceiptDigest(sealed)
 		if verified, err := fenceCommand(verifyScyllaCutoverFamilyFence, "", projectionDigest, fenceDigest).CombinedOutput(); err != nil || !bytes.Equal(verified, sealed) {
 			t.Fatalf("read-only auditor did not independently verify the permanent v46 source fence: %v: %s", err, redact.Replace(string(verified)))
+		}
+		if combinedMaterialization {
+			reject(fenceCommand(verifyScyllaCutoverFamilyFence, "", familyProjectionDigest, fenceDigest), "source fence differs")
 		}
 		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr), "closed by its family return source fence")
 		reject(command("worker", cutoverFixtureWorkerRole, workerPassword, authorization, addr), "closed by its family return source fence")
@@ -1213,7 +1230,10 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 				}
 				return cmd
 			}
-			testScyllaCutoverFamilyStageCommands(t, target, stageCommand, fenceDigest, archiveReceipt.ArchiveSHA256, mysqlProjection)
+			testScyllaCutoverFamilyStageCommands(t, target, stageCommand, fenceDigest, archiveReceipt.ArchiveSHA256, expectedRows)
+			if combinedMaterialization {
+				t.Log("RECOMMISSION_CUTOVER_EXECUTION_MYSQL_ROWS verified combined physical ordinary and family rows, repository readback and rollback")
+			}
 		}
 	}
 }

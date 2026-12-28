@@ -240,7 +240,7 @@ func verifyScyllaFamilyRunnerTask(store *RunnersRepo, row scyllaFamilyRow, want 
 	if !found || !valid || json.Unmarshal(payload, &projected) != nil ||
 		task.ID != id || task.RunID != projected.RunID || task.NodeID != projected.NodeID ||
 		task.Status != row.text("status") || task.RunnerID != row.text("runner_id") ||
-		task.LeaseOwner != "" || !task.LeaseUntil.IsZero() || int64(task.Attempt) != row.cell("attempt") {
+		task.LeaseOwner != "" || task.LeaseUntil != nil || int64(task.Attempt) != row.cell("attempt") {
 		return errMySQLScyllaFamilyReadback
 	}
 	events := store.RunnerTaskEvents(id)

@@ -14,7 +14,7 @@ import (
 	"agentflow/internal/workflowstore"
 )
 
-const cutoverOrdinaryMySQLProjectionKind = "scylladb-mysql-cutover-ordinary-projection-v3"
+const cutoverOrdinaryMySQLProjectionKind = "scylladb-mysql-cutover-ordinary-projection-v4"
 
 type MySQLScyllaCutoverOrdinaryProjectionReceipt struct {
 	Kind                 string         `json:"kind"`
@@ -143,11 +143,11 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLOrdinaryRows(planSHA2
 	}
 	proof.RunnerRowsSHA256, proof.RunnerRelations, runnerRows, err = executionstorage.BindScyllaMySQLRunnerHistoryRows(binding, runnerRows)
 	if err != nil {
-		return zero, err
+		return zero, fmt.Errorf("ordinary Run Runner row binding: %w", err)
 	}
-	digest, relations, ordered, err := executionstorage.BindMySQLReverseStageRows(append(binding, proof.RunnerRowsSHA256), codec.rows)
+	digest, relations, ordered, err := executionstorage.BindScyllaMySQLCutoverRunRows(append(binding, proof.RunnerRowsSHA256), codec.rows)
 	if err != nil {
-		return zero, err
+		return zero, fmt.Errorf("ordinary Run graph row binding: %w", err)
 	}
 	proof.RowsSHA256, proof.Relations = digest, relations
 	proof.RequiredTextWidths, proof.ProjectedTimeCells = codec.widening, codec.projection

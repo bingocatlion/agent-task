@@ -44,6 +44,12 @@ func scyllaMySQLFamilyMaterializationManifest() []reverseManifestRelation {
 	return append(manifest, scyllaMySQLFamilyReturnLineage)
 }
 
+// BindScyllaMySQLCutoverRunRows uses the physical v46 destination keys,
+// including the Run-scoped artifact identity installed by SQL 059.
+func BindScyllaMySQLCutoverRunRows(binding []string, rows []MySQLReverseStageRow) (string, map[string]int, []MySQLReverseStageRow, error) {
+	return bindMySQLReverseStageRows(scyllaMySQLFamilyMaterializationRelations, binding, rows)
+}
+
 // NewScyllaMySQLFamilyLineageRow keeps attached and sealed attempts in an
 // audited SQL relation without presenting them as runnable child records.
 func NewScyllaMySQLFamilyLineageRow(cells map[string]any) (MySQLReverseStageRow, error) {

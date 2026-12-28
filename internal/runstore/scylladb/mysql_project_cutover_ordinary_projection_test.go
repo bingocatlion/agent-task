@@ -203,3 +203,32 @@ func TestCutoverOrdinaryProjectionKeepsArchivedWorkflowRevision(t *testing.T) {
 		t.Fatalf("another project accepted the private archived workflow: %v", err)
 	}
 }
+
+func TestCutoverOrdinaryProjectionKeepsRunScopedApprovalArtifacts(t *testing.T) {
+	now := time.Date(2026, 12, 1, 2, 3, 4, 0, time.UTC)
+	decision := fixedNativeApprovalEvidence{NodeID: "gate", Decision: &fixedNativeApprovalDecision{
+		Approver: domain.NodeApproval{UserID: 12, Attempt: 1}, Decided: now.UnixMilli(),
+		Blob: domain.ArtifactBlob{ID: "matching-decision-content", Size: 8, SHA256: strings.Repeat("f", 64)},
+	}}
+	codec := &scyllaReverseCodec{projection: map[string]int{}, widths: map[string]int{}, widening: map[string]int{}}
+	for _, run := range []string{"ordinary-run-b", "ordinary-run-a"} {
+		if err := codec.addArtifactRow(decision.artifact(run)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binding := []string{"verified cutover"}
+	if _, _, _, err := executionstorage.BindMySQLReverseStageRows(binding, codec.rows); err == nil {
+		t.Fatal("legacy MySQL artifact key unexpectedly allowed the same ID in two Runs")
+	}
+	digest, counts, ordered, err := executionstorage.BindScyllaMySQLCutoverRunRows(binding, codec.rows)
+	if err != nil || len(digest) != 64 || counts["run_artifacts"] != 2 || len(ordered) != 2 {
+		t.Fatalf("native MySQL cutover did not preserve both Run-scoped artifacts: %v", err)
+	}
+	runColumn := slices.Index(ordered[0].Columns, "run_id")
+	if runColumn < 0 || ordered[0].Values[runColumn] != "ordinary-run-a" || ordered[1].Values[runColumn] != "ordinary-run-b" {
+		t.Fatal("artifact ordering did not use the physical Run-scoped key")
+	}
+	if _, _, _, err := executionstorage.BindScyllaMySQLCutoverRunRows(binding, append(codec.rows, codec.rows[0])); err == nil {
+		t.Fatal("duplicate artifact identity was accepted within a Run")
+	}
+}

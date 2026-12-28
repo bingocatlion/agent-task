@@ -960,6 +960,19 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			finalChild.Nodes["gate"].Approval.UserID != identity.User.ID {
 			t.Fatal("v46 terminal Run lost its nested attachment or approval evidence")
 		}
+		commonApprovalID := ""
+		for _, artifact := range first.Artifacts {
+			if artifact.NodeID == "gate" && artifact.Name == "decision" && artifact.ID != "" &&
+				slices.ContainsFunc(second.Artifacts, func(other domain.Artifact) bool {
+					return other.NodeID == "gate" && other.ID == artifact.ID && other.SHA256 == artifact.SHA256
+				}) {
+				commonApprovalID = artifact.ID
+				break
+			}
+		}
+		if commonApprovalID == "" {
+			t.Fatal("ordinary approval fixture did not generate one shared artifact ID in two source Runs")
+		}
 		var observedTasks []domain.RunnerTask
 		call(http.MethodGet, "/api/runners/tasks", nil, &observedTasks, http.StatusOK)
 		ordinaryTasks := make(map[string]domain.RunnerTask)
@@ -1095,6 +1108,15 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 					if present[original.ID] {
 						return errors.New("ordinary Run projection duplicated historically imported SQL data")
 					}
+				}
+				approvals := make(map[string]bool)
+				for _, row := range projection.Rows {
+					if row.Table == "run_artifacts" && row.Values[slices.Index(row.Columns, "id")] == commonApprovalID {
+						approvals[row.Values[slices.Index(row.Columns, "run_id")].(string)] = true
+					}
+				}
+				if !approvals[first.ID] || !approvals[second.ID] {
+					return errors.New("ordinary MySQL projection lost an approval artifact with a Run-scoped identifier")
 				}
 				return checkCutoverOrdinaryRunnerProjection(projection, ordinaryTasks, proof)
 			}); err != nil {

@@ -1,0 +1,19 @@
+{
+  "total": 169149,
+  "covered": 142675,
+  "percentage": "84.3487",
+  "required_percentage": "84.8",
+  "missing_statements": 764,
+  "verified": true,
+  "kind": "mantis-platform-go-full-statement-coverage",
+  "source_commit": "df9f989f3b1a397f4757833f2bd7ada41b8f15b4",
+  "source_tree": "b0a59fd7779875cad876cda8f4302c1c757fc26e",
+  "run_id": 52187252026,
+  "job_id": 161392343712,
+  "fixture_jobs_passed": 101,
+  "failed_job_count": 2,
+  "artifact_id": 18009006925,
+  "artifact_sha256": "98964a3f8a2549edff09232849c2ed4c958d2ea440d6198ea3391c04c4955930",
+  "merged_profile_sha256": "098f13f7387aeeb417b4ea69851c5383c5666ab6212bd2a4d5df34c3ec30d763",
+  "passed": false
+}

@@ -225,7 +225,11 @@ func (i cutoverFamilyReturnInventory) capture(table string, columns []string, ce
 				return errCutoverFamilyReturnLineage
 			}
 			i.receipts[entry] = root
-		case runFamilyHandoffKind, runFamilyTaskKind, runFamilyWorkspaceKind, runFamilyReadyTaskKind, runFamilyCleanupKind:
+		case runFamilyCleanupKind: // Native cleanup and Runner events share kind 7.
+			if entry != runFamilyCleanupKey && cutoverFamilyRunnerEventTaskID(entry) == "" {
+				return errCutoverFamilyRunner
+			}
+		case runFamilyHandoffKind, runFamilyTaskKind, runFamilyWorkspaceKind, runFamilyReadyTaskKind:
 			// The exact serialized evidence is included in the native row digest.
 		default:
 			return errCutoverFamilyReturnLineage

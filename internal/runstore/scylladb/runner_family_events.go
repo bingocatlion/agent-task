@@ -23,13 +23,17 @@ func familyEventKey(task string, sequence int64) string {
 	return fmt.Sprintf("%s/%019d", task, sequence)
 }
 
+func validFamilyRunnerEvent(event domain.RunnerTaskEvent) bool {
+	return event.Seq > 0 && event.Seq < domain.RunnerEventSequenceLimit && len(event.Type) <= 64 &&
+		len(event.Data) <= 64<<10 && !event.Ts.IsZero()
+}
+
 func (r *RunnerTasksRepo) AppendFamilyTaskEvents(ctx context.Context, runner domain.Runner, request runnertaskstore.FamilyClaim, events []domain.RunnerTaskEvent) (int, error) {
 	if len(events) > 500 {
 		return 0, runnertaskstore.ErrTaskConflict
 	}
 	for _, event := range events {
-		if event.Seq <= 0 || event.Seq >= domain.RunnerEventSequenceLimit || len(event.Type) > 64 ||
-			len(event.Data) > 64<<10 || event.Ts.IsZero() {
+		if !validFamilyRunnerEvent(event) {
 			return 0, runnertaskstore.ErrTaskConflict
 		}
 	}

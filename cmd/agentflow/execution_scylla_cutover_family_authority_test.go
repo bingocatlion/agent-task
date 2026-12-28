@@ -51,7 +51,9 @@ func TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate(t *testing.T) {
 		VALUES ('family-return',71002,'viewer',UTC_TIMESTAMP())`)
 	when := time.Date(2026, 7, 1, 1, 2, 3, 0, time.UTC)
 	workflow := domain.WorkflowDefinition{ID: "family-flow", ProjectID: "family-return", Version: 1, Revision: 2,
-		PublishedRevision: 2, Status: "published", Name: "Approved workflow", CreatedAt: when, UpdatedAt: when}
+		PublishedRevision: 2, Status: "published", Name: "Approved workflow", CreatedAt: when, UpdatedAt: when,
+		Nodes: []domain.WorkflowNode{{ID: "approved-shell", Type: "script", ScriptLanguage: "shell", Script: "printf approved"}},
+		Edges: []domain.WorkflowEdge{}}
 	seedMySQLFamilyWorkflowRevision(t, f, workflow)
 	head := workflow
 	head.Version, head.Revision, head.PublishedRevision, head.UpdatedAt = 2, 3, 3, when.Add(time.Minute)
@@ -182,6 +184,14 @@ func testScyllaFamilyArchiveMySQLAuthority(t *testing.T, binary, dsn, originalUU
 		return cmd.CombinedOutput()
 	}
 	raw, err := run()
+	if err != nil {
+		const mismatch = "MySQL family candidate workflow revision differs from the approved archive"
+		for _, reason := range []string{"head metadata", "head scope", "head definition", "history metadata", "history definition", "duplicate history", "no exact head or history"} {
+			if bytes.Contains(raw, []byte(mismatch+": "+reason)) {
+				t.Fatalf("family MySQL workflow readback mismatch: %s", reason)
+			}
+		}
+	}
 	var receipt executionstorage.ScyllaMySQLFamilyAuthorityReceipt
 	if err != nil || json.Unmarshal(raw, &receipt) != nil || receipt.Kind != "scylladb-mysql-cutover-family-authority" ||
 		receipt.PlanSHA256 != archiveReceipt.PlanSHA256 || receipt.DependencySHA256 != dependencySHA ||

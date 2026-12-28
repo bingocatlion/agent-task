@@ -99,7 +99,7 @@ func ProjectScyllaMySQLDormantRunner(runner domain.Runner) (executionstorage.MyS
 }
 
 func ProjectScyllaMySQLRunnerEvent(taskID string, event domain.RunnerTaskEvent) (executionstorage.MySQLReverseStageRow, error) {
-	if taskID == "" || event.Seq <= 0 || event.Type == "" || event.Ts.IsZero() {
+	if taskID == "" || event.Seq <= 0 || len(event.Type) > 64 || event.Ts.IsZero() {
 		return executionstorage.MySQLReverseStageRow{}, errors.New("ScyllaDB Runner history found an invalid sparse event")
 	}
 	instant := event.Ts.UTC()

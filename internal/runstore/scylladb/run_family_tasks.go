@@ -64,10 +64,23 @@ func (s runFamilyAuthority) familyScript(ctx context.Context, head runFamilyHead
 		return domain.RunnerTask{}, "", familyTaskError(err)
 	}
 	run := branch[0]
-	index := slices.IndexFunc(run.WorkflowSnapshot.Nodes, func(node domain.WorkflowNode) bool { return node.ID == target.NodeID })
 	state := run.Nodes[target.NodeID]
 	if run.Status != "running" || run.ExecutionContext.ProjectID != head.project || run.ExecutionContext.ExecutionRunnerID != head.runner ||
-		index < 0 || state == nil || state.Status != "running" || state.Attempt != target.Attempt || state.ChildRunID != "" {
+		state == nil || state.Status != "running" || state.Attempt != target.Attempt || state.ChildRunID != "" {
+		return domain.RunnerTask{}, "", runnertaskstore.ErrTaskConflict
+	}
+	task, digest, err := familyScriptSnapshot(run, head.root, head.runner, target)
+	if err == nil && branch[len(branch)-1].CancelRequested {
+		task.DesiredState = domain.RunnerTaskDesiredCancel
+	}
+	return task, digest, err
+}
+
+// familyScriptSnapshot derives the same input for a live offer and its
+// archived history. The caller validates the appropriate lifecycle fence.
+func familyScriptSnapshot(run domain.Run, root, runner string, target runFamilyTaskNode) (domain.RunnerTask, string, error) {
+	index := slices.IndexFunc(run.WorkflowSnapshot.Nodes, func(node domain.WorkflowNode) bool { return node.ID == target.NodeID })
+	if index < 0 {
 		return domain.RunnerTask{}, "", runnertaskstore.ErrTaskConflict
 	}
 	node := run.WorkflowSnapshot.Nodes[index]
@@ -87,17 +100,14 @@ func (s runFamilyAuthority) familyScript(ctx context.Context, head runFamilyHead
 		return domain.RunnerTask{}, "", err
 	}
 	task := domain.RunnerTask{
-		ID: id, RunID: run.ID, NodeID: node.ID, RunnerID: head.runner, Provider: "terminal",
+		ID: id, RunID: run.ID, NodeID: node.ID, RunnerID: runner, Provider: "terminal",
 		Status: domain.RunnerTaskQueued, MaxAttempts: fixedNativeScriptAttempt,
-		Command: node.Script, Workspace: "runs/" + head.root + "/workspace", Sandbox: sandbox,
+		Command: node.Script, Workspace: "runs/" + root + "/workspace", Sandbox: sandbox,
 		Invocation: &domain.RunnerInvocation{RunID: run.ID, NodeID: node.ID, InvocationID: id,
 			ReportOutputs: true, ArtifactTransfer: true, OutputFiles: paths, RequireWorkspaceIdentity: true},
 	}
-	if run.ID != head.root {
-		task.Invocation.WorkspaceRunID = head.root
-	}
-	if branch[len(branch)-1].CancelRequested {
-		task.DesiredState = domain.RunnerTaskDesiredCancel
+	if run.ID != root {
+		task.Invocation.WorkspaceRunID = root
 	}
 	body, err := encodeTaskSnapshot(scyllaTaskInput{
 		Command: task.Command, Workspace: task.Workspace, Sandbox: sandbox, Invocation: task.Invocation,

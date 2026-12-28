@@ -17,6 +17,12 @@ func scyllaMySQLRunnerHistoryRelations() []mysqlReverseRelation {
 	return mysqlReverseRelationsFor(scyllaMySQLRunnerHistoryManifest)
 }
 
+// BindScyllaMySQLRunnerHistoryRows uses the same ordering and column codecs
+// as the independent MySQL Runner history readback.
+func BindScyllaMySQLRunnerHistoryRows(binding []string, rows []MySQLReverseStageRow) (string, map[string]int, []MySQLReverseStageRow, error) {
+	return bindMySQLReverseStageRows(scyllaMySQLRunnerHistoryRelations(), binding, rows)
+}
+
 func NewScyllaMySQLRunnerHistoryRow(table string, cells map[string]any) (MySQLReverseStageRow, error) {
 	if table == "runner_task_events" {
 		clock, ok := cells["ts_exact_utc"].(string)

@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -55,7 +56,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) MySQLFamilyWorkflowRevisions(plan
 			run.WorkflowID != run.WorkflowSnapshot.ID || run.ExecutionContext.WorkflowID != run.WorkflowID ||
 			run.ExecutionContext.WorkflowVersion != run.WorkflowSnapshot.Version || !validProjectID(run.WorkflowID) ||
 			run.WorkflowSnapshot.Version <= 0 || run.WorkflowSnapshot.Revision <= 0 {
-			return nil, errCutoverFamilyWorkflow
+			return nil, fmt.Errorf("%w: Run workflow coordinates", errCutoverFamilyWorkflow)
 		}
 		required[familyWorkflowKey(run.WorkflowSnapshot)] = true
 		runs[run.ID] = run
@@ -86,7 +87,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) MySQLFamilyWorkflowRevisions(plan
 			if !found || run.WorkflowID != attempt.Workflow ||
 				(run.WorkflowSnapshot.Generic != (attempt.Reference == nil)) ||
 				attempt.Reference != nil && attempt.Reference.Fingerprint != familyWorkflowReferenceFingerprint(run.WorkflowSnapshot) {
-				return nil, errCutoverFamilyWorkflow
+				return nil, fmt.Errorf("%w: child workflow reference", errCutoverFamilyWorkflow)
 			}
 		}
 		if attempt.Reference == nil {
@@ -130,7 +131,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) MySQLFamilyWorkflowRevisions(plan
 	for reference, projects := range references {
 		definition, found := referenceDefinitions[reference]
 		if !found || definition.Generic {
-			return nil, errCutoverFamilyWorkflow
+			return nil, fmt.Errorf("%w: missing workflow reference generation", errCutoverFamilyWorkflow)
 		}
 		for _, project := range projects {
 			if !domain.CatalogVisible(definition.ProjectID, definition.Shared, project) {
@@ -140,8 +141,11 @@ func (archive MySQLScyllaCutoverFamilyArchive) MySQLFamilyWorkflowRevisions(plan
 	}
 	for _, run := range runs {
 		definition, found := definitions[familyWorkflowKey(run.WorkflowSnapshot)]
-		if !found || !matchesFamilyWorkflowRun(definition, run) {
-			return nil, errCutoverFamilyWorkflow
+		if !found {
+			return nil, fmt.Errorf("%w: missing archived revision", errCutoverFamilyWorkflow)
+		}
+		if !matchesFamilyWorkflowRun(definition, run) {
+			return nil, fmt.Errorf("%w: frozen workflow definition", errCutoverFamilyWorkflow)
 		}
 	}
 	result := slices.AppendSeq(make([]domain.WorkflowDefinition, 0, len(definitions)), maps.Values(definitions))

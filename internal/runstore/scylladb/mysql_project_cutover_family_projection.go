@@ -18,7 +18,7 @@ import (
 	"github.com/gocql/gocql"
 )
 
-const cutoverFamilyMySQLProjectionKind = "scylladb-mysql-cutover-family-projection-v1"
+const cutoverFamilyMySQLProjectionKind = "scylladb-mysql-cutover-family-projection-v2"
 
 type MySQLScyllaCutoverFamilyProjectionReceipt struct {
 	Kind                 string         `json:"kind"`
@@ -28,6 +28,10 @@ type MySQLScyllaCutoverFamilyProjectionReceipt struct {
 	ArchiveSHA256        string         `json:"archiveSha256"`
 	RowsSHA256           string         `json:"rowsSha256"`
 	AttemptsSHA256       string         `json:"attemptsSha256"`
+	RunnerHistorySHA256  string         `json:"runnerHistorySha256"`
+	RunnerReceiptsSHA256 string         `json:"runnerReceiptsSha256"`
+	RunnerReceipts       int            `json:"runnerReceipts"`
+	RunnerRelations      map[string]int `json:"runnerRelations"`
 	Relations            map[string]int `json:"relations"`
 	ApproverAccounts     []int64        `json:"approverAccounts"`
 	RunOwnerAccounts     []int64        `json:"runOwnerAccounts"`
@@ -47,13 +51,14 @@ type MySQLScyllaCutoverFamilyAttempt struct {
 }
 
 type MySQLScyllaCutoverFamilyProjection struct {
-	Receipt  MySQLScyllaCutoverFamilyProjectionReceipt
-	Rows     []executionstorage.MySQLReverseStageRow `json:"-"`
-	Attempts []MySQLScyllaCutoverFamilyAttempt       `json:"-"`
+	Receipt    MySQLScyllaCutoverFamilyProjectionReceipt
+	Rows       []executionstorage.MySQLReverseStageRow `json:"-"`
+	Attempts   []MySQLScyllaCutoverFamilyAttempt       `json:"-"`
+	RunnerRows []executionstorage.MySQLReverseStageRow `json:"-"`
 }
 
 // ProjectMySQLFamilyRows builds the ordinary Run, dispatch, node, event and
-// artifact rows from an authenticated archive. Destination startup remains
+// artifact rows and settled Runner history from an authenticated archive. Destination startup remains
 // subject to an independent staged readback and account/role checks.
 func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLFamilyRows(planSHA256, archiveSHA256 string) (MySQLScyllaCutoverFamilyProjection, error) {
 	var zero MySQLScyllaCutoverFamilyProjection
@@ -156,15 +161,27 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLFamilyRows(planSHA256
 		return zero, err
 	}
 	binding := []string{cutoverFamilyMySQLProjectionKind, planSHA256, archiveSHA256, archive.Plan.NativeSnapshotSHA256, attemptsSHA}
+	runner, err := projectCutoverFamilyRunnerHistory(runs, inventory.graphs, native[runFamilyTable])
+	if err != nil {
+		return zero, err
+	}
+	binding = append(binding, runner.receiptsSHA)
+	runnerSHA, runnerRelations, runnerRows, err := executionstorage.BindScyllaMySQLRunnerHistoryRows(binding, runner.rows)
+	if err != nil {
+		return zero, err
+	}
+	binding = append(binding, runnerSHA)
 	digest, relations, ordered, err := executionstorage.BindMySQLReverseStageRows(binding, codec.rows)
 	if err != nil {
 		return zero, err
 	}
 	return MySQLScyllaCutoverFamilyProjection{Receipt: MySQLScyllaCutoverFamilyProjectionReceipt{Kind: cutoverFamilyMySQLProjectionKind,
 		PlanSHA256: planSHA256, ArchiveSHA256: archiveSHA256, NativeSnapshotSHA256: archive.Plan.NativeSnapshotSHA256,
-		DependencySHA256: archive.Plan.DependencySHA256, RowsSHA256: digest, AttemptsSHA256: attemptsSHA, Relations: relations, ApproverAccounts: slices.Sorted(maps.Keys(approvers)),
+		DependencySHA256: archive.Plan.DependencySHA256, RowsSHA256: digest, AttemptsSHA256: attemptsSHA,
+		RunnerHistorySHA256: runnerSHA, RunnerReceiptsSHA256: runner.receiptsSHA, RunnerReceipts: runner.receipts, RunnerRelations: runnerRelations,
+		Relations: relations, ApproverAccounts: slices.Sorted(maps.Keys(approvers)),
 		RunOwnerAccounts: slices.Sorted(maps.Keys(owners)), RequiredTextWidths: codec.widening, ProjectedTimeCells: codec.projection},
-		Rows: ordered, Attempts: attempts}, nil
+		Rows: ordered, Attempts: attempts, RunnerRows: runnerRows}, nil
 }
 
 func (archive MySQLScyllaCutoverFamilyArchive) familyProjectionRows() (map[string][]ScyllaMySQLReverseNativeRow, cutoverFamilyReturnInventory, error) {

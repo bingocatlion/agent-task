@@ -1026,13 +1026,16 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			len(mysqlProjection.RowsSHA256) != 64 || len(mysqlProjection.AttemptsSHA256) != 64 || mysqlProjection.Relations["runs"] != 2 ||
 			mysqlProjection.Relations["run_dispatch_keys"] != 1 || mysqlProjection.Relations["run_nodes"] < 3 ||
 			mysqlProjection.Relations["run_events"] == 0 || mysqlProjection.Relations["run_artifact_blobs"] == 0 ||
-			!slices.Contains(mysqlProjection.ApproverAccounts, identity.User.ID) {
+			len(mysqlProjection.RunnerHistorySHA256) != 64 || len(mysqlProjection.RunnerReceiptsSHA256) != 64 ||
+			mysqlProjection.RunnerReceipts < 1 || mysqlProjection.RunnerRelations["runner_tasks"] != 1 ||
+			mysqlProjection.RunnerRelations["runner_task_events"] < 1 || !slices.Contains(mysqlProjection.ApproverAccounts, identity.User.ID) {
 			t.Fatalf("v46 typed MySQL projection lost the approved native family: %v: %s", err, redact.Replace(string(mysqlPlan)))
 		}
 		if replay, err := mysqlCommand(archiveReceipt.ArchiveSHA256).CombinedOutput(); err != nil || !bytes.Equal(replay, mysqlPlan) {
 			t.Fatalf("offline v46 typed MySQL projection changed on replay: %v", err)
 		}
 		t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_PROJECTION verified typed root and child rows, dispatch, approval, artifacts and exact replay")
+		t.Log("RECOMMISSION_CUTOVER_FAMILY_RUNNER_HISTORY verified original terminal Runner task and sparse events")
 		if dsn := os.Getenv(scyllaFamilyArchiveMySQLFixtureDSN); dsn != "" {
 			testScyllaFamilyArchiveMySQLAuthority(t, f.cli.binary, dsn, candidate.binding.ServerUUID, archivePath,
 				archiveReceipt, prepared.DependencySHA256)

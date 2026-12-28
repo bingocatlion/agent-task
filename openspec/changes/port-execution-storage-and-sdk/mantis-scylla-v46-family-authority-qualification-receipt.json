@@ -371,7 +371,13 @@
       "fixture_exit": 1,
       "cleanup_exit": 0,
       "owned_resources_removed": true,
-      "failure_detail": "The public receipt reports a nonzero stage command without a deeper cause. The source fence and independent target authority both passed."
+      "failure_detail": "The public receipt reports a nonzero stage command without a deeper cause. The source fence and independent target authority both passed.",
+      "source_review_identified_first_refusal": {
+        "path": "cmd/agentflow/main.go",
+        "reason": "The main command-line validation accepted the exact reverse candidate identity flag group for authority verification only. The stage command was invoked with that group and therefore fails before dispatch.",
+        "fixed_in": "65b61d0c25cb521e4810698840938644202ad66a",
+        "binary_regression_run": 52229539759
+      }
     }
   },
   "sql_family_materialization_candidate": {
@@ -407,6 +413,13 @@
       "scope": "Independent readback, exact business row rollback, refusal after tampering and preservation of unrelated rows on MySQL 8.4. Source pre-commit failure uses a controlled callback."
     },
     "combined_test_run_id": 52228709133,
-    "combined_test_status": "in_progress"
+    "combined_test_status": "in_progress",
+    "cli_fix_candidate": {
+      "source_commit": "65b61d0c25cb521e4810698840938644202ad66a",
+      "source_tree": "1948929f70b36c3ce52de338d69e0122d6f1fe8f",
+      "run_id": 52229539759,
+      "verification": "queued",
+      "scope": "Native CLI target identity flags plus sealed ScyllaDB archive stage, typed apply, independent read, exact rollback and archive abort."
+    }
   }
 }

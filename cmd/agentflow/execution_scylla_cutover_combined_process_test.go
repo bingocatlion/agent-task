@@ -162,7 +162,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 	}
 	api, base := start("api", roles.apiDSN, "127.0.0.1:0", "")
 	worker, _ := start("worker", roles.workerDSN, "127.0.0.1:0", base)
-	call := func(method, path string, input, output any, statuses ...int) {
+	call := func(step, method, path string, input, output any, status int) {
 		t.Helper()
 		payload, err := json.Marshal(input)
 		if err != nil {
@@ -177,37 +177,44 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 		request.AddCookie(&http.Cookie{Name: "agentflow_user", Value: session})
 		response, err := (&http.Client{Timeout: 5 * time.Second}).Do(request)
 		if err != nil {
-			t.Fatalf("combined SQL 067 HTTP %s %s transport failed: %T", method, path, err)
+			t.Fatalf("SQL067_FAILURE %s transport", step)
 		}
 		defer response.Body.Close()
-		for _, status := range statuses {
-			if response.StatusCode == status {
-				if output != nil && json.NewDecoder(response.Body).Decode(output) != nil {
-					t.Fatalf("combined SQL 067 HTTP %s %s did not return its expected response", method, path)
-				}
-				return
-			}
+		if response.StatusCode != status {
+			t.Fatalf("SQL067_FAILURE %s status-%d-expected-%d", step, response.StatusCode, status)
 		}
-		t.Fatalf("combined SQL 067 HTTP %s %s got %d, expected %v", method, path, response.StatusCode, statuses)
+		if output != nil && json.NewDecoder(response.Body).Decode(output) != nil {
+			t.Fatalf("SQL067_FAILURE %s decode", step)
+		}
 	}
 	readOld := func() [2]int {
 		t.Helper()
 		var parent, child domain.Run
-		call(http.MethodGet, "/api/runs/"+parentID, nil, &parent, http.StatusOK)
-		call(http.MethodGet, "/api/runs/"+childID, nil, &child, http.StatusOK)
-		if parent.ID != parentID || parent.Status != "succeeded" || child.ID != childID || child.Status != "succeeded" ||
-			child.ExecutionContext.ParentRunID != parentID || child.Nodes["gate"] == nil || child.Nodes["gate"].Approval == nil {
-			t.Fatal("combined SQL 067 lost the original approved family after startup")
+		call("historical-parent", http.MethodGet, "/api/runs/"+parentID, nil, &parent, http.StatusOK)
+		if parent.ID != parentID || parent.Status != "succeeded" {
+			t.Fatal("SQL067_FAILURE historical-parent identity-or-state")
+		}
+		t.Log("SQL067_PHASE historical-parent-readable")
+		call("historical-child", http.MethodGet, "/api/runs/"+childID, nil, &child, http.StatusOK)
+		if child.ID != childID || child.Status != "succeeded" {
+			t.Fatal("SQL067_FAILURE historical-child identity-or-state")
+		}
+		if child.ExecutionContext.ParentRunID != parentID {
+			t.Fatal("SQL067_FAILURE historical-child lineage")
+		}
+		if child.Nodes["gate"] == nil || child.Nodes["gate"].Approval == nil {
+			t.Fatal("SQL067_FAILURE historical-child approval")
 		}
 		return [2]int{parent.Revision, child.Revision}
 	}
 	priorRevisions := readOld()
 	t.Log("SQL067_PHASE historical-family-readable")
 	var bind struct{ Code string }
-	call(http.MethodPost, "/api/runners/bind-codes", nil, &bind, http.StatusOK)
+	call("runner-bind", http.MethodPost, "/api/runners/bind-codes", nil, &bind, http.StatusOK)
 	if bind.Code == "" {
-		t.Fatal("combined SQL 067 did not issue a Runner binding code")
+		t.Fatal("SQL067_FAILURE runner-bind missing-code")
 	}
+	t.Log("SQL067_PHASE runner-code-issued")
 	runnerCmd := exec.CommandContext(ctx, os.Getenv(scyllaRecommissionRunnerFixtureBinaryEnv), "-server", base, "-name", "sql067-cutover",
 		"-state", state, "-workspace", filepath.Join(dir, "runner-workspaces"), "-heartbeat", "1s", "-long-poll", "2s", "-auto-update=false")
 	runnerCmd.Env = []string{"PATH=" + os.Getenv("PATH"), "AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN=" + bind.Code}
@@ -216,7 +223,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 	awaitCutoverFixture(t, ctx, "combined SQL 067 Runner online", func() bool {
 		runner.runningLog(t)
 		var runners []domain.Runner
-		call(http.MethodGet, "/api/runners?mine=1", nil, &runners, http.StatusOK)
+		call("runner-list", http.MethodGet, "/api/runners?mine=1", nil, &runners, http.StatusOK)
 		for _, registered := range runners {
 			if registered.Name == "sql067-cutover" && registered.Status == domain.RunnerStatusOnline && registered.OwnerUserID == myScyllaFixtureUser {
 				runnerID = registered.ID
@@ -225,7 +232,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 		}
 		return false
 	})
-	call(http.MethodPut, "/api/runners/"+runnerID+"/shared-projects", map[string][]string{"projectIds": {project}}, nil, http.StatusOK)
+	call("runner-share", http.MethodPut, "/api/runners/"+runnerID+"/shared-projects", map[string][]string{"projectIds": {project}}, nil, http.StatusOK)
 	t.Log("SQL067_PHASE runner-enrolled")
 	dispatch := func(key string) map[string]string {
 		return map[string]string{"projectId": project, "workflowId": workflow, "dispatchKey": key, "runnerId": runnerID}
@@ -233,7 +240,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 	execute := func(key string) domain.Run {
 		t.Helper()
 		var run domain.Run
-		call(http.MethodPost, "/api/runs/dispatch", dispatch(key), &run, http.StatusCreated)
+		call("new-dispatch", http.MethodPost, "/api/runs/dispatch", dispatch(key), &run, http.StatusCreated)
 		if run.ID == "" || run.ExecutionContext.ExecutionRunnerID != runnerID {
 			t.Fatal("combined SQL 067 did not persist the selected Runner on the new dispatch")
 		}
@@ -242,7 +249,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 		awaitCutoverFixture(t, ctx, "combined SQL 067 real Runner output", func() bool {
 			runner.runningLog(t)
 			worker.runningLog(t)
-			call(http.MethodGet, path, nil, &run, http.StatusOK)
+			call("run-await-review", http.MethodGet, path, nil, &run, http.StatusOK)
 			if domain.TerminalRunStatus(run.Status) {
 				t.Fatalf("combined SQL 067 Run reached %s before review", run.Status)
 			}
@@ -252,11 +259,11 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 			t.Fatal("combined SQL 067 did not persist the real Shell output")
 		}
 		review := run.Nodes["review"]
-		call(http.MethodPost, path+"/approve", domain.HumanDecision{NodeID: "review", Context: "SQL 067 Runner acceptance",
+		call("run-approve", http.MethodPost, path+"/approve", domain.HumanDecision{NodeID: "review", Context: "SQL 067 Runner acceptance",
 			Expected: &domain.NodeDecisionExpectation{Status: review.Status, Attempt: review.Attempt, ReworkCount: review.ReworkCount}}, nil, http.StatusOK)
 		t.Log("SQL067_PHASE approval-committed")
 		awaitCutoverFixture(t, ctx, "combined SQL 067 approved Run and cleanup", func() bool {
-			call(http.MethodGet, path, nil, &run, http.StatusOK)
+			call("run-await-cleanup", http.MethodGet, path, nil, &run, http.StatusOK)
 			if run.Status != "succeeded" || run.Nodes["review"] == nil || run.Nodes["review"].Approval == nil || run.Nodes["review"].Approval.UserID != myScyllaFixtureUser {
 				return false
 			}
@@ -285,7 +292,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 		t.Fatal("combined SQL 067 restart changed a historical Run revision")
 	}
 	var replay domain.Run
-	call(http.MethodPost, "/api/runs/dispatch", dispatch("sql067-proof-1"), &replay, http.StatusCreated)
+	call("dispatch-replay", http.MethodPost, "/api/runs/dispatch", dispatch("sql067-proof-1"), &replay, http.StatusCreated)
 	if replay.ID != first.ID || replay.Status != "succeeded" || replay.Nodes["review"] == nil || replay.Nodes["review"].Approval == nil ||
 		replay.Nodes["review"].Approval.UserID != myScyllaFixtureUser {
 		t.Fatal("combined SQL 067 restart changed the original dispatch or approval")

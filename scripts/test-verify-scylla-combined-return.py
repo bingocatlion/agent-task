@@ -64,6 +64,9 @@ class CombinedReturnVerdictTests(unittest.TestCase):
                 "SQL067_PHASE wrong-role-refused",
                 "SQL067_PHASE api-start",
                 "    execution_scylla_cutover_combined_process_test.go:141: combined SQL 067 api startup exited: source-fence placeholder-secret",
+                "    execution_scylla_cutover_combined_process_test.go:179: SQL067_FAILURE historical-child status-503-expected-200 placeholder-secret",
+                "SQL067_FAILURE runner-share decode placeholder-secret",
+                "SQL067_FAILURE runner-code-from-fixture transport placeholder-secret",
                 "panic: test timed out after 20m0s",
                 "could not restore predecessor fixture relation run_logs (MySQL error 3105) placeholder-secret",
             ],
@@ -71,9 +74,15 @@ class CombinedReturnVerdictTests(unittest.TestCase):
         self.assertFalse(result["passed"])
         self.assertEqual(result["runtime_phases"], ["wrong-role-refused", "api-start"])
         self.assertIn("directory_v30", result["fixture_progress"])
-        self.assertEqual(result["fixture_locations"], ["execution_scylla_cutover_combined_process_test.go:141"])
+        self.assertEqual(result["fixture_locations"], [
+            "execution_scylla_cutover_combined_process_test.go:141",
+            "execution_scylla_cutover_combined_process_test.go:179",
+        ])
         self.assertIn("combined SQL 067 api startup exited: source-fence", result["failure_categories"])
+        self.assertIn("SQL067_FAILURE historical-child status-503-expected-200", result["failure_categories"])
+        self.assertIn("SQL067_FAILURE runner-share decode", result["failure_categories"])
         self.assertIn("panic: test timed out after 20m0s", result["failure_categories"])
+        self.assertNotIn("runner-code-from-fixture", str(result))
         self.assertNotIn("placeholder-secret", str(result))
 
 

@@ -47,13 +47,16 @@ FAILURE_CATEGORIES = re.compile(
     r"(?:MySQL predecessor and projection disagree on [a-z_]+\.[a-z_]+|"
     r"MySQL target does not match the retained predecessor and materialized execution history|"
     r"could not restore predecessor fixture relation [a-z_]+ \(MySQL error \d{1,5}(?=\W)|"
-    r"combined SQL 067 HTTP (?:GET|POST|PUT) /[a-z/0-9_-]+ got [0-9]{3}|"
+    r"SQL067_FAILURE (?:historical-parent|historical-child|runner-bind|runner-list|runner-share|"
+    r"new-dispatch|run-await-review|run-approve|run-await-cleanup|dispatch-replay) "
+    r"(?:transport|status-[1-5][0-9]{2}-expected-[1-5][0-9]{2}|decode|identity-or-state|lineage|approval|missing-code)\b|"
     r"combined SQL 067 authority [a-z-]+ (?:refused|failed)|"
     r"combined SQL 067 (?:api|worker) startup exited: (?:process-context-ended|runtime-session|runtime-authority|"
     r"unexpected-source-account|unexpected-source-credentials|source-fence|predecessor-connection|access-denied|"
     r"permission-denied|missing-file|uncategorized)|"
     r"panic: test timed out after [0-9]+m(?:[0-9]+s)?|"
     r"cutover fixture timed out waiting for combined SQL 067 (?:api|worker) listener|"
+    r"cutover fixture timed out waiting for combined SQL 067 (?:Runner online|real Runner output|approved Run and cleanup)|"
     r"combined SQL 067 did not prove role refusal before API startup|"
     r"disposable Scylla maintenance transition cutover-[a-z-]+ failed|"
     r"cutover observer failed phase=(?:initial|cutover-[a-z-]+) reason=(?:connection|context-ended)|"
@@ -94,7 +97,8 @@ def verdict(proof, status, fixture):
         "cleaned_up": cleaned, "removed_mysql_containers": removed_count,
         "cleanup_receipts": sorted(required_cleanup & cleanup_lines),
         "runtime_phases": re.findall(r"\bSQL067_PHASE (wrong-role-refused|(?:api|worker)-(?:start|listening)|"
-                                     r"historical-family-readable|runner-enrolled|dispatch-created|approval-committed|checkpoint-and-cleanup-verified)\b", test_log),
+                                     r"historical-parent-readable|historical-family-readable|runner-code-issued|"
+                                     r"runner-enrolled|dispatch-created|approval-committed|checkpoint-and-cleanup-verified)\b", test_log),
         "fixture_progress": [name for name, marker in PROGRESS.items() if marker in test_log],
         "fixture_locations": [] if passed else list(dict.fromkeys(FIXTURE_LOCATIONS.findall(test_log))),
         "failure_categories": [] if passed else sorted(set(FAILURE_CATEGORIES.findall(test_log))),

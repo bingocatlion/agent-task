@@ -1,0 +1,163 @@
+name: Mantis exact combined MySQL runtime authority
+on:
+  push:
+    branches: [codex/mantis-combined-authority-de986a3b-qa]
+permissions:
+  contents: read
+jobs:
+  native-source-contracts:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      SOURCE_COMMIT: de986a3bdac7adcc309ff6b90ac79c304588c85b
+      SOURCE_TREE: 467aa3d09d5a83630c0c300055088b43685c4a8b
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify exact native archive and offline projection contracts before builds
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          mapfile -t source_files < <(git ls-files 'internal/runstore/scylladb/*.go' | sed '/_test\.go$/d')
+          test "${#source_files[@]}" -gt 0
+          go test -mod=readonly -p=2 "${source_files[@]}" internal/runstore/scylladb/mysql_project_cutover_ordinary_projection_test.go internal/runstore/scylladb/mysql_project_cutover_execution_projection_test.go internal/runstore/scylladb/mysql_project_cutover_family_fence_test.go \
+            -run '^(TestCutoverOrdinaryProjectionKeepsIdentityAndLeaseHistory|TestCutoverOrdinaryRunnerTaskPreservesSparseEventClock|TestCutoverOrdinaryProjectionKeepsArchivedWorkflowRevision|TestCutoverOrdinaryProjectionKeepsRunScopedApprovalArtifacts|TestCutoverExecutionAuthorityKeepsOrdinaryRunActors|TestCutoverExecutionAuthorityMergesScopesAndRejectsConflicts|TestCutoverExecutionReturnRequiresCompleteOrdinaryHistory|TestCutoverFamilyReturnFenceBindsCanonicalSourceDecision|TestCutoverOrdinarySealClockBindsNativeOperation)$' -count=1
+  mysql-combined-runtime-authority:
+    needs: native-source-contracts
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 50
+    env:
+      SOURCE_COMMIT: de986a3bdac7adcc309ff6b90ac79c304588c85b
+      SOURCE_TREE: 467aa3d09d5a83630c0c300055088b43685c4a8b
+      MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded frontend with the pinned WASM toolchain
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          tools="$RUNNER_TEMP/mantis-wasm-tools"
+          mkdir -p "$tools"
+          (
+            cd "$tools"
+            archive=wasm-bindgen-0.2.130-aarch64-unknown-linux-musl.tar.gz
+            curl --fail --silent --show-error --location --retry 3 \
+              "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$archive" -o "$archive"
+            printf '%s  %s\n' 99ffc93ce80081b91632e2b539b782821a8f3439ab0fddc645287462b2f55d3d "$archive" | sha256sum -c -
+            tar -xzf "$archive" --strip-components=1
+            test "$("$tools/wasm-bindgen" --version)" = 'wasm-bindgen 0.2.130'
+          )
+          export PATH="$tools:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Exercise exact project and account authority on authenticated MySQL
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          evidence="$RUNNER_TEMP/family-mysql-authority"
+          mkdir -p "$evidence"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          {
+            printf 'commit=%s\ntree=%s\nmysql_image=%s\n' "$SOURCE_COMMIT" "$SOURCE_TREE" "$MYSQL_IMAGE"
+            go version
+          } > "$evidence/provenance.txt"
+          cleanup() {
+            result=$?
+            removed=0
+            trap - EXIT
+            if [[ -s "$evidence/container-id.txt" ]]; then
+              docker rm --force --volumes "$(cat "$evidence/container-id.txt")" >/dev/null || removed=$?
+            fi
+            printf 'fixture_exit=%s\ncleanup_exit=%s\n' "$result" "$removed" > "$evidence/status.txt"
+            if (( result != 0 )); then exit "$result"; fi
+            exit "$removed"
+          }
+          trap cleanup EXIT
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          export MYSQL_ROOT_HOST=%
+          database=mantis_test_reverse_e2e_family_authority
+          docker run --detach --cidfile "$evidence/container-id.txt" --publish 127.0.0.1::3306 \
+            --env MYSQL_ROOT_PASSWORD --env MYSQL_ROOT_HOST --env "MYSQL_DATABASE=$database" "$MYSQL_IMAGE" \
+            --event-scheduler=OFF --innodb-flush-log-at-trx-commit=1 --sync-binlog=1 >/dev/null
+          container="$(cat "$evidence/container-id.txt")"
+          port="$(docker port "$container" 3306/tcp | cut -d: -f2)"
+          for attempt in $(seq 1 45); do
+            if docker exec "$container" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --protocol=tcp -h127.0.0.1 -uroot -e "SELECT 1"' >/dev/null 2>&1; then
+              break
+            fi
+            if (( attempt == 45 )); then exit 1; fi
+            sleep 2
+          done
+          export MANTIS_EXECUTION_TEST_SCYLLA_FAMILY_AUTHORITY_MYSQL_DSN="root:$MYSQL_ROOT_PASSWORD@tcp(127.0.0.1:$port)/$database?parseTime=true"
+          export MANTIS_EXECUTION_TEST_SCYLLA_COMBINED_RUNTIME_AUTHORITY=1
+          set +e
+          go test -mod=readonly -p=2 -count=1 -timeout=4m -json \
+            -covermode=set -coverpkg=agentflow/internal/executionstorage \
+            -coverprofile="$evidence/authority.cover" ./cmd/agentflow \
+            -run '^TestScyllaFamilyMySQLAuthority(CommandInputs|OnIsolatedCandidate)$' > "$RUNNER_TEMP/family-mysql-authority.raw"
+          tests=$?
+          set -e
+          python3 - "$RUNNER_TEMP/family-mysql-authority.raw" "$evidence/verdict.json" "$tests" <<'PY'
+          from collections import Counter
+          import json
+          from pathlib import Path
+          import re
+          import sys
+          source, destination, status = sys.argv[1:]
+          tests = {
+              "TestScyllaFamilyMySQLAuthorityCommandInputs": Counter(),
+              "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate": Counter(),
+          }
+          failures = set()
+          witness = 0
+          authority_witness = 0
+          nil_pointer_panics = 0
+          for line in Path(source).read_text().splitlines():
+              event = json.loads(line)
+              name, action = event.get("Test"), event.get("Action")
+              output = event.get("Output", "")
+              if name in tests and action in ("run", "pass", "fail", "skip"):
+                  tests[name][action] += 1
+              if "SCYLLA_FAMILY_MYSQL_AUTHORITY verified reader-only exact replay" in output:
+                  witness += 1
+              if "invalid memory address or nil pointer dereference" in output:
+                  nil_pointer_panics += 1
+              if "SCYLLA_FAMILY_MYSQL_RUNTIME_AUTHORITY verified grant audit" in output:
+                  authority_witness += 1
+              failures.update(re.findall(r"(execution_scylla_cutover_(?:family_(?:authority|materialization)|runtime_authority)_test\.go:\d+)", output))
+              if any(msg in output for msg in ("MySQL target preflight did not verify exact", "configure guarded MySQL reverse fixture", "authority preview did not refuse", "stage authority preflight", "late source failure", "archive command", "did not reproduce", "offline family stage", "did not preserve the audited archive", "real MySQL did not stage", "archive stage and rollback", "independent MySQL reader", "stage writer replay", "typed family restore", "typed family rollback", "could not commit verified combined runtime authority", "runtime authority publication", "did not identify the Worker", "late source check", "runtime authority verification", "target capacity insufficient", "syntax error", "cannot use", "undefined:", "no required module provides")):
+                  print(output.rstrip())
+          passed = status == "0" and all(count == {"run": 1, "pass": 1} for count in tests.values()) and witness == 1 and authority_witness == 1
+          Path(destination).write_text(json.dumps(dict(tests=tests,witness=witness,authority_witness=authority_witness,nil_pointer_panics=nil_pointer_panics,passed=passed,failures=sorted(failures) if not passed else []),indent=2)+"\n")
+          print(Path(destination).read_text())
+          sys.exit(0 if passed else 1)
+          PY
+      - name: Preserve verified test and cleanup records
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-family-mysql-runtime-authority-evidence
+          path: |
+            ${{ runner.temp }}/family-mysql-authority/provenance.txt
+            ${{ runner.temp }}/family-mysql-authority/verdict.json
+            ${{ runner.temp }}/family-mysql-authority/status.txt
+            ${{ runner.temp }}/family-mysql-authority/authority.cover
+          if-no-files-found: warn

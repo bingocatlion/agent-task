@@ -47,21 +47,27 @@ type ScyllaMySQLFamilyRuntimeGrants struct {
 // PlanScyllaMySQLFamilyRuntimeGrants reuses the ordinary execution grant
 // profile while granting only SELECT on the SQL 067 terminal journal.
 func PlanScyllaMySQLFamilyRuntimeGrants(intent ScyllaMySQLFamilyRuntimeIntent, candidate MySQLReverseCandidate) (ScyllaMySQLFamilyRuntimeGrants, error) {
+	if candidate.validate() != nil || !distinctScyllaFamilyRuntimeAccounts(candidate, intent.APIAccount, intent.WorkerAccount) {
+		return ScyllaMySQLFamilyRuntimeGrants{}, ErrScyllaMySQLFamilyRuntimeAuthority
+	}
+	return planScyllaMySQLFamilyRuntimeGrants(intent.CatalogTables, intent.APIAccount, intent.WorkerAccount)
+}
+
+func planScyllaMySQLFamilyRuntimeGrants(catalog []string, api, worker string) (ScyllaMySQLFamilyRuntimeGrants, error) {
 	var plan ScyllaMySQLFamilyRuntimeGrants
-	if candidate.validate() != nil || !distinctScyllaFamilyRuntimeAccounts(candidate, intent.APIAccount, intent.WorkerAccount) ||
-		!catalogContainsFirstWriteTables(intent.CatalogTables) {
+	if !catalogContainsFirstWriteTables(catalog) {
 		return plan, ErrScyllaMySQLFamilyRuntimeAuthority
 	}
-	tables := append(slices.Clone(intent.CatalogTables), mySQLExecutionReleaseHistory, ScyllaMySQLFamilyReturnRowsTable)
-	for _, table := range intent.CatalogTables {
+	tables := append(slices.Clone(catalog), mySQLExecutionReleaseHistory, ScyllaMySQLFamilyReturnRowsTable)
+	for _, table := range catalog {
 		if !scyllaMySQLBusinessTablePattern.MatchString(table) || strings.HasPrefix(table, "execution_") || table == mySQLExecutionReleaseHistory {
 			return plan, ErrScyllaMySQLFamilyRuntimeAuthority
 		}
 	}
 	slices.Sort(tables)
 	plan.Version = 1
-	plan.API = ScyllaMySQLFirstWriteRoleGrants{Role: "api", Account: intent.APIAccount, TLS: "required"}
-	plan.Worker = ScyllaMySQLFirstWriteRoleGrants{Role: "worker", Account: intent.WorkerAccount, TLS: "required"}
+	plan.API = ScyllaMySQLFirstWriteRoleGrants{Role: "api", Account: api, TLS: "required"}
+	plan.Worker = ScyllaMySQLFirstWriteRoleGrants{Role: "worker", Account: worker, TLS: "required"}
 	for _, table := range slices.Compact(tables) {
 		plan.API.Tables = append(plan.API.Tables, firstWriteTableGrant(table, firstWriteAPIMutations))
 		plan.Worker.Tables = append(plan.Worker.Tables, firstWriteTableGrant(table, firstWriteWorkerMutations))

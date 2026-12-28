@@ -333,7 +333,7 @@ func main() {
 	}
 	if db.scyllaMySQLRuntime.configured() {
 		if *credentialAction != "" || *desktopSidecar || (role != "api" && role != "worker") {
-			log.Fatal("SQL 065 is limited to a dedicated ordinary MySQL API or Worker process")
+			log.Fatal("ScyllaDB return runtime requires a dedicated MySQL API or Worker process")
 		}
 		db.scyllaMySQLRuntime.intent.ProcessRole = role
 	}

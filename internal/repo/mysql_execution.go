@@ -129,6 +129,24 @@ func OpenScyllaMySQLRuntime(ctx context.Context, dsn string, caPEM []byte, i exe
 	return store, nil
 }
 
+func OpenScyllaMySQLFamilyRuntime(ctx context.Context, dsn string, caPEM []byte, role, authoritySHA string,
+	verifySource func(context.Context, string) error,
+) (*Store, error) {
+	tables, err := MySQLExecutionCatalogTables()
+	if err != nil {
+		return nil, err
+	}
+	db, err := executionstorage.ConnectScyllaMySQLFamilyRuntime(ctx, dsn, caPEM, role, authoritySHA, tables, verifySource)
+	if err != nil {
+		return nil, err
+	}
+	store, err := checkedMySQLExecution(ctx, db)
+	if err != nil {
+		db.Close()
+	}
+	return store, err
+}
+
 func openMySQLExecution(ctx context.Context, dsn string, check func(context.Context, *sql.DB) error) (*Store, error) {
 	db, err := executionstorage.ConnectMySQL(ctx, dsn, false)
 	if err != nil {

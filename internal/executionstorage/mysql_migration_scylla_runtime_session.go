@@ -95,10 +95,9 @@ func ConnectScyllaMySQLRuntime(ctx context.Context, dsn string, caPEM []byte, i 
 		return nil, ErrScyllaMySQLRuntimeSession
 	}
 	tlsIdentity := scyllaMySQLRuntimeTLSIdentity(config.TLS.ServerName, caPEM)
-	db := sql.OpenDB(scyllaMySQLRuntimeConnector{base: base, intent: i, tlsIdentity: tlsIdentity})
-	db.SetMaxOpenConns(32)
-	db.SetMaxIdleConns(8)
-	db.SetConnMaxLifetime(30 * time.Minute)
+	db := openScyllaMySQLRuntimePool(base, func(ctx context.Context, conn *sql.Conn) error {
+		return checkScyllaMySQLRuntimeSession(ctx, conn, i, tlsIdentity, false)
+	})
 	reserved, err := db.Conn(ctx)
 	if err != nil {
 		db.Close()
@@ -150,9 +149,16 @@ func verifyScyllaMySQLRuntimeStartup(ctx context.Context, conn *sql.Conn, i Scyl
 }
 
 type scyllaMySQLRuntimeConnector struct {
-	base        driver.Connector
-	intent      ScyllaMySQLRuntimeSessionIntent
-	tlsIdentity string
+	base  driver.Connector
+	check func(context.Context, *sql.Conn) error
+}
+
+func openScyllaMySQLRuntimePool(base driver.Connector, check func(context.Context, *sql.Conn) error) *sql.DB {
+	db := sql.OpenDB(scyllaMySQLRuntimeConnector{base: base, check: check})
+	db.SetMaxOpenConns(32)
+	db.SetMaxIdleConns(8)
+	db.SetConnMaxLifetime(30 * time.Minute)
+	return db
 }
 
 func (c scyllaMySQLRuntimeConnector) Driver() driver.Driver { return c.base.Driver() }
@@ -167,7 +173,7 @@ func (c scyllaMySQLRuntimeConnector) Connect(ctx context.Context) (driver.Conn, 
 	probe.SetMaxOpenConns(1)
 	reserved, err := probe.Conn(ctx)
 	if err == nil {
-		err = checkScyllaMySQLRuntimeSession(ctx, reserved, c.intent, c.tlsIdentity, false)
+		err = c.check(ctx, reserved)
 		reserved.Close()
 	}
 	probe.Close()

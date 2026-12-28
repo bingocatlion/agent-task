@@ -3,14 +3,19 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 
 	"github.com/go-sql-driver/mysql"
 )
@@ -20,7 +25,7 @@ const scyllaFamilyRuntimeAuthorityFixtureEnv = "MANTIS_EXECUTION_TEST_SCYLLA_COM
 func testScyllaFamilyRuntimeAuthority(t *testing.T, target reverseCandidateFixture, intent executionstorage.ScyllaMySQLFamilyReturnStageIntent,
 	stageSHA, appliedSHA string, baseline executionstorage.ScyllaMySQLRetainedExecutionHistoryReceipt,
 	source, lateRefusal executionstorage.ScyllaMySQLFamilyReturnSource, refused error,
-) {
+) func() {
 	t.Helper()
 	const writer, reader = "'family_authorizer'@'%'", "'family_auditor'@'%'"
 	const api, worker = "'family_api'@'%'", "'reverse_e2e_runtime'@'%'"
@@ -45,8 +50,17 @@ func testScyllaFamilyRuntimeAuthority(t *testing.T, target reverseCandidateFixtu
 	journal := database + "." + executionstorage.ScyllaMySQLFamilyReturnRowsTable
 	target.exec(t, "GRANT INSERT ON "+journal+" TO "+writer)
 	grantOrdinaryReturnFixtureMetadata(t, target, true, writer, reader)
-	target.exec(t, "CREATE USER "+api+" IDENTIFIED BY RANDOM PASSWORD REQUIRE SSL ACCOUNT LOCK")
-	target.exec(t, "ALTER USER "+worker+" REQUIRE SSL ACCOUNT LOCK")
+	runtimeConfig, err := mysql.ParseDSN(target.writerDSN)
+	if err != nil {
+		t.Fatal("invalid combined runtime fixture DSN")
+	}
+	apiPassword, workerPassword := rand.Text(), rand.Text()
+	target.exec(t, "CREATE USER "+api+" IDENTIFIED BY '"+apiPassword+"' REQUIRE SSL ACCOUNT LOCK")
+	target.exec(t, "ALTER USER "+worker+" IDENTIFIED BY '"+workerPassword+"' REQUIRE SSL ACCOUNT LOCK")
+	runtimeConfig.User, runtimeConfig.Passwd = "family_api", apiPassword
+	apiDSN := runtimeConfig.FormatDSN()
+	runtimeConfig.User, runtimeConfig.Passwd = "reverse_e2e_runtime", workerPassword
+	workerDSN := runtimeConfig.FormatDSN()
 	tables, err := repo.MySQLExecutionCatalogTables()
 	if err != nil {
 		t.Fatal(err)
@@ -57,6 +71,17 @@ func testScyllaFamilyRuntimeAuthority(t *testing.T, target reverseCandidateFixtu
 	}
 	runtime := executionstorage.ScyllaMySQLFamilyRuntimeIntent{RetainedHistorySHA256: scyllaReverseReceiptDigest(append(baselineBytes, '\n')),
 		TLSIdentitySHA256: strings.Repeat("b", 64), APIAccount: "family_api@%", WorkerAccount: "reverse_e2e_runtime@%", CatalogTables: tables}
+	var ca []byte
+	if path := os.Getenv("MANTIS_EXECUTION_TEST_SCYLLA_COMBINED_RUNTIME_SESSION_CA"); path != "" {
+		ca, err = os.ReadFile(path)
+		if err != nil {
+			t.Fatal("could not read the combined runtime fixture CA")
+		}
+		runtime.TLSIdentitySHA256, err = executionstorage.ScyllaMySQLRuntimeTLSIdentity(apiDSN, ca)
+		if err != nil {
+			t.Fatal("could not identify the combined runtime fixture TLS endpoint")
+		}
+	}
 	grants, err := executionstorage.PlanScyllaMySQLFamilyRuntimeGrants(runtime, intent.Candidate)
 	if err != nil {
 		t.Fatal(err)
@@ -102,4 +127,90 @@ func testScyllaFamilyRuntimeAuthority(t *testing.T, target reverseCandidateFixtu
 		t.Fatalf("independent runtime authority verification differs: %v", err)
 	}
 	target.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
+	return func() {
+		if len(ca) != 0 {
+			testScyllaFamilyRuntimeSessions(t, target, granted, ca, apiDSN, workerDSN)
+		}
+	}
+}
+
+func testScyllaFamilyRuntimeSessions(t *testing.T, target reverseCandidateFixture, authority executionstorage.ScyllaMySQLFamilyRuntimeAuthority,
+	ca []byte, apiDSN, workerDSN string,
+) {
+	t.Helper()
+	body, err := json.Marshal(authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := scyllaReverseReceiptDigest(append(body, '\n'))
+	const api, worker = "'family_api'@'%'", "'reverse_e2e_runtime'@'%'"
+	target.exec(t, "ALTER USER "+api+" ACCOUNT UNLOCK")
+	target.exec(t, "ALTER USER "+worker+" ACCOUNT UNLOCK")
+	defer target.exec(t, "ALTER USER "+api+" ACCOUNT LOCK")
+	defer target.exec(t, "ALTER USER "+worker+" ACCOUNT LOCK")
+	refusal := errors.New("fixture sealed source is unavailable")
+	verify := func(_ context.Context, fence string) error {
+		if fence != authority.SourceFenceSHA256 {
+			return refusal
+		}
+		return nil
+	}
+	if store, err := repo.OpenScyllaMySQLFamilyRuntime(t.Context(), apiDSN, ca, "api", digest,
+		func(context.Context, string) error { return refusal }); !errors.Is(err, refusal) {
+		if store != nil {
+			store.Close()
+		}
+		t.Fatalf("runtime startup did not report the unavailable source: %v", err)
+	}
+	for _, attempt := range []struct{ name, dsn, pin string }{
+		{"wrong role", workerDSN, digest}, {"wrong authority", apiDSN, strings.Repeat("b", 64)},
+	} {
+		if store, err := repo.OpenScyllaMySQLFamilyRuntime(t.Context(), attempt.dsn, ca, "api", attempt.pin, verify); err == nil {
+			store.Close()
+			t.Fatalf("runtime startup accepted %s", attempt.name)
+		}
+	}
+	open := func(dsn, role string) *repo.Store {
+		t.Helper()
+		store, err := repo.OpenScyllaMySQLFamilyRuntime(t.Context(), dsn, ca, role, digest, verify)
+		if err != nil {
+			t.Fatalf("could not open authenticated %s runtime: %v", role, err)
+		}
+		t.Cleanup(func() { store.Close() })
+		return store
+	}
+	apiStore, workerStore := open(apiDSN, "api"), open(workerDSN, "worker")
+	original, err := apiStore.RunForDispatch("family-return", "family-original-dispatch", "")
+	if err != nil || original.ID != "family-root-stage" || original.Status != "succeeded" {
+		t.Fatalf("runtime lost original dispatch history: %v", err)
+	}
+	const workerURL = "http://127.0.0.1:54321"
+	if err := workerStore.HeartbeatEngineInstance(repo.EngineInstance{InstanceID: "combined-worker-1", Role: "worker", ControlURL: workerURL}, time.Minute); err != nil {
+		t.Fatalf("combined Worker heartbeat failed: %v", err)
+	}
+	const newRun = "combined-runtime-new-run"
+	dispatch := runstore.Dispatch{ProjectID: "family-return", DispatchKey: "combined-runtime-dispatch", Fingerprint: strings.Repeat("f", 64)}
+	run := domain.Run{ID: newRun, Kind: "workflow", WorkflowID: original.WorkflowID, Status: "queued",
+		CreatedAt: time.Now().UTC(), ExecutionContext: domain.TelemetryContext{RunID: newRun, ProjectID: dispatch.ProjectID}}
+	if created, fresh, err := apiStore.CreateDispatchedRun(run, dispatch); err != nil || !fresh || created.ID != newRun {
+		t.Fatalf("combined API did not commit a new dispatch: %v", err)
+	}
+	apiStore.Close()
+	workerStore.Close()
+	apiStore, workerStore = open(apiDSN, "api"), open(workerDSN, "worker")
+	defer apiStore.Close()
+	defer workerStore.Close()
+	if replay, err := apiStore.RunForDispatch(dispatch.ProjectID, dispatch.DispatchKey, dispatch.Fingerprint); err != nil || replay.ID != newRun {
+		t.Fatalf("combined API reopen did not see the new dispatch: %v", err)
+	}
+	if restored, ok := workerStore.Run(original.ID); !ok || restored.ID != original.ID || restored.Status != original.Status {
+		t.Fatal("combined Worker reopen lost the original Run")
+	}
+	if apiStore.EngineInstanceControlURL("combined-worker-1") != workerURL {
+		t.Fatal("reopened API did not read the original Worker heartbeat")
+	}
+	if err := workerStore.DeleteEngineInstance("combined-worker-1"); err != nil {
+		t.Fatalf("reopened Worker could not remove its old heartbeat: %v", err)
+	}
+	t.Log("SCYLLA_FAMILY_MYSQL_RUNTIME_SESSIONS verified TLS, role and source refusal, original dispatch, new write and reopened stores")
 }

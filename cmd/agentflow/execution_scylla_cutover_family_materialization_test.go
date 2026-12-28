@@ -213,9 +213,10 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 	if replay, err := checkRetained(retained); err != nil || replay.TargetRowsSHA256 != baseline.TargetRowsSHA256 {
 		t.Fatalf("retained history verification changed on exact replay: %v", err)
 	}
+	var checkRuntime func()
 	if os.Getenv(scyllaFamilyRuntimeAuthorityFixtureEnv) == "1" {
 		f.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
-		testScyllaFamilyRuntimeAuthority(t, f, intent, stageSHA, appliedSHA, baseline, retainedSource(retained, nil), retainedSource(retained, lateRefusal), lateRefusal)
+		checkRuntime = testScyllaFamilyRuntimeAuthority(t, f, intent, stageSHA, appliedSHA, baseline, retainedSource(retained, nil), retainedSource(retained, lateRefusal), lateRefusal)
 	}
 	useWriter()
 	for _, relation := range relations {
@@ -231,6 +232,7 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 		count(2, "SELECT COUNT(*) FROM "+journal)
 		f.exec(t, "ALTER USER "+writer+" ACCOUNT LOCK")
 		t.Log("SCYLLA_FAMILY_MYSQL_RUNTIME_AUTHORITY verified grant audit, late source refusal, exact replay and rollback exclusion")
+		checkRuntime()
 		return
 	}
 	f.exec(t, "UPDATE run_events SET message='unapproved' WHERE run_id='family-root-stage'")

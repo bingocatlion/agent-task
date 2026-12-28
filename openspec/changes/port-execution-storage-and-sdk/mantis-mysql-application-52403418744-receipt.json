@@ -1,0 +1,111 @@
+{
+  "source_commit": "685f304926b8d4b1c25b6282148d65c7171b60c9",
+  "run": 52403418744,
+  "job": 162097362440,
+  "artifact_id": 18094808102,
+  "artifact_digest": "sha256:e3240a20f79b6b68e7835d56e2fcb6515939c0c358aad6378780b4c2b3262f33",
+  "mysql_version": "8.4.13",
+  "mysql_image": "mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5",
+  "coverage_sha256": "0d59b07b48dd85594dc9be550d7d0511e52ea87fedbe46caa8c732f948ca1141",
+  "independently_verified": true,
+  "fixture_cleanup": true,
+  "existing_adapter_cases": 48,
+  "application_contracts": {
+    "repository": [
+      "TestAnalyticsMultiRepositoryMRCounts",
+      "TestAssistantMessageSendPreference",
+      "TestBusinessDeliveryMetrics",
+      "TestBusinessDomainDeliveryBatchesAndGormColumns",
+      "TestConversationWorkspaceRunsInAnalytics",
+      "TestDeleteIssue",
+      "TestIssueDeletionStatesHistory",
+      "TestMRMergeAnalytics",
+      "TestProjectCredentialStorageAndRotation",
+      "TestProjectTriggerConfigSingleton",
+      "TestProviderUserCredentials",
+      "TestPutSyncedIssuePreservesCurrentLifecycle",
+      "TestScheduleJobDispatchLimitPersistence",
+      "TestScheduleJobExecutionsPruneAndFollowJobDelete",
+      "TestSharedScheduleImmutableVersions"
+    ],
+    "http": [
+      "TestAssistantEffortMySQLRoundTrip",
+      "TestBusinessDomainsPermissionsAndCurrentAttribution",
+      "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount",
+      "TestMySQLBotDraftUsesSelectedExecutionCatalog",
+      "TestMySQLHTTPPinnedDispatchUsesBatch",
+      "TestMySQLImportTAPDRepositoryBranches",
+      "TestMySQLPreviewDownloadAPI",
+      "TestMySQLTrackerPublishUsesSelectedExecutionStores",
+      "TestTaskViewsUseSelectedMySQL"
+    ],
+    "engine": [
+      "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority",
+      "TestMySQLLoopRetroUsesSelectedExecutionStorage",
+      "TestMySQLRunControlsUseSelectedWorkflowCatalog",
+      "TestMySQLRunRelationsUseSelectedExecutionStores"
+    ]
+  },
+  "bot_approval_statuses": {
+    "GET 200": 1,
+    "POST 200": 3,
+    "PUT 200": 1,
+    "POST 409": 1
+  },
+  "tracker_statuses": {
+    "/api/sync/create 403": 2,
+    "/api/sync/create 200": 2,
+    "/api/sync/create 409": 2,
+    "/api/issues 200": 1
+  },
+  "engine_cases": [
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/same_numeric_ID_with_different_login",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/provider_read_failure",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/wrong_provider_identity",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/selected_account_is_missing",
+    "TestMySQLLoopRetroUsesSelectedExecutionStorage",
+    "TestMySQLLoopRetroUsesSelectedExecutionStorage/default_legacy_storage",
+    "TestMySQLLoopRetroUsesSelectedExecutionStorage/selected_lifecycle_and_timeline",
+    "TestMySQLLoopRetroUsesSelectedExecutionStorage/explicit_timeline_uses_selected_run_scope_and_filters_nodes",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/recovery_waits_for_selected_gate",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_script_can_be_passed",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_gate_reject_resets_selected_descendants",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/retry_overlays_only_selected_bindings",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_retry_recovers_selected_dependencies",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/refresh_preserves_frozen_sandbox_and_outcomes",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/frozen_script_survives_catalog_edit",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_run_requires_matching_selected_definition",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_run_requires_matching_selected_definition/missing",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_run_requires_matching_selected_definition/different_graph",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_run_requires_matching_selected_definition/private_to_other_project",
+    "TestMySQLRunRelationsUseSelectedExecutionStores",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/pass_updates_selected_links",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/alternate_lifecycle_supplies_its_issue_store",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/selected_closed_issue_blocks_control",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/primary_closed_issue_does_not_block_retry",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/task_owned_by_another_run_stays_intact",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/moved_selected_issue_blocks_control",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/worker_failure_persists_task_without_an_HTTP_read",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/queued_cancellation_persists_task_without_an_HTTP_read",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/terminal_outcome_cannot_change_a_task_after_its_issue_moved",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/late_projection_cannot_reverse_a_terminal_result",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/delivery",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/delivery-moved",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/delivery-reopened",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/delete_preserves_terminal_outcome_in_selected_store"
+  ],
+  "runner_probe_cases": [
+    "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount/selected_catalog",
+    "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount/stale_login_with_the_same_numeric_identity",
+    "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount/cleared_catalog"
+  ],
+  "isolated_authority": [
+    "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate",
+    "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate/archive_stage_and_rollback"
+  ],
+  "coverage_baseline": "49f7fc2628349741831d154f17b7199ef9d791dd",
+  "comparable_engine_additional_statements": 0,
+  "comparable_application_additional_statements": 3
+}

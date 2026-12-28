@@ -222,7 +222,7 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 	}
 	var user domain.User
 	if current, ok := h.requestUser(c.Request, true); ok {
-		if stored, found := h.repo.User(current.ID); found {
+		if stored, found := h.assistantAccount(current.ID, current.LoginName); found {
 			user = stored
 			refreshOfficialCodeBuddyModels(c.Request.Context(), user)
 		}
@@ -238,9 +238,11 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 	// picker resolves credentials against the same machine.
 	// Without a default machine the run goes to the cloud pool, if any.
 	projectID := strings.TrimSpace(c.Query("projectId"))
-	hasCredential := engine.ExecutorCredentials(h.repo, user.ID, projectID)
+	hasCredential := user.HasExecutorCredential
 	if h.engine != nil {
 		hasCredential = h.engine.ExecutorCredentials(user.ID, projectID)
+	} else if h.accountStore == nil && h.repo != nil {
+		hasCredential = engine.ExecutorCredentials(h.repo, user.ID, projectID)
 	}
 	for _, engine := range append([]string{assistantEngineCodeBuddy}, assistantCLIEngines()...) {
 		id := engine

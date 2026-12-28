@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - SOP 执行器模型列表和可用凭据统一读取选定执行账号。双 SQLite 回归复现旧列表和新运行凭据判定不一致。修复后选定模型及可用状态一致，撤销选定凭据不会重新使用旧库凭据。相关 HTTP 与引擎测试三轮共 39 个通过事件。
   - 会话模型与思考强度变更改用选定执行账号仓储校验。两套 SQLite 在同一账号 ID 下配置相反模型能力，旧实现四项均复现错误。修复后可保存选定账号支持的级别，拒绝旧库许可、选定账号缺失和同 ID 错账号，拒绝时不会更新会话。相关 HTTP 回归三轮共 75 个通过事件和 6 个环境条件跳过。
   - 冻结 LOOP 跨库回迁增加 14 个定向 SQL 回归，涵盖精确原版本、后续版本可通过历史读回、缺失、跨项目、通用模板冲突、元数据篡改和重复历史。SQLite 隔离夹具三轮均通过。用同一源文件的官方合并明细对照，29 条此前未命中的语句现已本地执行。真 MySQL 及整仓进度以同提交 CI 为准。
   - `0f27194e` 从选定项目成员仓储确定澄清工具的项目负责人，从选定账号和 Git 凭据仓储读取其凭据。GitHub 令牌仍只发送给官方 MCP 地址。选定库缺少令牌时拒绝绑定，带凭据的工具清单不会进入跨会话缓存。定向回归覆盖负责人冲突、旧库令牌拒绝、所选令牌清除和工具清单隔离。
@@ -234,6 +235,8 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - `e79be3c0` 的真实 Docker 专项 12 项全通过，已独立核对同提交归档摘要、Go 计数器摘要、逐项执行和资源清理。与 `35d3dac0` 源码未变的正式明细相比新增 54 条命中，合并本地归档工作流回归后去重为 83 条。正式门槛仍以同提交全量汇总为准。 [Docker 复验](https://github.com/bingocatlion/agent-task/actions/runs/52325772870/job/161831742378) [专项回执](mantis-docker-workspace-52325772870-receipt.json)
+  - `e79be3c0` 发布模式 Linux 制品构建通过。WireGuard 四个地址一度可达，后续 Server1 隧道 SSH 超时，四个地址再次丢包，三台机器未完成预检。候选与两库独立对照夹具已在本机准备。 [候选制品构建](https://github.com/bingocatlion/agent-task/actions/runs/52326502891/job/161834293669)
   - 真实 Docker 覆盖率原作业只验证引擎、Runner 和运行时七项。已将会话挂载与复用、Runner checkout 请求、删除清理、个人工作区发布和子 Agent 交付物纳入覆盖率作业及精确回执清单。首轮 11 项通过，旧夹具没有给会话绑定 Runner。更新夹具后，第二轮 Go 构建发现未使用的导入。清理导入后，绑定 Runner 的准备与文件树回归在本机连续三轮通过。独立 Docker 正式复验继续进行。 [首轮 Docker 结果](https://github.com/bingocatlion/agent-task/actions/runs/52321531535) [第二轮构建结果](https://github.com/bingocatlion/agent-task/actions/runs/52323901456)
   - `35d3dac0` 的 103 项前置作业通过。经官方归档摘要校验，按合并明细逐块去重复算并与逐文件统计比对，整仓 Go 语句覆盖率为 84.2595%（144,436 / 171,418），距 84.8% 门槛还差 927 条。较 `df9f989f` 的已覆盖语句增加 1,761 条，总语句增加 2,269 条。整仓覆盖率与最终放行检查失败。 [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52308621317/job/161803567331) [复算回执](mantis-platform-go-coverage-52308621317-receipt.json)
   - `35d3dac0` 的 Linux amd64 Execution 和 Runner 发布模式制品已核对实际字节、非插桩构建信息、源码树和归档摘要。WireGuard 已授权并完成握手。四个隧道地址无 ICMP 响应，Server1 隧道内 TCP 22 也不可达。三机尚无同提交物理验收结果。 [制品回执](mantis-integrated-rf3-build-52308620881-receipt.json) [整仓作业](https://github.com/bingocatlion/agent-task/actions/runs/52308621317)

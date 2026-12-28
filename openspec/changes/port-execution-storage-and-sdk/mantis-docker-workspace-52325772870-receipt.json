@@ -1,0 +1,26 @@
+{
+  "source_commit": "e79be3c02a7b3417966760662265821fda46dfd5",
+  "run_id": 52325772870,
+  "job_id": 161831742378,
+  "docker_artifact_id": 18062498046,
+  "docker_artifact_sha256": "sha256:7b338edac17293be592153c480aa947d33b1740da2f06ef799394d06c588aaf6",
+  "cases_passed": [
+    "TestConversationWorkspaceOpenPreparesRunnerBeforeListing",
+    "TestConversationWorkspaceOpensBindsAndIsReused",
+    "TestDeletingConversationRemovesItsWorkspace",
+    "TestDockerSandboxResourceLimitsOnLiveDaemon",
+    "TestPersonalWorkspaceDockerWritesAndPublishes",
+    "TestRoleDeliverablesAreCollectedWhenTheDispatchEnds",
+    "TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount",
+    "TestSOPReusesConversationCheckoutInDocker",
+    "TestSOPReusesRunnerConversationCheckoutInDocker",
+    "TestWorkspacePreparationRefreshesIdleLegacyDocker",
+    "TestWorkspaceTerminalDockerBashPromptAndTabCompletion",
+    "TestWorkspaceTerminalDockerRealPTY"
+  ],
+  "fixture_cleanup_verified": true,
+  "comparison_baseline": "35d3dac04c628ae60b1100eb67a838bb9d78a6cf",
+  "new_docker_statement_hits_against_unchanged_baseline_files": 54,
+  "combined_with_local_archived_workflow_regression_hits": 83,
+  "whole_repository_gate_recomputed": false
+}

@@ -880,6 +880,62 @@ func TestExecutorModelsCatalogUsesOnlyTheEditorsSavedModels(t *testing.T) {
 	}
 }
 
+func TestExecutorModelsFollowSelectedExecutionAccount(t *testing.T) {
+	h, signedIn := workbenchFixture(t)
+	stubCLIModelDiscovery(t)
+	legacyModels := []domain.CLIModel{{ID: "old-codex"}}
+	if _, err := h.repo.UpdateUserCredentials(signedIn.ID, repo.UserCredentialUpdate{
+		CodexAPIKey: "old-fixture-key", CodexModels: &legacyModels,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	chosen, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(chosen.Close)
+	if err := chosen.PutUser(domain.User{
+		LoginName: signedIn.LoginName, ClaudeCodeAPIKey: "selected-fixture-key",
+		ClaudeCodeModels: []domain.CLIModel{{ID: "selected-model", Name: "Selected"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if u, found := chosen.UserByLoginName(signedIn.LoginName); !found || u.ID != signedIn.ID {
+		t.Fatal("the two stores must use the same ID for the authenticated user")
+	}
+	h.accountStore = chosen.UsersRepo
+	h.engine = engine.NewWithExecutionConfiguration(h.repo, runtime.NewManager(t.TempDir()),
+		h.repo.CatalogRepo, h.repo.CatalogRepo, engine.ExecutionConfiguration{Accounts: chosen.UsersRepo})
+	catalog := &catalogHandlers{deps: h.deps}
+	load := func() (map[string]executorModelCatalog, string) {
+		t.Helper()
+		c, rec := workbenchContext(signedIn, http.MethodGet, "/api/executor-models", &bytes.Buffer{})
+		catalog.executorModels(c)
+		var result map[string]executorModelCatalog
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil ||
+			rec.Header().Get("Cache-Control") != "private, no-store" || strings.Contains(body, "-fixture-key") {
+			t.Fatalf("invalid or cacheable model catalog: status %d", rec.Code)
+		}
+		return result, body
+	}
+	first, body := load()
+	claude := first["claude"]
+	if !claude.Configured || !claude.Personal || len(claude.Models) != 1 || claude.Models[0].ID != "selected-model" ||
+		first["codex"].Configured || first["codex"].Personal || strings.Contains(body, "old-codex") {
+		t.Fatalf("unexpected selected catalog: Claude configured=%t personal=%t models=%d; Codex personal=%t",
+			claude.Configured, claude.Personal, len(claude.Models), first["codex"].Personal)
+	}
+	if _, err := chosen.UpdateUserCredentials(signedIn.ID, repo.UserCredentialUpdate{ClaudeCodeAPIKeyClear: true}); err != nil {
+		t.Fatal(err)
+	}
+	after, body := load()
+	if after["claude"].Configured || after["claude"].Personal || after["codex"].Configured ||
+		after["codex"].Personal || strings.Contains(body, "old-codex") {
+		t.Fatal("selected credential removal must not revive legacy credentials")
+	}
+}
+
 // Role and SOP pickers offer the executors a SOP run can use: a personal key,
 // the platform's shared CodeBuddy Key, or account login on the default runner.
 func TestExecutorModelsConfiguredMatchesRunTimeCredentials(t *testing.T) {

@@ -1,0 +1,109 @@
+{
+  "run": 52371730197,
+  "source_commit": "cedc1289562392ba18a647d46cb92066a6f31472",
+  "coverage_baseline": "49f7fc2628349741831d154f17b7199ef9d791dd",
+  "relay_comparable_additional_statements": 0,
+  "union_with_independently_verified_workspace_and_mysql_scope": 98,
+  "independently_verified": true,
+  "database_relay_jobs": {
+    "relational": {
+      "source_commit": "cedc1289562392ba18a647d46cb92066a6f31472",
+      "run_id": "52371730197",
+      "backend": "relational",
+      "fixture_cleaned": true,
+      "coverage_sha256": "dc74e930526ecdd295c4fd9b5c972e8f45d5a035446176aa054b46b780bf04f1",
+      "suites": {
+        "runner": {
+          "coverage_sha256": "ad695e8e57b6bbb1cad8796b19509483cca861c982b154bac6c5dba6e94149da",
+          "events_sha256": "b150f09bc6705b52e05db86e3f8dbaceca2e296756366a3c65b6afcfc10295d6",
+          "required_cases": {
+            "agentflow/internal/runner": [
+              "TestMantisHubDispatchSendsReviewNotice",
+              "TestMantisPostgresDispatchSendsReviewNotice"
+            ]
+          }
+        },
+        "relay": {
+          "coverage_sha256": "92683e65b27c0659ccb7a150c21d996204eccdbee6bf3bee0eb2f7023551a9c6",
+          "events_sha256": "eb1ab7a1fb36cb7a2f9c15cb0b7380433f1c5abad97e3645aa897423dfeaa803",
+          "required_cases": {
+            "agentflow/internal/httpapi": [
+              "TestHubNotificationRelay_RecoversFromReceiptLoss_AcrossRealHTTPServices",
+              "TestHubNotificationRelay_RecoversFromReceiptLoss_AcrossRealHTTPServices/PostgreSQL",
+              "TestHubNotificationRelay_RecoversFromReceiptLoss_AcrossRealHTTPServices/PostgreSQLHubMySQLPlatform",
+              "TestHubNotificationRelay_RecoversFromReceiptLoss_AcrossRealHTTPServices/SQLite"
+            ],
+            "agentflow/internal/notification": [
+              "TestHubEventNotice_ReplaysOneDelivery_WhenReceiptIsLost",
+              "TestHubReceiptMatchesOnlyTheOriginalSendGeneration"
+            ]
+          }
+        },
+        "mysql": {
+          "coverage_sha256": "acbe8f017b5b33377ec60854aba6504c7782e3a50185b445b09f938a4910837f",
+          "events_sha256": "cd4ff4d821d7d85908d353b331dfb468bab52b248a3e7305363948eacae7c381",
+          "required_cases": {
+            "agentflow/internal/repo": [
+              "TestMySQLBotRetentionPurge",
+              "TestMySQLHubNoticeReplayReadsCommittedReceiptWhileBotConfigIsLocked",
+              "TestMySQLNotificationRetryReceiptSerializes",
+              "TestMySQLNotificationTargetReceipt",
+              "TestMySQLPushTrialReservation",
+              "TestMySQLPushTrialSettlement",
+              "TestMySQLStopBotPreservesOriginalTrialReceipts",
+              "TestMySQLWeComTrialReceipt"
+            ]
+          }
+        }
+      },
+      "job": 161989400388,
+      "artifact_id": 18083625562,
+      "artifact_digest": "sha256:e7c552744d431a4980d6d971537ccc980abb4c2aaae44853cb9708adcf6e7b93",
+      "comparable_additional_statements": 0
+    },
+    "mongodb": {
+      "source_commit": "cedc1289562392ba18a647d46cb92066a6f31472",
+      "run_id": "52371730197",
+      "backend": "mongodb",
+      "fixture_cleaned": true,
+      "coverage_sha256": "7a4657337282adc5a9fe3d531bfc2d64f684a3f2a53514660aa40d80ccad13d3",
+      "suites": {
+        "relay": {
+          "coverage_sha256": "350d2c5d1d030190fdcf4f6381862817da475318b3439bdf1cc3c524bcf0dee4",
+          "events_sha256": "66db31e38d93250a7cd0793b32aff0f46cdf7cfc8187ca31e282342c8d5359a6",
+          "required_cases": {
+            "agentflow/internal/httpapi": [
+              "TestHubNotificationRelay_MongoDBAfterFailover"
+            ]
+          }
+        }
+      },
+      "job": 161989400928,
+      "artifact_id": 18082163682,
+      "artifact_digest": "sha256:a218392553670627acb96695c823c0590064451f1e49d0774bda225b3f64ad84",
+      "comparable_additional_statements": 0
+    },
+    "scylladb": {
+      "source_commit": "cedc1289562392ba18a647d46cb92066a6f31472",
+      "run_id": "52371730197",
+      "backend": "scylladb",
+      "fixture_cleaned": true,
+      "coverage_sha256": "1588bcdeeed9107649f45d9a25493523d37f2d2bfbf637307753fc80b3838d92",
+      "suites": {
+        "relay": {
+          "coverage_sha256": "8656baadac6182d6317dcb9de6edc7fb7e3accac03497b68901327640b255b84",
+          "events_sha256": "7cd2842631e64342ee59dc887737a3a1c07684f3125ee8b356ffaccfc49da5a0",
+          "required_cases": {
+            "agentflow/internal/httpapi": [
+              "TestHubNotificationRelay_ScyllaDBTeam"
+            ]
+          }
+        }
+      },
+      "job": 161989400756,
+      "artifact_id": 18081727746,
+      "artifact_digest": "sha256:d5da5f59dee9f9508b94a40b89c5c56218e4625c1e911b06d9ba425c595311d5",
+      "comparable_additional_statements": 0
+    }
+  }
+}

@@ -850,7 +850,7 @@ jobs:
         with:
           name: mantis-mui-runner-mode-coverage
           path: ${{ runner.temp }}/mui-runner-modes
-      - name: Download the authenticated notification relay profiles
+      - name: Download the live notification relay profiles
         uses: actions/download-artifact@v8
         with:
           pattern: mantis-notification-relay-coverage-*

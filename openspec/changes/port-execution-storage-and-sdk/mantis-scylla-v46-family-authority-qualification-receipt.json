@@ -418,7 +418,7 @@
       "source_commit": "65b61d0c25cb521e4810698840938644202ad66a",
       "source_tree": "1948929f70b36c3ce52de338d69e0122d6f1fe8f",
       "run_id": 52229539759,
-      "verification": "binary_cli_and_isolated_mysql_passed_joint_run_in_progress",
+      "verification": "binary_cli_and_isolated_mysql_passed_joint_restore_failed",
       "scope": "Native CLI target identity flags plus sealed ScyllaDB archive stage, typed apply, independent read, exact rollback and archive abort.",
       "binary_flag_job_id": 161513956021,
       "binary_flag_checks": 16,
@@ -441,6 +441,41 @@
         "materialization_witness": 1,
         "fixture_exit": 0,
         "cleanup_exit": 0
+      },
+      "combined_archive": {
+        "job_id": 161513956021,
+        "artifact_id": 18025605274,
+        "artifact_sha256": "0ca1f340d2d0cd71ccc58b700ff5dcf20fcdf13c5b65c1f63f345ec3f363e481",
+        "checks": {
+          "historical_insight": true,
+          "same_runner": true,
+          "ordinary_runtime": true,
+          "report_directory": true,
+          "report_scope": true,
+          "insight": true,
+          "family_plan": true,
+          "family_runtime": true,
+          "family_return_plan": true,
+          "family_return_archive": true,
+          "family_mysql_authority": true,
+          "family_mysql_rows": false,
+          "family_mysql_stage": false,
+          "family_source_fence": true,
+          "family_runner_history": true,
+          "family_mysql_projection": true,
+          "native_report": true,
+          "scoped_run_census": true,
+          "original_runs": true,
+          "mixed_insight": true,
+          "business_report": true
+        },
+        "fixture_exit": 1,
+        "cleanup_exit": 0,
+        "owned_resources_removed": true,
+        "family_failure_categories": [
+          "typed family restore command apply-scylladb-cutover-family-mysql-rows failed: *exec"
+        ],
+        "diagnosis": "The target fixture omitted the existing 053 artifact ID widening. A native artifact ID is 76 characters and cannot fit in the 64-character legacy column. The published earlier error did not preserve the MySQL error number; the new candidate validates width before mutation and preserves an allowlisted diagnostic."
       }
     },
     "repository_readback_candidate": {
@@ -480,9 +515,35 @@
         "source_commit": "9c5c9b0f0d2aa87b5ce8592f77f5224b8752975a",
         "source_tree": "b44166bacc868a3f15581ece42fc2a9e78c68263",
         "run_id": 52232012118,
-        "verification": "queued",
-        "reason": "Ordinary Runner records represent an absent settled lease with a nil time pointer. The verifier now requires the expected nil value instead of calling IsZero on that pointer."
+        "verification": "isolated_mysql_passed_combined_in_progress",
+        "reason": "Ordinary Runner records represent an absent settled lease with a nil time pointer. The verifier now requires the expected nil value instead of calling IsZero on that pointer.",
+        "isolated_mysql": {
+          "job_id": 161521784284,
+          "artifact_id": 18024094323,
+          "artifact_sha256": "9839199ec6308d08cb221533d6fb5febf74f4a9545026899157de3775a074bb5",
+          "tests": {
+            "TestScyllaFamilyMySQLAuthorityCommandInputs": {
+              "run": 1,
+              "pass": 1
+            },
+            "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate": {
+              "run": 1,
+              "pass": 1
+            }
+          },
+          "nil_pointer_panics": 0,
+          "rows_witness": 1,
+          "fixture_exit": 0,
+          "cleanup_exit": 0
+        }
       }
+    },
+    "native_artifact_width_candidate": {
+      "source_commit": "d7ad6dbe54ad5437a2c7334cad4ad59609a2ebcf",
+      "source_tree": "3adb8737aa419f4d5c8b5da708feaf0e2b686f5e",
+      "run_id": 52233853880,
+      "verification": "in_progress",
+      "scope": "Install the existing 053, 054 and 059 target schema in the fixture, reject undersized text or binary cells before mutation, and verify unmodified 76-character native artifact ID and binary payload with SQL archive readback separately witnessed."
     }
   }
 }

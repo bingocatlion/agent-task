@@ -7,6 +7,8 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 执行器启动、模型选项和凭据提示统一使用选定执行账号。沙箱规则读取选定需求并校验项目归属。旧实现复现同 ID 账号借用旧库凭据、选库沙箱规则失效及凭据提示归属错误。双 SQLite 定向共 7 项各通过两轮，新增鉴权 MySQL 引擎专项待完成。
+  - `47a7f311` 鉴权 MySQL 8.4.13 通过原 48 项仓储契约、15 项应用仓储契约、5 项 HTTP 契约和独立回迁场景。独立核对制品摘要、精确测试清单和两个夹具清理。 [MySQL 回执](mantis-mysql-application-52362377495-receipt.json) [复验作业](https://github.com/bingocatlion/agent-task/actions/runs/52362377495/job/161957353393)
   - 已关闭的原生沙箱直接清理工作区文件。无沙箱句柄的旧运行仍检查继承容器。旧实现可复现原生清理尝试调用不可用的 Docker。修复后，在同一无响应 Docker 环境里原先超时的 6 个回放用例已有 5 项通过，另一项使用旧运行清理路径。在无 Docker 的本地进程环境中，清理与进化回归全部通过，共 108 个通过事件。
   - 进化提案的语义评审在第二轮模型调用和结果写入前重新核对选定项目、LOOP 与账号权限。回执按发起时的提案修订号写入。双 SQLite 用同标识的主库和选定库运行验证换序输入、选定账号、项目撤权、LOOP 归档和晚到结果。六项定向场景分别通过两轮，旧实现复现撤权后继续调用及驳回后仍附结果。
   - `8e69ea45` 已通过真实 MySQL 8.4.13 的 48 项原仓储契约和独立空实例回迁测试。核对账号和项目权限、原子历史写入、只读读回、回滚及无关行保留。两个数据库夹具均已清理。与 `35d3dac0` 整仓基线比较，独立回迁用例命中 83 条此前未覆盖且源码未变的语句。 [真实 MySQL 专项](https://github.com/bingocatlion/agent-task/actions/runs/52343167251/job/161891445026) [验收回执](mantis-mysql-family-authority-52343167251-receipt.json)
@@ -240,6 +242,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - `89514282` 真实 Docker 复验 22 项全部通过，容器清理前后清单一致。与 `49f7fc26` 整仓明细对照，未变源码中新命中 88 条覆盖语句。与真实 MySQL 应用专项按区块合并后为 89 条诊断命中。 [Docker 回执](mantis-docker-52361192891-receipt.json) [复验作业](https://github.com/bingocatlion/agent-task/actions/runs/52361192891/job/161953299156)
   - `8c096c0e` 的真实 Docker 复验通过全部 22 项。已独立核对制品、覆盖明细、测试事件和容器清理。对照 `49f7fc26` 未变更源码，本作业新命中 87 条语句。整仓覆盖率仍待后续同提交汇总。 [Docker 回执](mantis-docker-workspace-52359373674-receipt.json) [复验作业](https://github.com/bingocatlion/agent-task/actions/runs/52359373674/job/161947062038)
   - 扩展 Docker 验收清单至 22 项，纳入预览服务跨会话存活、Runner 预览控制、旧容器重建、工作分支恢复和执行机账号暂存。首轮通过 21 项，唯一失败是旧夹具向非 root 容器的 /usr/local 写标记。已改为通过 /tmp 验证容器内状态共享，并保留非 root 与 /usr/local 禁写断言。独立复核夹具全部清理。 [首轮 Docker 验收](https://github.com/bingocatlion/agent-task/actions/runs/52357764254/job/161941558208)
   - `e79be3c0` ScyllaDB 三机预验通过四轮容量、单节点失效、失去多数派与恢复。两轮候选的服务端新建 p95 为 135.396 ms 与 110.396 ms，p99 为 138.571 ms 与 113.294 ms。400 个原 Run 和 1 个恢复探针经真实 Runner 核对。Runner 已退出，临时凭证已撤销，三个节点的夹具及防火墙规则均已清理。最终发布制品仍需同提交复验。 [三机预验回执](mantis-scylladb-e79be3c0-rf3-preflight-receipt.json)

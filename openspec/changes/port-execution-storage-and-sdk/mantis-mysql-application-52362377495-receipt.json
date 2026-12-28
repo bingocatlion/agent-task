@@ -1,0 +1,44 @@
+{
+  "artifact_id": 18078606639,
+  "artifact_digest": "sha256:cc758961c07b91368ed4b7f105431341ba5f40543ccf0a9f25a70574802c6462",
+  "source_commit": "47a7f31135cd535fa28ebae0d30f590d1f496cb7",
+  "run": 52362377495,
+  "repository_cases": [
+    "TestAnalyticsMultiRepositoryMRCounts",
+    "TestAssistantMessageSendPreference",
+    "TestBusinessDeliveryMetrics",
+    "TestBusinessDomainDeliveryBatchesAndGormColumns",
+    "TestConversationWorkspaceRunsInAnalytics",
+    "TestDeleteIssue",
+    "TestIssueDeletionStatesHistory",
+    "TestMRMergeAnalytics",
+    "TestProjectCredentialStorageAndRotation",
+    "TestProjectTriggerConfigSingleton",
+    "TestProviderUserCredentials",
+    "TestPutSyncedIssuePreservesCurrentLifecycle",
+    "TestScheduleJobDispatchLimitPersistence",
+    "TestScheduleJobExecutionsPruneAndFollowJobDelete",
+    "TestSharedScheduleImmutableVersions"
+  ],
+  "http_cases": [
+    "TestAssistantEffortMySQLRoundTrip",
+    "TestBusinessDomainsPermissionsAndCurrentAttribution",
+    "TestMySQLHTTPPinnedDispatchUsesBatch",
+    "TestMySQLImportTAPDRepositoryBranches",
+    "TestMySQLPreviewDownloadAPI"
+  ],
+  "mysql_version": "8.4.13",
+  "existing_adapter_cases": 48,
+  "isolated_authority": [
+    "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate",
+    "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate/archive_stage_and_rollback"
+  ],
+  "fixture_cleanup": true,
+  "independently_verified": true,
+  "coverage_sha256": "62c87f0bbe445a2e0e31c1287daf16818b79f3c92dd849c8bac9e28961d694b9",
+  "comparable_additional_statements": 1,
+  "coverage_baseline": "49f7fc2628349741831d154f17b7199ef9d791dd",
+  "combined_comparable_statements": 89,
+  "job": 161957353393,
+  "existing_adapter_cases_independently_verified": true
+}

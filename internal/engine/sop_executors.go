@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"agentflow/internal/accountstore"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 	"agentflow/internal/workflowstore"
@@ -30,15 +29,8 @@ type sopExecutorAccess struct {
 
 func (e *Engine) sopExecutorAccess(ec domain.TelemetryContext) sopExecutorAccess {
 	runner, _ := e.executionRunnerDirectory().Runner(ec.ExecutionRunnerID)
-	if accounts := e.executionConfiguration.Accounts; accounts != nil {
-		read := accounts.Identity
-		if configured, ok := accounts.(accountstore.EvaluationAccounts); ok {
-			read = configured.ReadRunEvalAccount
-		}
-		user, found, err := read(ec.ResponsibleUserID)
-		if err != nil || !found || user.ID != ec.ResponsibleUserID {
-			user = domain.User{}
-		}
+	if e.executionConfiguration.Accounts != nil {
+		user, _ := e.executionUser(ec.ResponsibleUserID)
 		return sopExecutorAccess{user: user, runner: runner, usesRunner: ec.ExecutionRunnerID != "", execution: ec}
 	}
 	return sqlSOPExecutorAccess(e.repo, ec, runner)

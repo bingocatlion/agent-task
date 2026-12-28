@@ -880,7 +880,8 @@ jobs:
               http: [
                 "TestAssistantEffortMySQLRoundTrip", "TestBusinessDomainsPermissionsAndCurrentAttribution",
                 "TestMySQLHTTPPinnedDispatchUsesBatch", "TestMySQLImportTAPDRepositoryBranches", "TestMySQLPreviewDownloadAPI"
-              ]
+              ],
+              engine: ["TestMySQLExecutionCredentialsRespectSelectedAccountAuthority"]
             } and
             (.cases | length == 48 and (unique | length == 48) and contains([
               "TestBotBindingMySQLConcurrentConfirmation",

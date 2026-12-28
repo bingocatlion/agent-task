@@ -156,7 +156,7 @@ func sopNativeRunnerSupports(runner domain.Runner, driver string, wf domain.Work
 func (e *Engine) sopSandboxSelection(wf domain.WorkflowDefinition, ec domain.TelemetryContext, repositories []domain.RepositoryContext, input string, choices []domain.SandboxProfile, workspaceSandboxID string) SOPSandboxSelection {
 	project, _ := e.executionProject(ec.ProjectID)
 	task := input
-	if issue, ok := e.repo.Issue(ec.IssueID); ok && issue.ProjectID == ec.ProjectID && ec.ParentRunID == "" {
+	if issue, ok := e.executionIssue(ec.IssueID); ok && issue.ID == ec.IssueID && issue.ProjectID == ec.ProjectID && ec.ParentRunID == "" {
 		// Dispatch also puts repository URLs and checkout instructions into the
 		// run input. The selector only needs the requirement itself.
 		task = strings.Join([]string{issue.Title, issue.Description, issue.Clarification.Summary}, "\n\n")

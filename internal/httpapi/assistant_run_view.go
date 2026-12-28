@@ -144,10 +144,10 @@ func assistantCredentialProblem(text, owner string) *assistantCredentialFix {
 }
 
 func (h *assistantHandlers) assistantRunOwner(run domain.Run) string {
-	if h == nil || h.deps == nil || h.repo == nil || run.ExecutionContext.ResponsibleUserID <= 0 {
+	if h == nil || h.deps == nil || run.ExecutionContext.ResponsibleUserID <= 0 {
 		return ""
 	}
-	if user, ok := h.repo.User(run.ExecutionContext.ResponsibleUserID); ok {
+	if user, ok := h.identity(run.ExecutionContext.ResponsibleUserID); ok && user.ID == run.ExecutionContext.ResponsibleUserID {
 		return strings.TrimSpace(user.LoginName)
 	}
 	return ""

@@ -24,6 +24,10 @@ func resolveCodeBuddyCredential(s *repo.Store, userID int64) runtime.CodeBuddyCr
 	if !ok {
 		return runtime.CodeBuddyCredential{}
 	}
+	return codeBuddyCredentialForUser(s, user)
+}
+
+func codeBuddyCredentialForUser(s *repo.Store, user domain.User) runtime.CodeBuddyCredential {
 	if strings.TrimSpace(user.CodeBuddyAPIKey) != "" {
 		return runtime.CodeBuddyUserCredential(user)
 	}

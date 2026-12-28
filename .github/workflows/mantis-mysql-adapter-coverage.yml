@@ -83,6 +83,7 @@ jobs:
         TestMySQLHTTPPinnedDispatchUsesBatch
         TestMySQLImportTAPDRepositoryBranches
         TestMySQLPreviewDownloadAPI
+      APP_ENGINE_CASE: TestMySQLExecutionCredentialsRespectSelectedAccountAuthority
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -218,6 +219,13 @@ jobs:
           go test -mod=readonly -p=2 ./internal/httpapi -count=1 -timeout=5m -json -parallel=1 \
             -run "^($application_http_pattern)$" -covermode=set -coverpkg=agentflow/internal/... \
             -coverprofile="$output/application-http.cover" >"$output/application-http.jsonl" || status=$?
+
+          create_fixture_schema mantis_test_execution_model_accounts
+          initialize_fixture_schema mantis_test_execution_model_accounts
+          export MANTIS_TEST_MYSQL_EXECUTION_ACCOUNTS_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          go test -mod=readonly -p=2 ./internal/engine -count=1 -timeout=3m -json \
+            -run "^$APP_ENGINE_CASE$" -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$output/application-engine.cover" >"$output/application-engine.jsonl" || status=$?
           rm -f "$init_dir/main.go"
           rmdir "$init_dir"
 
@@ -258,7 +266,8 @@ jobs:
           family_events = root / "family-authority.jsonl"
           repo_events = root / "application-repository.jsonl"
           http_events = root / "application-http.jsonl"
-          event_files = sorted(set(root.glob("*.jsonl")) - {family_events, repo_events, http_events})
+          engine_events = root / "application-engine.jsonl"
+          event_files = sorted(set(root.glob("*.jsonl")) - {family_events, repo_events, http_events, engine_events})
           assert len(event_files) == 8
           for raw in chain.from_iterable(path.read_text().splitlines() for path in event_files):
               event = json.loads(raw)
@@ -282,6 +291,7 @@ jobs:
           for name, log, pkg, plan in (
               ("repository", repo_events, "agentflow/internal/repo", "APP_REPOSITORY_PLAN"),
               ("http", http_events, "agentflow/internal/httpapi", "APP_HTTP_PLAN"),
+              ("engine", engine_events, "agentflow/internal/engine", "APP_ENGINE_CASE"),
           ):
               cases = set(os.environ[plan].split())
               required = cases | ({case + "/mysql" for case in cases - direct_mysql} if name == "repository" else set())
@@ -322,7 +332,7 @@ jobs:
           assert proof_markers == {"isolated_authority", "typed_apply_readback_and_rollback"}
           profile = root / "mysql-adapter.cover"
           profile_inputs = sorted(root.glob("*.cover"))
-          assert len(profile_inputs) == 11
+          assert len(profile_inputs) == 12
           statements = {}
           counters = {}
           for shard in profile_inputs:

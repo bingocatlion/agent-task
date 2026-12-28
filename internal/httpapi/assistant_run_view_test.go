@@ -7,7 +7,58 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 )
+
+func TestAssistantRunCredentialHintUsesSelectedOwner(t *testing.T) {
+	open := func() *repo.Store {
+		t.Helper()
+		store, err := repo.OpenTest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(store.Close)
+		return store
+	}
+	primary, selected := open(), open()
+	const ownerID = 414
+	if err := primary.PutUser(domain.User{ID: ownerID, LoginName: "primary-run-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := selected.PutUser(domain.User{ID: ownerID, LoginName: "selected-run-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	run := diagnosisTestRun()
+	run.ExecutionContext.ResponsibleUserID = ownerID
+	raw, err := json.Marshal(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherSelected := open()
+	for _, test := range []struct {
+		name, want string
+		store      *repo.Store
+	}{
+		{"legacy default", "primary-run-owner", nil},
+		{"selected account", "selected-run-owner", selected},
+		{"missing selected account", "", otherSelected},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			d := &deps{repo: primary}
+			if test.store != nil {
+				d.accountStore = test.store.UsersRepo
+			}
+			h := &assistantHandlers{deps: d}
+			var view assistantRunView
+			if err := json.Unmarshal(h.assistantRunResult("runs_get", raw), &view); err != nil {
+				t.Fatal(err)
+			}
+			if len(view.Problems) == 0 || view.Problems[0].Credential == nil || view.Problems[0].Credential.Owner != test.want {
+				t.Fatal("credential hint identified an owner outside the selected account store")
+			}
+		})
+	}
+}
 
 func diagnosisTestRun() domain.Run {
 	prompt := strings.Repeat("节点任务说明，", 400)

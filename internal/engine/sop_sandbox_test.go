@@ -11,6 +11,40 @@ import (
 	"agentflow/internal/runtime"
 )
 
+func TestSOPSandboxSelectionReadsSelectedRequirement(t *testing.T) {
+	e, primary := retryEngine(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	const projectID = "platform"
+	const issueID = "sandbox-selected-requirement"
+	if err := primary.PutIssue(domain.Issue{ID: issueID, ProjectID: projectID, Title: "old-primary-requirement"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, owner, parent, want string
+	}{
+		{"selected root issue", projectID, "", "selected title\n\nselected description\n\nselected summary"},
+		{"foreign selected issue", "foreign-project", "", "frozen input"},
+		{"nested node input", projectID, "parent-run", "frozen input"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := selected.PutIssue(domain.Issue{ID: issueID, ProjectID: test.owner, Title: "selected title", Description: "selected description", Clarification: domain.ClarificationAssessment{Summary: "selected summary"}}); err != nil {
+				t.Fatal(err)
+			}
+			e.executionConfiguration.Issues = selected.IssuesRepo
+			selection := e.sopSandboxSelection(domain.WorkflowDefinition{ProjectID: projectID}, domain.TelemetryContext{
+				ProjectID: projectID, IssueID: issueID, ParentRunID: test.parent,
+			}, nil, "frozen input", []domain.SandboxProfile{{ID: "safe-local"}}, "")
+			if selection.Task != test.want {
+				t.Fatal("sandbox selection did not use the authorized requirement scope")
+			}
+		})
+	}
+}
+
 func TestAutomaticSOPSandboxRunsSelectedToolchain(t *testing.T) {
 	if !runtime.NativeSandboxAvailable(domain.SandboxDriverNative) {
 		t.Skip("native sandbox unavailable")

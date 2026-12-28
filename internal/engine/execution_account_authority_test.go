@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package engine
+
+import (
+	"errors"
+	"net"
+	"os"
+	"testing"
+
+	"agentflow/internal/accountstore"
+	"agentflow/internal/domain"
+	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
+
+	"github.com/go-sql-driver/mysql"
+)
+
+type selectedAccountReadFixture struct {
+	accountstore.Store
+	user domain.User
+	err  error
+}
+
+func (fixture selectedAccountReadFixture) ReadRunEvalAccount(int64) (domain.User, bool, error) {
+	return fixture.user, true, fixture.err
+}
+
+func TestExecutionCredentialsRespectSelectedAccountAuthority(t *testing.T) {
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	testSelectedExecutionAccountAuthority(t, selected)
+}
+
+func TestMySQLExecutionCredentialsRespectSelectedAccountAuthority(t *testing.T) {
+	dsn := os.Getenv("MANTIS_TEST_MYSQL_EXECUTION_ACCOUNTS_DSN")
+	if dsn == "" {
+		t.Skip("isolated loopback MySQL execution account database required")
+	}
+	config, err := mysql.ParseDSN(dsn)
+	if err != nil || config.Net != "tcp" || config.DBName != "mantis_test_execution_model_accounts" {
+		t.Fatal("execution account test requires the dedicated MySQL fixture")
+	}
+	if host, _, err := net.SplitHostPort(config.Addr); err != nil || host != "127.0.0.1" {
+		t.Fatal("execution account test requires a loopback MySQL fixture")
+	}
+	selected, err := repo.Open(dsn)
+	if err != nil {
+		t.Fatalf("cannot open disposable MySQL account database (%T)", err)
+	}
+	t.Cleanup(selected.Close)
+	testSelectedExecutionAccountAuthority(t, selected)
+}
+
+func testSelectedExecutionAccountAuthority(t *testing.T, selected *repo.Store) {
+	t.Helper()
+	open := func() *repo.Store {
+		t.Helper()
+		store, err := repo.OpenTest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(store.Close)
+		return store
+	}
+	primary := open()
+	const ownerID = 429
+	const host = "github.com"
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner := domain.User{ID: ownerID, StaffID: 429, LoginName: "execution-owner"}
+	must(primary.PutUser(owner))
+	must(selected.PutUser(owner))
+	_, err := primary.UpdateUserCredentials(ownerID, repo.UserCredentialUpdate{
+		CodeBuddyAPIKey: "primary-codebuddy-fixture", CodexAPIKey: "primary-codex-fixture", ClaudeCodeAPIKey: "primary-claude-fixture",
+	})
+	must(err)
+	_, err = selected.UpdateUserCredentials(ownerID, repo.UserCredentialUpdate{
+		CodeBuddyAPIKey: "selected-codebuddy-fixture", CodexAPIKey: "selected-codex-fixture", ClaudeCodeAPIKey: "selected-claude-fixture",
+		AgentCLICredentials: map[string]repo.AgentCLICredentialUpdate{runtime.AgentCLIKimi: {APIKey: "selected-kimi-fixture"}},
+	})
+	must(err)
+	must(primary.SaveGitHTTPCredential(ownerID, "", domain.GitHTTPCredentialSecret{
+		GitHTTPCredential: domain.GitHTTPCredential{Host: host, Platform: domain.GitPlatformGitHub}, Token: "fixture-git-link",
+	}))
+	e := NewWithExecutionConfiguration(primary, runtime.NewManager(t.TempDir()), nil, nil, ExecutionConfiguration{Accounts: selected.UsersRepo})
+	run := domain.Run{ExecutionContext: domain.TelemetryContext{ResponsibleUserID: ownerID, ProjectID: "welcome"}}
+	got := e.resolveRunCredentials(run)
+	if got.CodeBuddy.APIKey != "selected-codebuddy-fixture" || got.CodeBuddy.Sponsored || got.Codex.APIKey != "selected-codex-fixture" ||
+		got.ClaudeCode.APIKey != "selected-claude-fixture" || got.AgentCLI[runtime.AgentCLIKimi].APIKey != "selected-kimi-fixture" {
+		t.Fatal("execution did not load the selected account's personal providers")
+	}
+	if got.GitHTTPCredentials[host].Token != "fixture-git-link" {
+		t.Fatal("execution lost the existing Git credential for the verified same owner")
+	}
+	replay := run
+	replay.ExecutionContext.Purpose = domain.RunPurposeEvolutionReplay
+	got = e.resolveRunCredentials(replay)
+	if got.Codex.APIKey != "selected-codex-fixture" || len(got.GitHTTPCredentials)+len(got.Extra)+len(got.MCPServers) != 0 {
+		t.Fatal("replay did not isolate selected model credentials from side-effect credentials")
+	}
+
+	_, err = selected.UpdateUserCredentials(ownerID, repo.UserCredentialUpdate{CodexAPIKeyClear: true, CodeBuddyAPIKeyClear: true})
+	must(err)
+	got = e.resolveRunCredentials(run)
+	access := e.sopExecutorAccess(run.ExecutionContext)
+	if got.Codex.APIKey != "" || got.CodeBuddy.APIKey != "" || got.CodeBuddy.Sponsored || access.hasCredential("codex") || access.hasCredential("codebuddy") {
+		t.Fatal("execution or model selection restored a cleared key from the primary account")
+	}
+	other := owner
+	other.LoginName = "same-id-different-account"
+	other.CodexAPIKey = "other-selected-provider-fixture"
+	table := []struct {
+		name     string
+		accounts ExecutionConfiguration
+		wantKey  string
+	}{
+		{"same numeric ID with different login", ExecutionConfiguration{Accounts: selectedAccountReadFixture{user: other}}, other.CodexAPIKey},
+		{"provider read failure", ExecutionConfiguration{Accounts: selectedAccountReadFixture{user: owner, err: errors.New("fixture unavailable")}}, ""},
+		{"wrong provider identity", ExecutionConfiguration{Accounts: selectedAccountReadFixture{user: domain.User{ID: ownerID + 1, CodexAPIKey: "wrong-id-fixture"}}}, ""},
+		{"selected account is missing", ExecutionConfiguration{Accounts: open().UsersRepo}, ""},
+	}
+	for _, test := range table {
+		t.Run(test.name, func(t *testing.T) {
+			e.executionConfiguration = test.accounts
+			got := e.resolveRunCredentials(run)
+			if got.Codex.APIKey != test.wantKey || got.CodeBuddy.APIKey != "" || len(got.GitHTTPCredentials)+len(got.GitSSHKeys)+len(got.Extra)+len(got.MCPServers) != 0 {
+				t.Fatal("execution used credentials from an unverified primary identity")
+			}
+		})
+	}
+	// Identity-only adapters can identify an owner, while provider secrets
+	// stay on the authenticated provider-account interface.
+	e.executionConfiguration.Accounts = struct{ accountstore.Store }{selected.UsersRepo}
+	got = e.resolveRunCredentials(run)
+	if got.ClaudeCode.APIKey != "" || len(got.AgentCLI) != 0 || got.GitHTTPCredentials[host].Token != "fixture-git-link" {
+		t.Fatal("an identity-only adapter either yielded provider secrets or lost the verified legacy link")
+	}
+}

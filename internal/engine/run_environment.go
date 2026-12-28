@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"agentflow/internal/accountstore"
 	"agentflow/internal/domain"
 	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
@@ -217,18 +218,32 @@ func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
 		return runtime.RunCredentials{}
 	}
 	userID := run.ExecutionContext.ResponsibleUserID
-	credentials := runtime.RunCredentials{
-		CodeBuddy: resolveCodeBuddyCredential(e.repo, userID),
-	}
-	if user, ok := e.repo.User(userID); ok {
+	user, found := e.executionUser(userID)
+	var credentials runtime.RunCredentials
+	if found {
+		if e.executionConfiguration.Accounts == nil {
+			credentials.CodeBuddy = codeBuddyCredentialForUser(e.repo, user)
+		} else {
+			credentials.CodeBuddy = runtime.CodeBuddyUserCredential(user)
+		}
 		credentials.Codex = runtime.ProviderCredential{APIKey: user.CodexAPIKey, BaseURL: user.CodexBaseURL}
 		credentials.ClaudeCode = runtime.ProviderCredential{APIKey: user.ClaudeCodeAPIKey, BaseURL: user.ClaudeCodeBaseURL}
 		credentials.AgentCLI = runtime.AgentCLIUserCredentials(user)
 	}
 	// Replay only receives the model credentials required to produce output.
 	// Do not resolve deployment extras, Git credentials or project/personal MCPs.
-	if run.ExecutionContext.IsEvolutionReplay() {
+	if run.ExecutionContext.IsEvolutionReplay() || e.repo == nil {
 		return credentials
+	}
+	if e.executionConfiguration.Accounts != nil {
+		// Git and other legacy credentials still use primary account IDs. A
+		// numeric ID alone does not authorize reading those credentials.
+		primary, exists, err := e.repo.UsersRepo.Identity(userID)
+		login := accountstore.CanonicalLogin(user.LoginName)
+		if !found || err != nil || !exists || primary.ID != userID || login == "" ||
+			primary.StaffID != user.StaffID || accountstore.CanonicalLogin(primary.LoginName) != login {
+			return credentials
+		}
 	}
 	credentials.GitHTTPCredentials = e.repo.GitHTTPCredentialSecrets(context.Background(), userID)
 	credentials.Extra = runtime.ExtraRunCredentials(userID)

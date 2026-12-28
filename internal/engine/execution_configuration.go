@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"agentflow/internal/accountstore"
 	"agentflow/internal/assetstore"
 	"agentflow/internal/domain"
 	"agentflow/internal/projectcredentialstore"
@@ -106,6 +107,31 @@ func (e *Engine) executionIssue(id string) (domain.Issue, bool) {
 		return e.repo.Issue(id)
 	}
 	return domain.Issue{}, false
+}
+
+func (e *Engine) executionUser(id int64) (domain.User, bool) {
+	if id <= 0 {
+		return domain.User{}, false
+	}
+	accounts := e.executionConfiguration.Accounts
+	if accounts == nil {
+		if e.repo != nil {
+			return e.repo.User(id)
+		}
+		return domain.User{}, false
+	}
+	if providerAccounts, ok := accounts.(accountstore.EvaluationAccounts); ok {
+		user, found, err := providerAccounts.ReadRunEvalAccount(id)
+		if err == nil && found && user.ID == id {
+			return user, true
+		}
+		return domain.User{}, false
+	}
+	identity, found, err := accounts.Identity(id)
+	if err != nil || !found || identity.ID != id {
+		return domain.User{}, false
+	}
+	return domain.User{ID: identity.ID, StaffID: identity.StaffID, LoginName: identity.LoginName}, true
 }
 
 func (e *Engine) executionRepositories() repositorystore.Reader {

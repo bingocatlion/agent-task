@@ -1,0 +1,56 @@
+{
+  "source_commit": "1ee49f8413c70a5f2934aad47032cb9b1e34ea0e",
+  "run": 52366268356,
+  "job": 161970626332,
+  "artifact_id": 18080502388,
+  "artifact_digest": "sha256:81c09f3b339b75866fe850866d910a70a3139e04910f2fc0452ebe037158cb6c",
+  "mysql_version": "8.4.13",
+  "mysql_image": "mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5",
+  "coverage_sha256": "9b3194a0ae2ed9e7e72ed523a69d37234eec9c9e153639e0b47fb0ab97abde08",
+  "independently_verified": true,
+  "fixture_cleanup": true,
+  "existing_adapter_cases": 48,
+  "application_contracts": {
+    "repository": [
+      "TestAnalyticsMultiRepositoryMRCounts",
+      "TestAssistantMessageSendPreference",
+      "TestBusinessDeliveryMetrics",
+      "TestBusinessDomainDeliveryBatchesAndGormColumns",
+      "TestConversationWorkspaceRunsInAnalytics",
+      "TestDeleteIssue",
+      "TestIssueDeletionStatesHistory",
+      "TestMRMergeAnalytics",
+      "TestProjectCredentialStorageAndRotation",
+      "TestProjectTriggerConfigSingleton",
+      "TestProviderUserCredentials",
+      "TestPutSyncedIssuePreservesCurrentLifecycle",
+      "TestScheduleJobDispatchLimitPersistence",
+      "TestScheduleJobExecutionsPruneAndFollowJobDelete",
+      "TestSharedScheduleImmutableVersions"
+    ],
+    "http": [
+      "TestAssistantEffortMySQLRoundTrip",
+      "TestBusinessDomainsPermissionsAndCurrentAttribution",
+      "TestMySQLHTTPPinnedDispatchUsesBatch",
+      "TestMySQLImportTAPDRepositoryBranches",
+      "TestMySQLPreviewDownloadAPI"
+    ],
+    "engine": [
+      "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority"
+    ]
+  },
+  "engine_cases": [
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/same_numeric_ID_with_different_login",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/provider_read_failure",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/wrong_provider_identity",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/selected_account_is_missing"
+  ],
+  "isolated_authority": [
+    "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate",
+    "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate/archive_stage_and_rollback"
+  ],
+  "coverage_baseline": "49f7fc2628349741831d154f17b7199ef9d791dd",
+  "comparable_engine_additional_statements": 0,
+  "comparable_application_additional_statements": 1
+}

@@ -8,7 +8,7 @@
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
   - 会话结束后的 PR/MR 登记沿用工作区使用的执行库账号、Git 令牌和主机授权。向提供方查询及写回前复核当前账号和项目权限。原实现可复现查询旧库令牌与丢失项目权限后仍访问提供方。四项回归及五个拒绝子场景各通过两轮，涵盖 GitHub、GitLab、令牌撤销和过期、提供方变更、同 ID 错账号及项目撤权。
-  - 执行器启动、模型选项和凭据提示统一使用选定执行账号。沙箱规则读取选定需求并校验项目归属。旧实现复现同 ID 账号借用旧库凭据、选库沙箱规则失效及凭据提示归属错误。双 SQLite 定向共 7 项各通过两轮，新增鉴权 MySQL 引擎专项待完成。
+  - 执行器启动、模型选项和凭据提示统一使用选定执行账号。沙箱规则读取选定需求并校验项目归属。旧实现复现同 ID 账号借用旧库凭据、选库沙箱规则失效及凭据提示归属错误。双 SQLite 定向共 7 项各通过两轮。鉴权 MySQL 8.4.13 复验保留原 48 项及 20 项应用契约，并通过新增引擎契约与四个子场景。已复算 12 份合并覆盖率明细并核对两个夹具清理。 [MySQL 回执](mantis-mysql-application-52366268356-receipt.json) [引擎复验](https://github.com/bingocatlion/agent-task/actions/runs/52366268356/job/161970626332)
   - `47a7f311` 鉴权 MySQL 8.4.13 通过原 48 项仓储契约、15 项应用仓储契约、5 项 HTTP 契约和独立回迁场景。独立核对制品摘要、精确测试清单和两个夹具清理。 [MySQL 回执](mantis-mysql-application-52362377495-receipt.json) [复验作业](https://github.com/bingocatlion/agent-task/actions/runs/52362377495/job/161957353393)
   - 已关闭的原生沙箱直接清理工作区文件。无沙箱句柄的旧运行仍检查继承容器。旧实现可复现原生清理尝试调用不可用的 Docker。修复后，在同一无响应 Docker 环境里原先超时的 6 个回放用例已有 5 项通过，另一项使用旧运行清理路径。在无 Docker 的本地进程环境中，清理与进化回归全部通过，共 108 个通过事件。
   - 进化提案的语义评审在第二轮模型调用和结果写入前重新核对选定项目、LOOP 与账号权限。回执按发起时的提案修订号写入。双 SQLite 用同标识的主库和选定库运行验证换序输入、选定账号、项目撤权、LOOP 归档和晚到结果。六项定向场景分别通过两轮，旧实现复现撤权后继续调用及驳回后仍附结果。
@@ -243,6 +243,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - `351fb260` 沙箱作业首轮 23 项通过，续期隔离矩阵 8 个场景通过 6 个。Codex 与 Claude Code 的 Docker 对话都在夹具安装阶段失败，容器 root 无法读取任务账号的私有挂载。已改为通过标准输入装入该测试脚本，保留沙箱原权限。核对容器清理及主机命名空间设置恢复。 [首轮回执](mantis-docker-52366844565-failure-receipt.json) [首轮作业](https://github.com/bingocatlion/agent-task/actions/runs/52366844565/job/161972587396)
   - `89514282` 真实 Docker 复验 22 项全部通过，容器清理前后清单一致。与 `49f7fc26` 整仓明细对照，未变源码中新命中 88 条覆盖语句。与真实 MySQL 应用专项按区块合并后为 89 条诊断命中。 [Docker 回执](mantis-docker-52361192891-receipt.json) [复验作业](https://github.com/bingocatlion/agent-task/actions/runs/52361192891/job/161953299156)
   - `8c096c0e` 的真实 Docker 复验通过全部 22 项。已独立核对制品、覆盖明细、测试事件和容器清理。对照 `49f7fc26` 未变更源码，本作业新命中 87 条语句。整仓覆盖率仍待后续同提交汇总。 [Docker 回执](mantis-docker-workspace-52359373674-receipt.json) [复验作业](https://github.com/bingocatlion/agent-task/actions/runs/52359373674/job/161947062038)
   - 扩展 Docker 验收清单至 22 项，纳入预览服务跨会话存活、Runner 预览控制、旧容器重建、工作分支恢复和执行机账号暂存。首轮通过 21 项，唯一失败是旧夹具向非 root 容器的 /usr/local 写标记。已改为通过 /tmp 验证容器内状态共享，并保留非 root 与 /usr/local 禁写断言。独立复核夹具全部清理。 [首轮 Docker 验收](https://github.com/bingocatlion/agent-task/actions/runs/52357764254/job/161941558208)

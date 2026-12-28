@@ -1,0 +1,50 @@
+{
+  "run": 52366844565,
+  "job": 161972587396,
+  "source_commit": "351fb260a7558335fed06b1bb1fe5a564c0d0f34",
+  "artifact_id": 18078774696,
+  "artifact_digest": "sha256:a2da71d5c08fbf6b593d0b5644fd3829cd4b9efbd126b9e9a6fb3c533715ba15",
+  "coverage_sha256": "8bae9274ecfd46e8b597a5d21212eb47f04dcb9b7e41da87fa6b26265aeeb8a1",
+  "status": "failed",
+  "passed_top_level_cases": [
+    "TestAntigravityRunnerLoginReusesAgentPrivateHome",
+    "TestConversationWorkspaceOpenPreparesRunnerBeforeListing",
+    "TestConversationWorkspaceOpensBindsAndIsReused",
+    "TestDeletingConversationRemovesItsWorkspace",
+    "TestDockerSOPUsesCLIExecutableByTaskUser",
+    "TestDockerSandboxNativeOwner",
+    "TestDockerSandboxResourceLimitsOnLiveDaemon",
+    "TestDockerWorkspacePreviewServiceOutlivesConversation",
+    "TestDockerWorkspaceRecoversExternallyStoppedOrRemovedContainer",
+    "TestDockerWorkspaceRecreatesLegacyMaskedContainer",
+    "TestDockerWorkspaceScriptPreservesNonRootUser",
+    "TestDockerWorkspaceScriptsAndAgentsShareEnvironment",
+    "TestPersonalWorkspaceDockerWritesAndPublishes",
+    "TestPrepareRepositoryRetainsCreatedWorkBranch",
+    "TestRoleDeliverablesAreCollectedWhenTheDispatchEnds",
+    "TestRunnerDockerWorkspaceControlsPreviewService",
+    "TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount",
+    "TestRunnerWorkspacePreviewRequiresReusableFrozenSandbox",
+    "TestSOPReusesConversationCheckoutInDocker",
+    "TestSOPReusesRunnerConversationCheckoutInDocker",
+    "TestWorkspacePreparationRefreshesIdleLegacyDocker",
+    "TestWorkspaceTerminalDockerBashPromptAndTabCompletion",
+    "TestWorkspaceTerminalDockerRealPTY"
+  ],
+  "passed_managed_login_paths": [
+    "TestManagedLoginRuntimePaths/claude-code/docker/sop",
+    "TestManagedLoginRuntimePaths/claude-code/native/conversation",
+    "TestManagedLoginRuntimePaths/claude-code/native/sop",
+    "TestManagedLoginRuntimePaths/codex/docker/sop",
+    "TestManagedLoginRuntimePaths/codex/native/conversation",
+    "TestManagedLoginRuntimePaths/codex/native/sop"
+  ],
+  "failed_managed_login_paths": [
+    "TestManagedLoginRuntimePaths/claude-code/docker/conversation",
+    "TestManagedLoginRuntimePaths/codex/docker/conversation"
+  ],
+  "failure_phase": "fixture install reads private workspace using container root with dropped capabilities",
+  "fixture_cleanup": true,
+  "native_user_namespace_setting_restored": true,
+  "independently_verified": true
+}

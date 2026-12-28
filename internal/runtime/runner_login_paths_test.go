@@ -45,7 +45,8 @@ func TestManagedLoginRuntimePaths(t *testing.T) {
 						t.Fatal(err)
 					}
 					fixturePath := filepath.Join(workspace, "fake-cli")
-					if err := os.WriteFile(fixturePath, []byte("#!/usr/bin/env python3\n"+managedAuthCLIFixture), 0755); err != nil {
+					fixture := "#!/usr/bin/env python3\n" + managedAuthCLIFixture
+					if err := os.WriteFile(fixturePath, []byte(fixture), 0755); err != nil {
 						t.Fatal(err)
 					}
 					override := "AGENTFLOW_CODEX_BIN"
@@ -83,8 +84,11 @@ func TestManagedLoginRuntimePaths(t *testing.T) {
 									release()
 									return nil, nil, err
 								}
-								// Install only this harmless fixture in the disposable container.
-								out, err := exec.CommandContext(ctx, "docker", "exec", "--user", "0:0", docker.name, "cp", "/workspace/fake-cli", "/usr/local/bin/"+conversationBinary(provider)).CombinedOutput()
+								// Root installs the fixture without reading the task user's private mount.
+								install := exec.CommandContext(ctx, "docker", "exec", "-i", "--user", "0:0", docker.name,
+									"sh", "-ec", `cat >"$1" && chmod 0755 "$1"`, "install-fixture", "/usr/local/bin/"+conversationBinary(provider))
+								install.Stdin = strings.NewReader(fixture)
+								out, err := install.CombinedOutput()
 								if err != nil {
 									release()
 									return nil, nil, fmt.Errorf("fixture install: %w: %s", err, out)

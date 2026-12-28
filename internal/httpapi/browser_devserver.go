@@ -164,7 +164,7 @@ func (h *browserHandlers) proxyDevServer(c *gin.Context, runID string, port int,
 // drive its workspace; otherwise it answers the request itself.
 func (h *browserHandlers) devServerRun(c *gin.Context, runID string) (domain.Run, bool) {
 	r := c.Request
-	run, ok := h.repo.RunState(runID)
+	run, ok := h.executionRunState(runID)
 	if !ok {
 		devServerFail(c, http.StatusNotFound, "运行不存在", false)
 		return domain.Run{}, false

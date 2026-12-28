@@ -39,6 +39,13 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** a missing selected account leaves the request in the existing credentials error path without calling a model
 - **AND** only a report committed through the report tool is accepted, and the returned report redacts the model credentials used for the request
 
+#### Scenario: Open a run browser and development preview from the selected execution backend
+
+- **WHEN** the execution workbench opens a run browser or a development preview
+- **THEN** browser operations and WebSocket state refresh read the Run from the selected execution store
+- **AND** workspace control and development preview use that Run's project membership in the selected execution store
+- **AND** a Run present only in another store is unavailable, and use of the preview updates the selected workspace's activity time
+
 #### Scenario: Save a Runner runtime preference in the selected backend
 
 - **WHEN** the current owner enables or disables a reported CLI, sets its authentication mode, or changes both settings together

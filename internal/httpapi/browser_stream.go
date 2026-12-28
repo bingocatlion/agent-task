@@ -59,7 +59,7 @@ type browserStream struct {
 // frames; text messages carry the remaining state or an operation error. The
 // panel sends BrowserRequest JSON for input and navigation.
 func (h *browserHandlers) stream(c *gin.Context) {
-	run, ok := h.repo.RunState(c.Param("id"))
+	run, ok := h.executionRunState(c.Param("id"))
 	if !ok {
 		c.JSON(404, gin.H{"error": "运行不存在"})
 		return
@@ -296,7 +296,7 @@ func (s *browserStream) currentRun(force bool) domain.Run {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if force || time.Since(s.runAt) > browserStreamRunRefresh {
-		if run, ok := s.h.repo.RunState(s.runID); ok {
+		if run, ok := s.h.executionRunState(s.runID); ok {
 			s.run = run
 		}
 		s.runAt = time.Now()

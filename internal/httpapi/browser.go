@@ -35,7 +35,7 @@ func browserRequestIsReadOnly(req domain.BrowserRequest) bool {
 const browserTouchInterval = time.Minute
 
 func (h *browserHandlers) browser(c *gin.Context) {
-	run, ok := h.repo.RunState(c.Param("id"))
+	run, ok := h.executionRunState(c.Param("id"))
 	if !ok {
 		c.JSON(404, gin.H{"error": "运行不存在"})
 		return
@@ -148,7 +148,7 @@ func (h *browserHandlers) canControl(r *http.Request, run domain.Run, userID int
 	if h.isPlatformAdmin(r) {
 		return true
 	}
-	project, ok := h.repo.Project(run.ExecutionContext.ProjectID)
+	project, ok := h.executionProject(run.ExecutionContext.ProjectID)
 	if !ok {
 		return false
 	}

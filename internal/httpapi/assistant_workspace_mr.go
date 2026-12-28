@@ -108,6 +108,17 @@ func (h *assistantHandlers) registerTurnDeliveries(ctx context.Context, s *Agent
 	if len(hosts) == 0 {
 		return ""
 	}
+	mayRegister := func() bool {
+		if h.gitHTTPS != nil {
+			if _, current := h.workspaceGitAccount(s.UserID, s.User.LoginName); !current {
+				return false
+			}
+		}
+		return h.speakerProjectWriter(s.ProjectID, s.User, s.UserID)
+	}
+	if !mayRegister() {
+		return ""
+	}
 	runID := s.conversationWorkspace()
 	run, ok := h.executionRunState(runID)
 	if runID == "" || !ok || run.ExecutionContext.ProjectID != s.ProjectID || (!run.IsWorkspace() && run.ExecutionContext.IssueID == "") {
@@ -141,16 +152,17 @@ func (h *assistantHandlers) registerTurnDeliveries(ctx context.Context, s *Agent
 	if len(heads) == 0 || len(repos) == 0 {
 		return ""
 	}
-	client := gitHostClient(h.repo.PlatformGitHTTPSAddresses)
+	hostLookup := h.gitHTTPSHostLookup()
+	client := gitHostClient(hostLookup)
 	pulls := []workspacePull{}
 	for _, host := range sortedKeys(repos) {
-		cred, ok := h.repo.GitHTTPCredentialForHost(ctx, s.UserID, host)
-		if !ok || cred.Token == "" {
+		cred, ok := h.workspaceGitHTTPCredential(ctx, s.UserID, host)
+		if !ok || cred.Token == "" || cred.Platform != hosts[host] {
 			continue
 		}
 		var found []workspacePull
 		if cred.Platform == domain.GitPlatformGitLab {
-			found, err = h.workspaceMergeRequests(ctx, client, cred, repos[host], heads, run.CreatedAt)
+			found, err = workspaceMergeRequests(ctx, client, hostLookup, cred, repos[host], heads, run.CreatedAt)
 		} else {
 			found, err = workspacePulls(ctx, client, cred, repos[host], heads, run.CreatedAt)
 		}
@@ -185,7 +197,7 @@ func (h *assistantHandlers) registerTurnDeliveries(ctx context.Context, s *Agent
 		fresh = append(fresh, p)
 		linksByKey[key] = p.link()
 	}
-	if len(fresh) == 0 {
+	if len(fresh) == 0 || !mayRegister() {
 		return ""
 	}
 	gateway := &agentToolGateway{deps: h.deps}
@@ -316,8 +328,8 @@ func workspacePulls(ctx context.Context, client *http.Client, cred domain.GitHTT
 
 // workspaceMergeRequests is workspacePulls for GitLab: MRs in repos
 // (group/…/repo) the token's user authored since the given time.
-func (h *assistantHandlers) workspaceMergeRequests(ctx context.Context, client *http.Client, cred domain.GitHTTPCredentialSecret, repos []string, heads map[string]bool, since time.Time) ([]workspacePull, error) {
-	approvedAddresses, err := h.repo.PlatformGitHTTPSAddresses(ctx, cred.Host)
+func workspaceMergeRequests(ctx context.Context, client *http.Client, hostLookup gitegress.HTTPSHostLookup, cred domain.GitHTTPCredentialSecret, repos []string, heads map[string]bool, since time.Time) ([]workspacePull, error) {
+	approvedAddresses, err := hostLookup(ctx, cred.Host)
 	if err != nil {
 		return nil, fmt.Errorf("load Git HTTPS host authorization: %w", err)
 	}

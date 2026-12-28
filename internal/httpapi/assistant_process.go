@@ -666,7 +666,7 @@ func (h *assistantHandlers) resolveWorkspaceGitIdentity(ctx context.Context, use
 		if !ok || (gitHostAPIBase(credential.GitHTTPCredential) == "" && !credential.Managed) {
 			continue
 		}
-		name, email := resolveGitCommitIdentity(ctx, h.gitCommitIdentityHostLookup(), credential)
+		name, email := resolveGitCommitIdentity(ctx, h.gitHTTPSHostLookup(), credential)
 		if email = strings.TrimSpace(email); email != "" {
 			name = strings.TrimSpace(name)
 			if name == "" {

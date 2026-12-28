@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 会话结束后的 PR/MR 登记沿用工作区使用的执行库账号、Git 令牌和主机授权。向提供方查询及写回前复核当前账号和项目权限。原实现可复现查询旧库令牌与丢失项目权限后仍访问提供方。四项回归及五个拒绝子场景各通过两轮，涵盖 GitHub、GitLab、令牌撤销和过期、提供方变更、同 ID 错账号及项目撤权。
   - 执行器启动、模型选项和凭据提示统一使用选定执行账号。沙箱规则读取选定需求并校验项目归属。旧实现复现同 ID 账号借用旧库凭据、选库沙箱规则失效及凭据提示归属错误。双 SQLite 定向共 7 项各通过两轮，新增鉴权 MySQL 引擎专项待完成。
   - `47a7f311` 鉴权 MySQL 8.4.13 通过原 48 项仓储契约、15 项应用仓储契约、5 项 HTTP 契约和独立回迁场景。独立核对制品摘要、精确测试清单和两个夹具清理。 [MySQL 回执](mantis-mysql-application-52362377495-receipt.json) [复验作业](https://github.com/bingocatlion/agent-task/actions/runs/52362377495/job/161957353393)
   - 已关闭的原生沙箱直接清理工作区文件。无沙箱句柄的旧运行仍检查继承容器。旧实现可复现原生清理尝试调用不可用的 Docker。修复后，在同一无响应 Docker 环境里原先超时的 6 个回放用例已有 5 项通过，另一项使用旧运行清理路径。在无 Docker 的本地进程环境中，清理与进化回归全部通过，共 108 个通过事件。

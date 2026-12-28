@@ -10,11 +10,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/gitcredentialstore"
 	"agentflow/internal/gitegress"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
@@ -340,6 +342,130 @@ func TestTurnEndRegistersWorkspacePullRequests(t *testing.T) {
 	}
 	if states := st.MRDeliveryStatesMap([]domain.MRDeliveryKey{{Project: "github:acme/web", IID: 9}}); states[domain.MRDeliveryKey{Project: "github:acme/web", IID: 9}].RegisteredBy != s.UserID {
 		t.Fatalf("registered_by = %+v", states)
+	}
+}
+
+func TestTurnEndUsesSelectedGitCredentialAndHostTrust(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	gateway, session, primary := conversationIssueFixture(t)
+	gateway.deps.engine = engine.New(primary, runtime.NewManager(t.TempDir()))
+	if err := primary.PutUser(domain.User{LoginName: "other-project-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	other, found := primary.UserByLoginName("other-project-owner")
+	if !found {
+		t.Fatal("project owner fixture missing")
+	}
+	putOwner := func(t *testing.T, userID int64) {
+		t.Helper()
+		if err := primary.PutProject(domain.Project{ID: "p", Name: "P", Key: "P", OwnerID: userID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	putOwner(t, session.UserID)
+	const host = "selected-git.example.test"
+	const project = "gitlab:" + host + "/group/web"
+	checkout := gateway.engine.RunWorkspace("ws-1")
+	if err := os.MkdirAll(checkout, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", checkout, "-c", "user.name=test", "-c", "user.email=test@example.test"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("commit", "-q", "--allow-empty", "-m", "delivery")
+	git("remote", "add", "origin", "https://"+host+"/group/web.git")
+	head := git("rev-parse", "HEAD")
+	metadata := domain.GitHTTPCredential{Name: "GitLab", Platform: domain.GitPlatformGitLab, Host: host}
+	if err := primary.SaveGitHTTPCredential(session.UserID, "", domain.GitHTTPCredentialSecret{
+		GitHTTPCredential: metadata, Token: "primary-gitlab-fixture",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	selectedCredential := domain.GitHTTPExecutionCredential{GitHTTPCredential: metadata, Token: "selected-gitlab-fixture"}
+	fixture := &workspaceGitHTTPSFixture{
+		owner: session.UserID, credential: selectedCredential, address: netip.MustParseAddr("192.0.2.24"),
+	}
+	gateway.deps.gitHTTPS = fixture
+	handler := &assistantHandlers{deps: gateway.deps}
+	session.workspaceRunID = "ws-1"
+	session.rememberGitCredential(host, metadata.Platform, domain.GitTokenHTTPUser, selectedCredential.Token)
+	key := domain.MRDeliveryKey{Project: project, IID: 18}
+
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Header.Get("PRIVATE-TOKEN") != selectedCredential.Token {
+			t.Error("provider did not receive the selected credential")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/user":
+			fmt.Fprint(w, `{"id":42}`)
+		case "/projects/group/web/merge_requests":
+			if r.URL.Query().Get("author_id") != "42" {
+				t.Error("provider request did not use the authenticated account")
+			}
+			// The selected host trust authorizes canonicalizing the provider's
+			// alternate link to the endpoint attached to the workspace.
+			fmt.Fprintf(w, `[{"iid":18,"web_url":"https://alias.example.test/group/web/-/merge_requests/18","title":"Delivery","state":"opened","created_at":%q,"sha":%q,"target_branch":"main"}]`,
+				time.Now().Add(time.Minute).UTC().Format(time.RFC3339), head)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	base, client := gitHostAPIBase, gitHostClient
+	gitHostAPIBase = func(domain.GitHTTPCredential) string { return server.URL }
+	gitHostClient = func(lookup gitegress.HTTPSHostLookup) *http.Client {
+		addresses, err := lookup(t.Context(), host)
+		if err != nil || len(addresses) != 1 || addresses[0] != fixture.address {
+			t.Errorf("provider client did not receive selected host trust: %v %v", addresses, err)
+		}
+		return server.Client()
+	}
+	t.Cleanup(func() { gitHostAPIBase, gitHostClient = base, client })
+
+	for _, scenario := range []string{"revoked credential", "expired credential", "different provider", "changed account", "lost project access"} {
+		t.Run(scenario, func(t *testing.T) {
+			fixture.credential, fixture.err = selectedCredential, nil
+			session.User.LoginName = "alice"
+			switch scenario {
+			case "revoked credential":
+				fixture.err = gitcredentialstore.ErrCredentialMissing
+			case "expired credential":
+				fixture.credential.ExpiresAt = time.Now().Add(-time.Hour)
+			case "different provider":
+				fixture.credential.Platform = domain.GitPlatformGitHub
+			case "changed account":
+				session.User.LoginName = "original-other-account"
+			case "lost project access":
+				putOwner(t, other.ID)
+				t.Cleanup(func() { putOwner(t, session.UserID) })
+			}
+			before := requests.Load()
+			if note := handler.registerTurnDeliveries(t.Context(), session); note != "" || requests.Load() != before {
+				t.Errorf("inactive authority performed provider I/O or registered a delivery: %q", note)
+			}
+			if state := primary.MRDeliveryStatesMap([]domain.MRDeliveryKey{key})[key]; state.IssueID != "" {
+				t.Errorf("inactive authority recorded a delivery: %+v", state)
+			}
+		})
+	}
+	fixture.credential, fixture.err = selectedCredential, nil
+	session.User.LoginName = "alice"
+	link := "https://" + host + "/group/web/-/merge_requests/18"
+	if note := handler.registerTurnDeliveries(t.Context(), session); !strings.Contains(note, "[MR !18]("+link+")") {
+		t.Fatalf("selected delivery was not registered with its canonical link: %q", note)
+	}
+	if state := primary.MRDeliveryStatesMap([]domain.MRDeliveryKey{key})[key]; state.IssueID == "" || state.RegisteredBy != session.UserID {
+		t.Fatalf("delivery lost its requirement or author: %+v", state)
 	}
 }
 

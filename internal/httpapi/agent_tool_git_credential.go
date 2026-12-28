@@ -142,7 +142,7 @@ func (d deps) workspaceGitHTTPHosts(ctx context.Context, userID int64) map[strin
 	return hosts
 }
 
-func (d deps) gitCommitIdentityHostLookup() gitegress.HTTPSHostLookup {
+func (d deps) gitHTTPSHostLookup() gitegress.HTTPSHostLookup {
 	if d.gitHTTPS != nil {
 		return d.gitHTTPS.PlatformGitHTTPSAddresses
 	}

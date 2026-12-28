@@ -1084,7 +1084,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 					"-db-reverse-candidate-reader-account="+target.binding.ReaderAccount)
 				cmd.Env = append(cmd.Env, scyllaCutoverFamilyAuthorityDigest+"="+authorityDigest,
 					scyllaCutoverFamilyStageDigest+"="+stageSHA, scyllaCutoverFamilyAppliedDigest+"="+appliedSHA)
-				if action == verifyScyllaCutoverFamilyMySQLStage || action == verifyScyllaCutoverFamilyRows {
+				if isScyllaCutoverFamilyMySQLReaderAction(action) {
 					cmd.Env = append(cmd.Env, scyllaCutoverFamilyTargetReaderEnv+"="+target.readerDSN)
 				} else {
 					cmd.Env = append(cmd.Env, scyllaCutoverFamilyTargetWriterEnv+"="+target.writerDSN)

@@ -52,6 +52,27 @@ type ScyllaMySQLFamilyMaterializationReceipt struct {
 func ProcessScyllaMySQLFamilyMaterialization(ctx context.Context, db *sql.DB, intent ScyllaMySQLFamilyReturnStageIntent,
 	stageSHA, appliedSHA string, action ScyllaMySQLFamilyMaterializationAction, source ScyllaMySQLFamilyReturnSource,
 ) (ScyllaMySQLFamilyMaterializationReceipt, error) {
+	return processFamilyMaterialization(ctx, db, intent, stageSHA, appliedSHA, action, source, nil)
+}
+
+// ScyllaMySQLFamilyRepositoryReader reads the verified family through ordinary
+// repository methods on the same read-only transaction as the physical audit.
+type ScyllaMySQLFamilyRepositoryReader func(context.Context, *sql.Tx, ScyllaMySQLFamilyMaterializationReceipt, []MySQLReverseStageRow) error
+
+func WithVerifiedScyllaMySQLFamilyMaterialization(ctx context.Context, db *sql.DB, intent ScyllaMySQLFamilyReturnStageIntent,
+	stageSHA, appliedSHA string, source ScyllaMySQLFamilyReturnSource, read ScyllaMySQLFamilyRepositoryReader,
+) error {
+	if read == nil {
+		return errFamilyMaterialization
+	}
+	_, err := processFamilyMaterialization(ctx, db, intent, stageSHA, appliedSHA, ScyllaMySQLFamilyVerify, source, read)
+	return err
+}
+
+func processFamilyMaterialization(ctx context.Context, db *sql.DB, intent ScyllaMySQLFamilyReturnStageIntent,
+	stageSHA, appliedSHA string, action ScyllaMySQLFamilyMaterializationAction, source ScyllaMySQLFamilyReturnSource,
+	read ScyllaMySQLFamilyRepositoryReader,
+) (ScyllaMySQLFamilyMaterializationReceipt, error) {
 	var result ScyllaMySQLFamilyMaterializationReceipt
 	if err := validateFamilyReturnStageIntent(intent); err != nil {
 		return result, err
@@ -68,7 +89,7 @@ func ProcessScyllaMySQLFamilyMaterialization(ctx context.Context, db *sql.DB, in
 		}
 		processed = true
 		var err error
-		result, err = materializeFamilyReturn(ctx, db, intent, stageSHA, appliedSHA, action, evidence, recheck)
+		result, err = materializeFamilyReturn(ctx, db, intent, stageSHA, appliedSHA, action, evidence, recheck, read)
 		return err
 	})
 	if err != nil {
@@ -82,6 +103,7 @@ func ProcessScyllaMySQLFamilyMaterialization(ctx context.Context, db *sql.DB, in
 
 func materializeFamilyReturn(ctx context.Context, db *sql.DB, intent ScyllaMySQLFamilyReturnStageIntent, stageSHA, appliedSHA string,
 	action ScyllaMySQLFamilyMaterializationAction, evidence ScyllaMySQLFamilyReturnSourceEvidence, recheck func(context.Context) error,
+	read ScyllaMySQLFamilyRepositoryReader,
 ) (ScyllaMySQLFamilyMaterializationReceipt, error) {
 	var zero ScyllaMySQLFamilyMaterializationReceipt
 	expected, err := bindFamilyMaterializationRows(stageSHA, intent.ProjectionSHA256, evidence.Rows)
@@ -179,6 +201,14 @@ func materializeFamilyReturn(ctx context.Context, db *sql.DB, intent ScyllaMySQL
 			if err := insertFamilyMaterializationReceipt(ctx, tx, 2, rolledBack); err != nil {
 				return zero, err
 			}
+		}
+	}
+	if read != nil {
+		if !present {
+			return zero, errors.New("MySQL family repository readback requires a materialization that remains applied")
+		}
+		if err := read(ctx, tx, applied, expected.ordered); err != nil {
+			return zero, err
 		}
 	}
 	again, rollbackProof, err := readFamilyMaterializationJournal(ctx, tx)

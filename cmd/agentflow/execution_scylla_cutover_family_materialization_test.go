@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os/exec"
@@ -12,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
+	"agentflow/internal/repo"
 	"agentflow/internal/runstore/scylladb"
 	"agentflow/migrations"
 )
@@ -26,7 +29,7 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 	const writer = "'reverse_e2e_writer'@'%'"
 	database := quoteReverseCandidateFixtureName(f.binding.Database)
 	journal := database + "." + executionstorage.ScyllaMySQLFamilyReturnRowsTable
-	relations := []string{"runs", "run_events", "runner_tasks", "runner_task_events", executionstorage.ScyllaMySQLFamilyReturnLineageTable}
+	relations := []string{"runs", "run_dispatch_keys", "run_nodes", "run_events", "runner_tasks", "runner_task_events", executionstorage.ScyllaMySQLFamilyReturnLineageTable}
 
 	prepareScyllaFamilyMySQLMaterializationFixture(t, f)
 	f.exec(t, "REVOKE INSERT ON "+stage+" FROM "+writer)
@@ -102,6 +105,28 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 	if checked, err := execute(executionstorage.ScyllaMySQLFamilyVerify, stageSHA, appliedSHA, nil); err != nil || checked != applied {
 		t.Fatalf("independent MySQL reader did not reproduce typed family restore: %v", err)
 	}
+	checkRepo := func() (repo.MySQLScyllaFamilyReadback, error) {
+		t.Helper()
+		awaitReverseCandidateFixtureClients(t, f.admin)
+		db := openReverseCandidateFixture(t, f.readerDSN)
+		defer db.Close()
+		var proof repo.MySQLScyllaFamilyReadback
+		err := executionstorage.WithVerifiedScyllaMySQLFamilyMaterialization(t.Context(), db, intent, stageSHA, appliedSHA,
+			func(_ context.Context, use func(executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, func(context.Context) error) error) error {
+				return use(evidence, func(context.Context) error { return nil })
+			},
+			func(ctx context.Context, tx *sql.Tx, applied executionstorage.ScyllaMySQLFamilyMaterializationReceipt, rows []executionstorage.MySQLReverseStageRow) error {
+				var err error
+				proof, err = repo.ReadMySQLScyllaFamily(ctx, tx, applied, rows)
+				return err
+			})
+		return proof, err
+	}
+	view, err := checkRepo()
+	if err != nil || view.Runs != 2 || view.Dispatches != 1 || view.RunnerTasks != 1 || view.RunnerEvents != 1 ||
+		view.Lineage != 2 || view.UnpublishedAttempts != 1 || view.MaterializationRowsSHA256 != applied.RowsSHA256 {
+		t.Fatalf("typed family restore repository readback failed: %v", err)
+	}
 	useWriter()
 	for _, relation := range relations {
 		table := database + "." + relation
@@ -135,6 +160,9 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 	if checked, err := execute(executionstorage.ScyllaMySQLFamilyVerify, stageSHA, appliedSHA, nil); err != nil || checked != rolledBack {
 		t.Fatalf("independent MySQL reader did not reproduce typed family rollback: %v", err)
 	}
+	if _, err := checkRepo(); err == nil {
+		t.Fatal("typed family rollback remained eligible for repository readback")
+	}
 	for _, relation := range relations {
 		f.exec(t, "REVOKE DELETE ON "+database+"."+relation+" FROM "+writer)
 	}
@@ -163,12 +191,20 @@ func scyllaFamilyMySQLFixtureRows(t *testing.T) []executionstorage.MySQLReverseS
 	instant := time.Date(2026, 7, 1, 1, 2, 3, 123456000, time.UTC)
 	root, child := "family-root-stage", "family-child-stage"
 	run := func(id, parent string) (executionstorage.MySQLReverseStageRow, error) {
+		scope := domain.TelemetryContext{RunID: id, ParentRunID: parent, ProjectID: "family-return"}
+		if parent != "" {
+			scope.ParentNodeID, scope.WorkspaceRunID = "child", root
+		}
+		payload, err := json.Marshal(scope)
+		if err != nil {
+			return executionstorage.MySQLReverseStageRow{}, err
+		}
 		return executionstorage.NewMySQLReverseStageRow("runs", map[string]any{
 			"id": id, "kind": "workflow", "workflow_id": "family-flow", "status": "succeeded",
 			"quota_bucket": "workflow", "quota_project_id": "family-return", "quota_parent_run_id": parent, "quota_exempt": parent != "",
 			"admission_state": "", "queue_entered_at": nil, "revision": int64(1), "input": "", "human_context": "",
 			"cancel_requested": false, "pause_requested": false, "sandbox_id": "", "repositories": nil, "repository": nil,
-			"snapshot": nil, "execution_context": json.RawMessage(`{"projectId":"family-return"}`), "usage_json": nil,
+			"snapshot": nil, "execution_context": json.RawMessage(payload), "usage_json": nil,
 			"tool_calls": int64(0), "telemetry_sequence": int64(0), "log_sequence": int64(0), "owner_instance_id": "",
 			"lease_until": nil, "execution_generation": int64(1), "workspace_host": "", "workspace_root": "",
 			"workspace_editor_id": int64(0), "workspace_edit_until": nil, "workspace_cleaned_at": nil,
@@ -185,9 +221,25 @@ func scyllaFamilyMySQLFixtureRows(t *testing.T) []executionstorage.MySQLReverseS
 	}
 	add(run(root, ""))
 	add(run(child, root))
+	add(executionstorage.NewMySQLReverseStageRow("run_dispatch_keys", map[string]any{
+		"project_id": "family-return", "dispatch_key": "family-original-dispatch", "run_id": root,
+		"fingerprint": strings.Repeat("d", 64), "created_at": instant,
+	}))
+	node, err := json.Marshal(domain.NodeRun{NodeID: "child", Status: "succeeded", Attempt: 2, ChildRunID: child,
+		Approval: &domain.NodeApproval{UserID: 71001, Login: "return-owner", Attempt: 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(executionstorage.NewMySQLReverseStageRow("run_nodes", map[string]any{
+		"run_id": root, "node_id": "child", "status": "succeeded", "attempt": int64(2), "payload": json.RawMessage(node),
+	}))
+	event, err := json.Marshal(domain.RunEvent{ID: "event-stage", RunID: root, Type: "run.finished", Message: "settled", Timestamp: instant})
+	if err != nil {
+		t.Fatal(err)
+	}
 	add(executionstorage.NewMySQLReverseStageRow("run_events", map[string]any{
 		"run_id": root, "seq": int64(1), "event_id": "event-stage", "node_id": "", "type": "run.finished",
-		"message": "settled", "payload": json.RawMessage(`{"status":"succeeded"}`), "ts": instant,
+		"message": "settled", "payload": json.RawMessage(event), "ts": instant,
 	}))
 	add(executionstorage.NewScyllaMySQLRunnerHistoryRow("runner_tasks", map[string]any{
 		"id": "family-runner-task", "runner_id": "family-runner", "provider": "script", "status": "success",
@@ -247,6 +299,8 @@ func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverse
 				"MySQL family materialization differs", "MySQL reverse candidate account has privileges",
 				"MySQL reverse relation", "MySQL reverse column", "MySQL family run scope already contains data",
 				"MySQL reverse candidate database operation failed", "source fence differs",
+				"run graph: MySQL family repository readback", "child lineage: MySQL family repository readback",
+				"Runner history: MySQL family repository readback", "MySQL family repository readback",
 			} {
 				if bytes.Contains(raw, []byte(reason)) {
 					t.Fatalf("typed family restore command %s refused: %s", action, reason)
@@ -298,6 +352,18 @@ func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverse
 	if read := run(verifyScyllaCutoverFamilyRows, pin); !bytes.Equal(read, applied) {
 		t.Fatal("typed family restore changed after independent readback")
 	}
+	viewBytes := run(readScyllaCutoverFamilyMySQLRepo, pin)
+	var view repo.MySQLScyllaFamilyReadback
+	if err := json.Unmarshal(viewBytes, &view); err != nil || view.Runs != projection.Relations["runs"] ||
+		view.Dispatches != projection.Relations["run_dispatch_keys"] || view.Artifacts != projection.Relations["run_artifacts"] ||
+		view.RunnerTasks != projection.RunnerRelations["runner_tasks"] || view.RunnerEvents != projection.RunnerRelations["runner_task_events"] ||
+		view.Lineage != count(lineage) || view.MaterializationRowsSHA256 != proof.RowsSHA256 || len(view.RepositoryRowsSHA256) != 64 {
+		t.Fatal("typed family restore did not preserve the ordinary execution repository view")
+	}
+	if replay := run(readScyllaCutoverFamilyMySQLRepo, pin); !bytes.Equal(replay, viewBytes) {
+		t.Fatal("typed family restore repository view changed on replay")
+	}
+	t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_REPOSITORY verified ordinary dispatch replay, child lineage, approvals, Runner history and artifacts")
 	useWriter()
 	for _, table := range tables {
 		target.exec(t, "REVOKE INSERT ON "+database+"."+table+" FROM "+writer)

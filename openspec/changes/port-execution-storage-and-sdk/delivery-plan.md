@@ -2023,7 +2023,8 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 3. 在隔离 MySQL 用独立只读账号运行 `verify-scylladb-cutover-execution-mysql-authority`。核对项目成员和历史账号、原工作流修订及联合清单的摘要。删除一个普通运行引用的旧修订时，联合核验应拒绝，家族范围的核验仍可独立重放。
 4. `verify-scylladb-cutover-execution-mysql-authority` 返回联合清单的 `projectionSha256` 和目标权限的 `authoritySha256`。用两者分别核对 `FAMILY_RETURN_PROJECTION_SHA256` 和 `FAMILY_TARGET_AUTHORITY_SHA256`。源端 `seal-scylladb-cutover-family-return` 在原不可逆停写凭证中登记联合清单范围，独立核验按原计划、归档和清单重放。已经按家族清单封存的源库会拒绝改用联合摘要。
 5. 继续使用 SQL 066 暂存、独立核验和中止，使用 SQL 067 事务写入、仓储读回和精确回滚。每一步重算联合清单并核对独立 MySQL 权限、源端停写和目标账本。联合写入仍要求普通 Run 和 Runner 历史完整。需要原生 Issue 锚点或检查点的运行，以及没有对应 SQL 历史的派发预留状态，应先补齐源证据及目标表示。
-6. 完整验收继续复核原库已有历史，验证真实 API 和 Worker 重启及接管后的新写入，核对回滚和最终同提交的发布证据。
+6. 对原生封存派发键，两次读取 CQL 中封存状态的微秒写入时间，校验原操作 ID 后将证据摘要纳入联合计划。MySQL 保留原项目及派发键并返回原封存结果。目标库的校验和回滚按复合键定位，保持其他项目的同名键。原生删除和自动放弃记录仍需验证各自的持久语义。
+7. 完整验收继续复核原库已有历史，验证真实 API 和 Worker 重启及接管后的新写入，核对回滚和最终同提交的发布证据。
 
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 

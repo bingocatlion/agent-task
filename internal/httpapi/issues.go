@@ -434,20 +434,13 @@ func (h issuesHandlers) issues(c *gin.Context) {
 					respond(c, issueLifecycleUnavailable())
 					return
 				}
-				created, err := h.createIssueOnTracker(v, target)
+				h.recordIssueOperation(c, &v, "create", "创建需求")
+				created, err := h.publishTrackerIssue(c, v, nil, target)
 				if err != nil {
-					respond(c, err)
+					respondIssueContent(c, err)
 					return
 				}
 				stored, _ := h.issueStorage().Issue(created.ID)
-				if stored.ID != "" {
-					h.recordIssueOperation(c, &stored, "create", "创建需求")
-					if err := h.issueStorage().PutIssue(stored); err != nil {
-						respond(c, err)
-						return
-					}
-					stored, _ = h.issueStorage().Issue(stored.ID)
-				}
 				h.writeIssueView(c, 200, stored)
 				return
 			case "", "local":
@@ -997,23 +990,5 @@ func (h issuesHandlers) bindRequirementPlaybook(issue *domain.Issue) {
 	}
 	if project, ok := h.executionProject(issue.ProjectID); ok {
 		issuestore.BindRequirementPlaybook(issue, project)
-	}
-}
-
-func (h issuesHandlers) createIssueOnTracker(v domain.Issue, target string) (domain.Issue, error) {
-	if v.ID == "" {
-		v.ID = fmt.Sprintf("issue-%d", time.Now().UnixNano())
-	}
-	h.configureSync(h.repo.SyncConfig())
-	switch target {
-	case "gongfeng":
-		if v.RepositoryID == "" {
-			return v, fmt.Errorf("同步到工蜂 Issue 需要先绑定代码仓库")
-		}
-		return h.sync.CreateGongfengIssue(h.repo, v)
-	case "tapd":
-		return h.sync.CreateTAPDStory(h.repo, v)
-	default:
-		return v, fmt.Errorf("syncTarget must be gongfeng or tapd")
 	}
 }

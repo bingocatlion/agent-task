@@ -83,6 +83,12 @@ type IssueStoreAdapter interface {
 	SyncConfig() domain.SyncConfig
 }
 
+type ProjectIssuePublisher interface {
+	projectTrackerAuthority
+	Repository(string) (domain.Repository, bool)
+	PublishTrackerIssue(context.Context, domain.Issue, *domain.Issue, int64) error
+}
+
 // ProjectAuthStore provides the ownership and credential context needed to
 // authenticate project-scoped external synchronization.
 type ProjectAuthStore interface {
@@ -584,12 +590,66 @@ func parseGongfengIssues(raw string) ([]gongfengIssue, error) {
 
 // CreateGongfengIssue pushes a local issue to Gongfeng, creating a new issue.
 func (s *Service) CreateGongfengIssue(store IssueStoreAdapter, issue domain.Issue) (domain.Issue, error) {
+	push := trackerIssuePush{
+		repository: store.Repository, client: s.trackerClientForProject,
+		save: func(issue domain.Issue, previousID, prefix string) error {
+			return saveCreatedTrackerIssue(store, issue, previousID, prefix)
+		},
+	}
+	return s.createGongfengIssue(context.Background(), push, issue)
+}
+
+type trackerIssuePush struct {
+	repository func(string) (domain.Repository, bool)
+	project    func(string) (domain.Project, bool)
+	client     func(string, string) (*MCPClient, string, error)
+	save       func(domain.Issue, string, string) error
+}
+
+// PublishProjectIssue creates a work item using the current project catalog,
+// then records the provider reply against the authorized source snapshot.
+func (s *Service) PublishProjectIssue(ctx context.Context, cfg domain.SyncConfig, store ProjectIssuePublisher, issue domain.Issue, previous *domain.Issue, writerID int64, target string) (domain.Issue, error) {
+	push := trackerIssuePush{
+		repository: store.Repository,
+		project:    store.Project,
+		client: func(kind, projectID string) (*MCPClient, string, error) {
+			if issue.ProjectID == "" || issue.ProjectID != projectID {
+				return nil, "", apperr.New(apperr.Forbidden, "外部单据必须归属当前需求项目")
+			}
+			return projectTrackerClient(kind, projectID, cfg, store)
+		},
+		save: func(created domain.Issue, _, _ string) error {
+			// The provider has already committed a work item. Finish recording
+			// its receipt even if the browser disconnected after the reply.
+			if err := store.PublishTrackerIssue(context.WithoutCancel(ctx), created, previous, writerID); err != nil {
+				s.addLog(domain.SyncLog{
+					ID: fmt.Sprintf("sync-%d", time.Now().UnixNano()), Direction: "push", Source: created.Source,
+					Action: "save_created_issue", Status: "failed", ProjectID: created.ProjectID,
+					Message:   fmt.Sprintf("外部单据 %s 已创建，保存关联失败", created.ExternalRef.ExternalID),
+					StartedAt: time.Now().UTC(), FinishedAt: time.Now().UTC(),
+				})
+				return err
+			}
+			return nil
+		},
+	}
+	switch target {
+	case "gongfeng":
+		return s.createGongfengIssue(ctx, push, issue)
+	case "tapd":
+		return s.createTAPDStory(ctx, push, issue)
+	default:
+		return issue, apperr.New(apperr.Invalid, "syncTarget must be gongfeng or tapd")
+	}
+}
+
+func (s *Service) createGongfengIssue(ctx context.Context, push trackerIssuePush, issue domain.Issue) (domain.Issue, error) {
 	started := time.Now().UTC()
-	repo, ok := store.Repository(issue.RepositoryID)
+	repo, ok := push.repository(issue.RepositoryID)
 	if !ok || repo.Provider != "gongfeng" || repo.GongfengProjectID == "" {
 		return issue, fmt.Errorf("issue must bind a valid gongfeng repository")
 	}
-	client, _, err := s.trackerClientForProject("gongfeng", repo.ProjectID)
+	client, _, err := push.client("gongfeng", repo.ProjectID)
 	if err != nil {
 		return issue, err
 	}
@@ -601,7 +661,7 @@ func (s *Service) CreateGongfengIssue(store IssueStoreAdapter, issue domain.Issu
 	if issue.Priority != "" {
 		args["labels"] = "priority-" + issue.Priority
 	}
-	raw, err := client.CallTool("create_issue", args)
+	raw, err := client.CallToolContext(ctx, "create_issue", args)
 	if err != nil {
 		s.addLog(domain.SyncLog{
 			ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "push", Source: "gongfeng",
@@ -614,6 +674,9 @@ func (s *Service) CreateGongfengIssue(store IssueStoreAdapter, issue domain.Issu
 	gi, err := decodeCreatedRecord[gongfengIssue](raw)
 	if err != nil {
 		return issue, fmt.Errorf("decode created issue: %w", err)
+	}
+	if gi.ID <= 0 && gi.IID <= 0 {
+		return issue, fmt.Errorf("Gongfeng did not return a created issue identifier")
 	}
 
 	issue.Source = "gongfeng"
@@ -631,7 +694,7 @@ func (s *Service) CreateGongfengIssue(store IssueStoreAdapter, issue domain.Issu
 		issue.Number = gi.IID
 		issue.ID = fmt.Sprintf("gf-%s-%d", repo.ID, gi.IID)
 	}
-	if err := saveCreatedTrackerIssue(store, issue, previousID, "gf-"); err != nil {
+	if err := push.save(issue, previousID, "gf-"); err != nil {
 		return issue, err
 	}
 
@@ -1377,11 +1440,21 @@ func tapdWorkspaceFromURL(raw string) string {
 
 // CreateTAPDStory pushes a local issue to TAPD, creating a new story.
 func (s *Service) CreateTAPDStory(store IssueStoreAdapter, issue domain.Issue) (domain.Issue, error) {
+	push := trackerIssuePush{
+		project: store.Project, client: s.trackerClientForProject,
+		save: func(issue domain.Issue, previousID, prefix string) error {
+			return saveCreatedTrackerIssue(store, issue, previousID, prefix)
+		},
+	}
+	return s.createTAPDStory(context.Background(), push, issue)
+}
+
+func (s *Service) createTAPDStory(ctx context.Context, push trackerIssuePush, issue domain.Issue) (domain.Issue, error) {
 	started := time.Now().UTC()
 	workspaceID := ""
 	iterationID := ""
 	if issue.ProjectID != "" {
-		if p, ok := store.Project(issue.ProjectID); ok {
+		if p, ok := push.project(issue.ProjectID); ok {
 			workspaceID = strings.TrimSpace(p.TAPDWorkspaceID)
 			iterationID = strings.TrimSpace(p.TAPDIterationID)
 		}
@@ -1389,7 +1462,7 @@ func (s *Service) CreateTAPDStory(store IssueStoreAdapter, issue domain.Issue) (
 	if workspaceID == "" || iterationID == "" {
 		return issue, fmt.Errorf("project %q needs tapdWorkspaceId and tapdIterationId configured", issue.ProjectID)
 	}
-	client, _, err := s.trackerClientForProject("tapd", issue.ProjectID)
+	client, _, err := push.client("tapd", issue.ProjectID)
 	if err != nil {
 		return issue, err
 	}
@@ -1402,7 +1475,7 @@ func (s *Service) CreateTAPDStory(store IssueStoreAdapter, issue domain.Issue) (
 			"iteration_id": iterationID,
 		},
 	}
-	raw, err := client.CallTool("proxy_execute_tool", args)
+	raw, err := client.CallToolContext(ctx, "proxy_execute_tool", args)
 	if err != nil {
 		s.addLog(domain.SyncLog{
 			ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "push", Source: "tapd",
@@ -1414,10 +1487,14 @@ func (s *Service) CreateTAPDStory(store IssueStoreAdapter, issue domain.Issue) (
 	}
 
 	st, err := decodeCreatedRecord[tapdStory](raw)
-	if err != nil {
-		if st = extractTAPDStory(raw); st.ID == "" {
+	if err != nil || strings.TrimSpace(st.ID) == "" {
+		st = extractTAPDStory(raw)
+	}
+	if strings.TrimSpace(st.ID) == "" {
+		if err != nil {
 			return issue, fmt.Errorf("decode created story: %w", err)
 		}
+		return issue, fmt.Errorf("TAPD did not return a created story identifier")
 	}
 
 	if issue.Kind == "" {
@@ -1437,7 +1514,7 @@ func (s *Service) CreateTAPDStory(store IssueStoreAdapter, issue domain.Issue) (
 	if st.ID != "" {
 		issue.ID = fmt.Sprintf("tapd-%s", st.ID)
 	}
-	if err := saveCreatedTrackerIssue(store, issue, previousID, "tapd-"); err != nil {
+	if err := push.save(issue, previousID, "tapd-"); err != nil {
 		return issue, err
 	}
 
@@ -1638,21 +1715,19 @@ func decodeCreatedRecord[T any](raw string) (T, error) {
 }
 
 func extractTAPDStory(raw string) tapdStory {
-	var nested struct {
+	var wrapper struct {
 		Data struct {
 			Story tapdStory `json:"Story"`
 		} `json:"data"`
-	}
-	if json.Unmarshal([]byte(raw), &nested) == nil {
-		return nested.Data.Story
-	}
-	var direct struct {
 		Story tapdStory `json:"Story"`
 	}
-	if json.Unmarshal([]byte(raw), &direct) == nil {
-		return direct.Story
+	if err := json.Unmarshal([]byte(raw), &wrapper); err != nil {
+		return tapdStory{}
 	}
-	return tapdStory{}
+	if strings.TrimSpace(wrapper.Data.Story.ID) != "" {
+		return wrapper.Data.Story
+	}
+	return wrapper.Story
 }
 
 func gongfengStateToStatus(state string) string {

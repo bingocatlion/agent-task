@@ -84,6 +84,7 @@ jobs:
         TestMySQLHTTPPinnedDispatchUsesBatch
         TestMySQLImportTAPDRepositoryBranches
         TestMySQLPreviewDownloadAPI
+        TestMySQLTrackerPublishUsesSelectedExecutionStores
       APP_ENGINE_PLAN: |
         TestMySQLExecutionCredentialsRespectSelectedAccountAuthority
         TestMySQLLoopRetroUsesSelectedExecutionStorage

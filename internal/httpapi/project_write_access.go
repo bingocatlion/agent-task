@@ -360,13 +360,6 @@ func (d deps) allowAssetWrite(c *gin.Context, path string) bool {
 	switch path {
 	case "/api/sync/config", "/api/sync/now":
 		return d.requirePlatformAdmin(c)
-	case "/api/sync/create":
-		var body struct {
-			IssueID string `json:"issueId"`
-		}
-		peekJSON(c, &body)
-		issue, _ := d.repo.Issue(strings.TrimSpace(body.IssueID))
-		return d.requireProjectWriter(c, issue.ProjectID)
 	case "/api/mcp-market/install", "/api/mcp-servers/custom":
 		var body struct {
 			Scope     string `json:"scope"`

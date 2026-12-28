@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
 )
@@ -89,41 +90,42 @@ func (h *syncHandlers) syncCreate(c *gin.Context) {
 	if !decode(c, &req) {
 		return
 	}
+	req.IssueID = strings.TrimSpace(req.IssueID)
 	if req.IssueID == "" || req.Target == "" {
 		c.JSON(400, map[string]string{"error": "issueId and target are required"})
 		return
 	}
-	issue, ok := h.repo.Issue(req.IssueID)
+	issue, ok := h.issueStorage().Issue(req.IssueID)
 	if !ok {
 		c.JSON(404, map[string]string{"error": "issue not found"})
 		return
 	}
-	if (req.Target == "tapd" || req.Target == "gongfeng") && strings.TrimSpace(issue.TapdID) != "" {
-		c.JSON(http.StatusConflict, map[string]string{"error": "该平台需求已手动关联 TAPD ID；如需新建外部单据，请先清空统计关联 ID"})
+	if !h.requireProjectWriter(c, issue.ProjectID) {
 		return
 	}
-	if req.Target == "gongfeng" && issue.RepositoryID == "" {
-		if project, found := h.repo.Project(issue.ProjectID); found {
-			issue.RepositoryID = project.DefaultRepositoryID
-		}
-	}
-	var updated domain.Issue
-	var err error
-	// Reload auth tokens before pushing
-	h.configureSync(h.repo.SyncConfig())
-	switch req.Target {
-	case "gongfeng":
-		updated, err = h.sync.CreateGongfengIssue(h.repo, issue)
-	case "tapd":
-		updated, err = h.sync.CreateTAPDStory(h.repo, issue)
-	default:
+	if req.Target != "tapd" && req.Target != "gongfeng" {
 		c.JSON(400, map[string]string{"error": "target must be gongfeng or tapd"})
 		return
 	}
-	if err != nil {
-		respond(c, err)
+	if strings.TrimSpace(issue.TapdID) != "" {
+		c.JSON(http.StatusConflict, map[string]string{"error": "该平台需求已手动关联 TAPD ID；如需新建外部单据，请先清空统计关联 ID"})
 		return
 	}
-	stored, _ := h.repo.Issue(updated.ID)
+	if repo.IssueBoundToTracker(issue) {
+		c.JSON(http.StatusConflict, map[string]string{"error": "该需求已绑定外部单据"})
+		return
+	}
+	previous := issue
+	if req.Target == "gongfeng" && issue.RepositoryID == "" {
+		if project, found := h.executionProject(issue.ProjectID); found {
+			issue.RepositoryID = project.DefaultRepositoryID
+		}
+	}
+	updated, err := h.publishTrackerIssue(c, issue, &previous, req.Target)
+	if err != nil {
+		respondIssueContent(c, err)
+		return
+	}
+	stored, _ := h.issueStorage().Issue(updated.ID)
 	c.JSON(200, stored)
 }

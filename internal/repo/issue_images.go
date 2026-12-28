@@ -76,16 +76,20 @@ func (r *IssuesRepo) PutIssueWithCopiedImages(issue domain.Issue, previousID str
 		if err := r.writeIssueInScope(tx, issue, previous); err != nil {
 			return err
 		}
-		var images []issueImageRow
-		if err := tx.Where("issue_id = ?", previousID).Find(&images).Error; err != nil {
+		return copyIssueImages(tx, previousID, issue.ID)
+	}, r.admissionTxOptions()...)
+}
+
+func copyIssueImages(tx *gorm.DB, previousID, issueID string) error {
+	var images []issueImageRow
+	if err := tx.Where("issue_id = ?", previousID).Find(&images).Error; err != nil {
+		return err
+	}
+	for _, image := range images {
+		image.IssueID = issueID
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&image).Error; err != nil {
 			return err
 		}
-		for _, image := range images {
-			image.IssueID = issue.ID
-			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&image).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	}, r.admissionTxOptions()...)
+	}
+	return nil
 }

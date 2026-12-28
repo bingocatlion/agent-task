@@ -276,16 +276,16 @@ func TestIssuesMoreRepositoryWorkflowHelpers(t *testing.T) {
 	if bindings, err := h.normalizeSOPBindings(t.Context(), projectID, []domain.IssueSOPBinding{{WorkflowID: workflow}}); err != nil || len(bindings) != 1 {
 		t.Fatalf("valid LOOP binding: %+v %v", bindings, err)
 	}
-	if _, err := h.createIssueOnTracker(domain.Issue{}, "gongfeng"); err == nil {
-		t.Fatal("gongfeng issue without repository accepted")
-	}
-	if _, err := h.createIssueOnTracker(domain.Issue{}, "unknown"); err == nil {
-		t.Fatal("unknown tracker target accepted")
-	}
-
 	gin.SetMode(gin.TestMode)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+	if _, err := h.publishTrackerIssue(ctx, domain.Issue{}, nil, "gongfeng"); err == nil {
+		t.Fatal("gongfeng issue without repository accepted")
+	}
+	if _, err := h.publishTrackerIssue(ctx, domain.Issue{}, nil, "unknown"); err == nil {
+		t.Fatal("unknown tracker target accepted")
+	}
+
 	h.recordIssueOperation(ctx, nil, "noop", "")
 	if _, err := h.appendStoredOperation(ctx, "missing", "noop", ""); err == nil {
 		t.Fatal("append operation accepted missing issue")

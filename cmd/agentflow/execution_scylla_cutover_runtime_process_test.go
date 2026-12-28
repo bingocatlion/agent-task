@@ -960,6 +960,17 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			finalChild.Nodes["gate"].Approval.UserID != identity.User.ID {
 			t.Fatal("v46 terminal Run lost its nested attachment or approval evidence")
 		}
+		var observedTasks []domain.RunnerTask
+		call(http.MethodGet, "/api/runners/tasks", nil, &observedTasks, http.StatusOK)
+		ordinaryTasks := make(map[string]domain.RunnerTask)
+		for _, task := range observedTasks {
+			if task.RunID == first.ID || task.RunID == second.ID {
+				ordinaryTasks[task.ID] = task
+			}
+		}
+		if len(ordinaryTasks) != 4 {
+			t.Fatal("source did not retain both original ordinary Shell and cleanup tasks")
+		}
 		runner.stop(t)
 		worker.stop(t)
 		api.stop(t)
@@ -1045,7 +1056,12 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			ordinary.ArchiveSHA256 != archiveReceipt.ArchiveSHA256 || ordinary.NativeSnapshotSHA256 != prepared.NativeSnapshotSHA256 ||
 			ordinary.ImportedCommands < 1 || ordinary.FamilyCommands != prepared.RootRuns ||
 			ordinary.Relations["runs"] < 2 || ordinary.Relations["run_dispatch_keys"] != ordinary.Relations["runs"] ||
-			ordinary.Relations["run_artifact_blobs"] < 2 || len(ordinary.RowsSHA256) != 64 {
+			ordinary.Relations["run_artifact_blobs"] < 2 || len(ordinary.RowsSHA256) != 64 ||
+			len(ordinary.RunnerRowsSHA256) != 64 || ordinary.RunnerRelations["runner_tasks"] < len(ordinaryTasks) ||
+			ordinary.RunnerRelations["runner_task_events"] < 2 || ordinary.Relations["run_logs"] < 2 {
+			t.Logf("Ordinary projection counts imported=%d family=%d runs=%d dispatch=%d blobs=%d tasks=%d events=%d logs=%d",
+				ordinary.ImportedCommands, ordinary.FamilyCommands, ordinary.Relations["runs"], ordinary.Relations["run_dispatch_keys"],
+				ordinary.Relations["run_artifact_blobs"], ordinary.RunnerRelations["runner_tasks"], ordinary.RunnerRelations["runner_task_events"], ordinary.Relations["run_logs"])
 			t.Fatalf("v46 ordinary native Run projection differs from the original archived executions: %v: %s", err, redact.Replace(string(ordinaryRaw)))
 		}
 		if replay, err := ordinaryCommand().CombinedOutput(); err != nil || !bytes.Equal(replay, ordinaryRaw) {
@@ -1079,10 +1095,11 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 						return errors.New("ordinary Run projection duplicated historically imported SQL data")
 					}
 				}
-				return nil
+				return checkCutoverOrdinaryRunnerProjection(projection, ordinaryTasks, proof)
 			}); err != nil {
 			t.Fatalf("v46 ordinary native Run identity proof failed: %v", err)
 		}
+		t.Log("RECOMMISSION_CUTOVER_ORDINARY_MYSQL_RUNNER_HISTORY verified original Runner tasks, sparse events and Shell logs")
 		t.Log("RECOMMISSION_CUTOVER_ORDINARY_MYSQL_PROJECTION verified settled ordinary rows, dispatches and artifacts apart from imported aliases and family roots")
 		var target reverseCandidateFixture
 		var authorityDigest string
@@ -1179,6 +1196,51 @@ func sendCutoverInsightObservation(t *testing.T, ctx context.Context, base, toke
 		}
 	}
 	return result
+}
+
+func checkCutoverOrdinaryRunnerProjection(projection scylladb.MySQLScyllaCutoverOrdinaryProjection, original map[string]domain.RunnerTask, proof string) error {
+	projected, events, shellLogs := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, row := range projection.RunnerRows {
+		switch row.Table {
+		case "runner_tasks":
+			id := row.Values[slices.Index(row.Columns, "id")].(string)
+			task, known := original[id]
+			if !known {
+				continue
+			}
+			var payload struct{ RunID, NodeID string }
+			body := row.Values[slices.Index(row.Columns, "payload")].(json.RawMessage)
+			if json.Unmarshal(body, &payload) != nil || payload.RunID != task.RunID || payload.NodeID != task.NodeID ||
+				row.Values[slices.Index(row.Columns, "runner_id")] != task.RunnerID || row.Values[slices.Index(row.Columns, "status")] != task.Status ||
+				row.Values[slices.Index(row.Columns, "attempt")] != int64(task.Attempt) || row.Values[slices.Index(row.Columns, "lease_until")] != nil {
+				return errors.New("ordinary MySQL Runner task changed its authenticated source identity or terminal state")
+			}
+			projected[id] = true
+		case "runner_task_events":
+			taskID := row.Values[slices.Index(row.Columns, "task_id")].(string)
+			events[taskID] = true
+		}
+	}
+	for _, row := range projection.Rows {
+		if row.Table != "run_logs" {
+			continue
+		}
+		var log domain.LogRecord
+		body := row.Values[slices.Index(row.Columns, "payload")].(json.RawMessage)
+		if err := json.Unmarshal(body, &log); err != nil {
+			return err
+		}
+		taskID, _, _ := strings.Cut(log.ID, "/")
+		if task, ok := original[taskID]; ok && task.RunID == log.Context.RunID && task.NodeID == log.Context.NodeID && strings.Contains(log.Body, proof) {
+			shellLogs[taskID] = true
+		}
+	}
+	for id, task := range original {
+		if !projected[id] || task.NodeID != "" && (!events[id] || !shellLogs[id]) {
+			return errors.New("ordinary MySQL projection lost a source Runner task, Shell event or scoped log")
+		}
+	}
+	return nil
 }
 
 type cutoverFixtureProcess struct {

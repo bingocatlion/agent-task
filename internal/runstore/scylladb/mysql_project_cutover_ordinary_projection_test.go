@@ -4,6 +4,7 @@ package scylladb
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -73,5 +74,80 @@ func TestCutoverOrdinaryProjectionKeepsIdentityAndLeaseHistory(t *testing.T) {
 	}
 	if _, _, err := projectCutoverOrdinaryRun(codec, command, "another-run", makeRow(run), &proof); !errors.Is(err, errCutoverOrdinaryProjection) {
 		t.Fatalf("ordinary projection accepted another run identity: %v", err)
+	}
+}
+
+func TestCutoverOrdinaryRunnerTaskPreservesSparseEventClock(t *testing.T) {
+	const taskID = "original-terminal-task"
+	native := func(cursor int64, cells map[string][]byte) ScyllaMySQLReverseNativeRow {
+		row := ScyllaMySQLReverseNativeRow{
+			Table:   taskAuthorityTable,
+			Columns: []string{`"task_id"`, `"cursor"`},
+			Cells:   [][]byte{[]byte(taskID), binary.BigEndian.AppendUint64(nil, uint64(cursor))},
+		}
+		for column, value := range cells {
+			row.Columns = append(row.Columns, fmt.Sprintf("%q", column))
+			row.Cells = append(row.Cells, value)
+		}
+		return row
+	}
+	bigint := func(value int64) []byte { return binary.BigEndian.AppendUint64(nil, uint64(value)) }
+	authority := native(0, map[string][]byte{
+		"runner_id": []byte("original-runner"), "run_id": []byte("original-run"), "node_id": []byte("shell"),
+		"provider": []byte("terminal"), "task_status": []byte(domain.RunnerTaskSuccess),
+		"lease_until_ms": bigint(0), "lease_expired": {0}, "attempt": bigint(1), "max_attempts": bigint(1),
+		"created_ms": bigint(100), "started_ms": bigint(110), "updated_ms": bigint(200), "completed_ms": bigint(200),
+		"task_version": bigint(4), "event_cursor": bigint(3), "operation_id": append([]byte{1}, make([]byte, 15)...),
+		"input_payload": []byte(`{"command":"printf proof"}`), "result_payload": []byte(`{"exitCode":0}`),
+	})
+	instant := time.Date(2026, 12, 1, 3, 5, 7, 123456789, time.UTC)
+	eventRow := func(cursor, sequence int64) ScyllaMySQLReverseNativeRow {
+		t.Helper()
+		body, err := json.Marshal(domain.RunnerTaskEvent{Seq: sequence, Type: "stdout", Data: "original payload", Ts: instant})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return native(cursor, map[string][]byte{"event_payload": body})
+	}
+	one, three := eventRow(1, 1), eventRow(3, 3)
+	oneMarker, threeMarker := native(-1, nil), native(-3, nil)
+	all := []ScyllaMySQLReverseNativeRow{three, oneMarker, authority, threeMarker, one}
+	state, events, err := readCutoverRunnerTask(taskID, all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := state.task()
+	if err != nil {
+		t.Fatal(err)
+	}
+	projected, err := projectCutoverRunnerRows(task, events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, counts, rows, err := executionstorage.BindScyllaMySQLRunnerHistoryRows([]string{"approved archive"}, projected)
+	if err != nil || counts["runner_tasks"] != 1 || counts["runner_task_events"] != 2 || len(digest) != 64 {
+		t.Fatalf("exact Runner task rows did not bind: %v", err)
+	}
+	wantSequences := []int64{1, 3}
+	for i, row := range rows[1:] {
+		seq := slices.Index(row.Columns, "seq")
+		clock := slices.Index(row.Columns, "ts_exact_utc")
+		if seq < 0 || clock < 0 || row.Values[seq] != wantSequences[i] || row.Values[clock] != instant.Format(time.RFC3339Nano) {
+			t.Fatal("projection changed sparse event sequence or original precision")
+		}
+	}
+	for name, partition := range map[string][]ScyllaMySQLReverseNativeRow{
+		"duplicate authority":     {authority, authority, oneMarker, one, threeMarker, three},
+		"duplicate event":         {authority, oneMarker, one, threeMarker, three, three},
+		"missing marker":          {authority, one, threeMarker, three},
+		"missing terminal cursor": {authority, oneMarker, one},
+		"late event":              {authority, oneMarker, one, threeMarker, eventRow(4, 4)},
+		"changed sequence":        {authority, oneMarker, one, threeMarker, eventRow(3, 2)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, _, err := readCutoverRunnerTask(taskID, partition); err == nil {
+				t.Fatal("unproved Runner events were accepted")
+			}
+		})
 	}
 }

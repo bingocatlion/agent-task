@@ -34,10 +34,10 @@ func TestCutoverFamilyProjectsExactCleanupTask(t *testing.T) {
 	}
 	long := func(value int64) []byte { return binary.BigEndian.AppendUint64(nil, uint64(value)) }
 	integer := func(value int) []byte { return binary.BigEndian.AppendUint32(nil, uint32(value)) }
-	columns := []string{`"task_id"`, `"cursor"`, `"runner_id"`, `"run_id"`, `"provider"`, `"task_status"`, `"attempt"`, `"max_attempts"`, `"lease_expired"`,
+	columns := []string{`"task_id"`, `"cursor"`, `"runner_id"`, `"run_id"`, `"provider"`, `"task_status"`, `"attempt"`, `"max_attempts"`, `"lease_expired"`, `"lease_until_ms"`,
 		`"created_ms"`, `"updated_ms"`, `"started_ms"`, `"completed_ms"`, `"task_version"`, `"operation_id"`, `"event_cursor"`, `"input_payload"`, `"result_payload"`, `"event_payload"`}
 	authority := ScyllaMySQLReverseNativeRow{Columns: columns, Cells: [][]byte{[]byte(task.ID), long(0), []byte(task.RunnerID), []byte(task.RunID), []byte(task.Provider), []byte(domain.RunnerTaskSuccess),
-		integer(1), integer(task.MaxAttempts), {0}, long(when.UnixMilli()), long(cleanup.Receipt.CompletedMS), long(when.UnixMilli()), long(cleanup.Receipt.CompletedMS),
+		integer(1), integer(task.MaxAttempts), {0}, long(0), long(when.UnixMilli()), long(cleanup.Receipt.CompletedMS), long(when.UnixMilli()), long(cleanup.Receipt.CompletedMS),
 		long(int64(cleanup.Receipt.TaskVersion)), operation[:], long(3), input, result, nil}}
 	event, err := json.Marshal(domain.RunnerTaskEvent{Seq: 3, Type: "system", Data: "workspace cleared", Ts: when.Add(789 * time.Nanosecond)})
 	if err != nil {

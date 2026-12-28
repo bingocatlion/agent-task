@@ -5,6 +5,7 @@ package scylladb
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"math"
 
 	"agentflow/internal/domain"
@@ -12,7 +13,7 @@ import (
 	"agentflow/internal/runstore"
 )
 
-const cutoverOrdinaryMySQLProjectionKind = "scylladb-mysql-cutover-ordinary-projection-v1"
+const cutoverOrdinaryMySQLProjectionKind = "scylladb-mysql-cutover-ordinary-projection-v2"
 
 type MySQLScyllaCutoverOrdinaryProjectionReceipt struct {
 	Kind                 string         `json:"kind"`
@@ -21,6 +22,8 @@ type MySQLScyllaCutoverOrdinaryProjectionReceipt struct {
 	NativeSnapshotSHA256 string         `json:"nativeSnapshotSha256"`
 	RowsSHA256           string         `json:"rowsSha256"`
 	Relations            map[string]int `json:"relations"`
+	RunnerRowsSHA256     string         `json:"runnerRowsSha256"`
+	RunnerRelations      map[string]int `json:"runnerRelations"`
 	ImportedCommands     int            `json:"importedCommands"`
 	FamilyCommands       int            `json:"familyCommands"`
 	UnsettledCommands    int            `json:"unsettledCommands"`
@@ -28,21 +31,23 @@ type MySQLScyllaCutoverOrdinaryProjectionReceipt struct {
 	DeletedCommands      int            `json:"deletedCommands"`
 	AbandonedCommands    int            `json:"abandonedCommands"`
 	RunnerTimelineRuns   int            `json:"runnerTimelineRuns"`
+	RunnerDeferredRuns   int            `json:"runnerDeferredRuns"`
 	RequiredTextWidths   map[string]int `json:"requiredTextWidths"`
 	ProjectedTimeCells   map[string]int `json:"projectedTimeCells"`
 }
 
 type MySQLScyllaCutoverOrdinaryProjection struct {
-	Receipt MySQLScyllaCutoverOrdinaryProjectionReceipt
-	Rows    []executionstorage.MySQLReverseStageRow `json:"-"`
+	Receipt    MySQLScyllaCutoverOrdinaryProjectionReceipt
+	Rows       []executionstorage.MySQLReverseStageRow `json:"-"`
+	RunnerRows []executionstorage.MySQLReverseStageRow `json:"-"`
 }
 
 var errCutoverOrdinaryProjection = errors.New("ScyllaDB native ordinary Run projection differs from its archived dispatch or graph")
 
 // ProjectMySQLOrdinaryRows binds settled native ordinary Runs to the verified
 // archive. Historical SQL aliases remain in their original SQL history. The
-// receipt enumerates command dispositions and Runner timelines still needed
-// by the combined return. This projection grants no runtime authority.
+// receipt binds Runner history present in the archive and counts runs that
+// require additional native evidence. This projection grants no runtime authority.
 func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLOrdinaryRows(planSHA256, archiveSHA256 string) (MySQLScyllaCutoverOrdinaryProjection, error) {
 	var zero MySQLScyllaCutoverOrdinaryProjection
 	if !validMySQLHistorySHA256(archiveSHA256) {
@@ -59,6 +64,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLOrdinaryRows(planSHA2
 		PlanSHA256: planSHA256, ArchiveSHA256: archiveSHA256, NativeSnapshotSHA256: archive.Plan.NativeSnapshotSHA256}
 	codec := &scyllaReverseCodec{projection: map[string]int{}, widths: map[string]int{}, widening: map[string]int{}}
 	ordinary := make(map[string]domain.Run)
+	ordinaryCommands := make(map[string]ScyllaMySQLReverseNativeRow)
 	imported := make(map[string]bool)
 	for _, row := range native[runCommandTable] {
 		command := runCommand{address: row.text("command_id"), projectID: row.text("project_id"),
@@ -70,12 +76,12 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLOrdinaryRows(planSHA2
 		if origin := row.cell("mysql_dispatch_origin"); len(origin) != 0 {
 			command.mySQLOrigin, err = decodeMySQLDispatchOrigin(origin, command)
 			if err != nil {
-				return zero, err
+				return zero, fmt.Errorf("ordinary Run imported command: %w", err)
 			}
 		}
 		id, err := command.publicRunID()
 		if err != nil {
-			return zero, err
+			return zero, fmt.Errorf("ordinary Run command identity: %w", err)
 		}
 		switch {
 		case command.mySQLOrigin != nil:
@@ -94,7 +100,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLOrdinaryRows(planSHA2
 		case command.state == commandActive:
 			run, pending, err := projectCutoverOrdinaryRun(codec, command, id, row, &proof)
 			if err != nil {
-				return zero, err
+				return zero, fmt.Errorf("ordinary Run graph projection: %w", err)
 			}
 			if pending {
 				proof.UnsettledCommands++
@@ -104,6 +110,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLOrdinaryRows(planSHA2
 				return zero, errCutoverOrdinaryProjection
 			}
 			ordinary[id] = run
+			ordinaryCommands[id] = row
 		default:
 			return zero, errCutoverOrdinaryProjection
 		}
@@ -114,16 +121,24 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLOrdinaryRows(planSHA2
 		}
 	}
 	if err := codec.projectCutoverRunArtifacts(ordinary, native[artifactBlobTable], native[artifactChunkTable]); err != nil {
-		return zero, err
+		return zero, fmt.Errorf("ordinary Run artifact projection: %w", err)
 	}
 	binding := []string{proof.Kind, planSHA256, archiveSHA256, proof.NativeSnapshotSHA256}
-	digest, relations, ordered, err := executionstorage.BindMySQLReverseStageRows(binding, codec.rows)
+	runnerRows, err := codec.projectCutoverOrdinaryRunnerHistory(ordinaryCommands, native, &proof)
+	if err != nil {
+		return zero, fmt.Errorf("ordinary Run Runner history: %w", err)
+	}
+	proof.RunnerRowsSHA256, proof.RunnerRelations, runnerRows, err = executionstorage.BindScyllaMySQLRunnerHistoryRows(binding, runnerRows)
+	if err != nil {
+		return zero, err
+	}
+	digest, relations, ordered, err := executionstorage.BindMySQLReverseStageRows(append(binding, proof.RunnerRowsSHA256), codec.rows)
 	if err != nil {
 		return zero, err
 	}
 	proof.RowsSHA256, proof.Relations = digest, relations
 	proof.RequiredTextWidths, proof.ProjectedTimeCells = codec.widening, codec.projection
-	return MySQLScyllaCutoverOrdinaryProjection{Receipt: proof, Rows: ordered}, nil
+	return MySQLScyllaCutoverOrdinaryProjection{Receipt: proof, Rows: ordered, RunnerRows: runnerRows}, nil
 }
 
 func projectCutoverOrdinaryRun(codec *scyllaReverseCodec, command runCommand, id string, row ScyllaMySQLReverseNativeRow,

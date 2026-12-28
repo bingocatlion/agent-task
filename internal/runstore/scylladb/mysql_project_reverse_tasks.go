@@ -308,11 +308,16 @@ func decodeScyllaReverseTaskEvent(cursor int64, body []byte) (domain.RunnerTaskE
 }
 
 func (codec *scyllaReverseCodec) addRunnerTimeline(command runCommand, task scyllaTaskRow, span scyllaReverseScriptSpan, cursor int64, body []byte) error {
-	codec.requiresTextWidth("runner_task_events.task_id", task.id, 64)
 	event, err := decodeScyllaReverseTaskEvent(cursor, body)
 	if err != nil {
 		return err
 	}
+	return codec.addRunnerTimelineEvent(command, task, span, event)
+}
+
+func (codec *scyllaReverseCodec) addRunnerTimelineEvent(command runCommand, task scyllaTaskRow, span scyllaReverseScriptSpan, event domain.RunnerTaskEvent) error {
+	cursor := event.Seq
+	codec.requiresTextWidth("runner_task_events.task_id", task.id, 64)
 	codec.requiresTextWidth("runner_task_events.type", event.Type, 32)
 	if command.workspaceCleanup != nil && task.id == command.workspaceCleanup.TaskID {
 		return nil // Cleanup events belong to the mandatory native evidence.

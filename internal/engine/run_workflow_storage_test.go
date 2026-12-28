@@ -37,9 +37,16 @@ func testRunControlsUseSelectedWorkflowCatalog(t *testing.T, selected *repo.Stor
 		}
 	}
 	const projectID = "welcome"
+	sandbox := domain.SandboxProfile{
+		ID: "selected-control-native", Name: "Run controls fixture", ProjectID: projectID,
+		Driver: domain.SandboxDriverNative, Shared: true,
+	}
+	for _, store := range []*repo.Store{primary, selected} {
+		must(t, store.PutSandbox(sandbox))
+	}
 	graph := domain.WorkflowDefinition{
 		ID: "run-control-catalog", Name: "Selected workflow", ProjectID: projectID,
-		Version: 3, SandboxProfileID: repo.TestNativeSandboxID,
+		Version: 3, SandboxProfileID: sandbox.ID,
 		Nodes: []domain.WorkflowNode{{ID: "work", Type: "script", Script: "exit 0", MaxAttempts: 5},
 			{ID: "gate", Type: "approval", RejectTo: "work"}},
 		Edges: []domain.WorkflowEdge{{Source: "work", Target: "gate"}},

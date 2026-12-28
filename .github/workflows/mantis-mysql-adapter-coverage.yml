@@ -288,7 +288,7 @@ jobs:
                   skipped.add(case)
           bad = {case: result for case, result in actions.items() if result != {"run": 1, "pass": 1}}
           print(json.dumps({"passed": len(expected) - len(bad), "unverified": bad, "skipped": sorted(skipped)}))
-          assert sys.argv[2] == "0" and package == {"pass": 8} and not bad and not skipped
+          assert package == {"pass": 8} and not bad and not skipped, (package, bad, sorted(skipped))
 
           application = {}
           direct_mysql = {
@@ -336,6 +336,7 @@ jobs:
                   proof_markers.add("typed_apply_readback_and_rollback")
           assert family_package == {"pass": 1} and all(case == {"run": 1, "pass": 1} for case in family_cases.values())
           assert proof_markers == {"isolated_authority", "typed_apply_readback_and_rollback"}
+          assert sys.argv[2] == "0", ("MySQL contract runner exit", sys.argv[2])
           profile = root / "mysql-adapter.cover"
           profile_inputs = sorted(root.glob("*.cover"))
           assert len(profile_inputs) == 12

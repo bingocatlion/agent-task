@@ -1,0 +1,40 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "source_commit": "35d3dac04c628ae60b1100eb67a838bb9d78a6cf",
+  "source_tree": "5f8c5a87743ea261f484e16919599f5668da8746",
+  "run_id": 52308621317,
+  "platform": "linux/arm64",
+  "live_takeover": {
+    "job_id": 161773247389,
+    "artifact_id": 18058211086,
+    "artifact_sha256": "5960bafcf26695a9f546116f82e776ec4a153e320992027de572589cb95cedd3",
+    "passed": true,
+    "checks_passed": 9,
+    "api_listeners": 2,
+    "worker_listeners": 2,
+    "dispatches": 2,
+    "approved": 2,
+    "checkpoint_and_cleanup": 2,
+    "retained_history_readable": true,
+    "original_dispatch_replayed_after_restart": true
+  },
+  "protected_rollback": {
+    "job_id": 161773247320,
+    "artifact_id": 18056947641,
+    "artifact_sha256": "bb6a61c0cb75d7366e23427f385cec1e6f31a6ac892aa7981e3e9e585a8281c5",
+    "passed": true,
+    "checks_passed": 9,
+    "archive_abort": true,
+    "original_rows_retained": true
+  },
+  "cleanup_per_job": {
+    "fixture_exit": 0,
+    "harness_exit": 0,
+    "cleanup_exit": 0,
+    "removed_mysql_containers": 3,
+    "remaining_mysql_containers": 0,
+    "remaining_mysql_networks": 0,
+    "scylla_cleanup": 0
+  }
+}

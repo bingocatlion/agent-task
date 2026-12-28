@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 )
 
 func clarifyProcessLog(event *domain.TelemetryEvent) {
@@ -289,13 +290,13 @@ func (e *Engine) attachLoopRetro(runID, nodeID, workspace string, iterations int
 }
 
 func (e *Engine) loopRetroRun(runID, nodeID string) (domain.Run, loopRetroSignals, bool) {
-	if e.repo != nil {
-		run, ok := e.repo.Run(runID)
+	if runs, ok := e.runLifecycle.(*repo.RunsRepo); ok && e.timelineStore == runs {
+		run, ok := runs.Run(runID)
 		return run, collectLoopRetroSignals(run, nodeID), ok
 	}
 	run, ok := e.runLifecycle.RunProgress(runID)
 	var signals loopRetroSignals
-	if !ok {
+	if !ok || run.ID != runID {
 		return run, signals, false
 	}
 	// Read immutable observations up to the sampled run's high-water mark.

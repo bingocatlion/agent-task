@@ -83,7 +83,9 @@ jobs:
         TestMySQLHTTPPinnedDispatchUsesBatch
         TestMySQLImportTAPDRepositoryBranches
         TestMySQLPreviewDownloadAPI
-      APP_ENGINE_CASE: TestMySQLExecutionCredentialsRespectSelectedAccountAuthority
+      APP_ENGINE_PLAN: |
+        TestMySQLExecutionCredentialsRespectSelectedAccountAuthority
+        TestMySQLLoopRetroUsesSelectedExecutionStorage
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -223,8 +225,9 @@ jobs:
           create_fixture_schema mantis_test_execution_model_accounts
           initialize_fixture_schema mantis_test_execution_model_accounts
           export MANTIS_TEST_MYSQL_EXECUTION_ACCOUNTS_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          application_engine_pattern=$(printf '%s' "$APP_ENGINE_PLAN" | paste -sd '|')
           go test -mod=readonly -p=2 ./internal/engine -count=1 -timeout=3m -json \
-            -run "^$APP_ENGINE_CASE$" -covermode=set -coverpkg=agentflow/internal/... \
+            -run "^($application_engine_pattern)$" -covermode=set -coverpkg=agentflow/internal/... \
             -coverprofile="$output/application-engine.cover" >"$output/application-engine.jsonl" || status=$?
           rm -f "$init_dir/main.go"
           rmdir "$init_dir"
@@ -291,7 +294,7 @@ jobs:
           for name, log, pkg, plan in (
               ("repository", repo_events, "agentflow/internal/repo", "APP_REPOSITORY_PLAN"),
               ("http", http_events, "agentflow/internal/httpapi", "APP_HTTP_PLAN"),
-              ("engine", engine_events, "agentflow/internal/engine", "APP_ENGINE_CASE"),
+              ("engine", engine_events, "agentflow/internal/engine", "APP_ENGINE_PLAN"),
           ):
               cases = set(os.environ[plan].split())
               required = cases | ({case + "/mysql" for case in cases - direct_mysql} if name == "repository" else set())

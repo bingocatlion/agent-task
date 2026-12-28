@@ -186,6 +186,8 @@ func NewWithExecutionRuntime(s *repo.Store, sm *runtime.Manager, workflows workf
 	}
 	if stores.Timeline != nil {
 		e.timelineStore = stores.Timeline
+	} else if timeline, ok := stores.Lifecycle.(runstore.Timeline); ok {
+		e.timelineStore = timeline
 	}
 	return e
 }

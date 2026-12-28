@@ -36,6 +36,11 @@ func TestExecutionCredentialsRespectSelectedAccountAuthority(t *testing.T) {
 }
 
 func TestMySQLExecutionCredentialsRespectSelectedAccountAuthority(t *testing.T) {
+	testSelectedExecutionAccountAuthority(t, openMySQLExecutionAccountFixture(t))
+}
+
+func openMySQLExecutionAccountFixture(t *testing.T) *repo.Store {
+	t.Helper()
 	dsn := os.Getenv("MANTIS_TEST_MYSQL_EXECUTION_ACCOUNTS_DSN")
 	if dsn == "" {
 		t.Skip("isolated loopback MySQL execution account database required")
@@ -52,7 +57,7 @@ func TestMySQLExecutionCredentialsRespectSelectedAccountAuthority(t *testing.T) 
 		t.Fatalf("cannot open disposable MySQL account database (%T)", err)
 	}
 	t.Cleanup(selected.Close)
-	testSelectedExecutionAccountAuthority(t, selected)
+	return selected
 }
 
 func testSelectedExecutionAccountAuthority(t *testing.T, selected *repo.Store) {

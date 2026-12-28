@@ -1,0 +1,63 @@
+{
+  "kind": "mantis-scylladb-mysql-family-authority-qualification",
+  "source_archive_dependency_census": {
+    "source_commit": "aef1cf9d132d5ea657de72be255d79e4d2044b57",
+    "source_tree": "d1c9eac8f61bf52fc647d6e5cf22da312203e4bb",
+    "run_id": 52210009919,
+    "job_id": 161451484296,
+    "artifact_id": 18017730178,
+    "artifact_sha256": "54f103e158a854a577f6df56ae401ecede5d95d14882558c42244a90545c3634",
+    "scylla_image": "scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e",
+    "mysql_image": "mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a",
+    "observer_failures": [],
+    "owned_resources_removed": true,
+    "fixture_exit": 0,
+    "checks": {
+      "historical_insight": true,
+      "same_runner": true,
+      "ordinary_runtime": true,
+      "report_directory": true,
+      "report_scope": true,
+      "insight": true,
+      "family_plan": true,
+      "family_runtime": true,
+      "family_return_plan": true,
+      "family_return_archive": true,
+      "family_mysql_projection": true,
+      "native_report": true,
+      "scoped_run_census": true,
+      "original_runs": true,
+      "mixed_insight": true,
+      "business_report": true
+    },
+    "passed": true
+  },
+  "isolated_target_authority": {
+    "source_commit": "292a3675cffa32dddd0f4d6eb23e00a3a445d3bc",
+    "source_tree": "b856a9fbe936268a8552315c2ec176fa92b2280e",
+    "run_id": 52212133682,
+    "job_id": 161458266879,
+    "artifact_id": 18017505336,
+    "artifact_sha256": "c95dac2b03c82d0010132122b05b91bc437ca200fe605ae68bce75cad9d0814a",
+    "mysql_image": "mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a",
+    "tests": {
+      "TestScyllaFamilyMySQLAuthorityCommandInputs": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate": {
+        "run": 1,
+        "pass": 1
+      }
+    },
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "authority_file_covered": 51,
+    "authority_file_statements": 64,
+    "passed": true
+  },
+  "archive_to_target_end_to_end": false,
+  "durable_source_fence": false,
+  "exact_workflow_and_runner_transfer": false,
+  "target_stage_or_rollback_verified": false
+}

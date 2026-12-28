@@ -151,3 +151,55 @@ func TestCutoverOrdinaryRunnerTaskPreservesSparseEventClock(t *testing.T) {
 		})
 	}
 }
+
+func TestCutoverOrdinaryProjectionKeepsArchivedWorkflowRevision(t *testing.T) {
+	now := time.Date(2026, 12, 1, 2, 3, 4, 0, time.UTC)
+	archived := domain.WorkflowDefinition{
+		ID: "ordinary-workflow", ProjectID: "ordinary-project", Version: 1, Revision: 3,
+		Status: "published", PublishedRevision: 3, AutoSelectSandbox: true, CreatedAt: now, UpdatedAt: now,
+		Nodes: []domain.WorkflowNode{{ID: "proof", Type: "script", Script: "printf original"}},
+	}
+	newHead := archived
+	newHead.Revision, newHead.PublishedRevision = 4, 4
+	newHead.Nodes = slices.Clone(archived.Nodes)
+	newHead.Nodes[0].Script = "printf current"
+	native := func(key int, workflow domain.WorkflowDefinition) ScyllaMySQLReverseNativeRow {
+		t.Helper()
+		body, err := json.Marshal(workflow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		integer := func(value int) []byte { return binary.BigEndian.AppendUint32(nil, uint32(value)) }
+		long := func(value int) []byte { return binary.BigEndian.AppendUint64(nil, uint64(value)) }
+		return ScyllaMySQLReverseNativeRow{
+			Columns: []string{`"workflow_id"`, `"generic"`, `"deleted"`, `"operation_id"`, `"revision_key"`,
+				`"row_version"`, `"generation"`, `"revision"`, `"project_id"`, `"payload"`},
+			Cells: [][]byte{[]byte(workflow.ID), {0}, {0}, append([]byte{1}, make([]byte, 15)...),
+				integer(key), long(9), long(1), integer(workflow.Revision), []byte(workflow.ProjectID), body},
+		}
+	}
+	first := domain.Run{ID: "ordinary-run-a", WorkflowID: archived.ID, WorkflowSnapshot: archived,
+		ExecutionContext: domain.TelemetryContext{ProjectID: archived.ProjectID, WorkflowID: archived.ID, WorkflowVersion: archived.Version}}
+	first.WorkflowSnapshot.SandboxProfileID = "resolved-sandbox"
+	second := first
+	second.ID = "ordinary-run-b"
+	head, history := native(0, newHead), native(archived.Revision, archived)
+	runs := map[string]domain.Run{first.ID: first, second.ID: second}
+	workflows, err := cutoverOrdinaryWorkflowRevisions(runs, []ScyllaMySQLReverseNativeRow{head, history})
+	if err != nil || len(workflows) != 1 || workflows[0].Revision != archived.Revision || workflows[0].Nodes[0].Script != archived.Nodes[0].Script {
+		t.Fatalf("ordinary history was displaced by the current workflow: %v", err)
+	}
+	if _, err := cutoverOrdinaryWorkflowRevisions(runs, []ScyllaMySQLReverseNativeRow{head}); !errors.Is(err, errCutoverFamilyWorkflow) {
+		t.Fatalf("current head satisfied an absent original revision: %v", err)
+	}
+	conflict := archived
+	conflict.Nodes = newHead.Nodes
+	if _, err := cutoverOrdinaryWorkflowRevisions(runs, []ScyllaMySQLReverseNativeRow{native(0, conflict), history}); !errors.Is(err, errCutoverFamilyWorkflow) {
+		t.Fatalf("conflicting archived workflow copies were accepted: %v", err)
+	}
+	second.ExecutionContext.ProjectID = "other-project"
+	runs[second.ID] = second
+	if _, err := cutoverOrdinaryWorkflowRevisions(runs, []ScyllaMySQLReverseNativeRow{history}); !errors.Is(err, errCutoverFamilyWorkflow) {
+		t.Fatalf("another project accepted the private archived workflow: %v", err)
+	}
+}

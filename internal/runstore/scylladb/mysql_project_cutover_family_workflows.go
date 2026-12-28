@@ -148,6 +148,10 @@ func (archive MySQLScyllaCutoverFamilyArchive) MySQLFamilyWorkflowRevisions(plan
 			return nil, fmt.Errorf("%w: frozen workflow definition", errCutoverFamilyWorkflow)
 		}
 	}
+	return sortedCutoverWorkflowDefinitions(definitions), nil
+}
+
+func sortedCutoverWorkflowDefinitions(definitions map[cutoverFamilyWorkflowKey]domain.WorkflowDefinition) []domain.WorkflowDefinition {
 	result := slices.AppendSeq(make([]domain.WorkflowDefinition, 0, len(definitions)), maps.Values(definitions))
 	slices.SortFunc(result, func(a, b domain.WorkflowDefinition) int {
 		if diff := strings.Compare(a.ID, b.ID); diff != 0 {
@@ -167,7 +171,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) MySQLFamilyWorkflowRevisions(plan
 		}
 		return -1
 	})
-	return result, nil
+	return result
 }
 
 func cutoverFamilyWorkflowDefinition(row ScyllaMySQLReverseNativeRow) (domain.WorkflowDefinition, bool, error) {

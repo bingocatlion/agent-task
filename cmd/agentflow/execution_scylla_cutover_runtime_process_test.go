@@ -1057,6 +1057,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			ordinary.ImportedCommands < 1 || ordinary.FamilyCommands != prepared.RootRuns ||
 			ordinary.Relations["runs"] < 2 || ordinary.Relations["run_dispatch_keys"] != ordinary.Relations["runs"] ||
 			ordinary.Relations["run_artifact_blobs"] < 2 || len(ordinary.RowsSHA256) != 64 ||
+			ordinary.WorkflowRevisions < 1 || len(ordinary.WorkflowsSHA256) != 64 ||
 			len(ordinary.RunnerRowsSHA256) != 64 || ordinary.RunnerRelations["runner_tasks"] < len(ordinaryTasks) ||
 			ordinary.RunnerRelations["runner_task_events"] < 2 || ordinary.Relations["run_logs"] < 2 {
 			t.Logf("Ordinary projection counts imported=%d family=%d runs=%d dispatch=%d blobs=%d tasks=%d events=%d logs=%d",

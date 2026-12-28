@@ -11,9 +11,10 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore"
+	"agentflow/internal/workflowstore"
 )
 
-const cutoverOrdinaryMySQLProjectionKind = "scylladb-mysql-cutover-ordinary-projection-v2"
+const cutoverOrdinaryMySQLProjectionKind = "scylladb-mysql-cutover-ordinary-projection-v3"
 
 type MySQLScyllaCutoverOrdinaryProjectionReceipt struct {
 	Kind                 string         `json:"kind"`
@@ -22,6 +23,8 @@ type MySQLScyllaCutoverOrdinaryProjectionReceipt struct {
 	NativeSnapshotSHA256 string         `json:"nativeSnapshotSha256"`
 	RowsSHA256           string         `json:"rowsSha256"`
 	Relations            map[string]int `json:"relations"`
+	WorkflowRevisions    int            `json:"workflowRevisions"`
+	WorkflowsSHA256      string         `json:"workflowsSha256"`
 	RunnerRowsSHA256     string         `json:"runnerRowsSha256"`
 	RunnerRelations      map[string]int `json:"runnerRelations"`
 	ImportedCommands     int            `json:"importedCommands"`
@@ -40,6 +43,7 @@ type MySQLScyllaCutoverOrdinaryProjection struct {
 	Receipt    MySQLScyllaCutoverOrdinaryProjectionReceipt
 	Rows       []executionstorage.MySQLReverseStageRow `json:"-"`
 	RunnerRows []executionstorage.MySQLReverseStageRow `json:"-"`
+	Workflows  []domain.WorkflowDefinition             `json:"-"`
 }
 
 var errCutoverOrdinaryProjection = errors.New("ScyllaDB native ordinary Run projection differs from its archived dispatch or graph")
@@ -123,7 +127,16 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLOrdinaryRows(planSHA2
 	if err := codec.projectCutoverRunArtifacts(ordinary, native[artifactBlobTable], native[artifactChunkTable]); err != nil {
 		return zero, fmt.Errorf("ordinary Run artifact projection: %w", err)
 	}
-	binding := []string{proof.Kind, planSHA256, archiveSHA256, proof.NativeSnapshotSHA256}
+	workflows, err := cutoverOrdinaryWorkflowRevisions(ordinary, native[workflowTable])
+	if err != nil {
+		return zero, err
+	}
+	proof.WorkflowRevisions = len(workflows)
+	proof.WorkflowsSHA256, err = hashMySQLScyllaReport(workflows)
+	if err != nil {
+		return zero, err
+	}
+	binding := []string{proof.Kind, planSHA256, archiveSHA256, proof.NativeSnapshotSHA256, proof.WorkflowsSHA256}
 	runnerRows, err := codec.projectCutoverOrdinaryRunnerHistory(ordinaryCommands, native, &proof)
 	if err != nil {
 		return zero, fmt.Errorf("ordinary Run Runner history: %w", err)
@@ -138,7 +151,7 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLOrdinaryRows(planSHA2
 	}
 	proof.RowsSHA256, proof.Relations = digest, relations
 	proof.RequiredTextWidths, proof.ProjectedTimeCells = codec.widening, codec.projection
-	return MySQLScyllaCutoverOrdinaryProjection{Receipt: proof, Rows: ordered, RunnerRows: runnerRows}, nil
+	return MySQLScyllaCutoverOrdinaryProjection{Receipt: proof, Rows: ordered, RunnerRows: runnerRows, Workflows: workflows}, nil
 }
 
 func projectCutoverOrdinaryRun(codec *scyllaReverseCodec, command runCommand, id string, row ScyllaMySQLReverseNativeRow,
@@ -192,4 +205,44 @@ func projectCutoverOrdinaryRun(codec *scyllaReverseCodec, command runCommand, id
 		return domain.Run{}, false, err
 	}
 	return run, false, nil
+}
+
+func cutoverOrdinaryWorkflowRevisions(runs map[string]domain.Run, rows []ScyllaMySQLReverseNativeRow) ([]domain.WorkflowDefinition, error) {
+	ids := make(map[string]bool)
+	required := make(map[cutoverFamilyWorkflowKey]bool)
+	for _, run := range runs {
+		snapshot := run.WorkflowSnapshot
+		if !validProjectID(run.WorkflowID) || run.WorkflowID != snapshot.ID ||
+			run.ExecutionContext.WorkflowID != run.WorkflowID || run.ExecutionContext.WorkflowVersion != snapshot.Version ||
+			snapshot.Version < 1 || snapshot.Revision < 1 {
+			return nil, fmt.Errorf("ordinary Run workflow projection: %w: Run workflow coordinates", errCutoverFamilyWorkflow)
+		}
+		ids[snapshot.ID] = true
+		required[familyWorkflowKey(snapshot)] = true
+	}
+	selected := make(map[cutoverFamilyWorkflowKey]domain.WorkflowDefinition)
+	for _, row := range rows {
+		if !ids[row.text("workflow_id")] {
+			continue
+		}
+		definition, present, err := cutoverFamilyWorkflowDefinition(row)
+		if err != nil {
+			return nil, fmt.Errorf("ordinary Run workflow projection: %w", err)
+		}
+		key := familyWorkflowKey(definition)
+		if !present || !required[key] {
+			continue
+		}
+		if prior, exists := selected[key]; exists && !workflowstore.SameRevision(prior, definition) {
+			return nil, fmt.Errorf("ordinary Run workflow projection: %w: conflicting copies of exact workflow revision", errCutoverFamilyWorkflow)
+		}
+		selected[key] = definition
+	}
+	for _, run := range runs {
+		definition, found := selected[familyWorkflowKey(run.WorkflowSnapshot)]
+		if !found || !matchesFamilyWorkflowRun(definition, run) {
+			return nil, fmt.Errorf("ordinary Run workflow projection: %w: missing or conflicting archived revision", errCutoverFamilyWorkflow)
+		}
+	}
+	return sortedCutoverWorkflowDefinitions(selected), nil
 }

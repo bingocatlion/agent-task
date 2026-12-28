@@ -3,7 +3,7 @@ name: Mantis MongoDB Runner daemon contract QA
 on:
   workflow_call:
   push:
-    branches: [codex/mantis-mongodb-runner-daemon-contract]
+    branches: [codex/mantis-mongodb-runner-shutdown-qa]
 
 permissions:
   contents: read

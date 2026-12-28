@@ -1,0 +1,11 @@
+name: Mantis combined MySQL live diagnostic evidence
+on:
+  push:
+    branches: [codex/mantis-combined-live-655f2025-qa]
+permissions:
+  contents: read
+jobs:
+  live-takeover:
+    uses: ./.github/workflows/mantis-scylla-native-return-profile-qa.yml
+    with:
+      live-processes-only: true

@@ -3,14 +3,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
 	"agentflow/internal/executionstorage"
+	"agentflow/internal/runstore/scylladb"
 	"agentflow/migrations"
 )
 
@@ -25,17 +28,7 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 	journal := database + "." + executionstorage.ScyllaMySQLFamilyReturnRowsTable
 	relations := []string{"runs", "run_events", "runner_tasks", "runner_task_events", executionstorage.ScyllaMySQLFamilyReturnLineageTable}
 
-	// The fixture has the legacy baseline shape. Install the optional Runner
-	// history schema and the exact physical keys required by the family return.
-	for _, release := range []string{migrations.ExecutionMySQLScyllaRunnerHistoryRelease, migrations.ExecutionMySQLScyllaFamilyReturnRowsRelease} {
-		for _, ddl := range strings.Split(release, ";") {
-			if strings.TrimSpace(ddl) != "" {
-				f.exec(t, ddl)
-			}
-		}
-	}
-	f.exec(t, "ALTER TABLE run_dispatch_keys MODIFY created_at DATETIME(6) NOT NULL")
-	f.exec(t, "ALTER TABLE run_artifacts DROP PRIMARY KEY, ADD PRIMARY KEY (run_id,id)")
+	prepareScyllaFamilyMySQLMaterializationFixture(t, f)
 	f.exec(t, "REVOKE INSERT ON "+stage+" FROM "+writer)
 	f.exec(t, "GRANT INSERT ON "+journal+" TO "+writer)
 	for _, relation := range relations {
@@ -150,6 +143,21 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 	t.Log("SCYLLA_FAMILY_MYSQL_ROWS verified atomic typed apply, independent readback, exact rollback and unrelated row preservation")
 }
 
+func prepareScyllaFamilyMySQLMaterializationFixture(t *testing.T, f reverseCandidateFixture) {
+	t.Helper()
+	// The fixture has the legacy baseline shape. Install the optional Runner
+	// history schema and the exact physical keys required by the family return.
+	for _, release := range []string{migrations.ExecutionMySQLScyllaRunnerHistoryRelease, migrations.ExecutionMySQLScyllaFamilyReturnRowsRelease} {
+		for _, ddl := range strings.Split(release, ";") {
+			if strings.TrimSpace(ddl) != "" {
+				f.exec(t, ddl)
+			}
+		}
+	}
+	f.exec(t, "ALTER TABLE run_dispatch_keys MODIFY created_at DATETIME(6) NOT NULL")
+	f.exec(t, "ALTER TABLE run_artifacts DROP PRIMARY KEY, ADD PRIMARY KEY (run_id,id)")
+}
+
 func scyllaFamilyMySQLFixtureRows(t *testing.T) []executionstorage.MySQLReverseStageRow {
 	t.Helper()
 	instant := time.Date(2026, 7, 1, 1, 2, 3, 123456000, time.UTC)
@@ -201,4 +209,120 @@ func scyllaFamilyMySQLFixtureRows(t *testing.T) []executionstorage.MySQLReverseS
 	add(lineage(child, 2, false))
 	add(lineage("unpublished-family-child", 1, true))
 	return rows
+}
+
+func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverseCandidateFixture, command func(string, string, string) *exec.Cmd,
+	stage, stageSHA string, projection scylladb.MySQLScyllaCutoverFamilyProjectionReceipt,
+) {
+	t.Helper()
+	const reader = "'reverse_e2e_reader'@'%'"
+	const writer = "'reverse_e2e_writer'@'%'"
+	database := quoteReverseCandidateFixtureName(target.binding.Database)
+	journal := database + "." + executionstorage.ScyllaMySQLFamilyReturnRowsTable
+	lineage := executionstorage.ScyllaMySQLFamilyReturnLineageTable
+	tables := []string{"runs", "run_dispatch_keys", "run_nodes", "run_events", "run_logs", "run_telemetry",
+		"run_artifacts", "run_artifact_blobs", "run_artifact_blob_chunks", "runner_tasks", "runner_task_events", lineage}
+	prepareScyllaFamilyMySQLMaterializationFixture(t, target)
+	target.exec(t, "REVOKE INSERT ON "+stage+" FROM "+writer)
+	target.exec(t, "GRANT INSERT ON "+journal+" TO "+writer)
+	for _, table := range tables {
+		target.exec(t, "GRANT INSERT ON "+database+"."+table+" TO "+writer)
+	}
+	useWriter := func() {
+		t.Helper()
+		target.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
+		target.exec(t, "ALTER USER "+writer+" ACCOUNT UNLOCK")
+	}
+	useReader := func() {
+		t.Helper()
+		target.exec(t, "ALTER USER "+writer+" ACCOUNT LOCK")
+		target.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+	}
+	run := func(action, appliedSHA string) []byte {
+		t.Helper()
+		awaitReverseCandidateFixtureClients(t, target.admin)
+		raw, err := command(action, stageSHA, appliedSHA).CombinedOutput()
+		if err != nil {
+			for _, reason := range []string{
+				"MySQL family materialization differs", "MySQL reverse candidate account has privileges",
+				"MySQL reverse relation", "MySQL reverse column", "MySQL family run scope already contains data",
+				"MySQL reverse candidate database operation failed", "source fence differs",
+			} {
+				if bytes.Contains(raw, []byte(reason)) {
+					t.Fatalf("typed family restore command %s refused: %s", action, reason)
+				}
+			}
+			t.Fatalf("typed family restore command %s failed: %T", action, err)
+		}
+		return raw
+	}
+	count := func(table string) int {
+		t.Helper()
+		var got int
+		if err := target.admin.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+table).Scan(&got); err != nil {
+			t.Fatalf("typed family restore cannot count %s: %T", table, err)
+		}
+		return got
+	}
+	useWriter()
+	applied := run(applyScyllaCutoverFamilyRows, "")
+	var proof executionstorage.ScyllaMySQLFamilyMaterializationReceipt
+	if err := json.Unmarshal(applied, &proof); err != nil || proof.AppliedAt.IsZero() || !proof.RolledBackAt.IsZero() ||
+		proof.StageSHA256 != stageSHA || proof.ProjectionSHA256 == "" || len(proof.RowsSHA256) != 64 {
+		t.Fatal("typed family restore omitted the exact source and SQL stage pins")
+	}
+	total := 0
+	for _, table := range tables {
+		got := count(table)
+		total += got
+		switch table {
+		case lineage:
+			if got < 1 {
+				t.Fatal("typed family restore lost the original child lineage")
+			}
+		case "runner_tasks", "runner_task_events":
+			if got != projection.RunnerRelations[table] {
+				t.Fatalf("typed family restore lost original %s rows: %d", table, got)
+			}
+		default:
+			if got != projection.Relations[table] {
+				t.Fatalf("typed family restore lost original %s rows: %d", table, got)
+			}
+		}
+	}
+	if proof.Rows != total {
+		t.Fatal("typed family restore omitted business rows from its audit")
+	}
+	pin := scyllaReverseReceiptDigest(applied)
+	useReader()
+	if read := run(verifyScyllaCutoverFamilyRows, pin); !bytes.Equal(read, applied) {
+		t.Fatal("typed family restore changed after independent readback")
+	}
+	useWriter()
+	for _, table := range tables {
+		target.exec(t, "REVOKE INSERT ON "+database+"."+table+" FROM "+writer)
+		target.exec(t, "GRANT DELETE ON "+database+"."+table+" TO "+writer)
+	}
+	rolledBack := run(rollbackScyllaCutoverFamilyRows, pin)
+	var rollback executionstorage.ScyllaMySQLFamilyMaterializationReceipt
+	if err := json.Unmarshal(rolledBack, &rollback); err != nil || rollback.RolledBackAt.IsZero() {
+		t.Fatal("typed family rollback omitted its durable receipt")
+	}
+	rollback.RolledBackAt = time.Time{}
+	if rollback != proof {
+		t.Fatal("typed family rollback changed the original apply receipt")
+	}
+	for _, table := range tables {
+		if count(table) != 0 {
+			t.Fatalf("typed family rollback left rows in %s", table)
+		}
+		target.exec(t, "REVOKE DELETE ON "+database+"."+table+" FROM "+writer)
+	}
+	target.exec(t, "REVOKE INSERT ON "+journal+" FROM "+writer)
+	target.exec(t, "GRANT INSERT ON "+stage+" TO "+writer)
+	useReader()
+	if read := run(verifyScyllaCutoverFamilyRows, pin); !bytes.Equal(read, rolledBack) {
+		t.Fatal("typed family rollback changed after independent readback")
+	}
+	t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_ROWS verified exact physical MySQL family rows and rollback from sealed ScyllaDB archive")
 }

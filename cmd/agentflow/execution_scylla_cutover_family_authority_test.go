@@ -375,20 +375,36 @@ func testScyllaFamilyMySQLArchiveStage(t *testing.T, f reverseCandidateFixture, 
 	t.Log("SCYLLA_FAMILY_MYSQL_STAGE verified atomic private archive, independent readback, rollback and durable abort")
 }
 
-func testScyllaCutoverFamilyStageCommands(t *testing.T, target reverseCandidateFixture, command func(string, string) *exec.Cmd, fenceSHA, archiveSHA string) {
+func testScyllaCutoverFamilyStageCommands(t *testing.T, target reverseCandidateFixture, command func(string, string, string) *exec.Cmd,
+	fenceSHA, archiveSHA string, projection scylladb.MySQLScyllaCutoverFamilyProjectionReceipt,
+) {
 	t.Helper()
 	const reader = "'reverse_e2e_reader'@'%'"
 	const writer = "'reverse_e2e_writer'@'%'"
-	prepareScyllaFamilyMySQLStageFixture(t, target)
+	stage := prepareScyllaFamilyMySQLStageFixture(t, target)
 	target.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
 	target.exec(t, "ALTER USER "+writer+" ACCOUNT UNLOCK")
 	run := func(action, pin string) []byte {
 		t.Helper()
 		awaitReverseCandidateFixtureClients(t, target.admin)
-		raw, err := command(action, pin).CombinedOutput()
+		raw, err := command(action, pin, "").CombinedOutput()
 		if err != nil {
-			// Report the operation only. CLI process output can contain
-			// database details and is not part of the public receipt.
+			// Report fixed categories only. The raw process output is private.
+			for _, reason := range []string{
+				"family archive stage inputs", "family archive stage destination isolation",
+				"family archive stage target account", "family archive stage target authority",
+				"family archive stage write", "family archive stage readback",
+				"family archive stage final target account", "family archive stage final source evidence",
+				"could not connect to MySQL", "requires dedicated MySQL credentials",
+				"requires separate offline writer credentials", "requires a dedicated offline ScyllaDB configuration",
+				"ScyllaDB family return source fence differs", "context deadline exceeded",
+				"MySQL reverse candidate database operation failed", "MySQL reverse relation", "MySQL reverse column",
+				"flag provided but not defined", "unsupported database action",
+			} {
+				if bytes.Contains(raw, []byte(reason)) {
+					t.Fatalf("archive command %s failed: %s", action, reason)
+				}
+			}
 			t.Fatalf("archive command %s failed: %T", action, err)
 		}
 		return raw
@@ -405,6 +421,7 @@ func testScyllaCutoverFamilyStageCommands(t *testing.T, target reverseCandidateF
 	if checked := run(verifyScyllaCutoverFamilyMySQLStage, pin); !bytes.Equal(checked, staged) {
 		t.Fatal("independent SQL stage reader changed the verified archive receipt")
 	}
+	testScyllaCutoverFamilyMaterializationCommands(t, target, command, stage, pin, projection)
 	target.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
 	target.exec(t, "ALTER USER "+writer+" ACCOUNT UNLOCK")
 	aborted := run(abortScyllaCutoverFamilyMySQLStage, pin)

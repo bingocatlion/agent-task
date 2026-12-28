@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"time"
 
@@ -76,12 +77,12 @@ func ProcessScyllaMySQLFamilyReturnStage(ctx context.Context, db *sql.DB, intent
 		return result, err
 	}
 	if source == nil || db == nil || archive != nil && (abort || pin != "") || archive == nil && !migrationDigestPattern.MatchString(pin) {
-		return result, errFamilyReturnStage
+		return result, fmt.Errorf("family archive stage inputs: %w", errFamilyReturnStage)
 	}
 	processed := false
 	err := source(ctx, func(evidence ScyllaMySQLFamilyReturnSourceEvidence, recheck func(context.Context) error) error {
 		if processed || recheck == nil || !familyReturnDestinationIsolated(intent.Candidate, evidence) {
-			return errFamilyReturnStage
+			return fmt.Errorf("family archive stage destination isolation: %w", errFamilyReturnStage)
 		}
 		processed = true
 		var err error
@@ -119,7 +120,7 @@ func processFamilyReturnStage(ctx context.Context, db *sql.DB, intent ScyllaMySQ
 		})
 	}
 	if err := checkFence(conn); err != nil {
-		return zero, err
+		return zero, fmt.Errorf("family archive stage target account: %w", err)
 	}
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: !write})
 	if err != nil {
@@ -134,7 +135,7 @@ func processFamilyReturnStage(ctx context.Context, db *sql.DB, intent ScyllaMySQ
 	}
 	want, err := familyReturnVerifiedStageBaseline(ctx, tx, intent, evidence)
 	if err != nil {
-		return zero, err
+		return zero, fmt.Errorf("family archive stage target authority: %w", err)
 	}
 	stored, aborted, err := readFamilyReturnStage(ctx, tx, want)
 	if err != nil {
@@ -146,7 +147,7 @@ func processFamilyReturnStage(ctx context.Context, db *sql.DB, intent ScyllaMySQ
 		}
 		want.ArchiveBytes, want.ArchiveChunks, err = insertFamilyReturnArchive(ctx, tx, archive, intent.ArchiveSHA256)
 		if err != nil {
-			return zero, err
+			return zero, fmt.Errorf("family archive stage write: %w", err)
 		}
 		want.StagedAt = time.Now().UTC().Truncate(time.Microsecond)
 		if err := insertFamilyReturnReceipt(ctx, tx, 0, want); err != nil {
@@ -154,7 +155,7 @@ func processFamilyReturnStage(ctx context.Context, db *sql.DB, intent ScyllaMySQ
 		}
 		stored, _, err = readFamilyReturnStage(ctx, tx, want)
 		if err != nil || stored != want {
-			return zero, errors.Join(errFamilyReturnStage, err)
+			return zero, fmt.Errorf("family archive stage readback: %w", errors.Join(errFamilyReturnStage, err))
 		}
 	} else if archive != nil && !aborted.AbortedAt.IsZero() {
 		return zero, errors.New("MySQL family return stage was aborted")
@@ -177,10 +178,10 @@ func processFamilyReturnStage(ctx context.Context, db *sql.DB, intent ScyllaMySQ
 		}
 	}
 	if err := checkFence(tx); err != nil {
-		return zero, err
+		return zero, fmt.Errorf("family archive stage final target account: %w", err)
 	}
 	if err := recheck(ctx); err != nil {
-		return zero, err
+		return zero, fmt.Errorf("family archive stage final source evidence: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return zero, errors.Join(errors.New("MySQL family return stage commit outcome requires exact receipt replay"), err)

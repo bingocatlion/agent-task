@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 )
 
 func TestClarifyHubLifecycleAndPersistence(t *testing.T) {
@@ -231,5 +232,44 @@ func TestClarifyMCPInstructionsAndOwnership(t *testing.T) {
 	}
 	if texts := clarifyRequestTexts(chatClarifyRequest{Title: "t", Description: "d", Message: "m"}); len(texts) != 3 {
 		t.Fatalf("request texts=%v", texts)
+	}
+}
+
+func TestClarifyMCPInstructionsUseSelectedExecutionCatalogs(t *testing.T) {
+	primary, selected := cvAStore(t), cvAStore(t)
+	const projectID, repositoryID = "clarification-project", "clarification-repository"
+	seed := func(st *repo.Store, label string) {
+		t.Helper()
+		if err := st.PutProject(domain.Project{ID: projectID, Name: label, TAPDWorkspaceID: label + "-workspace", DefaultRepositoryID: repositoryID}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.PutRepository(domain.Repository{ID: repositoryID, ProjectID: projectID, Name: label, GongfengProjectID: label + "/repo"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, kind := range []string{"tapd", "gongfeng"} {
+			if err := st.PutMCPServer(domain.MCPServerDefinition{ID: kind + "-source", Name: label + "-" + kind,
+				MarketID: kind, Scope: "project", ProjectID: projectID, Transport: "http", URL: "https://example.test/" + kind}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	seed(primary, "primary")
+	seed(selected, "selected")
+	d := &deps{repo: primary}
+	(ExecutionHTTPStorage{Projects: selected.ProjectsRepo, Assets: selected.CatalogRepo, Repositories: selected.CatalogRepo}).configure(d)
+	h := &streamHandlers{deps: d}
+	actor := domain.User{ID: 42}
+	issue := domain.Issue{ID: "clarify-issue", ProjectID: projectID, Source: "tapd", ExternalRef: &domain.ExternalRef{ExternalID: "27", ExternalType: "story"}}
+	if prompt := h.clarifyMCPInstructions(issue, actor, false); !strings.Contains(prompt, "selected-tapd") ||
+		!strings.Contains(prompt, "workspace_id=selected-workspace") || strings.Contains(prompt, "primary-") {
+		t.Fatalf("TAPD instructions used an unexpected execution catalog: %s", prompt)
+	}
+	issue.Source = "gongfeng"
+	for _, id := range []string{"", repositoryID} {
+		issue.RepositoryID = id
+		if prompt := h.clarifyMCPInstructions(issue, actor, false); !strings.Contains(prompt, "selected-gongfeng") ||
+			!strings.Contains(prompt, "project_id=selected/repo") || strings.Contains(prompt, "primary/") {
+			t.Fatalf("Gongfeng instructions used an unexpected execution repository: %s", prompt)
+		}
 	}
 }

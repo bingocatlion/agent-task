@@ -107,7 +107,7 @@ func (h *streamHandlers) clarifyHTTPMCPs(projectID string, userID int64) []domai
 		return nil
 	}
 	out := []domain.MCPServerDefinition{}
-	for _, item := range assistantOutboundMCPServers(h.repo.MCPServers(), projectID, userID) {
+	for _, item := range assistantOutboundMCPServers(h.executionAssetCatalog().MCPServers(), projectID, userID) {
 		transport := strings.ToLower(strings.TrimSpace(item.Transport))
 		if transport == "" && strings.TrimSpace(item.URL) != "" {
 			transport = "http"
@@ -152,17 +152,18 @@ func (h *streamHandlers) clarifyGongfengProjectID(issue domain.Issue) string {
 	if h == nil || h.repo == nil {
 		return ""
 	}
+	repos := h.repositoryStorage()
 	for _, id := range issue.EffectiveRepositoryIDs() {
-		repo, ok := h.repo.Repository(id)
+		repo, ok := repos.Repository(id)
 		if ok && strings.TrimSpace(repo.GongfengProjectID) != "" {
 			return strings.TrimSpace(repo.GongfengProjectID)
 		}
 	}
-	project, ok := h.repo.Project(issue.ProjectID)
+	project, ok := h.executionProject(issue.ProjectID)
 	if !ok || strings.TrimSpace(project.DefaultRepositoryID) == "" {
 		return ""
 	}
-	repo, ok := h.repo.Repository(project.DefaultRepositoryID)
+	repo, ok := repos.Repository(project.DefaultRepositoryID)
 	if !ok {
 		return ""
 	}
@@ -303,7 +304,7 @@ func (h *streamHandlers) clarifyMCPInstructionsFor(issue domain.Issue, user doma
 		return ""
 	}
 	servers := h.clarifyHTTPMCPs(projectID, user.ID)
-	project, _ := h.repo.Project(projectID)
+	project, _ := h.executionProject(projectID)
 	var tapd, gongfeng []domain.MCPServerDefinition
 	var other []domain.MCPServerDefinition
 	for _, item := range servers {

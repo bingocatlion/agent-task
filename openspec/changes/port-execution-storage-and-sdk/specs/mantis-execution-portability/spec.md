@@ -46,6 +46,14 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** workspace control and development preview use that Run's project membership in the selected execution store
 - **AND** a Run present only in another store is unavailable, and use of the preview updates the selected workspace's activity time
 
+#### Scenario: Build requirement clarification tools from the selected execution catalogs
+
+- **WHEN** a user requests clarification for an issue in the execution workbench
+- **THEN** the prompt and tool session use eligible HTTP MCP entries from the selected execution catalog
+- **AND** TAPD workspace and Gongfeng repository hints use the selected project and repository records when the issue has no explicit external location
+- **AND** the existing read-only tool restrictions still apply to the clarification session
+
+
 #### Scenario: Save a Runner runtime preference in the selected backend
 
 - **WHEN** the current owner enables or disables a reported CLI, sets its authentication mode, or changes both settings together

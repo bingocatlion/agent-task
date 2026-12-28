@@ -652,7 +652,7 @@ jobs:
 
   go-coverage-required:
     name: Go statement coverage
-    needs: [core, browser, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage, execution-scylla-recovery-coverage, execution-mysql-adapter-coverage, execution-mysql-artifact-contract, execution-docker-workspace-coverage, execution-relational-repository-coverage, execution-postgres-runner-coverage, execution-mongodb-engine-coverage, execution-mongodb-native-browser-coverage, execution-scylla-workspace-continuity-coverage, execution-postgres-http-contract, execution-mongodb-runner-contract, execution-mui-runner-modes]
+    needs: [core, browser, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage, execution-scylla-recovery-coverage, execution-mysql-adapter-coverage, execution-mysql-artifact-contract, execution-docker-workspace-coverage, execution-relational-repository-coverage, execution-postgres-runner-coverage, execution-mongodb-engine-coverage, execution-mongodb-native-browser-coverage, execution-scylla-workspace-continuity-coverage, execution-postgres-http-contract, execution-mongodb-runner-contract, execution-mui-runner-modes, mantis-notification-relay]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -739,6 +739,11 @@ jobs:
         run: |
           printf 'Required execution contracts incomplete: Postgres HTTP=%s MongoDB Runner=%s MUI Runner=%s\n' \
             "$POSTGRES_HTTP_RESULT" "$MONGODB_RUNNER_RESULT" "$MUI_RUNNER_RESULT" >&2
+          exit 1
+      - name: Require the live notification relay suites
+        if: needs.mantis-notification-relay.result != 'success'
+        run: |
+          echo 'Required notification and Runner delivery coverage is incomplete.' >&2
           exit 1
       - name: Download core Go coverage inputs
         uses: actions/download-artifact@v8
@@ -845,6 +850,11 @@ jobs:
         with:
           name: mantis-mui-runner-mode-coverage
           path: ${{ runner.temp }}/mui-runner-modes
+      - name: Download the authenticated notification relay profiles
+        uses: actions/download-artifact@v8
+        with:
+          pattern: mantis-notification-relay-coverage-*
+          path: ${{ runner.temp }}/notification-relay-coverage
       - name: Go statement coverage gate
         run: |
           min=$(tr -d '[:space:]' < scripts/coverage-go.min)
@@ -929,6 +939,11 @@ jobs:
           profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover"
             --profile "$RUNNER_TEMP/go-binary.cover" --profile "$RUNNER_TEMP/go-native-cli.cover"
             --profile "$mysql_adapter/mysql-adapter.cover" --profile "$docker_workspace/docker-workspace.cover")
+          for backend in relational mongodb scylladb; do
+            relay="$RUNNER_TEMP/notification-relay-coverage/mantis-notification-relay-coverage-$backend"
+            python3 -B scripts/verify-notification-relay-coverage.py "$relay" "$backend" "$GITHUB_SHA" "$GITHUB_RUN_ID"
+            profiles+=(--profile "$relay/coverage.out")
+          done
           for profile in mongodb-runstore-{0..2} mongodb-http mongodb-http-notifications mongodb-http-native-recovery mongodb-runner-election mongodb-child-authority scylladb-store-{0..4} scylladb-http scylladb-workspace scylladb-insight-boundary scylladb-native-mr-{discovery,report,tracker} scylladb-business-{run-catalog,report-evidence}; do
             evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
             if [[ ! -s "$evidence/candidate-sha.txt" || "$(<"$evidence/candidate-sha.txt")" != "$GITHUB_SHA" ]]; then
@@ -2303,96 +2318,8 @@ jobs:
           MANTIS_EXPECTED_RUN_ID: ${{ github.run_id }}
         run: bash scripts/verify-mantis-storage-contract.sh "$RUNNER_TEMP/mantis-storage-contracts"
   mantis-notification-relay:
-    name: Mantis Hub notification relay (${{ matrix.source }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - source: SQLite and PostgreSQL
-          - source: MongoDB
-            mongo_version: '8.0.32'
-            mongo_package_sha256: a6f0d74f63fa232a8cada49580368f4c29022d6b13ec157a7a816aaa8ce4203b
-          - source: ScyllaDB
-    runs-on: ubuntu-24.04
-    # The relational case builds the web assets and verifies both the Runner
-    # writeback and the database receipts before running MySQL race tests.
-    timeout-minutes: ${{ matrix.source == 'ScyllaDB' && 10 || 20 }}
-    services:
-      mysql:
-        image: mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
-        env:
-          MYSQL_ROOT_PASSWORD: fixture-root-only
-          MYSQL_DATABASE: mantis_test_notification_relay
-          MYSQL_USER: mantis_fixture
-          MYSQL_PASSWORD: fixture-password-only
-        ports:
-          - 3306/tcp
-        options: >-
-          --health-cmd="mysqladmin ping --protocol=tcp --host=127.0.0.1 --silent"
-          --health-interval=5s --health-timeout=3s --health-retries=15
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            mantis/go.sum
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: '22'
-      - name: Install the execution SDK WASM toolchain
-        run: |
-          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
-          rustup override set 1.98.1
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
-      - name: Build the embedded chatbot frontend
-        run: bash scripts/build-chatbot.sh
-      - name: Install PostgreSQL 16 server and client tools
-        if: matrix.source == 'SQLite and PostgreSQL'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-16 postgresql-client-16 bubblewrap
-          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
-      - name: Verify real Runner review notifications and checklist writeback
-        if: matrix.source == 'SQLite and PostgreSQL'
-        run: |
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          bash e2e/mantis/postgres-schema.sh --runner-notification
-      - name: Verify notification receipts with SQLite, PostgreSQL TLS and MySQL
-        if: matrix.source == 'SQLite and PostgreSQL'
-        env:
-          MANTIS_TEST_HUB_RELAY_MYSQL_DSN: mantis_fixture:fixture-password-only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/mantis_test_notification_relay?parseTime=true
-        run: bash e2e/mantis/postgres-schema.sh --notification-relay
+    uses: ./.github/workflows/mantis-notification-relay-coverage.yml
 
-      - name: Verify MySQL notification receipts and push trial settlement
-        if: matrix.source == 'SQLite and PostgreSQL'
-        env:
-          AGENTFLOW_TEST_MYSQL_DSN: mantis_fixture:fixture-password-only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/mantis_test_notification_relay?parseTime=true
-        run: go test -race -count=1 -v ./internal/repo -run '^TestMySQL(HubNoticeReplayReadsCommittedReceiptWhileBotConfigIsLocked|NotificationRetryReceiptSerializes|BotRetentionPurge|PushTrialReservation|PushTrialSettlement|WeComTrialReceipt|NotificationTargetReceipt|StopBotPreservesOriginalTrialReceipts)$'
-
-      - name: Verify MongoDB TLS failover and MySQL notification receipts
-        if: matrix.source == 'MongoDB'
-        env:
-          MONGODB_VERSION: ${{ matrix.mongo_version }}
-          MONGODB_PACKAGE_SHA256: ${{ matrix.mongo_package_sha256 }}
-          MANTIS_TEST_HUB_RELAY_MYSQL_DSN: mantis_fixture:fixture-password-only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/mantis_test_notification_relay?parseTime=true
-        run: |
-          package="mongodb-org-server_${MONGODB_VERSION}_amd64.deb"
-          download="$RUNNER_TEMP/$package"
-          mongo_dir="$RUNNER_TEMP/mantis-notification-mongodb"
-          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
-            --output "$download" "https://repo.mongodb.org/apt/ubuntu/dists/noble/mongodb-org/8.0/multiverse/binary-amd64/$package"
-          printf '%s  %s\n' "$MONGODB_PACKAGE_SHA256" "$download" | sha256sum --check
-          dpkg-deb --extract "$download" "$mongo_dir"
-          go -C mantis build -trimpath -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
-          MANTIS_MONGO_NOTIFICATION_RELAY_ONLY=1 \
-            node e2e/mantis/mongodb-tls-fault.mjs "$mongo_dir/usr/bin/mongod" "$RUNNER_TEMP/mantis-hub"
-      - name: Verify ScyllaDB RF3 notification relay
-        if: matrix.source == 'ScyllaDB'
-        env:
-          MANTIS_SCYLLADB_FIXTURE_IMAGE: scylladb/scylla:2025.1.17@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
-        run: bash e2e/mantis/scylladb-team-atomicity.sh --notification-relay
   mantis-registration-browser:
     name: Mantis Hub registration in Chromium
     runs-on: ubuntu-24.04

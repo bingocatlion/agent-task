@@ -165,8 +165,12 @@ else
     -o "$work/atomicity.test" ./hub/storage/scylladb
 fi
 if [[ "$mode" == --notification-relay ]]; then
+  relay_coverage=()
+  if [[ -n "${MANTIS_HUB_RELAY_COVERAGE_PROFILE:-}" ]]; then
+    relay_coverage=(-covermode=set -coverpkg=agentflow/internal/...)
+  fi
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go -C "$root" test -c \
-    -o "$work/notification-relay.test" ./internal/httpapi
+    ${relay_coverage[@]+"${relay_coverage[@]}"} -o "$work/notification-relay.test" ./internal/httpapi
 fi
 docker run --rm --entrypoint cat "$image" /etc/scylla/scylla.yaml > "$work/scylla.yaml"
 
@@ -325,12 +329,20 @@ if [[ "$mode" == --quorum-recovery ]]; then
 fi
 
 if [[ "$mode" == --notification-relay ]]; then
+  relay_mount=()
+  relay_output=(-test.v)
+  if [[ -n "${MANTIS_HUB_RELAY_COVERAGE_PROFILE:-}" ]]; then
+    profile_dir=$(cd "$(dirname "$MANTIS_HUB_RELAY_COVERAGE_PROFILE")" && pwd -P)
+    relay_mount=(-v "$profile_dir:/fixture-coverage:rw")
+    relay_output=(-test.v=test2json "-test.coverprofile=/fixture-coverage/$(basename "$MANTIS_HUB_RELAY_COVERAGE_PROFILE")")
+  fi
   docker run --rm --network "$network" \
     -v "$work/mantis-hub:/fixture/mantis-hub:ro" -v "$work/ca.crt:/fixture/ca.crt:ro" \
     -v "$work/notification-relay.test:/fixture/notification-relay.test:ro" "${team_env[@]}" \
+    ${relay_mount[@]+"${relay_mount[@]}"} \
     -e MANTIS_TEST_HUB_RELAY_SCYLLADB=1 -e MANTIS_TEST_HUB_BINARY=/fixture/mantis-hub \
     node:22-bookworm-slim /fixture/notification-relay.test \
-    -test.v -test.timeout=3m -test.run '^TestHubNotificationRelay_ScyllaDBTeam$'
+    "${relay_output[@]}" -test.timeout=3m -test.run '^TestHubNotificationRelay_ScyllaDBTeam$'
   exit
 fi
 

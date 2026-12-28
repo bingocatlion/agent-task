@@ -4297,10 +4297,12 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
 
 fixture: try {
   const relayTestBinary = join(work, 'mongo-notification-relay.test')
+  const relayCoverageProfile = process.env.MANTIS_HUB_RELAY_COVERAGE_PROFILE
   if (onlyNotificationRelay) {
     // A cold race build must not consume the live failover test's timeout.
     console.log('Compiling MongoDB notification relay race test before starting the fixture')
-    execFileSync('go', ['test', '-p', '1', '-race', '-c', '-o', relayTestBinary, './internal/httpapi'], {
+    const coverage = relayCoverageProfile ? ['-covermode=atomic', '-coverpkg=agentflow/internal/...'] : []
+    execFileSync('go', ['test', '-p', '1', '-race', '-c', ...coverage, '-o', relayTestBinary, './internal/httpapi'], {
       cwd: root, timeout: 480_000, stdio: 'inherit',
     })
   }
@@ -4581,8 +4583,9 @@ fixture: try {
   }
   if (onlyNotificationRelay) {
     console.log('Running MongoDB notification relay race test after primary change')
+    const output = relayCoverageProfile ? ['-test.v=test2json', '-test.coverprofile=' + resolve(relayCoverageProfile)] : ['-test.v']
     execFileSync(relayTestBinary, ['-test.count=1', '-test.timeout=4m',
-      '-test.run=^TestHubNotificationRelay_MongoDBAfterFailover$', '-test.v'], {
+      '-test.run=^TestHubNotificationRelay_MongoDBAfterFailover$', ...output], {
       cwd: join(root, 'internal/httpapi'),
       env: {...env, MANTIS_TEST_HUB_BINARY: binary, MANTIS_TEST_HUB_RELAY_MONGODB_URI: env.MANTIS_MONGODB_URI,
         MANTIS_TEST_HUB_RELAY_MYSQL_DSN: process.env.MANTIS_TEST_HUB_RELAY_MYSQL_DSN ?? ''},

@@ -447,9 +447,42 @@
       "source_commit": "23b8367a7103f930f127817626f894cd8ab2da41",
       "source_tree": "313d0939794bb4925c2d849196c0d04b65f5ba49",
       "run_id": 52231008631,
-      "verification": "in_progress",
+      "verification": "isolated_mysql_failed_at_repository_readback_combined_in_progress",
       "scope": "Independent reader uses ordinary engine repositories to replay dispatch and read settled Run graph, approvals, Runner history and artifact bytes while the physical audit remains pinned.",
-      "runtime_writer_authorized": false
+      "runtime_writer_authorized": false,
+      "isolated_mysql": {
+        "job_id": 161518602501,
+        "artifact_id": 18023518226,
+        "artifact_sha256": "0b1234cd69c8f2ebb9ca2a41d3be4837a77b106cb940f33a6ead12485fb35eed",
+        "tests": {
+          "TestScyllaFamilyMySQLAuthorityCommandInputs": {
+            "run": 1,
+            "pass": 1
+          },
+          "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate": {
+            "run": 1,
+            "fail": 1
+          }
+        },
+        "failure_locations": [
+          "execution_scylla_cutover_family_authority_test.go:128",
+          "execution_scylla_cutover_family_authority_test.go:130",
+          "execution_scylla_cutover_family_authority_test.go:352",
+          "execution_scylla_cutover_family_materialization_test.go:114",
+          "execution_scylla_cutover_family_materialization_test.go:116",
+          "execution_scylla_cutover_family_materialization_test.go:120",
+          "execution_scylla_cutover_family_materialization_test.go:125"
+        ],
+        "fixture_exit": 1,
+        "cleanup_exit": 0
+      },
+      "settled_runner_lease_fix": {
+        "source_commit": "9c5c9b0f0d2aa87b5ce8592f77f5224b8752975a",
+        "source_tree": "b44166bacc868a3f15581ece42fc2a9e78c68263",
+        "run_id": 52232012118,
+        "verification": "queued",
+        "reason": "Ordinary Runner records represent an absent settled lease with a nil time pointer. The verifier now requires the expected nil value instead of calling IsZero on that pointer."
+      }
     }
   }
 }

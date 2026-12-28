@@ -1314,8 +1314,20 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 				}
 				return cmd
 			}
-			testScyllaCutoverFamilyStageCommands(t, target, stageCommand, fenceDigest, archiveReceipt.ArchiveSHA256, expectedRows, candidate.readerDSN, historicalRunID)
-			if combinedMaterialization {
+			var startCombinedRuntime func(string, string, string)
+			if os.Getenv(scyllaCombinedProcessFixtureEnv) == "1" {
+				binding := scyllaMySQLFamilyRuntimeSourceBinding{ArchivePath: archivePath, PlanSHA256: planDigest,
+					ArchiveSHA256: archiveReceipt.ArchiveSHA256, ProjectionSHA256: projectionDigest, CutoverSHA256: authorization,
+					NativeReportSHA256: scyllaReverseReceiptDigest(nativeOutput), FamilySHA256: familyReceiptDigest,
+					AuditorRole: auditorRole, SourceAPIRole: cutoverFixtureAPIRole}
+				startCombinedRuntime = func(stageSHA, appliedSHA, historySHA string) {
+					f.testScyllaCombinedRuntimeProcesses(t, ctx, target, stageCommand, stageSHA, appliedSHA, historySHA,
+						binding, fenceDigest, candidate.readerDSN, auditorPassword, parent.ID, child.ID)
+				}
+			}
+			testScyllaCutoverFamilyStageCommands(t, target, stageCommand, fenceDigest, archiveReceipt.ArchiveSHA256, expectedRows,
+				candidate.readerDSN, historicalRunID, startCombinedRuntime)
+			if combinedMaterialization && startCombinedRuntime == nil {
 				t.Log("RECOMMISSION_CUTOVER_EXECUTION_MYSQL_ROWS verified combined physical ordinary and family rows, repository readback and rollback")
 			}
 		}

@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"agentflow/internal/auth"
+	"agentflow/internal/domain"
+	"agentflow/internal/executionstorage"
+	"agentflow/internal/repo"
+)
+
+const scyllaCombinedProcessFixtureEnv = "MANTIS_EXECUTION_TEST_SCYLLA_COMBINED_RUNTIME_PROCESSES"
+
+func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing.T, ctx context.Context, target reverseCandidateFixture,
+	command func(string, string, string) *exec.Cmd, stageSHA, appliedSHA, historySHA string, source scyllaMySQLFamilyRuntimeSourceBinding,
+	fenceSHA, predecessorDSN, auditorPassword, parentID, childID string,
+) {
+	t.Helper()
+	roles := prepareScyllaCombinedFixtureRoles(t, target, target.binding, historySHA)
+	if len(roles.ca) == 0 {
+		t.Fatal("combined process test requires an independently trusted MySQL TLS certificate")
+	}
+	runAuthority := func(action, dsn string) []byte {
+		t.Helper()
+		awaitReverseCandidateFixtureClients(t, target.admin)
+		cmd := command(action, stageSHA, appliedSHA)
+		cmd.Args = append(cmd.Args, "-db-reverse-candidate-writer-account="+roles.candidate.WriterAccount,
+			"-db-reverse-candidate-reader-account="+roles.candidate.ReaderAccount)
+		setting := scyllaCutoverFamilyTargetReaderEnv
+		if action == authorizeScyllaCutoverMySQLRuntime {
+			setting = scyllaCutoverFamilyTargetWriterEnv
+		}
+		cmd.Env = append(cmd.Env, setting+"="+dsn, scyllaCutoverRetainedHistoryDigest+"="+historySHA,
+			scyllaCutoverMySQLRuntimeTLS+"="+roles.intent.TLSIdentitySHA256,
+			scyllaCutoverMySQLRuntimeAPI+"="+roles.intent.APIAccount, scyllaCutoverMySQLRuntimeWorker+"="+roles.intent.WorkerAccount)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			for _, reason := range []string{"locked TLS roles", "exact locked API and Worker grants", "ordinary accounts unlocked",
+				"other foreground sessions", "source fence differs", "retained predecessor", "MySQL family materialization differs"} {
+				if bytes.Contains(out, []byte(reason)) {
+					t.Fatalf("combined SQL 067 authority %s refused: %s", action, reason)
+				}
+			}
+			t.Fatalf("combined SQL 067 authority %s failed: %T", action, err)
+		}
+		return out
+	}
+	target.exec(t, "ALTER USER "+combinedFixtureWriter+" ACCOUNT UNLOCK")
+	approved := runAuthority(authorizeScyllaCutoverMySQLRuntime, roles.writerDSN)
+	var decision executionstorage.ScyllaMySQLFamilyRuntimeAuthority
+	if err := json.Unmarshal(approved, &decision); err != nil || decision.SourceFenceSHA256 != fenceSHA || decision.RetainedHistorySHA256 != historySHA ||
+		decision.MaterializationSHA256 != appliedSHA || decision.AuthorizedAt.IsZero() {
+		t.Fatal("combined SQL 067 authority omitted the original source or target digest")
+	}
+	target.exec(t, "ALTER USER "+combinedFixtureWriter+" ACCOUNT LOCK")
+	target.exec(t, "ALTER USER "+combinedFixtureReader+" ACCOUNT UNLOCK")
+	if verified := runAuthority(verifyScyllaCutoverMySQLRuntime, roles.readerDSN); !bytes.Equal(verified, approved) {
+		t.Fatal("combined SQL 067 independent authority differs from the authorized record")
+	}
+	target.exec(t, "ALTER USER "+combinedFixtureReader+" ACCOUNT LOCK")
+	t.Log("RECOMMISSION_CUTOVER_EXECUTION_RUNTIME_AUTHORITY verified actual source, TLS grants, protected history and independent SQL decision")
+
+	project, workflow, proof := seedScyllaCombinedRuntimeWorkload(t)
+	var login string
+	if err := target.admin.QueryRowContext(ctx, "SELECT login_name FROM users WHERE id=?", myScyllaFixtureUser).Scan(&login); err != nil || login == "" {
+		t.Fatal("combined runtime fixture cannot identify the original authenticated actor")
+	}
+	dir := t.TempDir()
+	state := filepath.Join(dir, "runner.json")
+	bindingPath := filepath.Join(dir, "source.json")
+	packed, err := json.Marshal(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bindingPath, packed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secret := rand.Text()
+	session, err := auth.SignUser(&auth.User{ID: myScyllaFixtureUser, LoginName: login, AuthTime: time.Now()}, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := make([]string, 0, 20)
+	for _, entry := range f.environment(f.cli.source) {
+		key, _, _ := strings.Cut(entry, "=")
+		switch key {
+		case "AGENTFLOW_SESSION_SECRET", scyllaOfflineEnv + "ADMIN_PASSWORD", scyllaOfflineVerifyPasswordEnv:
+			continue
+		}
+		env = append(env, entry)
+	}
+	env = append(env, "AGENTFLOW_SESSION_SECRET="+secret, "AGENTFLOW_AUTH_REQUIRED=true", "AGENTFLOW_CONTROL_TOKEN="+rand.Text(),
+		"AGENTFLOW_PLATFORM_ADMINS="+login, reverseMySQLReaderEnv+"="+predecessorDSN, scyllaReturnAuditorPasswordEnv+"="+auditorPassword,
+		scyllaMySQLRuntimeEnvPrefix+"TLS_CA_FILE="+os.Getenv(combinedFixtureCAEnv), scyllaMySQLRuntimeEnvPrefix+"FAMILY_SOURCE_BINDING_FILE="+bindingPath,
+		scyllaMySQLRuntimeEnvPrefix+"AUTHORITY_SHA256="+scyllaReverseReceiptDigest(approved))
+	redact := reverseHandoffFixtureRedactor(append(append([]string{}, f.cli.secrets...), predecessorDSN, roles.apiDSN, roles.workerDSN, auditorPassword, secret, session))
+	for _, account := range []string{combinedFixtureAPI, combinedFixtureWorker} {
+		target.exec(t, "ALTER USER "+account+" ACCOUNT UNLOCK")
+		defer target.exec(t, "ALTER USER "+account+" ACCOUNT LOCK")
+	}
+	runtimeCommand := func(role, dsn, address, apiBase string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, f.cli.binary, "-db-driver=mysql", "-role="+role, "-addr="+address,
+			"-worker-concurrency=1", "-workspaces="+filepath.Join(dir, role))
+		cmd.Env = append(append([]string{}, env...), scyllaMySQLRuntimeEnvPrefix+"DSN="+dsn, "AGENTFLOW_API_URL="+apiBase)
+		cmd.Dir = f.cli.workdir
+		return cmd
+	}
+	if out, err := runtimeCommand("api", roles.workerDSN, "127.0.0.1:0", "").CombinedOutput(); err == nil ||
+		bytes.Contains(out, []byte(" listening on ")) || !bytes.Contains(out, []byte("runtime session")) {
+		t.Fatal("combined SQL 067 accepted the Worker identity at the API startup entry")
+	}
+	start := func(role, dsn, address, apiBase string) (*cutoverFixtureProcess, string) {
+		t.Helper()
+		process := startCutoverFixtureProcess(t, runtimeCommand(role, dsn, address, apiBase), redact)
+		var addressURL string
+		awaitCutoverFixture(t, ctx, "combined MySQL "+role+" listener", func() bool {
+			for _, line := range strings.Split(process.runningLog(t), "\n") {
+				if _, tail, found := strings.Cut(line, role+" listening on "); found && strings.HasPrefix(tail, "http://127.0.0.1:") {
+					addressURL = strings.TrimSpace(tail)
+					return true
+				}
+			}
+			return false
+		})
+		return process, addressURL
+	}
+	api, base := start("api", roles.apiDSN, "127.0.0.1:0", "")
+	worker, _ := start("worker", roles.workerDSN, "127.0.0.1:0", base)
+	call := func(method, path string, input, output any, statuses ...int) {
+		t.Helper()
+		payload, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Origin", base)
+		request.Header.Set("Content-Type", "application/json")
+		request.AddCookie(&http.Cookie{Name: "agentflow_user", Value: session})
+		response, err := (&http.Client{Timeout: 5 * time.Second}).Do(request)
+		if err != nil {
+			t.Fatalf("combined SQL 067 HTTP %s %s transport failed: %T", method, path, err)
+		}
+		defer response.Body.Close()
+		for _, status := range statuses {
+			if response.StatusCode == status {
+				if output != nil && json.NewDecoder(response.Body).Decode(output) != nil {
+					t.Fatalf("combined SQL 067 HTTP %s %s did not return its expected response", method, path)
+				}
+				return
+			}
+		}
+		t.Fatalf("combined SQL 067 HTTP %s %s got %d, expected %v", method, path, response.StatusCode, statuses)
+	}
+	readOld := func() [2]int {
+		t.Helper()
+		var parent, child domain.Run
+		call(http.MethodGet, "/api/runs/"+parentID, nil, &parent, http.StatusOK)
+		call(http.MethodGet, "/api/runs/"+childID, nil, &child, http.StatusOK)
+		if parent.ID != parentID || parent.Status != "succeeded" || child.ID != childID || child.Status != "succeeded" ||
+			child.ExecutionContext.ParentRunID != parentID || child.Nodes["gate"] == nil || child.Nodes["gate"].Approval == nil {
+			t.Fatal("combined SQL 067 lost the original approved family after startup")
+		}
+		return [2]int{parent.Revision, child.Revision}
+	}
+	priorRevisions := readOld()
+	var bind struct{ Code string }
+	call(http.MethodPost, "/api/runners/bind-codes", nil, &bind, http.StatusOK)
+	if bind.Code == "" {
+		t.Fatal("combined SQL 067 did not issue a Runner binding code")
+	}
+	runnerCmd := exec.CommandContext(ctx, os.Getenv(scyllaRecommissionRunnerFixtureBinaryEnv), "-server", base, "-name", "sql067-cutover",
+		"-state", state, "-workspace", filepath.Join(dir, "runner-workspaces"), "-heartbeat", "1s", "-long-poll", "2s", "-auto-update=false")
+	runnerCmd.Env = []string{"PATH=" + os.Getenv("PATH"), "AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN=" + bind.Code}
+	runner := startCutoverFixtureProcess(t, runnerCmd, reverseHandoffFixtureRedactor([]string{bind.Code}))
+	var runnerID string
+	awaitCutoverFixture(t, ctx, "combined SQL 067 Runner online", func() bool {
+		runner.runningLog(t)
+		var runners []domain.Runner
+		call(http.MethodGet, "/api/runners?mine=1", nil, &runners, http.StatusOK)
+		for _, registered := range runners {
+			if registered.Name == "sql067-cutover" && registered.Status == domain.RunnerStatusOnline && registered.OwnerUserID == myScyllaFixtureUser {
+				runnerID = registered.ID
+				return true
+			}
+		}
+		return false
+	})
+	call(http.MethodPut, "/api/runners/"+runnerID+"/shared-projects", map[string][]string{"projectIds": {project}}, nil, http.StatusOK)
+	dispatch := func(key string) map[string]string {
+		return map[string]string{"projectId": project, "workflowId": workflow, "dispatchKey": key, "runnerId": runnerID}
+	}
+	execute := func(key string) domain.Run {
+		t.Helper()
+		var run domain.Run
+		call(http.MethodPost, "/api/runs/dispatch", dispatch(key), &run, http.StatusCreated)
+		if run.ID == "" || run.ExecutionContext.ExecutionRunnerID != runnerID {
+			t.Fatal("combined SQL 067 did not persist the selected Runner on the new dispatch")
+		}
+		path := "/api/runs/" + run.ID
+		awaitCutoverFixture(t, ctx, "combined SQL 067 real Runner output", func() bool {
+			runner.runningLog(t)
+			worker.runningLog(t)
+			call(http.MethodGet, path, nil, &run, http.StatusOK)
+			if domain.TerminalRunStatus(run.Status) {
+				t.Fatalf("combined SQL 067 Run reached %s before review", run.Status)
+			}
+			return run.Nodes["review"] != nil && run.Nodes["review"].Status == "waiting_approval"
+		})
+		if run.Nodes["shell"] == nil || !strings.Contains(run.Nodes["shell"].Output, proof) {
+			t.Fatal("combined SQL 067 did not persist the real Shell output")
+		}
+		review := run.Nodes["review"]
+		call(http.MethodPost, path+"/approve", domain.HumanDecision{NodeID: "review", Context: "SQL 067 Runner acceptance",
+			Expected: &domain.NodeDecisionExpectation{Status: review.Status, Attempt: review.Attempt, ReworkCount: review.ReworkCount}}, nil, http.StatusOK)
+		awaitCutoverFixture(t, ctx, "combined SQL 067 approved Run and cleanup", func() bool {
+			call(http.MethodGet, path, nil, &run, http.StatusOK)
+			if run.Status != "succeeded" || run.Nodes["review"] == nil || run.Nodes["review"].Approval == nil || run.Nodes["review"].Approval.UserID != myScyllaFixtureUser {
+				return false
+			}
+			var cleaned bool
+			if err := target.admin.QueryRowContext(ctx, `SELECT workspace_cleaned_at IS NOT NULL FROM runs WHERE id=?`, run.ID).Scan(&cleaned); err != nil {
+				t.Fatalf("combined SQL 067 Run cleanup could not be read: %T", err)
+			}
+			return cleaned
+		})
+		return run
+	}
+	first := execute("sql067-proof-1")
+	worker.stop(t)
+	api.stop(t)
+	api, base = start("api", roles.apiDSN, strings.TrimPrefix(base, "http://"), "")
+	worker, _ = start("worker", roles.workerDSN, "127.0.0.1:0", base)
+	if revisions := readOld(); revisions != priorRevisions {
+		t.Fatal("combined SQL 067 restart changed a historical Run revision")
+	}
+	var replay domain.Run
+	call(http.MethodPost, "/api/runs/dispatch", dispatch("sql067-proof-1"), &replay, http.StatusOK)
+	if replay.ID != first.ID || replay.Status != "succeeded" || replay.Nodes["review"] == nil || replay.Nodes["review"].Approval == nil ||
+		replay.Nodes["review"].Approval.UserID != myScyllaFixtureUser {
+		t.Fatal("combined SQL 067 restart changed the original dispatch or approval")
+	}
+	if second := execute("sql067-proof-2"); second.ID == first.ID {
+		t.Fatal("combined SQL 067 produced a duplicate Run identity after restart")
+	}
+	if revisions := readOld(); revisions != priorRevisions {
+		t.Fatal("combined SQL 067 new work changed a historical Run revision")
+	}
+	runner.stop(t)
+	worker.stop(t)
+	api.stop(t)
+	t.Log("RECOMMISSION_CUTOVER_EXECUTION_RUNTIME_PROCESSES verified real API and Worker restart, original family, native Runner, approvals and new writes")
+}
+
+func seedScyllaCombinedRuntimeWorkload(t *testing.T) (project, workflow, proof string) {
+	t.Helper()
+	const projectID, flowID, sandboxID = "sql067-live-project", "sql067-live-workflow", "sql067-live-sandbox"
+	const marker = "Mantis SQL067 Runner proof"
+	store, err := repo.OpenMySQLExecution(t.Context(), os.Getenv(scyllaFamilyArchiveMySQLFixtureDSN))
+	if err != nil {
+		t.Fatalf("could not prepare the active SQL 067 fixture project: %v", err)
+	}
+	defer store.Close()
+	if err := store.PutProject(domain.Project{ID: projectID, Name: "SQL 067 runtime acceptance", OwnerID: myScyllaFixtureUser}); err != nil {
+		t.Fatalf("could not create the active SQL 067 fixture project: %v", err)
+	}
+	if err := store.PutSandbox(domain.SandboxProfile{ID: sandboxID, ProjectID: projectID, Name: "Native Shell", Driver: domain.SandboxDriverNative}); err != nil {
+		t.Fatalf("could not seed the SQL 067 fixture sandbox: %v", err)
+	}
+	flow := reverseRowsWorkflow()
+	flow.ID, flow.ProjectID, flow.Name, flow.SandboxProfileID = flowID, projectID, "SQL 067 with approval", sandboxID
+	flow.SandboxSnapshot, flow.Version, flow.Revision, flow.Status = nil, 0, 0, ""
+	flow.Nodes[0].Script = fmt.Sprintf("printf '%%s\\n' '%s'; printf '%%s' '%s' > report.bin", marker, marker)
+	if err := store.PutWorkflow(flow); err != nil {
+		t.Fatalf("could not seed the SQL 067 fixture workflow: %v", err)
+	}
+	if _, err := store.PublishWorkflow(flowID); err != nil {
+		t.Fatalf("could not publish the SQL 067 fixture workflow: %v", err)
+	}
+	return projectID, flowID, marker
+}

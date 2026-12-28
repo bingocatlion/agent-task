@@ -404,6 +404,7 @@ func scyllaFamilyMySQLFixtureRows(t *testing.T) []executionstorage.MySQLReverseS
 
 func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverseCandidateFixture, command func(string, string, string) *exec.Cmd,
 	stage, stageSHA string, projection scylladb.MySQLScyllaCutoverFamilyProjectionReceipt, predecessorDSN, historicalRunID string,
+	startRuntime func(stageSHA, appliedSHA, historySHA string),
 ) {
 	t.Helper()
 	const reader = "'reverse_e2e_reader'@'%'"
@@ -523,6 +524,15 @@ func testScyllaCutoverFamilyMaterializationCommands(t *testing.T, target reverse
 		retained = testScyllaCutoverRetainedHistoryCommands(t, target, predecessorDSN, historicalRunID, command, stageSHA, pin, run, retained)
 	}
 	t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_REPOSITORY verified ordinary dispatch replay, child lineage, approvals, Runner history and artifacts")
+	if startRuntime != nil {
+		if !protected || retained == nil {
+			t.Fatal("combined runtime fixture requires the protected predecessor and restored projection")
+		}
+		historySHA := scyllaReverseReceiptDigest(run(verifyScyllaCutoverRetainedHistory, pin))
+		target.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
+		startRuntime(stageSHA, pin, historySHA)
+		return
+	}
 	useWriter()
 	for _, table := range tables {
 		target.exec(t, "REVOKE INSERT ON "+database+"."+table+" FROM "+writer)

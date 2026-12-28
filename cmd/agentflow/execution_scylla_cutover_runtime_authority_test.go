@@ -23,13 +23,25 @@ import (
 
 const scyllaFamilyRuntimeAuthorityFixtureEnv = "MANTIS_EXECUTION_TEST_SCYLLA_COMBINED_RUNTIME_AUTHORITY"
 
-func testScyllaFamilyRuntimeAuthority(t *testing.T, target reverseCandidateFixture, intent executionstorage.ScyllaMySQLFamilyReturnStageIntent,
-	stageSHA, appliedSHA string, baseline executionstorage.ScyllaMySQLRetainedExecutionHistoryReceipt,
-	source, lateRefusal executionstorage.ScyllaMySQLFamilyReturnSource, refused error,
-) func() {
+const (
+	combinedFixtureWriter = "'family_authorizer'@'%'"
+	combinedFixtureReader = "'family_auditor'@'%'"
+	combinedFixtureAPI    = "'family_api'@'%'"
+	combinedFixtureWorker = "'reverse_e2e_runtime'@'%'"
+	combinedFixtureCAEnv  = "MANTIS_EXECUTION_TEST_SCYLLA_COMBINED_RUNTIME_SESSION_CA"
+)
+
+type scyllaCombinedFixtureRoles struct {
+	candidate                               executionstorage.MySQLReverseCandidate
+	intent                                  executionstorage.ScyllaMySQLFamilyRuntimeIntent
+	ca                                      []byte
+	writerDSN, readerDSN, apiDSN, workerDSN string
+}
+
+func prepareScyllaCombinedFixtureRoles(t *testing.T, target reverseCandidateFixture, candidate executionstorage.MySQLReverseCandidate, historySHA string) scyllaCombinedFixtureRoles {
 	t.Helper()
-	const writer, reader = "'family_authorizer'@'%'", "'family_auditor'@'%'"
-	const api, worker = "'family_api'@'%'", "'reverse_e2e_runtime'@'%'"
+	const writer, reader = combinedFixtureWriter, combinedFixtureReader
+	const api, worker = combinedFixtureAPI, combinedFixtureWorker
 	database := quoteReverseCandidateFixtureName(target.binding.Database)
 	newOperator := func(name, account string) string {
 		t.Helper()
@@ -47,7 +59,7 @@ func testScyllaFamilyRuntimeAuthority(t *testing.T, target reverseCandidateFixtu
 	}
 	writerDSN := newOperator("family_authorizer", writer)
 	readerDSN := newOperator("family_auditor", reader)
-	intent.Candidate.WriterAccount, intent.Candidate.ReaderAccount = "family_authorizer@%", "family_auditor@%"
+	candidate.WriterAccount, candidate.ReaderAccount = "family_authorizer@%", "family_auditor@%"
 	journal := database + "." + executionstorage.ScyllaMySQLFamilyReturnRowsTable
 	target.exec(t, "GRANT INSERT ON "+journal+" TO "+writer)
 	grantOrdinaryReturnFixtureMetadata(t, target, true, writer, reader)
@@ -66,14 +78,10 @@ func testScyllaFamilyRuntimeAuthority(t *testing.T, target reverseCandidateFixtu
 	if err != nil {
 		t.Fatal(err)
 	}
-	baselineBytes, err := json.Marshal(baseline)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime := executionstorage.ScyllaMySQLFamilyRuntimeIntent{RetainedHistorySHA256: scyllaReverseReceiptDigest(append(baselineBytes, '\n')),
+	runtime := executionstorage.ScyllaMySQLFamilyRuntimeIntent{RetainedHistorySHA256: historySHA,
 		TLSIdentitySHA256: strings.Repeat("b", 64), APIAccount: "family_api@%", WorkerAccount: "reverse_e2e_runtime@%", CatalogTables: tables}
 	var ca []byte
-	if path := os.Getenv("MANTIS_EXECUTION_TEST_SCYLLA_COMBINED_RUNTIME_SESSION_CA"); path != "" {
+	if path := os.Getenv(combinedFixtureCAEnv); path != "" {
 		ca, err = os.ReadFile(path)
 		if err != nil {
 			t.Fatal("could not read the combined runtime fixture CA")
@@ -83,7 +91,7 @@ func testScyllaFamilyRuntimeAuthority(t *testing.T, target reverseCandidateFixtu
 			t.Fatal("could not identify the combined runtime fixture TLS endpoint")
 		}
 	}
-	grants, err := executionstorage.PlanScyllaMySQLFamilyRuntimeGrants(runtime, intent.Candidate)
+	grants, err := executionstorage.PlanScyllaMySQLFamilyRuntimeGrants(runtime, candidate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,42 +103,59 @@ func testScyllaFamilyRuntimeAuthority(t *testing.T, target reverseCandidateFixtu
 			target.exec(t, "GRANT "+strings.Join(grant.Privileges, ", ")+" ON "+database+"."+quoteReverseCandidateFixtureName(grant.Table)+" TO "+role.account)
 		}
 	}
+	return scyllaCombinedFixtureRoles{candidate: candidate, intent: runtime, ca: ca,
+		writerDSN: writerDSN, readerDSN: readerDSN, apiDSN: apiDSN, workerDSN: workerDSN}
+}
+
+func testScyllaFamilyRuntimeAuthority(t *testing.T, target reverseCandidateFixture, intent executionstorage.ScyllaMySQLFamilyReturnStageIntent,
+	stageSHA, appliedSHA string, baseline executionstorage.ScyllaMySQLRetainedExecutionHistoryReceipt,
+	source, lateRefusal executionstorage.ScyllaMySQLFamilyReturnSource, refused error,
+) func() {
+	t.Helper()
+	const writer, reader, worker = combinedFixtureWriter, combinedFixtureReader, combinedFixtureWorker
+	baselineBytes, err := json.Marshal(baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles := prepareScyllaCombinedFixtureRoles(t, target, intent.Candidate, scyllaReverseReceiptDigest(append(baselineBytes, '\n')))
+	intent.Candidate = roles.candidate
+	journal := quoteReverseCandidateFixtureName(target.binding.Database) + "." + executionstorage.ScyllaMySQLFamilyReturnRowsTable
 	process := func(dsn string, authorize bool, proof executionstorage.ScyllaMySQLFamilyReturnSource) (executionstorage.ScyllaMySQLFamilyRuntimeAuthority, error) {
 		t.Helper()
 		awaitReverseCandidateFixtureClients(t, target.admin)
 		connection := openReverseCandidateFixture(t, dsn)
 		defer connection.Close()
-		return executionstorage.ProcessScyllaMySQLFamilyRuntimeAuthority(t.Context(), connection, intent, stageSHA, appliedSHA, runtime, authorize, proof)
+		return executionstorage.ProcessScyllaMySQLFamilyRuntimeAuthority(t.Context(), connection, intent, stageSHA, appliedSHA, roles.intent, authorize, proof)
 	}
 	target.exec(t, "ALTER USER "+writer+" ACCOUNT UNLOCK")
 	target.exec(t, "GRANT UPDATE ON "+journal+" TO "+worker)
-	if _, err := process(writerDSN, true, source); err == nil || !strings.Contains(err.Error(), "exact locked API and Worker grants") {
+	if _, err := process(roles.writerDSN, true, source); err == nil || !strings.Contains(err.Error(), "exact locked API and Worker grants") {
 		t.Fatalf("runtime authority did not identify the Worker's excess journal privilege: %v", err)
 	}
 	target.exec(t, "REVOKE UPDATE ON "+journal+" FROM "+worker)
-	if _, err := process(writerDSN, true, lateRefusal); !errors.Is(err, refused) {
+	if _, err := process(roles.writerDSN, true, lateRefusal); !errors.Is(err, refused) {
 		t.Fatalf("late source check did not abort authority publication: %v", err)
 	}
 	var terminal int
 	if err := target.admin.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+journal+" WHERE slot=2").Scan(&terminal); err != nil || terminal != 0 {
 		t.Fatal("failed authority publication left a terminal record")
 	}
-	granted, err := process(writerDSN, true, source)
-	if err != nil || granted.AuthorizedAt.IsZero() || granted.MaterializationSHA256 != appliedSHA || granted.RetainedHistorySHA256 != runtime.RetainedHistorySHA256 {
+	granted, err := process(roles.writerDSN, true, source)
+	if err != nil || granted.AuthorizedAt.IsZero() || granted.MaterializationSHA256 != appliedSHA || granted.RetainedHistorySHA256 != roles.intent.RetainedHistorySHA256 {
 		t.Fatalf("could not commit verified combined runtime authority: %v", err)
 	}
-	if again, err := process(writerDSN, true, source); err != nil || again != granted {
+	if again, err := process(roles.writerDSN, true, source); err != nil || again != granted {
 		t.Fatalf("runtime authority publisher returned a different terminal record: %v", err)
 	}
 	target.exec(t, "ALTER USER "+writer+" ACCOUNT LOCK")
 	target.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
-	if verified, err := process(readerDSN, false, source); err != nil || verified != granted {
+	if verified, err := process(roles.readerDSN, false, source); err != nil || verified != granted {
 		t.Fatalf("independent runtime authority verification differs: %v", err)
 	}
 	target.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
 	return func() {
-		if len(ca) != 0 {
-			testScyllaFamilyRuntimeSessions(t, target, granted, ca, apiDSN, workerDSN)
+		if len(roles.ca) != 0 {
+			testScyllaFamilyRuntimeSessions(t, target, granted, roles.ca, roles.apiDSN, roles.workerDSN)
 		}
 	}
 }

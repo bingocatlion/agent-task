@@ -20,10 +20,14 @@ func TestScyllaCutoverFamilyDependencyCensus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	graph := ScyllaMySQLReverseNativeRow{Columns: []string{"kind", "entry_id", "payload"},
+	graph := ScyllaMySQLReverseNativeRow{Columns: []string{`"kind"`, `"entry_id"`, `"payload"`},
 		Cells: [][]byte{binary.BigEndian.AppendUint32(nil, uint32(runFamilyGraphKind)), []byte(run.ID), body}}
 	if err := keys.capture(graph); err != nil {
 		t.Fatal(err)
+	}
+	if len(keys.projects) != 1 || !keys.projects["family-project"] ||
+		len(keys.accounts) != 2 || !keys.accounts[7] || !keys.accounts[9] {
+		t.Fatal("the native graph did not identify the project, run owner and approver")
 	}
 	dependencies := MySQLScyllaCutoverFamilyDependencies{
 		Projects: []MySQLScyllaCutoverFamilyProject{{ID: "family-project", OwnerID: 7,

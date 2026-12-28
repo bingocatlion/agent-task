@@ -127,7 +127,7 @@
     "source_tree": "adde87e05e72031fd30a5194efbecffe30c575cf",
     "run_id": 52219422217,
     "local_runner_cleanup_projection": "passed",
-    "authenticated_runner_archive_to_mysql": "in_progress",
+    "authenticated_runner_archive_to_mysql": "failed_at_source_workflow_revision",
     "mysql_workflow_history_authority": {
       "source_commit": "dd8896457c76559738a54f502b8c1fb1d54512de",
       "source_tree": "adde87e05e72031fd30a5194efbecffe30c575cf",
@@ -149,6 +149,39 @@
       "fixture_exit": 0,
       "cleanup_exit": 0,
       "passed": true
+    },
+    "real_runner_cleanup_archive": {
+      "source_commit": "dd8896457c76559738a54f502b8c1fb1d54512de",
+      "run_id": 52219422217,
+      "job_id": 161481575372,
+      "artifact_id": 18020118701,
+      "artifact_sha256": "583248611ce553dcd1a916a6d0f9a1f2b7883d8c1a36c643424bdb93c3dde206",
+      "fixture_exit": 1,
+      "cleanup_exit": 0,
+      "checks": {
+        "historical_insight": true,
+        "same_runner": true,
+        "ordinary_runtime": true,
+        "report_directory": true,
+        "report_scope": true,
+        "insight": true,
+        "family_plan": true,
+        "family_runtime": true,
+        "family_return_plan": true,
+        "family_return_archive": true,
+        "family_mysql_authority": false,
+        "family_runner_history": true,
+        "family_mysql_projection": true,
+        "native_report": true,
+        "scoped_run_census": true,
+        "original_runs": true,
+        "mixed_insight": true,
+        "business_report": true
+      },
+      "family_failure_categories": [
+        "ScyllaDB family archive cannot bind a Run to its exact workflow revision"
+      ],
+      "passed": false
     }
   },
   "real_runner_archive_projection": {
@@ -188,9 +221,13 @@
     "source_commit": "8692089cc0de7da1f5fe9d9837575cb596c0a1d5",
     "source_tree": "9569f7ea1da59b626ed18e2e2b455c16f3585537",
     "run_id": 52221575801,
-    "unit_and_authenticated_ci": "in_progress",
+    "unit_and_authenticated_ci": "unit_passed_authenticated_in_progress",
     "actual_source_fence_verified": false,
     "runtime_refusal_verified": false,
-    "target_stage_or_rollback_verified": false
+    "target_stage_or_rollback_verified": false,
+    "unit_job_ids": [
+      161488497293,
+      161488497669
+    ]
   }
 }

@@ -81,6 +81,7 @@ jobs:
         TestAssistantEffortMySQLRoundTrip
         TestBusinessDomainsPermissionsAndCurrentAttribution
         TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount
+        TestMySQLBotDraftUsesSelectedExecutionCatalog
         TestMySQLHTTPPinnedDispatchUsesBatch
         TestMySQLImportTAPDRepositoryBranches
         TestMySQLPreviewDownloadAPI
@@ -218,6 +219,9 @@ jobs:
           application_repo_pattern=$(printf '%s' "$APP_REPOSITORY_PLAN" | paste -sd '|')
           run_contracts application-repository "^($application_repo_pattern)$"
 
+          create_fixture_schema mantis_test_execution_bot_approval
+          initialize_fixture_schema mantis_test_execution_bot_approval
+          export MANTIS_TEST_MYSQL_BOT_APPROVAL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
           create_fixture_schema agentflow_chat_test_execution_http
           initialize_fixture_schema agentflow_chat_test_execution_http
           export AGENTFLOW_CHAT_REVIEW_TEST_MYSQL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"

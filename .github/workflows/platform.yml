@@ -889,11 +889,13 @@ jobs:
               ],
               http: [
                 "TestAssistantEffortMySQLRoundTrip", "TestBusinessDomainsPermissionsAndCurrentAttribution",
-                "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount", "TestMySQLHTTPPinnedDispatchUsesBatch",
-                "TestMySQLImportTAPDRepositoryBranches", "TestMySQLPreviewDownloadAPI",
-                "TestMySQLTrackerPublishUsesSelectedExecutionStores"
+                "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount", "TestMySQLBotDraftUsesSelectedExecutionCatalog",
+                "TestMySQLHTTPPinnedDispatchUsesBatch", "TestMySQLImportTAPDRepositoryBranches",
+                "TestMySQLPreviewDownloadAPI", "TestMySQLTrackerPublishUsesSelectedExecutionStores",
+                "TestTaskViewsUseSelectedMySQL"
               ],
-              engine: ["TestMySQLExecutionCredentialsRespectSelectedAccountAuthority", "TestMySQLLoopRetroUsesSelectedExecutionStorage"]
+              engine: ["TestMySQLExecutionCredentialsRespectSelectedAccountAuthority", "TestMySQLLoopRetroUsesSelectedExecutionStorage",
+                "TestMySQLRunControlsUseSelectedWorkflowCatalog", "TestMySQLRunRelationsUseSelectedExecutionStores"]
             } and
             (.cases | length == 48 and (unique | length == 48) and contains([
               "TestBotBindingMySQLConcurrentConfirmation",
@@ -1072,7 +1074,9 @@ jobs:
               "TestMySQLRunnerRejectsExpiredAndPriorLeaseWrites",
               "TestPostgresAntigravityRunnerModelProbeUsesSelectedAccount",
               "TestPostgresArtifactBlobInterruptedUpload",
+              "TestPostgresBotDraftUsesSelectedExecutionCatalog",
               "TestPostgresExecutionRunPages",
+              "TestPostgresRunRelationsUseSelectedExecutionStores",
               "TestPostgresTrackerPublishUsesSelectedExecutionStores",
               "TestPostgresWorkspaceCheckpointChunks",
               "TestRelationalExecutionContinuity",

@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 机器人确认通过本机 PostgreSQL 16.15 真库专项。使用 TLS 1.3、verify-full 和独立运行角色，验证实际网页 GET 与确认请求、重复确认只写一次、选定项目目录、旧库独有仓库拒绝、只读降级失效及同数字 ID 异登录拒绝。已核对明文拒绝和夹具清理。Linux CI 同时纳入独立 MySQL 与 PostgreSQL 夹具。 [本机 TLS 回执](mantis-bot-approval-postgres-20261229-local-receipt.json)
   - 机器人确认流程使用选定执行库的账号、成员权限、需求、LOOP 和仓库。原机器人绑定仍校验平台账号，选定库出现同数字 ID 异登录时拒绝执行。双 SQLite 实测确认页只显示所选项目的目录，拒绝仅主库存在的仓库、允许所选库写入，并在成员被改为只读后使旧链接失效。旧实现复现读取主库账号，两轮机器人回归取得 78 个通过事件。
   - 修订提交 `0ab3ca66` 的真实 MySQL 8.4.13 独立夹具通过 48 项原仓储、22 项应用和四项引擎契约。确认运行关联的 14 个子场景、旧工作流的 11 个子场景、12 份覆盖明细合并和两个夹具清理。 [MySQL 回执](mantis-mysql-application-52394738367-receipt.json) [真实 MySQL 作业](https://github.com/bingocatlion/agent-task/actions/runs/52394738367/job/162067932301)
   - 提交 `4470deec` 的 PostgreSQL 16.15 TLS 连续性专项通过 18 项测试和 28 个子场景，验证五个独立账号的 verify-full、拒绝明文和错误密码、需求关联、交付归属和运行终态事务。归档与夹具清理已独立复核。 [PostgreSQL 回执](mantis-relational-continuity-52393741070-receipt.json) [真实 PostgreSQL 作业](https://github.com/bingocatlion/agent-task/actions/runs/52393741070/job/162064556113)
@@ -257,6 +258,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - `b2a702b0` 全量 CI 的 core 作业发现旧清理测试没有保存终态 Run，且要求更新已绑定其他 Run 的任务。已更新夹具并保留防越权断言，兼容按上下文认领的旧任务。清理、终态保留和选库回归两轮共 40 个通过事件。合并器的 MySQL 与 PostgreSQL 预期清单同步纳入新增实库契约，模拟缺项仍会被拒绝。 [原 core 作业](https://github.com/bingocatlion/agent-task/actions/runs/52400325903/job/162086820121)
   - `493e063c` 的全量 CI 在 MySQL 与 MongoDB 的原生任务回迁过程中失败。独立 SQL 会话和 API 授权已通过，Worker 子进程启动后在首个心跳前退出。该作业没有生成合并所需的覆盖率，最终门禁失败。失败归档及夹具清理已核对。已补充只输出固定分类的启动诊断，具体退出原因待复验。 [失败回执](mantis-platform-52388352827-native-worker-failure-receipt.json) [全量验收](https://github.com/bingocatlion/agent-task/actions/runs/52388352827/job/162046258232)
   - `4adf914c` 的 Linux amd64 候选制品通过独立校验，核对 Execution 和 Runner 的实际文件、无覆盖率插桩、Git 源码树以及内外归档摘要。此候选仍待三机复验。 [制品回执](mantis-integrated-rf3-build-52384186909-receipt.json) [发布模式构建](https://github.com/bingocatlion/agent-task/actions/runs/52384186909/job/162032104716)
   - `9fe94344` 的真实沙箱复验通过 24 项测试。Codex 与 Claude Code 的原生及 Docker 续期隔离八种路径全部通过。已独立核对制品和覆盖率摘要、测试事件、容器清理及主机命名空间设置恢复。对照上一整仓明细，未变源码中新命中 97 条语句。 [Docker 回执](mantis-docker-52369094049-receipt.json) [复验作业](https://github.com/bingocatlion/agent-task/actions/runs/52369094049/job/161980345830)

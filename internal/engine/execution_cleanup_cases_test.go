@@ -174,18 +174,29 @@ func TestWorkspaceCleanupHelpersAndDeleteValidation(t *testing.T) {
 		t.Fatalf("preview task=%+v", canceledTask)
 	}
 
+	settled := domain.Run{ID: "settle-run-more", Status: "succeeded",
+		ExecutionContext: domain.TelemetryContext{TaskID: "task-by-context-more"}}
+	stale := domain.Run{ID: "settle-rebound-more", Status: "succeeded",
+		ExecutionContext: domain.TelemetryContext{TaskID: "task-unrelated-more"}}
+	for _, run := range []domain.Run{settled, stale} {
+		if err := st.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, task := range []domain.Task{
-		{ID: "task-by-run-more", RunID: "settle-run-more", Status: "running"},
-		{ID: "task-by-context-more", RunID: "other", Status: "running"},
-		{ID: "task-unchanged-more", RunID: "settle-run-more", Status: "completed"},
+		{ID: "task-by-run-more", RunID: settled.ID, Status: "running"},
+		{ID: "task-by-context-more", Status: "running"},
+		{ID: "task-unchanged-more", RunID: settled.ID, Status: "completed"},
 		{ID: "task-unrelated-more", RunID: "other", Status: "running"},
 	} {
 		if err := st.PutTask(task); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := local.settleDeletedRunTasks(domain.Run{ID: "settle-run-more", Status: "succeeded", ExecutionContext: domain.TelemetryContext{TaskID: "task-by-context-more"}}); err != nil {
-		t.Fatal(err)
+	for _, run := range []domain.Run{settled, stale} {
+		if err := local.settleDeletedRunTasks(run); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, id := range []string{"task-by-run-more", "task-by-context-more", "task-unchanged-more"} {
 		task, _ := st.Task(id)

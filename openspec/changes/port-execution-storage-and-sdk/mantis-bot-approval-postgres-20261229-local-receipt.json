@@ -1,0 +1,29 @@
+{
+  "run_environment": "local darwin/arm64, isolated loopback PostgreSQL",
+  "product_source_commit": "c962461d244ed22e0beb90934de08630d551e97b",
+  "source_files_sha256": {
+    "internal/httpapi/bot_drafts.go": "f37d19659c83b9b6117dd9e777fde16d3f3a35b64285a0e5db19e99b38a128bd",
+    "internal/httpapi/bot_interactions.go": "0b55bbb39b0d3ab51058f5f81b8e754a940b6a77bb2f9f70a31df3788c61426c",
+    "internal/httpapi/bot_drafts_test.go": "49756b9565e934e085dceaddf9882c07ae1e2ee2c29cf0cc36d582589e84c03f"
+  },
+  "postgres_version_num": 160015,
+  "tls": "TLSv1.3",
+  "tls_mode": "verify-full",
+  "runtime_role": "fixture_runtime",
+  "cleartext_denied": true,
+  "tests": [
+    "TestPostgresBotDraftUsesSelectedExecutionCatalog"
+  ],
+  "test_count": 1,
+  "test_event_stream_sha256": "daa37832b193d0d83dd075681d38163772449fb3db3af342a960139e30026abe",
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "cases": [
+    "bound_actor_reads_selected_credentials",
+    "default_loop_and_repository",
+    "primary_only_repository_refused",
+    "confirm_is_idempotent_and_selected_store_only",
+    "viewer_revocation_invalidates_existing_draft",
+    "different_login_with_same_numeric_id_refused"
+  ]
+}

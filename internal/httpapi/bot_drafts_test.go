@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -657,11 +658,25 @@ func TestBotDraftChoosesRepository(t *testing.T) {
 }
 
 func TestBotDraftUsesSelectedExecutionCatalogAndMembership(t *testing.T) {
+	testBotDraftUsesSelectedExecutionCatalogAndMembership(t, cvAStore(t))
+}
+
+func TestMySQLBotDraftUsesSelectedExecutionCatalog(t *testing.T) {
+	t.Setenv("AGENTFLOW_TEST_MYSQL_DSN", os.Getenv("MANTIS_TEST_MYSQL_BOT_APPROVAL_DSN"))
+	testBotDraftUsesSelectedExecutionCatalogAndMembership(t, openSelectedMySQLFixture(t))
+}
+
+func TestPostgresBotDraftUsesSelectedExecutionCatalog(t *testing.T) {
+	t.Setenv("MANTIS_EXECUTION_TEST_POSTGRES_CATALOG_DSN", os.Getenv("MANTIS_EXECUTION_TEST_POSTGRES_BOT_APPROVAL_DSN"))
+	testBotDraftUsesSelectedExecutionCatalogAndMembership(t, openSelectedPostgresFixture(t))
+}
+
+func testBotDraftUsesSelectedExecutionCatalogAndMembership(t *testing.T, selected *repo.Store) {
+	t.Helper()
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
 	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "")
 	t.Setenv("AGENTFLOW_SCHEDULER_ENABLED", "false")
 	primary, h, bot, ask := confirmModeFixture(t)
-	selected := cvAStore(t)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -670,6 +685,8 @@ func TestBotDraftUsesSelectedExecutionCatalogAndMembership(t *testing.T) {
 	}
 	actor, _ := primary.User(43)
 	actor.CodeBuddyAPIKey = "selected-model-test-key"
+	owner, _ := primary.User(42)
+	must(selected.PutUser(owner))
 	must(selected.PutUser(actor))
 	for _, data := range []struct {
 		store      *repo.Store
@@ -721,12 +738,21 @@ func TestBotDraftUsesSelectedExecutionCatalogAndMembership(t *testing.T) {
 			t.Fatal("the draft offered a LOOP that exists only in the primary store")
 		}
 	}
-	if code, got := draftChoice(t, h, actor, id, `{"choices":[{"index":0,"workflowId":"selected-bot-loop","repositoryId":"primary-bot-repo"}]}`); code != 200 || got["status"] != repo.BotDraftFailed {
-		t.Fatalf("repository found only in primary storage was accepted: %d %v", code, got)
+	confirm := func(id, repoID string, wantStatus int) map[string]any {
+		t.Helper()
+		body := struct {
+			Choices []botDraftChoice `json:"choices"`
+		}{Choices: []botDraftChoice{{Index: 0, WorkflowID: "selected-bot-loop", RepositoryID: &repoID}}}
+		return requestJSONAuthed[map[string]any](t, gateway, actor, http.MethodPost, "/api/bot-drafts/"+id+"/confirm", body, wantStatus)
+	}
+	if got := confirm(id, "primary-bot-repo", http.StatusOK); got["status"] != repo.BotDraftFailed {
+		t.Fatalf("repository found only in primary storage was accepted: %v", got)
 	}
 	next := ask()
-	if code, got := draftChoice(t, h, actor, next, `{"choices":[{"index":0,"workflowId":"selected-bot-loop","repositoryId":"selected-bot-repo"}]}`); code != 200 || got["status"] != repo.BotDraftExecuted {
-		t.Fatalf("selected repository was not accepted: %d %v", code, got)
+	for range 2 {
+		if got := confirm(next, "selected-bot-repo", http.StatusOK); got["status"] != repo.BotDraftExecuted {
+			t.Fatalf("selected repository was not accepted: %v", got)
+		}
 	}
 	created := 0
 	for _, issue := range selected.Issues() {
@@ -745,8 +771,8 @@ func TestBotDraftUsesSelectedExecutionCatalogAndMembership(t *testing.T) {
 	project, _ := selected.Project(bot.ProjectID)
 	project.Members[0].Role = "viewer"
 	must(selected.PutProject(project))
-	if code, got := draftChoice(t, h, actor, pending, `{"choices":[]}`); code != http.StatusConflict || got["code"] != "draft_invalidated" {
-		t.Fatalf("selected viewer could confirm while still a primary member: %d %v", code, got)
+	if got := confirm(pending, "selected-bot-repo", http.StatusConflict); got["code"] != "draft_invalidated" {
+		t.Fatalf("selected viewer could confirm while still a primary member: %v", got)
 	}
 	project, _ = selected.Project(bot.ProjectID)
 	project.Members[0].Role = "member"

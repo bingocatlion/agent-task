@@ -1,0 +1,29 @@
+name: Mantis v46 ordinary workflow history contracts
+on:
+  push:
+    branches: [codex/mantis-ordinary-workflow-0ea393ef-qa]
+permissions:
+  contents: read
+jobs:
+  native-source-contracts:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      SOURCE_COMMIT: 0ea393ef41d68360dc621a0126408abdde3fe97d
+      SOURCE_TREE: d2d46e832f0fd39325c575bda2e12601d83fcf37
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify exact native archive and offline projection contracts before builds
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          mapfile -t source_files < <(git ls-files 'internal/runstore/scylladb/*.go' | sed '/_test\.go$/d')
+          test "${#source_files[@]}" -gt 0
+          go test -mod=readonly -p=2 "${source_files[@]}" internal/runstore/scylladb/mysql_project_cutover_ordinary_projection_test.go \
+            -run '^(TestCutoverOrdinaryProjectionKeepsIdentityAndLeaseHistory|TestCutoverOrdinaryRunnerTaskPreservesSparseEventClock|TestCutoverOrdinaryProjectionKeepsArchivedWorkflowRevision)$' -count=1

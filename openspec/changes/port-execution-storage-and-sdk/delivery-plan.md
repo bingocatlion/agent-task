@@ -2,6 +2,8 @@
 
 执行平台沿用 Go 服务和 Runner 协议。Hub 与执行平台独立选择存储、维护 schema、审计和备份。平台前端由共享 Rust SDK 提供业务 API，通过 Tauri 原生绑定和 Web WASM 接入。[执行平台双端验收](../deliver-mantis-execution-desktop-web/verification.md) 记录 SQLite 实包和团队 MySQL、PostgreSQL 安装结果。通用存储合同和 SDK 调用迁移按下表验收。
 
+领域接口、后端事务、迁移终态与最终制品验收边界见 [执行存储与 Rust SDK 技术设计](design.md)。
+
 ## MVP 0 兼容清单
 
 | 编号 | 交付物 | 验收 |
@@ -2031,6 +2033,8 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 11. 使用专用 `MANTIS_EXECUTION_MYSQL_SCYLLA_RUNTIME_DSN`、`TLS_CA_FILE`、`AUTHORITY_SHA256` 和 `FAMILY_SOURCE_BINDING_FILE` 配置 SQL 067 运行时。这些设置使用同一 `MANTIS_EXECUTION_MYSQL_SCYLLA_RUNTIME_` 前缀。API 和 Worker 分别使用裁决指定的账号。绑定文件使用私有权限，包含原生归档位置、源库回执摘要及审核账号名。常规 MySQL 启动继续检查离线迁移标记。
 12. 进程启动须独立重核不可逆的源停写凭证和两套冻结 MySQL。每次建立目标 MySQL 连接时，通过 TLS 验证服务端，并核对物理库身份、终态裁决、账号及逐表权限。重启继续依据不可变裁决，保留首次恢复后正常写入的状态。
 13. 验收两个真实服务进程。核对迁回的原历史、Run ID、派发与审批证据，再执行新派发和 Runner 结算。重启后复核新旧记录。行为验收、精确回滚、整仓覆盖率及物理容量均需最终提交的证据。
+
+首轮双库夹具复制 `run_logs` 时直接写入了 MySQL 自动生成列，数据库返回 3105。测试没有进入 SQL 067 写入，已按原制品核对资源清理。修订夹具复制原可写字段并由 MySQL 从 `payload` 重新生成日志级别与遥测来源。当前同提交真库复验并行核对原历史保护回滚和目标启写后的真实进程。 [首轮回执](https://github.com/bingocatlion/agent-task/actions/runs/52277682074/job/161670423135) · [复验运行](https://github.com/bingocatlion/agent-task/actions/runs/52282376327)
 
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 

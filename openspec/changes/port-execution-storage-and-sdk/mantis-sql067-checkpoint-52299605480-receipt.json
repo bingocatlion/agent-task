@@ -1,0 +1,23 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "source_commit": "94e62e06963081d24a071cd3f96610cab2447670",
+  "source_tree": "e08051212e1120dc54524d849d10ce271ac7c372",
+  "workflow_commit": "50a85c394e695cf626b807ff52f89094433b52b7",
+  "run_id": 52299605480,
+  "job_id": 161743313616,
+  "artifact_id": 18051622314,
+  "artifact_sha256": "7024cceaa2c7205eb9db20990e8609511a2e72b8fb8d30ccd252effa7b09a625",
+  "mysql_image": "mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a",
+  "platform": "linux/arm64",
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "passed": true,
+  "verified": [
+    "Dedicated TLS roles and independent SQL 067 authorization",
+    "Worker cannot claim a checkpoint lease for retained predecessor history",
+    "API checkpoint write is denied, while the Worker saves and releases a checkpoint with chunked data",
+    "The reopened API account reads identical checkpoint bytes"
+  ],
+  "full_live_takeover": "pending"
+}

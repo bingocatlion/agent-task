@@ -2038,6 +2038,8 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 
 `71c8e3fe` 的双库回滚专项通过 31 项证据，确认两套历史合并、漂移拒绝、精确重放及回滚后原行仍在。配对启写试验确认联合历史及独立裁决，停在真实服务验收阶段。Platform 已登记原生回归、回滚和真实进程三项。相同提交的 ARM64 覆盖制品须绑定各自的通过结果与三套 MySQL 容器和 ScyllaDB 资源清理。 [认证双库验收回执](mantis-combined-mysql-predecessor-52282376327-receipt.json) · [CI 矩阵复验](https://github.com/bingocatlion/agent-task/actions/runs/52287755516)
 
+`94e62e06` 的隔离 TLS MySQL 验收已核对 Worker 的检查点租约、分块写入和释放。API 账号不能写入，重开后可读回相同字节。原历史 Run 不能取得新租约。接管验收还须以真实 API、Worker 和 Runner 完成新派发、审批、清理及重启。新版专项已启动。 [权限回执](mantis-sql067-checkpoint-52299605480-receipt.json) · [真实进程复验](https://github.com/bingocatlion/agent-task/actions/runs/52302434931)
+
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 
 当前候选把 MongoDB 和 ScyllaDB 的 MCP 定义列表、保存、删除、批量导入与附件接到原有 HTTP 路由。列表按项目成员与个人归属裁剪，原有脱敏继续适用。删除在各后端同时核对已授权的定义快照。固定执行 MCP 的市场入口、Runner 工具运行与 Agent 网关仍按各自的能力范围推进。MongoDB 7.0.34 单成员副本集通过 2.96 秒，ScyllaDB 2025.1.17 单节点开发库通过 7.30 秒。两套真实 HTTP 用例覆盖项目、个人与平台配置，核对脱敏、批量导入回滚、附件字节、跨项目拒绝及陈旧快照删除。旧 SQL HTTP 的六项 MCP 竞态回归通过。实际工具执行仍按各自的能力范围验收。 [MCP 双后端真库回执](mantis-mcp-compound-configuration-live-verification-receipt.json)。

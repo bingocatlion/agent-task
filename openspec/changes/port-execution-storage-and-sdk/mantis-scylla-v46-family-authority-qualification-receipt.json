@@ -418,8 +418,38 @@
       "source_commit": "65b61d0c25cb521e4810698840938644202ad66a",
       "source_tree": "1948929f70b36c3ce52de338d69e0122d6f1fe8f",
       "run_id": 52229539759,
-      "verification": "queued",
-      "scope": "Native CLI target identity flags plus sealed ScyllaDB archive stage, typed apply, independent read, exact rollback and archive abort."
+      "verification": "binary_cli_and_isolated_mysql_passed_joint_run_in_progress",
+      "scope": "Native CLI target identity flags plus sealed ScyllaDB archive stage, typed apply, independent read, exact rollback and archive abort.",
+      "binary_flag_job_id": 161513956021,
+      "binary_flag_checks": 16,
+      "isolated_mysql": {
+        "job_id": 161513956332,
+        "artifact_id": 18023493263,
+        "artifact_sha256": "afdd36984e1a0672414a3cf9dc842b107be2cbc15a7b23e123e1769acd256429",
+        "tests": {
+          "TestScyllaFamilyMySQLAuthorityCommandInputs": {
+            "run": 1,
+            "pass": 1
+          },
+          "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate": {
+            "run": 1,
+            "pass": 1
+          }
+        },
+        "family_authority_witness": 1,
+        "archive_stage_witness": 1,
+        "materialization_witness": 1,
+        "fixture_exit": 0,
+        "cleanup_exit": 0
+      }
+    },
+    "repository_readback_candidate": {
+      "source_commit": "23b8367a7103f930f127817626f894cd8ab2da41",
+      "source_tree": "313d0939794bb4925c2d849196c0d04b65f5ba49",
+      "run_id": 52231008631,
+      "verification": "in_progress",
+      "scope": "Independent reader uses ordinary engine repositories to replay dispatch and read settled Run graph, approvals, Runner history and artifact bytes while the physical audit remains pinned.",
+      "runtime_writer_authorized": false
     }
   }
 }

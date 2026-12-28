@@ -421,6 +421,7 @@ func testScyllaCutoverFamilyStageCommands(t *testing.T, target reverseCandidateF
 	if checked := run(verifyScyllaCutoverFamilyMySQLStage, pin); !bytes.Equal(checked, staged) {
 		t.Fatal("independent SQL stage reader changed the verified archive receipt")
 	}
+	t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_ARCHIVE_STORED verified archive stage commit and independent readback")
 	testScyllaCutoverFamilyMaterializationCommands(t, target, command, stage, pin, projection)
 	target.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
 	target.exec(t, "ALTER USER "+writer+" ACCOUNT UNLOCK")

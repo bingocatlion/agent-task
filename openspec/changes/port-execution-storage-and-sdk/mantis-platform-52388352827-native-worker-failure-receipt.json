@@ -1,0 +1,22 @@
+{
+  "source_commit": "493e063c07ed48bd5a149f3039db51fe44af56fc",
+  "run": 52388352827,
+  "job": 162046258232,
+  "artifact_id": 18091732576,
+  "artifact_digest": "sha256:1c80232056c2fc0814da7f64c3dc594e7a7226b015328ca40402e79ff9f64e7b",
+  "stage": "offline-native-family-handoff",
+  "fixture_exit": 1,
+  "cleanup_exit": 0,
+  "independently_verified": true,
+  "root_cause": "unconfirmed",
+  "dedicated_worker_start_phases": [
+    "invalid-start-refused",
+    "process-started"
+  ],
+  "pre_start_session_verified": true,
+  "api_authority_verified": true,
+  "heartbeat_verified": false,
+  "failure_location": "execution_migration_mysql_mongodb_native_family_return_test.go:401",
+  "coverage_merge_completed": false,
+  "formal_merge_job": 162074781211
+}

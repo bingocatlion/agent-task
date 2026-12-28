@@ -85,6 +85,7 @@ jobs:
         TestMySQLImportTAPDRepositoryBranches
         TestMySQLPreviewDownloadAPI
         TestMySQLTrackerPublishUsesSelectedExecutionStores
+        TestTaskViewsUseSelectedMySQL
       APP_ENGINE_PLAN: |
         TestMySQLExecutionCredentialsRespectSelectedAccountAuthority
         TestMySQLLoopRetroUsesSelectedExecutionStorage

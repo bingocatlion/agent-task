@@ -431,6 +431,26 @@ func (r *RunsRepo) RunsWithActiveNodes() map[string]bool {
 type TaskRunState struct {
 	Status         string
 	HasActiveNodes bool
+	RunKind        string
+	RunIssueID     string
+	RunProjectID   string
+}
+
+// MatchesIssue checks the run scope while allowing unstamped legacy links.
+func (r TaskRunState) MatchesIssue(issueID, projectID string) bool {
+	return r.RunKind != domain.RunKindWorkspace &&
+		(r.RunIssueID == "" || r.RunIssueID == issueID) &&
+		(r.RunProjectID == "" || r.RunProjectID == projectID)
+}
+
+// TaskStatus keeps Tasks active while a failed or cancelled Run still has
+// nodes draining.
+func (r TaskRunState) TaskStatus() string {
+	status := issuestore.TaskStatusFromRun(r.Status)
+	if r.HasActiveNodes && (status == "failed" || status == "cancelled") {
+		return "running"
+	}
+	return status
 }
 
 // TaskRunStates reads the run and node status from one statement snapshot.
@@ -440,7 +460,11 @@ func (r *RunsRepo) TaskRunStates() (map[string]TaskRunState, error) {
 		ID string
 		TaskRunState
 	}
-	err := r.DB.Table("runs").Select(`runs.id, runs.status, EXISTS (
+	issue := r.sqlColumnJSONText("runs.execution_context", "issueId")
+	project := r.sqlColumnJSONText("runs.execution_context", "projectId")
+	err := r.DB.Table("runs").Select(`runs.id, runs.status, COALESCE(runs.kind, '') AS run_kind,
+		COALESCE(NULLIF(`+issue+`, 'null'), '') AS run_issue_id,
+		COALESCE(NULLIF(`+project+`, 'null'), '') AS run_project_id, EXISTS (
 		SELECT 1 FROM run_nodes WHERE run_nodes.run_id = runs.id AND run_nodes.status IN ?
 	) AS has_active_nodes`, []string{"running", "pending_input"}).Scan(&rows).Error
 	if err != nil {
@@ -1271,7 +1295,7 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *runDis
 	// A dispatch waiting on the workspace owner could then block the holder's
 	// insert. READ COMMITTED lets the owner row serialize these dispatches.
 	if lockKey != "" || workspaceAdmission || dispatch != nil || hasIssueDispatchTask(run) || run.IssueDispatchGeneration != 0 ||
-		(r.writesTerminalTaskStatus() && domain.TerminalRunStatus(run.Status)) {
+		(r.CanWriteTaskOutcomes() && domain.TerminalRunStatus(run.Status)) {
 		opts = r.admissionTxOptions()
 	}
 	beforeBegin := timing.start()

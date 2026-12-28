@@ -11,7 +11,8 @@ import (
 	"gorm.io/gorm"
 )
 
-func (r *RunsRepo) writesTerminalTaskStatus() bool {
+// CanWriteTaskOutcomes reports whether the verified runtime role owns SQL Task writes.
+func (r *RunsRepo) CanWriteTaskOutcomes() bool {
 	return r.issues != nil && r.issues.tasks != nil && !r.nativeFamilyWorker && r.nativeFamilyAPI == nil &&
 		(r.scyllaMySQLRuntime == nil || r.scyllaMySQLRuntime.api)
 }
@@ -19,7 +20,7 @@ func (r *RunsRepo) writesTerminalTaskStatus() bool {
 // persistTerminalTaskStatus runs in the existing Run commit. Dedicated
 // execution roles with read-only task tables keep the API-side projection.
 func (r *RunsRepo) persistTerminalTaskStatus(tx *gorm.DB, run domain.Run) error {
-	if !r.writesTerminalTaskStatus() || !domain.TerminalRunStatus(run.Status) || run.HasActiveNode() ||
+	if !r.CanWriteTaskOutcomes() || !domain.TerminalRunStatus(run.Status) || run.HasActiveNode() ||
 		run.IsWorkspace() || run.ExecutionContext.ParentRunID != "" || run.ExecutionContext.IsEvolutionReplay() {
 		return nil
 	}

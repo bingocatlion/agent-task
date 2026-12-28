@@ -398,8 +398,10 @@ func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixt
 		select {
 		case err := <-done:
 			finished = true
+			t.Logf("mongo_family_worker_start_failure=%s", mysqlNativeFamilyWorkerStartFailure(output.String()))
 			t.Fatalf("dedicated Worker exited before renewing its heartbeat: %v %s", err, redact.Replace(output.String()))
 		case <-ctx.Done():
+			t.Log("mongo_family_worker_start_failure=heartbeat-timeout")
 			t.Fatal("dedicated Worker did not write and renew its heartbeat")
 		case <-tick.C:
 		}
@@ -706,6 +708,32 @@ func mysqlNativeFamilyBusinessCall(t *testing.T, ctx context.Context, url, token
 		t.Logf("mongo_family_api_business_http=%d:%s", res.StatusCode, mysqlNativeFamilyBusinessError(reply.Code, reply.Error))
 	}
 	return res.StatusCode
+}
+
+// Emit only fixed labels to the downloadable CI verdict, even if a child log contains connection details.
+func mysqlNativeFamilyWorkerStartFailure(log string) string {
+	switch {
+	case strings.Contains(log, "error 1142"), strings.Contains(log, "error 1143"):
+		return "sql-permission"
+	case strings.Contains(log, "error 1045"), strings.Contains(log, "account is locked"):
+		return "sql-account"
+	case strings.Contains(log, "error 1205"), strings.Contains(log, "error 1213"):
+		return "sql-lock"
+	case strings.Contains(log, "exact authorized Worker"), strings.Contains(log, "exact project"),
+		strings.Contains(log, "source proof"), strings.Contains(log, "readback"):
+		return "authority"
+	case strings.Contains(log, "database connection or request failed"), strings.Contains(log, "dial tcp"),
+		strings.Contains(log, "connection refused"):
+		return "database"
+	case strings.Contains(log, "address already in use"), strings.Contains(log, "listen tcp"):
+		return "control-listener"
+	case strings.Contains(log, "panic:"), strings.Contains(log, "fatal error:"):
+		return "process-panic"
+	case strings.Contains(log, "context deadline exceeded"):
+		return "startup-timeout"
+	default:
+		return "other"
+	}
 }
 
 func mysqlNativeFamilyBusinessError(code, message string) string {

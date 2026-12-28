@@ -31,7 +31,7 @@ func TestSyncIssuesToLatestTaskStatusOnlyAndUntracked(t *testing.T) {
 	h.syncIssuesToLatestTask(map[string]domain.Task{
 		"same-link": {ID: "task-1", IssueID: "same-link", Status: "completed"},
 		"relink":    {ID: "task-new", IssueID: "relink", Status: "running"},
-	})
+	}, map[string]string{"same-link": "platform", "relink": "platform"})
 
 	got := func(id string) domain.Issue {
 		t.Helper()

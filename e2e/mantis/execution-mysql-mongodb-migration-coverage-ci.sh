@@ -588,6 +588,11 @@ native_family_worker_start_phase = re.compile(
     r"\s*execution_migration_mysql_mongodb_native_family_return_test\.go:\d+: mongo_family_worker_start_phase="
     r"(invalid-start-refused|process-started|heartbeat-observed|heartbeat-renewed|health-verified)\s*"
 )
+native_family_worker_start_failure = re.compile(
+    r"\s*execution_migration_mysql_mongodb_native_family_return_test\.go:\d+: mongo_family_worker_start_failure="
+    r"(sql-permission|sql-account|sql-lock|authority|database|control-listener|process-panic|startup-timeout|heartbeat-timeout|other)\s*"
+)
+native_family_worker_start_problem = None
 native_family_business_http = []
 native_family_business_progress = []
 native_family_state = r"(missing|queued|leased|pending|pending_input|running|waiting|waiting_approval|success|succeeded|failed|canceled|cancelled|expired|skipped|other)"
@@ -711,6 +716,8 @@ with (directory / "test.jsonl").open() as stream:
                 native_family_sql_worker_business += 1
             if native_family_handoff and (match := native_family_worker_start_phase.fullmatch(output)):
                 native_family_worker_start_phases.append(match[1])
+            if native_family_handoff and (match := native_family_worker_start_failure.fullmatch(output)):
+                native_family_worker_start_problem = match[1]
             if native_family_handoff and (match := native_family_progress.fullmatch(output)):
                 kind, run, node, task, generation, reason = match.groups()
                 native_family_business_progress.append(
@@ -1114,6 +1121,7 @@ if family_return:
         summary["native_family_sql_dedicated_runtime_session_verified"] = native_family_sql_runtime_sessions == 1
         summary["native_family_sql_dedicated_worker_process_verified"] = native_family_sql_worker_processes == 1
         summary["native_family_sql_dedicated_worker_start_phases"] = native_family_worker_start_phases
+        summary["native_family_sql_dedicated_worker_start_failure"] = native_family_worker_start_problem
         summary["native_family_sql_dedicated_worker_business_verified"] = native_family_sql_worker_business == 1
         summary["native_family_sql_dedicated_worker_business_phases"] = native_family_business_phases
         summary["native_family_sql_dedicated_api_business_http_failures"] = native_family_business_http

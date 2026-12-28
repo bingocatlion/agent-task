@@ -65,7 +65,11 @@ func (h *tasksHandlers) tasks(c *gin.Context) {
 		return
 	}
 	h.syncTasks()
-	tasks := records.Tasks()
+	tasks, err := records.TaskViews(c.Request.Context())
+	if err != nil {
+		taskRecordsUnavailable(c)
+		return
+	}
 	if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
 		user, authenticated := h.requestUser(c.Request, true)
 		var issueIDs, runIDs []string
@@ -137,7 +141,11 @@ func (h *tasksHandlers) task(c *gin.Context) {
 		return
 	}
 	h.syncTasks()
-	task, ok := records.Task(c.Param("id"))
+	task, ok, err := records.TaskView(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		taskRecordsUnavailable(c)
+		return
+	}
 	if !ok {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "task not found"})
 		return
@@ -190,7 +198,11 @@ func publicTask(task domain.Task) domain.Task {
 // otherwise still read the Task as running. Issue status is left to syncTasks.
 func (h *tasksHandlers) settleIssueTasks(issueID string) {
 	records, runs := h.selectedSQLTaskStores()
-	if records == nil {
+	if records == nil || !runs.CanWriteTaskOutcomes() {
+		return
+	}
+	projectID, err := h.issueStorage().IssueProjectID(issueID)
+	if err != nil {
 		return
 	}
 	for _, task := range records.Tasks() {
@@ -198,21 +210,23 @@ func (h *tasksHandlers) settleIssueTasks(issueID string) {
 			continue
 		}
 		run, ok := runs.RunView(task.RunID)
-		if !ok || run.HasActiveNode() {
+		if !ok || run.HasActiveNode() || run.IsWorkspace() ||
+			(run.ExecutionContext.IssueID != "" && run.ExecutionContext.IssueID != issueID) ||
+			(run.ExecutionContext.ProjectID != "" && run.ExecutionContext.ProjectID != projectID) {
 			continue
 		}
 		status := taskStatusFromRun(run.Status)
 		if (status != "completed" && status != "failed" && status != "cancelled") || status == task.Status {
 			continue
 		}
-		_ = records.UpdateTaskStatus(task, status)
+		_ = records.UpdateTaskStatusFromRun(task, run, status)
 	}
 }
 
 // syncTasks 由 issues/tasks 两个领域共同触发，2 秒内只跑一轮。
 func (h *tasksHandlers) syncTasks() {
 	records, runs := h.selectedSQLTaskStores()
-	if records == nil {
+	if records == nil || !runs.CanWriteTaskOutcomes() {
 		return
 	}
 	h.syncTasksMu.Lock()
@@ -227,7 +241,16 @@ func (h *tasksHandlers) syncTasks() {
 		return
 	}
 	tasks := records.Tasks()
-	for i, task := range tasks {
+	issueIDs := make([]string, 0, len(tasks))
+	for _, task := range tasks {
+		issueIDs = append(issueIDs, task.IssueID)
+	}
+	projects, err := h.issueStorage().IssueProjectIDs(issueIDs)
+	if err != nil {
+		return
+	}
+	reconciled := tasks[:0]
+	for _, task := range tasks {
 		run, ok := states[task.RunID]
 		if !ok {
 			// A settled run may be deleted after cancellation while its task is
@@ -237,23 +260,26 @@ func (h *tasksHandlers) syncTasks() {
 			// converge active task states so the issue can be dispatched again.
 			if strings.TrimSpace(task.RunID) != "" && (task.Status == "queued" || task.Status == "dispatched" || task.Status == "running") {
 				if err := records.UpdateTaskStatus(task, "cancelled"); err == nil {
-					tasks[i].Status = "cancelled"
+					task.Status = "cancelled"
 				}
 			}
+			reconciled = append(reconciled, task)
 			continue
 		}
-		status := taskStatusFromRun(run.Status)
-		if run.HasActiveNodes && (status == "failed" || status == "cancelled") {
-			status = "running"
-		}
-		if status == "" || status == task.Status {
+		if !run.MatchesIssue(task.IssueID, projects[task.IssueID]) {
 			continue
 		}
-		if err := records.UpdateTaskStatus(task, status); err == nil {
-			tasks[i].Status = status
+		if status := run.TaskStatus(); status != "" && status != task.Status {
+			snapshot := domain.Run{ID: task.RunID, Status: run.Status,
+				ExecutionContext: domain.TelemetryContext{IssueID: run.RunIssueID, ProjectID: run.RunProjectID}}
+			if err := records.UpdateTaskStatusFromRun(task, snapshot, status); err != nil {
+				continue
+			}
+			task.Status = status
 		}
+		reconciled = append(reconciled, task)
 	}
-	h.syncIssuesToLatestTask(latestTaskByIssue(tasks))
+	h.syncIssuesToLatestTask(latestTaskByIssue(reconciled), projects)
 }
 
 // latestTaskByIssue orders published attempts by their reservation time.
@@ -282,10 +308,11 @@ func taskDispatchTime(task domain.Task) time.Time {
 
 // syncIssuesToLatestTask points every issue at its latest task and derives the
 // issue status from it, patching only issues whose linkage or status changed.
-func (h *tasksHandlers) syncIssuesToLatestTask(latest map[string]domain.Task) {
+func (h *tasksHandlers) syncIssuesToLatestTask(latest map[string]domain.Task, projects map[string]string) {
 	for _, issue := range h.issueStorage().Issues() {
 		task, ok := latest[issue.ID]
-		if !ok {
+		projectID := projects[issue.ID]
+		if !ok || projectID != issue.ProjectID {
 			continue
 		}
 		next := issue
@@ -295,6 +322,9 @@ func (h *tasksHandlers) syncIssuesToLatestTask(latest map[string]domain.Task) {
 			continue
 		}
 		_, _ = h.issueStorage().PatchIssue(issue.ID, func(current *domain.Issue) error {
+			if current.ProjectID != projectID {
+				return issuestore.ErrIssueScopeChanged
+			}
 			current.LatestTaskID = task.ID
 			current.Status = issueStatusFromLatestTask(*current, task.Status)
 			return nil

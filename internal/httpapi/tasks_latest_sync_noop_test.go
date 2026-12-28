@@ -44,7 +44,7 @@ func TestSyncIssuesToLatestTaskSkipsUnchangedAndMissingIssues(t *testing.T) {
 		"in-sync":        {ID: "task-run", IssueID: "in-sync", Status: "running"},
 		"closed-in-sync": {ID: "task-closed", IssueID: "closed-in-sync", Status: "running"},
 		"ghost":          {ID: "task-ghost", IssueID: "ghost", Status: "running"},
-	})
+	}, map[string]string{"in-sync": "platform", "closed-in-sync": "platform"})
 
 	for id, prev := range before {
 		got, _ := s.Issue(id)

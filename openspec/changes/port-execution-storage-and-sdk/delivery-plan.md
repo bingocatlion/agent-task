@@ -2016,6 +2016,13 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 
 `ba21fea2` 在同一认证三库拓扑复验通过。给 API 临时多授予 v29 裁决表的 `MODIFY` 后，进程在监听和发布心跳前退出。只撤回该权限后，正常派发、审批和重启全部复跑通过。过度授权用例耗时 30.45 秒，普通运行时用例耗时 65.45 秒，测试及资源清理退出码均为 0。ScyllaDB 单节点 v29 回切专项已验收。4.4 仍按目标拓扑和完整的跨库迁移范围收口。 [越权拒绝与普通入口复验](https://github.com/bingocatlion/agent-task/actions/runs/49562081963)。
 
+#### v46 普通运行与家族运行的联合回迁校验
+
+1. 在 ScyllaDB 停写且两套 MySQL 前置库冻结后，运行 `plan-scylladb-cutover-execution-return` 和 `archive-scylladb-cutover-execution-return`。复核原生行、两个运行范围的项目成员、负责人和审批人，并把校验值绑定同一份经审核的私有归档。
+2. 使用 `plan-scylladb-cutover-execution-mysql` 绑定普通行、家族行及谱系，按 SQL 059 的 `(run_id, id)` 保留原产物。旧运行以已归档的冻结快照为准，保留原遥测字段。原生内联工作流保存在 Run 快照中。
+3. 在隔离 MySQL 用独立只读账号运行 `verify-scylladb-cutover-execution-mysql-authority`。核对项目成员和历史账号、原工作流修订及联合清单的摘要。删除一个普通运行引用的旧修订时，联合核验应拒绝，家族范围的核验仍可独立重放。
+4. 联合清单记录仍需需求锚点、检查点或结算证据的运行。正式回迁还需把两类业务行绑定到同一受审计的目标事务，复核已有历史，并在回滚验证后完成真实 API 和 Worker 重启及新写入。
+
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 
 当前候选把 MongoDB 和 ScyllaDB 的 MCP 定义列表、保存、删除、批量导入与附件接到原有 HTTP 路由。列表按项目成员与个人归属裁剪，原有脱敏继续适用。删除在各后端同时核对已授权的定义快照。固定执行 MCP 的市场入口、Runner 工具运行与 Agent 网关仍按各自的能力范围推进。MongoDB 7.0.34 单成员副本集通过 2.96 秒，ScyllaDB 2025.1.17 单节点开发库通过 7.30 秒。两套真实 HTTP 用例覆盖项目、个人与平台配置，核对脱敏、批量导入回滚、附件字节、跨项目拒绝及陈旧快照删除。旧 SQL HTTP 的六项 MCP 竞态回归通过。实际工具执行仍按各自的能力范围验收。 [MCP 双后端真库回执](mantis-mcp-compound-configuration-live-verification-receipt.json)。

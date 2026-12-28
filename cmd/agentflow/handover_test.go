@@ -19,7 +19,13 @@ import (
 )
 
 func TestSDNotifySendsReadyAndMainPID(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "notify.sock")
+	// The default macOS temporary path leaves little room for a Unix socket name.
+	dir, err := os.MkdirTemp("", "notify-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "ready.sock")
 	conn, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: path, Net: "unixgram"})
 	if err != nil {
 		t.Fatal(err)

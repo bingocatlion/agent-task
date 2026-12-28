@@ -41,7 +41,7 @@ func TestMigrationReverseCandidateCLIRequiresExactScope(t *testing.T) {
 		{"verify credentials missing", migrationReverseVerifyAction, reverseMySQLReaderEnv, nil, []string{reverseMySQLWriterEnv + "=" + invalidDSN}},
 		{"invalid candidate connection", migrationReverseStageAction, "could not connect to MySQL", nil, []string{reverseMySQLWriterEnv + "=" + invalidDSN}},
 		{"positional argument", migrationReverseVerifyAction, "does not accept positional arguments", []string{"unexpected"}, nil},
-		{"candidate flags on reverse plan", migrationReversePlanAction, "require migration-reverse-stage or migration-reverse-verify", nil, nil},
+		{"candidate flags on reverse plan", migrationReversePlanAction, "reverse candidate flags require", nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := []string{

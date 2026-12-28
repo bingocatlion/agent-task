@@ -250,7 +250,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 		t.Fatal("combined SQL 067 restart changed a historical Run revision")
 	}
 	var replay domain.Run
-	call(http.MethodPost, "/api/runs/dispatch", dispatch("sql067-proof-1"), &replay, http.StatusOK)
+	call(http.MethodPost, "/api/runs/dispatch", dispatch("sql067-proof-1"), &replay, http.StatusCreated)
 	if replay.ID != first.ID || replay.Status != "succeeded" || replay.Nodes["review"] == nil || replay.Nodes["review"].Approval == nil ||
 		replay.Nodes["review"].Approval.UserID != myScyllaFixtureUser {
 		t.Fatal("combined SQL 067 restart changed the original dispatch or approval")

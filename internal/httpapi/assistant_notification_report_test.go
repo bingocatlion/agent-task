@@ -111,6 +111,51 @@ func TestSOPReportUsesResponsibleUserAndMCPSubmission(t *testing.T) {
 	}
 }
 
+func TestSOPReportUsesSelectedExecutionAccount(t *testing.T) {
+	primary, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer primary.Close()
+	execution, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer execution.Close()
+	for _, user := range []domain.User{
+		{ID: 42, LoginName: "executor", CodeBuddyAPIKey: "primary-key"},
+		{ID: 43, LoginName: "primary-only", CodeBuddyAPIKey: "primary-only-key"},
+	} {
+		if err := primary.PutUser(user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := execution.PutUser(domain.User{ID: 42, LoginName: "executor", CodeBuddyAPIKey: "execution-key"}); err != nil {
+		t.Fatal(err)
+	}
+	h := &assistantHandlers{deps: &deps{repo: primary, accountStore: execution.UsersRepo}}
+	calls := 0
+	h.generate = func(ctx context.Context, _ string, user domain.User) (string, error) {
+		calls++
+		if user.ID != 42 || user.CodeBuddyAPIKey != "execution-key" {
+			t.Fatal("report did not use the responsible user's execution credentials")
+		}
+		gateway := &agentToolGateway{deps: h.deps}
+		args := json.RawMessage(`{"name":"submit_notification_report","arguments":{"body":"execution-key completed"}}`)
+		_, err := gateway.callTool(ctx, activeReportSession(t), args)
+		return "", err
+	}
+	run := domain.Run{ID: "selected-report", ExecutionContext: domain.TelemetryContext{ResponsibleUserID: 42, ProjectID: "report-project"}}
+	report, err := h.generateSOPReport(t.Context(), run, domain.DefaultNotificationReportModel, "资料")
+	if err != nil || report.Body != "[redacted] completed" || calls != 1 {
+		t.Fatalf("report=%+v calls=%d err=%v", report, calls, err)
+	}
+	run.ExecutionContext.ResponsibleUserID = 43
+	if _, err := h.generateSOPReport(t.Context(), run, domain.DefaultNotificationReportModel, "资料"); !errors.Is(err, notification.ErrReportCredentials) || calls != 1 {
+		t.Fatalf("report allowed an account from the primary store: calls=%d err=%v", calls, err)
+	}
+}
+
 func TestSOPReportMissingSubmissionRetriesWithoutParsingText(t *testing.T) {
 	store, _ := repo.OpenTest()
 	defer store.Close()

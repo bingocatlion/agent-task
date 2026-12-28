@@ -12,7 +12,7 @@ func (h *assistantHandlers) generateSOPReport(ctx context.Context, run domain.Ru
 	return h.generateReport(ctx, run, model, prompt, "你是整体交付报告编写者。只能根据提供的资料总结结果。仅允许调用 submit_notification_report，必须通过该工具提交报告，不能用普通文本代替。")
 }
 func (h *assistantHandlers) generateReport(ctx context.Context, run domain.Run, model, prompt, system string) (domain.AINotificationContent, error) {
-	user, ok := h.repo.User(run.ExecutionContext.ResponsibleUserID)
+	user, ok := h.assistantAccount(run.ExecutionContext.ResponsibleUserID, "")
 	if !ok {
 		return domain.AINotificationContent{}, notification.ErrReportCredentials
 	}

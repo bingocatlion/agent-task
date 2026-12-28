@@ -172,6 +172,16 @@ func (db executionDatabase) writeScyllaCutoverBusinessDomains(ctx context.Contex
 	return writeExecutionMigrationReport(out, action, receipt)
 }
 
+func isScyllaCutoverFamilyMySQLTargetAction(action string) bool {
+	switch action {
+	case stageScyllaCutoverFamilyMySQL, verifyScyllaCutoverFamilyMySQLStage, abortScyllaCutoverFamilyMySQLStage,
+		applyScyllaCutoverFamilyRows, verifyScyllaCutoverFamilyRows, rollbackScyllaCutoverFamilyRows:
+		return true
+	default:
+		return false
+	}
+}
+
 func scyllaFamilyMaterializationAction(action string) (executionstorage.ScyllaMySQLFamilyMaterializationAction, bool) {
 	switch action {
 	case applyScyllaCutoverFamilyRows:

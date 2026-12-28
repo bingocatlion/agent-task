@@ -97,7 +97,7 @@ func main() {
 	mysqlDSN := flag.String("mysql-dsn", "", "MySQL DSN; overrides AGENTFLOW_MYSQL_DSN")
 	dbDriver := flag.String("db-driver", "", "execution database driver: mysql, sqlite, postgres, mongodb (fixed Runner), or scylladb (native fixed Runner); overrides MANTIS_EXECUTION_DB_DRIVER")
 	sqlitePath := flag.String("sqlite-path", "", "SQLite execution file; overrides MANTIS_EXECUTION_SQLITE_PATH")
-	dbAction := flag.String("db-action", "", "execution database administration: status, init, upgrade, upgrade-scylladb-issue-dispatch, upgrade-scylladb-business-domains, upgrade-scylladb-business-domain-assignments, upgrade-scylladb-business-report-project-catalog, upgrade-scylladb-business-report-issue-catalog, upgrade-scylladb-insight-sources, upgrade-scylladb-insight-execution-write, upgrade-scylladb-insight-source-history, upgrade-scylladb-insight-project-history, upgrade-scylladb-insight-management, upgrade-scylladb-native-mr-observations, upgrade-scylladb-native-mr-discovery, upgrade-scylladb-business-report-run-catalog, upgrade-scylladb-native-mr-tracker, "+executionScyllaCutoverBusinessReportPlan+", "+installScyllaCutoverBusinessDomains+", "+verifyScyllaCutoverBusinessDomains+", "+installScyllaCutoverBusinessScope+", "+verifyScyllaCutoverBusinessScope+", "+installScyllaCutoverInsight+", "+verifyScyllaCutoverInsight+", "+installScyllaCutoverNativeReport+", "+verifyScyllaCutoverNativeReport+", "+executionScyllaCutoverRunFamilyPlan+", "+installScyllaCutoverRunFamily+", "+verifyScyllaCutoverRunFamily+", "+planScyllaCutoverFamilyReturn+", "+archiveScyllaCutoverFamilyReturn+", "+verifyScyllaCutoverFamilyArchive+", "+planScyllaCutoverFamilyMySQL+", "+verifyScyllaCutoverFamilyMySQLACL+", dispatch-migration-audit, migration-source-evidence, migration-plan, migration-stage, migration-verify, migration-prepare-activation, migration-activate, migration-abort, migration-reverse-plan, migration-reverse-stage, migration-reverse-verify, migration-reverse-authorize, migration-reverse-abort, migration-mongodb-plan, migration-mongodb-identity, migration-mongodb-stage, migration-mongodb-verify, migration-scylladb-plan, migration-scylladb-identity, migration-scylladb-stage, migration-scylladb-verify, migration-scylladb-reverse-seal, migration-scylladb-reverse-verify, migration-scylladb-reverse-plan")
+	dbAction := flag.String("db-action", "", "execution database administration: status, init, upgrade, upgrade-scylladb-issue-dispatch, upgrade-scylladb-business-domains, upgrade-scylladb-business-domain-assignments, upgrade-scylladb-business-report-project-catalog, upgrade-scylladb-business-report-issue-catalog, upgrade-scylladb-insight-sources, upgrade-scylladb-insight-execution-write, upgrade-scylladb-insight-source-history, upgrade-scylladb-insight-project-history, upgrade-scylladb-insight-management, upgrade-scylladb-native-mr-observations, upgrade-scylladb-native-mr-discovery, upgrade-scylladb-business-report-run-catalog, upgrade-scylladb-native-mr-tracker, "+executionScyllaCutoverBusinessReportPlan+", "+installScyllaCutoverBusinessDomains+", "+verifyScyllaCutoverBusinessDomains+", "+installScyllaCutoverBusinessScope+", "+verifyScyllaCutoverBusinessScope+", "+installScyllaCutoverInsight+", "+verifyScyllaCutoverInsight+", "+installScyllaCutoverNativeReport+", "+verifyScyllaCutoverNativeReport+", "+executionScyllaCutoverRunFamilyPlan+", "+installScyllaCutoverRunFamily+", "+verifyScyllaCutoverRunFamily+", "+planScyllaCutoverFamilyReturn+", "+archiveScyllaCutoverFamilyReturn+", "+verifyScyllaCutoverFamilyArchive+", "+planScyllaCutoverFamilyMySQL+", "+verifyScyllaCutoverFamilyMySQLACL+", "+sealScyllaCutoverFamilyReturn+", "+verifyScyllaCutoverFamilyFence+", "+stageScyllaCutoverFamilyMySQL+", "+verifyScyllaCutoverFamilyMySQLStage+", "+abortScyllaCutoverFamilyMySQLStage+", "+applyScyllaCutoverFamilyRows+", "+verifyScyllaCutoverFamilyRows+", "+rollbackScyllaCutoverFamilyRows+", dispatch-migration-audit, migration-source-evidence, migration-plan, migration-stage, migration-verify, migration-prepare-activation, migration-activate, migration-abort, migration-reverse-plan, migration-reverse-stage, migration-reverse-verify, migration-reverse-authorize, migration-reverse-abort, migration-mongodb-plan, migration-mongodb-identity, migration-mongodb-stage, migration-mongodb-verify, migration-scylladb-plan, migration-scylladb-identity, migration-scylladb-stage, migration-scylladb-verify, migration-scylladb-reverse-seal, migration-scylladb-reverse-verify, migration-scylladb-reverse-plan")
 	dbProject := flag.String("db-project", "", "exact source project ID for MySQL migration actions")
 	dbMigrationBatch := flag.String("db-migration-batch", "", "explicit batch ID for staging, verification or cutover")
 	dbMigrationSHA := flag.String("db-migration-source-sha256", "", "source SHA-256 from the exact migration plan")
@@ -159,18 +159,18 @@ func main() {
 	if *cutoverRuntimeRole != "" && !isMySQLMigrationCutoverAction(*dbAction) && !reverseAction {
 		log.Fatal("-db-cutover-runtime-role requires a PostgreSQL migration cutover or reverse migration action")
 	}
-	familyMySQLAuthority := *dbAction == verifyScyllaCutoverFamilyMySQLACL
-	if !reverseCandidateAction && (*dbReverseSHA != "" || !familyMySQLAuthority &&
+	familyMySQLAction := *dbAction == verifyScyllaCutoverFamilyMySQLACL || isScyllaCutoverFamilyMySQLTargetAction(*dbAction)
+	if !reverseCandidateAction && (*dbReverseSHA != "" || !familyMySQLAction &&
 		(*dbReverseUUID != "" || *dbReverseDatabase != "" || *dbReverseWriter != "" || *dbReverseReader != "")) {
-		log.Fatal("reverse candidate flags require a reverse migration or ScyllaDB family MySQL authority action")
+		log.Fatal("reverse candidate flags require a reverse migration or ScyllaDB family MySQL action")
 	}
 	if !reverseHandoffAction && (*dbReverseOperator != "" || *dbReverseRuntime != "" || *dbReverseVerifiedSHA != "") {
 		log.Fatal("reverse handoff identity flags require migration-reverse-authorize or migration-reverse-abort")
 	}
-	if (isMySQLMigrationAction(*dbAction) || reverseAction || familyMySQLAuthority) && flag.NArg() != 0 {
+	if (isMySQLMigrationAction(*dbAction) || reverseAction || familyMySQLAction) && flag.NArg() != 0 {
 		log.Fatalf("%s does not accept positional arguments", *dbAction)
 	}
-	if !*desktopSidecar && !mongoMigrationAction && !nativeFamily && !familyMySQLAuthority {
+	if !*desktopSidecar && !mongoMigrationAction && !nativeFamily && !familyMySQLAction {
 		loadDotEnv()
 	}
 	db := executionDatabase{

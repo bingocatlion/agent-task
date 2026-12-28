@@ -101,8 +101,7 @@ func (db executionDatabase) administer(ctx context.Context, action string, out i
 		action == installScyllaCutoverNativeReport || action == verifyScyllaCutoverNativeReport ||
 		action == installScyllaCutoverRunFamily || action == verifyScyllaCutoverRunFamily || action == planScyllaCutoverFamilyReturn ||
 		action == archiveScyllaCutoverFamilyReturn || action == sealScyllaCutoverFamilyReturn || action == verifyScyllaCutoverFamilyFence ||
-		action == stageScyllaCutoverFamilyMySQL || action == verifyScyllaCutoverFamilyMySQLStage || action == abortScyllaCutoverFamilyMySQLStage ||
-		action == applyScyllaCutoverFamilyRows || action == verifyScyllaCutoverFamilyRows || action == rollbackScyllaCutoverFamilyRows {
+		isScyllaCutoverFamilyMySQLTargetAction(action) {
 		return db.writeScyllaCutoverBusinessDomains(ctx, action, out)
 	}
 	if isMySQLMongoMigrationAction(action) {

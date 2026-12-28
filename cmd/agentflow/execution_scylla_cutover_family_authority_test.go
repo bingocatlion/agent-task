@@ -399,7 +399,7 @@ func testScyllaCutoverFamilyStageCommands(t *testing.T, target reverseCandidateF
 				"requires separate offline writer credentials", "requires a dedicated offline ScyllaDB configuration",
 				"ScyllaDB family return source fence differs", "context deadline exceeded",
 				"MySQL reverse candidate database operation failed", "MySQL reverse relation", "MySQL reverse column",
-				"flag provided but not defined", "unsupported database action",
+				"flag provided but not defined", "unsupported database action", "reverse candidate flags require",
 			} {
 				if bytes.Contains(raw, []byte(reason)) {
 					t.Fatalf("archive command %s failed: %s", action, reason)

@@ -647,6 +647,12 @@ def read_events(path, target_package):
                         diagnostics[name].add(f"issue_deletion_browser:{stage}:{failure}")
                 for source, message in re.findall(r"(?m)^\s*(\w+_test\.go:\d+):\s*([^\n]*)", output):
                     locations[name].add(source)
+                    if message == "HTTP execution fixture namespace verified absent":
+                        diagnostics[name].add("drop:verified_absent")
+                    cleanup = re.match(r"drop HTTP execution fixture: attempt=([1-3]) commands_sent=([0-9]{1,2}) namespace=(present|unverified): ", message)
+                    if cleanup:
+                        attempts, sent, namespace = cleanup.groups()
+                        diagnostics[name].add(f"drop:attempts={attempts}:commands_sent={sent}:namespace={namespace}")
                     for prefix, operation in fixture_operations.items():
                         if message.startswith(prefix):
                             kind = next((kind for text, kind in fixture_error_kinds if text in message.lower()), "other")

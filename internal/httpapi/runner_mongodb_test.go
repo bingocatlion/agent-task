@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,6 +31,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/event"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
@@ -278,6 +281,8 @@ func newHTTPMongoExecutionDatabase(t *testing.T) (context.Context, *mongo.Databa
 		}
 		if err := dropHTTPMongoExecutionDatabase(raw, db.Name()); err != nil {
 			t.Error("drop HTTP execution fixture:", err)
+		} else {
+			t.Log("HTTP execution fixture namespace verified absent")
 		}
 	})
 	if err := client.Ping(ctx, readpref.Primary()); err != nil {
@@ -292,8 +297,14 @@ func dropHTTPMongoExecutionDatabase(uri, name string) (cleanupErr error) {
 	}
 	// Use a fresh primary connection after the workload client and any
 	// native processes have stopped. A timeout can hide a committed drop.
+	var sent atomic.Int32
 	client, err := mongo.Connect(options.Client().ApplyURI(uri).
 		SetAppName("mantis-http-fixture-cleanup").SetReadPreference(readpref.Primary()).
+		SetMonitor(&event.CommandMonitor{Started: func(_ context.Context, command *event.CommandStartedEvent) {
+			if command.CommandName == "dropDatabase" && command.DatabaseName == name {
+				sent.Add(1)
+			}
+		}}).
 		SetServerSelectionTimeout(5 * time.Second))
 	if err != nil {
 		return err
@@ -304,20 +315,26 @@ func dropHTTPMongoExecutionDatabase(uri, name string) (cleanupErr error) {
 		cleanupErr = errors.Join(cleanupErr, client.Disconnect(ctx))
 	}()
 
-	for range 3 {
+	for attemptNumber := 1; attemptNumber <= 3; attemptNumber++ {
 		attempt, stop := context.WithTimeout(context.Background(), 10*time.Second)
-		err = client.Database(name).Drop(attempt)
+		dropErr := client.Database(name).Drop(attempt)
 		stop()
-		if err == nil {
-			return nil
-		}
 		probe, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		names, probeErr := client.ListDatabaseNames(probe, bson.M{"name": name})
 		cancel()
 		if probeErr == nil && len(names) == 0 {
 			return nil
 		}
-		if !mongo.IsTimeout(err) && !mongo.IsNetworkError(err) {
+		probeState := "present"
+		if probeErr != nil {
+			probeState = "unverified"
+		}
+		operationErr := errors.Join(dropErr, probeErr)
+		if operationErr == nil {
+			operationErr = errors.New("successful drop left the fixture namespace visible")
+		}
+		err = fmt.Errorf("attempt=%d commands_sent=%d namespace=%s: %w", attemptNumber, sent.Load(), probeState, operationErr)
+		if dropErr != nil && !mongo.IsTimeout(dropErr) && !mongo.IsNetworkError(dropErr) {
 			return err
 		}
 	}

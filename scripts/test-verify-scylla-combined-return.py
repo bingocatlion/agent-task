@@ -60,15 +60,18 @@ class CombinedReturnVerdictTests(unittest.TestCase):
         result = self.write_receipt(
             "live-processes", omit="runtime_processes", status=1,
             extra=[
+                proof.PROGRESS["directory_v30"],
                 "SQL067_PHASE wrong-role-refused",
                 "SQL067_PHASE api-start",
-                "combined SQL 067 api startup exited: source-fence placeholder-secret",
+                "    execution_scylla_cutover_combined_process_test.go:141: combined SQL 067 api startup exited: source-fence placeholder-secret",
                 "panic: test timed out after 20m0s",
                 "could not restore predecessor fixture relation run_logs (MySQL error 3105) placeholder-secret",
             ],
         )
         self.assertFalse(result["passed"])
         self.assertEqual(result["runtime_phases"], ["wrong-role-refused", "api-start"])
+        self.assertIn("directory_v30", result["fixture_progress"])
+        self.assertEqual(result["fixture_locations"], ["execution_scylla_cutover_combined_process_test.go:141"])
         self.assertIn("combined SQL 067 api startup exited: source-fence", result["failure_categories"])
         self.assertIn("panic: test timed out after 20m0s", result["failure_categories"])
         self.assertNotIn("placeholder-secret", str(result))

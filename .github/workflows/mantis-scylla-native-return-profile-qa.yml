@@ -2,6 +2,11 @@ name: ScyllaDB native return coverage QA
 
 on:
   workflow_call:
+    inputs:
+      live-processes-only:
+        description: Run only the service takeover fixture in a diagnostic workflow.
+        type: boolean
+        default: false
   push:
     branches: [codex/mantis-scylla-native-return-profile-qa]
 
@@ -15,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        proof: [legacy, rollback, live-processes]
+        proof: ${{ fromJSON(inputs.live-processes-only && '["live-processes"]' || '["legacy","rollback","live-processes"]') }}
     env:
       RETURN_PROOF: ${{ matrix.proof }}
       SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
@@ -365,7 +370,16 @@ jobs:
               > "$work/combined-fixture.log" 2>&1 || status=$?
           python3 -B scripts/verify-scylla-combined-return.py "$RETURN_PROOF" "$status" \
             "$work/combined-fixture" "$work/evidence/combined-verdict.json"
-          go tool covdata textfmt -i="$work/process-counters" -o="$work/process.cover"
+      - name: Collect combined return coverage from the native processes
+        if: ${{ !cancelled() && matrix.proof != 'legacy' }}
+        run: |
+          work="$RUNNER_TEMP/scylla-native-return"
+          if compgen -G "$work/process-counters/covcounters.*" >/dev/null; then
+            go tool covdata textfmt -i="$work/process-counters" -o="$work/process.cover"
+          else
+            echo 'The combined return fixture did not produce native process coverage.' >&2
+            exit 1
+          fi
       - name: Publish combined return coverage and safe evidence
         if: ${{ !cancelled() && matrix.proof != 'legacy' }}
         uses: actions/upload-artifact@v7

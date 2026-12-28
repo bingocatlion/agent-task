@@ -28,6 +28,21 @@ TERMINAL = {
         "runtime_processes": "RECOMMISSION_CUTOVER_EXECUTION_RUNTIME_PROCESSES verified real API and Worker restart, original family, native Runner, approvals and new writes",
     },
 }
+PROGRESS = {
+    "report_runner_settlement": "SCYLLA_REPORT_RUNNER_SETTLEMENT verified real Runner output",
+    "reverse_authorization": "SCYLLA_REPORT_HANDOFF_AUTHORIZATION verified one terminal decision",
+    "source_restart": "SCYLLA_REPORT_RETURN_RUNTIME verified original report Run",
+    "directory_v30": "RECOMMISSION_CUTOVER_REPORT_DIRECTORY verified v30 offline install",
+    "report_v33": "RECOMMISSION_CUTOVER_REPORT_SCOPE verified v33 backfill",
+    "insight_v38": "RECOMMISSION_CUTOVER_INSIGHT verified v38 scoped source issuance",
+    "family_v42": "RECOMMISSION_CUTOVER_RUN_FAMILY_PLAN verified exact v42 history",
+    "native_report": "RECOMMISSION_CUTOVER_NATIVE_REPORT verified v42 MR catalogs",
+    "family_v46": COMMON["native_family"],
+    "return_plan": "RECOMMISSION_CUTOVER_FAMILY_RETURN_PLAN verified read-only v46 snapshot",
+    "return_archive": "RECOMMISSION_CUTOVER_FAMILY_RETURN_ARCHIVE verified private native archive",
+    "retained_rows": COMMON["retained_history"],
+}
+FIXTURE_LOCATIONS = re.compile(r"^\s*(execution_[a-z_]+_test\.go:[1-9][0-9]*):", re.M)
 FAILURE_CATEGORIES = re.compile(
     r"(?:MySQL predecessor and projection disagree on [a-z_]+\.[a-z_]+|"
     r"MySQL target does not match the retained predecessor and materialized execution history|"
@@ -40,6 +55,10 @@ FAILURE_CATEGORIES = re.compile(
     r"panic: test timed out after [0-9]+m(?:[0-9]+s)?|"
     r"cutover fixture timed out waiting for combined SQL 067 (?:api|worker) listener|"
     r"combined SQL 067 did not prove role refusal before API startup|"
+    r"disposable Scylla maintenance transition cutover-[a-z-]+ failed|"
+    r"cutover observer failed phase=(?:initial|cutover-[a-z-]+) reason=(?:connection|context-ended)|"
+    r"MySQL reverse candidate operation failed \(error [0-9]{1,5}\)|"
+    r"cutover fixture process exited: (?:exit status [0-9]{1,3}|signal: (?:killed|terminated))|"
     r"combined SQL 067 Run reached [a-z_]+ before review|"
     r"combined SQL 067 restart changed a historical Run revision)"
 )
@@ -75,6 +94,8 @@ def verdict(proof, status, fixture):
         "cleaned_up": cleaned, "removed_mysql_containers": removed_count,
         "cleanup_receipts": sorted(required_cleanup & cleanup_lines),
         "runtime_phases": re.findall(r"\bSQL067_PHASE (wrong-role-refused|(?:api|worker)-(?:start|listening))\b", test_log),
+        "fixture_progress": [name for name, marker in PROGRESS.items() if marker in test_log],
+        "fixture_locations": [] if passed else list(dict.fromkeys(FIXTURE_LOCATIONS.findall(test_log))),
         "failure_categories": [] if passed else sorted(set(FAILURE_CATEGORIES.findall(test_log))),
         "passed": passed,
     }

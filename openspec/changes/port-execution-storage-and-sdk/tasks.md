@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - `0f27194e` 从选定项目成员仓储确定澄清工具的项目负责人，从选定账号和 Git 凭据仓储读取其凭据。GitHub 令牌仍只发送给官方 MCP 地址。选定库缺少令牌时拒绝绑定，带凭据的工具清单不会进入跨会话缓存。定向回归覆盖负责人冲突、旧库令牌拒绝、所选令牌清除和工具清单隔离。
   - `c0f759a1` 将需求关联会话的入口接到选定需求仓储，并按需求当前项目限制会话列表。相同双 SQLite 夹具在旧实现上复现旧库独有需求仍返回 200。修订版返回 404，处理同 ID 跨库冲突，并在需求迁移后排除原项目会话。关系库投影与逐条读取两种路径均通过。相关会话、澄清和 SQL 067 定向测试通过。
   - `2f5c622c` 的 Platform 作业通过 99 项。接管失败使整仓 Go 覆盖率汇总未执行。MongoDB 自动派发用例完成业务流程后，测试库删除超时。`74b3771c` 在 MongoDB 8.0.32 通过 6 项原生恢复结果，核对双 Runner、Worker 重启、嵌套 LOOP、检查点恢复、Hub 审核和原 `tasks.md` 回写。独立查询确认 5 项夹具库已移除，制品摘要和清理结果均已核对。 [整仓覆盖率门禁](https://github.com/bingocatlion/agent-task/actions/runs/52290634089/job/161738521725) [MongoDB 恢复回执](mantis-mongodb-native-recovery-52303191377-receipt.json)
   - `86068da2` 将需求澄清的 HTTP MCP 清单、TAPD 工作区和工蜂仓库定位接入选定执行库。两套 SQLite 使用相同标识的不同记录，验证实际提示和工具清单沿用选定库。全部 `TestClarify` 定向测试通过。

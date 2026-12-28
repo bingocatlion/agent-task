@@ -3,6 +3,8 @@
 package engine
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -175,4 +177,122 @@ func TestNonFrontendRunSkipsPreviewAndKeepsDelivery(t *testing.T) {
 		}
 	}
 	t.Fatalf("business report did not survive the skipped preview: %+v", cleaned.Artifacts)
+}
+
+func TestNativeTurnLimitWaitsForOperatorDecision(t *testing.T) {
+	// Run an actual native CLI process with deterministic protocol frames.
+	// No paid model, API credentials or network access is needed.
+	root := t.TempDir()
+	cli := filepath.Join(root, "claude")
+	if err := os.WriteFile(cli, []byte(`#!/bin/sh
+set -eu
+if [ "${1:-}" = --version ]; then
+	printf '%s\n' '2.1.0 (Claude Code)'
+	exit 0
+fi
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"turn-limit-fixture"}'
+if grep -Fq 'continue after checking evidence' human-context.md 2>/dev/null; then
+	printf '%s\n' 'review finished' > report.txt
+	AGENTFLOW_GATE_RESULT_PATH=.agentflow/gate-results/review/attempt-2.json \
+		.agentflow/config/turn-limit-agent/gate-mcp >/dev/null <<'MANTIS_GATE'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"submit_gate_result","arguments":{"decision":"pass","reason":"review finished"}}}
+MANTIS_GATE
+	printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"review finished"}'
+else
+	printf '%s\n' 'partial review' > report.txt
+	printf '%s\n' '{"type":"result","subtype":"error_max_turns","is_error":true,"result":"maximum turns exhausted"}'
+fi
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTFLOW_MANAGED_CLI_ROOT", root)
+	t.Setenv("AGENTFLOW_CLAUDE_BIN", cli)
+
+	for _, action := range []string{"retry", "decline"} {
+		t.Run(action, func(t *testing.T) {
+			store, err := repo.OpenTest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(store.Close)
+			const agentID = "turn-limit-agent"
+			const ownerID = 91
+			if err := store.PutUser(domain.User{ID: ownerID, LoginName: "turn-limit-operator", ClaudeCodeAPIKey: "fixture-only"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.PutAgent(domain.AgentDefinition{ID: agentID, Name: "Turn limit reviewer", ExecutorID: "claude"}); err != nil {
+				t.Fatal(err)
+			}
+			workflow := domain.WorkflowDefinition{
+				ID: "turn-limit-workflow", Name: "Turn limit workflow", SandboxProfileID: repo.TestNativeSandboxID,
+				Nodes: []domain.WorkflowNode{
+					{ID: "review", Type: "agent", AgentID: agentID, ExecutorID: "claude", MaxAttempts: 3,
+						ArtifactOutputs: []domain.ArtifactContract{{Name: "review", Path: "report.txt", MediaType: "text/plain"}}},
+					{ID: "deliver", Type: "script", Script: "printf delivered"},
+				},
+				Edges: []domain.WorkflowEdge{{Source: "review", Target: "deliver", When: "success"}},
+			}
+			if err := store.PutWorkflow(workflow); err != nil {
+				t.Fatal(err)
+			}
+			e := New(store, runtime.NewManager(t.TempDir()))
+			run, err := e.StartWithExecutionContext(workflow.ID, "review", domain.RepositoryContext{},
+				domain.TelemetryContext{ResponsibleUserID: ownerID, ExecutionMode: domain.ExecutionModeCloud})
+			if err != nil {
+				t.Fatal(err)
+			}
+			parked := waitRun(t, store, run.ID, 15*time.Second, func(r domain.Run) bool {
+				return (r.Status == "waiting" || domain.TerminalRunStatus(r.Status)) && r.OwnerInstanceID == "" && !e.isRunSchedulerActive(r.ID)
+			})
+			if parked.Status != "waiting" || parked.Nodes["review"].Status != "waiting_approval" ||
+				parked.Nodes["review"].Attempt != 1 || parked.Nodes["deliver"].Attempt != 0 ||
+				parked.OwnerInstanceID != "" {
+				t.Fatalf("turn budget should park attempt 1 and preserve downstream work: status=%s review=%+v deliver=%+v",
+					parked.Status, parked.Nodes["review"], parked.Nodes["deliver"])
+			}
+			exhausted, archived := 0, false
+			for _, event := range parked.Events {
+				if event.NodeID == "review" && event.Type == "agent.turns.exhausted" {
+					exhausted++
+				}
+			}
+			for _, artifact := range parked.Artifacts {
+				if artifact.NodeID == "review" && artifact.Name == "review" && artifact.Attempt == 1 {
+					archived = strings.TrimSpace(artifact.Content) == "partial review"
+				}
+			}
+			if exhausted != 1 || !archived {
+				t.Fatalf("turn budget should retain evidence: events=%d partial report=%t", exhausted, archived)
+			}
+			expected := NodeExpectation{NodeID: "review", Status: "waiting_approval", Attempt: 1}
+			if action == "decline" {
+				if err := e.DeclineRetry(run.ID, "review", expected); err != nil {
+					t.Fatal(err)
+				}
+				closed, _ := store.RunState(run.ID)
+				if closed.Status != "failed" || closed.Nodes["review"].Attempt != 1 ||
+					closed.Nodes["deliver"].Status != "pending" || !strings.Contains(closed.Nodes["review"].Error, "max turns") {
+					t.Fatalf("declining changed the original outcome or executed downstream: status=%s review=%+v deliver=%+v",
+						closed.Status, closed.Nodes["review"], closed.Nodes["deliver"])
+				}
+				return
+			}
+			if err := e.Retry(run.ID, "review", "", "continue after checking evidence", expected); err != nil {
+				t.Fatal(err)
+			}
+			finished := waitRun(t, store, run.ID, 15*time.Second, func(r domain.Run) bool {
+				return (r.Status == "waiting" || domain.TerminalRunStatus(r.Status)) && r.OwnerInstanceID == "" && !e.isRunSchedulerActive(r.ID)
+			})
+			if finished.Status != "succeeded" || finished.Nodes["review"].Attempt != 2 ||
+				finished.Nodes["review"].GateResult == nil || finished.Nodes["review"].GateResult.Decision != "pass" ||
+				finished.Nodes["deliver"].Attempt != 1 || strings.TrimSpace(finished.Nodes["deliver"].Output) != "delivered" {
+				t.Fatalf("operator retry did not complete exactly once: status=%s review=%+v deliver=%+v",
+					finished.Status, finished.Nodes["review"], finished.Nodes["deliver"])
+			}
+			if err := e.DeclineRetry(run.ID, "review", expected); err == nil {
+				t.Fatal("stale decision for attempt 1 changed the completed run")
+			}
+		})
+	}
 }

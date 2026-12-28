@@ -32,6 +32,13 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** the candidate assertions are backtested only against historical runs in the authorized project and LOOP from the selected execution store
 - **AND** when selected account credentials cannot be read, deterministic rules remain available without forwarding primary-database credentials to a model
 
+#### Scenario: Generate a run notification report with the selected execution account
+
+- **WHEN** a run requests a generated delivery report for its responsible user
+- **THEN** report generation loads that user's model credentials from the selected execution account store
+- **AND** a missing selected account leaves the request in the existing credentials error path without calling a model
+- **AND** only a report committed through the report tool is accepted, and the returned report redacts the model credentials used for the request
+
 #### Scenario: Save a Runner runtime preference in the selected backend
 
 - **WHEN** the current owner enables or disables a reported CLI, sets its authentication mode, or changes both settings together

@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - `fd6cde7d` 将运行通知报告的模型凭据读取接入选定执行账号仓储。双 SQLite 对照核对同 ID 的主库凭据不会参与生成，仅在主库存在的责任人会在调用模型前收到凭据错误。正常报告仍通过原 MCP 提交并脱敏。通知报告和模型配置定向测试通过，整仓与真库范围仍按 2.1 验收。
   - `de1097a2` 的 Gate MCP 分发专项通过预编译制品校验和源码构建缓存验证。首次请求下载真实 Linux amd64 制品，同源码在没有编译器时仍可下载。源码变更后，无法重新构建的请求返回错误，旧制品不会发给客户端。与 ScyllaDB 目录隔离专项合并去重后，较 `bb17d695` 基线新增 39 条源文件未变的覆盖命中，整仓门槛仍需重新汇总。 [Gate MCP 分发专项](https://github.com/bingocatlion/agent-task/actions/runs/52168981258) [目录隔离专项](https://github.com/bingocatlion/agent-task/actions/runs/52168773978)
   - 候选 8e462f57 的 99 个上游作业通过。独立核对同提交归档 SHA-256，并用合并 profile 逐文件复算。Go 语句覆盖率为 84.3330%（141,913 / 168,277），距 84.8% 还差 786 条语句，发布门禁未通过。 [覆盖率回执](mantis-platform-go-coverage-52126740299-receipt.json) [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52126740299/job/161209142115)
   - 候选 0e7e94db 的 macOS 本地 HTTP 全量运行达到 10 分钟上限。Chromium 启动用例失败，会话工作区清理停在 Docker 调用。独立检查 Docker Server 的版本与状态均未在 6 秒内响应。本地执行存储定向回归通过，完整结果以对应候选的 Platform 作业为准。

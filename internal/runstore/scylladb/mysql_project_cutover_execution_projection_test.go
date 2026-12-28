@@ -136,8 +136,10 @@ func TestCutoverOrdinarySealClockBindsNativeOperation(t *testing.T) {
 	address := id[len(runIDPrefix):]
 	op := gocql.UUID{1, 2, 3}
 	row := ScyllaMySQLReverseNativeRow{
-		Columns: []string{`"project_id"`, `"dispatch_key"`, `"command_id"`, `"command_state"`, `"operation_id"`, `"command_version"`},
-		Cells:   [][]byte{[]byte(project), []byte(key), []byte(address), []byte(commandSealed), op[:], binary.BigEndian.AppendUint64(nil, 1)},
+		Columns: []string{`"project_id"`, `"dispatch_key"`, `"command_id"`, `"command_state"`, `"operation_id"`, `"command_version"`,
+			`"lease_generation"`, `"lease_until_ms"`},
+		Cells: [][]byte{[]byte(project), []byte(key), []byte(address), []byte(commandSealed), op[:], binary.BigEndian.AppendUint64(nil, 1),
+			binary.BigEndian.AppendUint64(nil, 0), binary.BigEndian.AppendUint64(nil, 0)},
 	}
 	deps := newCutoverFamilyDependencies()
 	seals := make(map[string]gocql.UUID)

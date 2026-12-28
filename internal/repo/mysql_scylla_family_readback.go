@@ -27,6 +27,7 @@ type MySQLScyllaFamilyReadback struct {
 	RepositoryRowsSHA256      string `json:"repositoryRowsSha256"`
 	Runs                      int    `json:"runs"`
 	Dispatches                int    `json:"dispatches"`
+	SealedDispatches          int    `json:"sealedDispatches,omitempty"`
 	Artifacts                 int    `json:"artifacts"`
 	RunnerTasks               int    `json:"runnerTasks"`
 	RunnerEvents              int    `json:"runnerEvents"`
@@ -137,7 +138,11 @@ func ReadMySQLScyllaFamily(ctx context.Context, tx *sql.Tx, applied executionsto
 		switch row.Table {
 		case "run_dispatch_keys":
 			run, err := store.RunForDispatch(row.text("project_id"), row.text("dispatch_key"), row.text("fingerprint"))
-			if err != nil || run.ID != row.text("run_id") || run.ExecutionContext.ParentRunID != "" {
+			switch {
+			case row.text("run_id") == "" && errors.Is(err, runstore.ErrRunDispatchSealed):
+				proof.SealedDispatches++
+			case err == nil && run.ID != "" && run.ID == row.text("run_id") && run.ExecutionContext.ParentRunID == "":
+			default:
 				return zero, errors.Join(errMySQLScyllaFamilyReadback, err)
 			}
 			proof.Dispatches++

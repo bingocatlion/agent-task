@@ -100,9 +100,9 @@ func checkCutoverExecutionReturnReady(ordinary MySQLScyllaCutoverOrdinaryProject
 		return fmt.Errorf("ScyllaDB execution return has %d unsettled commands and %d runs requiring additional Runner evidence",
 			ordinary.UnsettledCommands, ordinary.RunnerDeferredRuns)
 	}
-	if ordinary.SealedCommands != 0 || ordinary.DeletedCommands != 0 || ordinary.AbandonedCommands != 0 {
+	if ordinary.SealedCommands != ordinary.ProjectedSeals || ordinary.DeletedCommands != 0 || ordinary.AbandonedCommands != 0 {
 		return fmt.Errorf("ScyllaDB execution return requires MySQL dispatch history for %d sealed, %d deleted and %d abandoned commands",
-			ordinary.SealedCommands, ordinary.DeletedCommands, ordinary.AbandonedCommands)
+			ordinary.SealedCommands-ordinary.ProjectedSeals, ordinary.DeletedCommands, ordinary.AbandonedCommands)
 	}
 	return nil
 }

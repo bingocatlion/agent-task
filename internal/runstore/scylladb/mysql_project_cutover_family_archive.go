@@ -29,6 +29,7 @@ type MySQLScyllaCutoverFamilyArchive struct {
 	Tables               []scyllaCutoverFamilyArchiveTable               `json:"tables"`
 	Dependencies         *executionstorage.ScyllaMySQLFamilyDependencies `json:"dependencies,omitempty"`
 	OrdinaryDependencies *executionstorage.ScyllaMySQLFamilyDependencies `json:"ordinaryDependencies,omitempty"`
+	OrdinarySealClocks   []cutoverOrdinarySealClock                      `json:"ordinarySealClocks,omitempty"`
 	nativeBytes          int
 }
 
@@ -116,7 +117,12 @@ func (archive MySQLScyllaCutoverFamilyArchive) Verify(planSHA256 string) error {
 		archive.OrdinaryDependencies != nil && archive.Dependencies == nil {
 		return errCutoverFamilyReturnDependencies
 	}
+	if (len(archive.OrdinarySealClocks) == 0) != (plan.OrdinarySealClocksSHA256 == "") ||
+		len(archive.OrdinarySealClocks) > 0 && archive.OrdinaryDependencies == nil {
+		return errCutoverOrdinarySealClock
+	}
 	dependencyKeys, ordinaryKeys := newCutoverFamilyDependencies(), newCutoverFamilyDependencies()
+	sealed := make(map[string]gocql.UUID)
 	tables, err := cutoverFamilyReturnTables()
 	if err != nil || len(tables) != len(archive.Tables) {
 		return errors.New("ScyllaDB family archive differs from the exact v46 table inventory")
@@ -162,7 +168,13 @@ func (archive MySQLScyllaCutoverFamilyArchive) Verify(planSHA256 string) error {
 				}
 			}
 			if archive.OrdinaryDependencies != nil && table.name == runCommandTable {
-				if err := ordinaryKeys.captureOrdinary(ScyllaMySQLReverseNativeRow{Columns: columns, Cells: row}); err != nil {
+				native := ScyllaMySQLReverseNativeRow{Columns: columns, Cells: row}
+				if len(archive.OrdinarySealClocks) > 0 {
+					if err := captureCutoverOrdinarySeal(native, sealed, &ordinaryKeys); err != nil {
+						return err
+					}
+				}
+				if err := ordinaryKeys.captureOrdinary(native); err != nil {
 					return err
 				}
 			}
@@ -188,6 +200,9 @@ func (archive MySQLScyllaCutoverFamilyArchive) Verify(planSHA256 string) error {
 		if err != nil || verified != plan.OrdinaryDependencySHA256 {
 			return errCutoverFamilyReturnDependencies
 		}
+	}
+	if sealSHA, err := bindCutoverOrdinarySealClocks(archive.OrdinarySealClocks, sealed); err != nil || sealSHA != plan.OrdinarySealClocksSHA256 {
+		return errCutoverOrdinarySealClock
 	}
 	return nil
 }

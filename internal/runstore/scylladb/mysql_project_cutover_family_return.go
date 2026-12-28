@@ -36,6 +36,7 @@ type MySQLScyllaCutoverFamilyReturnPlan struct {
 	SealedUnpublishedAttempts int    `json:"sealedUnpublishedAttempts"`
 	DependencySHA256          string `json:"dependencySha256,omitempty"`
 	OrdinaryDependencySHA256  string `json:"ordinaryDependencySha256,omitempty"`
+	OrdinarySealClocksSHA256  string `json:"ordinarySealClocksSha256,omitempty"`
 }
 
 // PlanMySQLScyllaCutoverFamilyReturn uses the two frozen MySQL stores and the
@@ -62,7 +63,7 @@ func readMySQLScyllaCutoverFamilyReturn(ctx context.Context, candidate MySQLScyl
 			if err != nil || observed != familySHA256 {
 				return errors.New("ScyllaDB family return differs from the independently verified v46 receipt")
 			}
-			result, err = target.planCutoverFamilyReturn(ctx, cutoverSHA256, familySHA256, includeOrdinary, archive)
+			result, err = target.planCutoverFamilyReturn(ctx, cutoverSHA256, familySHA256, includeOrdinary, includeOrdinary, archive)
 			return err
 		})
 	if err != nil {
@@ -98,7 +99,7 @@ func cutoverFamilyReturnTables() ([]catalogTable, error) {
 }
 
 func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cutoverSHA256, familySHA256 string,
-	includeOrdinary bool, archive *MySQLScyllaCutoverFamilyArchive,
+	includeOrdinary, includeSealClocks bool, archive *MySQLScyllaCutoverFamilyArchive,
 ) (MySQLScyllaCutoverFamilyReturnPlan, error) {
 	var zero MySQLScyllaCutoverFamilyReturnPlan
 	tables, err := cutoverFamilyReturnTables()
@@ -123,6 +124,9 @@ func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cu
 	ordinaryKeys := newCutoverFamilyDependencies()
 	if includeOrdinary {
 		inventory.ordinaryDependencies = &ordinaryKeys
+	}
+	if includeSealClocks {
+		inventory.ordinarySeals = make(map[string]gocql.UUID)
 	}
 	capture := inventory.capture
 	var observe func(catalogTable, gocql.UUID)
@@ -158,6 +162,10 @@ func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cu
 			return zero, err
 		}
 	}
+	clocks, clockSHA, err := target.readCutoverOrdinarySealClocks(ctx, inventory.ordinarySeals)
+	if err != nil {
+		return zero, err
+	}
 	second, err := target.digestReverseSnapshotTables(ctx, version, header, tables, nil, nil)
 	if err != nil || second != first {
 		return zero, errors.New("ScyllaDB family return changed between independent native snapshot scans")
@@ -172,6 +180,9 @@ func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cu
 			return zero, errCutoverFamilyReturnDependencies
 		}
 	}
+	if _, again, err := target.readCutoverOrdinarySealClocks(ctx, inventory.ordinarySeals); err != nil || again != clockSHA {
+		return zero, errCutoverOrdinarySealClock
+	}
 	if err := target.checkHandoffWriteDrain(ctx, scope, names); err != nil {
 		return zero, err
 	}
@@ -180,10 +191,12 @@ func (target *mySQLScyllaTarget) planCutoverFamilyReturn(ctx context.Context, cu
 		if includeOrdinary {
 			archive.OrdinaryDependencies = &ordinaryDependencies
 		}
+		archive.OrdinarySealClocks = clocks
 	}
 	return MySQLScyllaCutoverFamilyReturnPlan{Kind: "scylladb-mysql-cutover-family-return-plan", Format: cutoverFamilyReturnSnapshotFormat,
 		CatalogVersion: version, VerifiedCutoverSHA256: cutoverSHA256, VerifiedFamilySHA256: familySHA256, NativeSnapshotSHA256: first.digest,
-		NativeRows: first.rows, RootRuns: len(inventory.commands), ChildRuns: children, SealedUnpublishedAttempts: sealed, DependencySHA256: dependencySHA, OrdinaryDependencySHA256: ordinarySHA}, nil
+		NativeRows: first.rows, RootRuns: len(inventory.commands), ChildRuns: children, SealedUnpublishedAttempts: sealed,
+		DependencySHA256: dependencySHA, OrdinaryDependencySHA256: ordinarySHA, OrdinarySealClocksSHA256: clockSHA}, nil
 }
 
 type cutoverFamilyReturnInventory struct {
@@ -192,6 +205,7 @@ type cutoverFamilyReturnInventory struct {
 	locators                    map[string]familyChildLocator
 	dependencies                *cutoverFamilyDependencies
 	ordinaryDependencies        *cutoverFamilyDependencies
+	ordinarySeals               map[string]gocql.UUID
 }
 
 func (i cutoverFamilyReturnInventory) capture(table string, columns []string, cells []reverseSourceCell) error {
@@ -205,6 +219,11 @@ func (i cutoverFamilyReturnInventory) capture(table string, columns []string, ce
 	row := ScyllaMySQLReverseNativeRow{Columns: columns, Cells: values}
 	switch table {
 	case runCommandTable:
+		if i.ordinarySeals != nil {
+			if err := captureCutoverOrdinarySeal(row, i.ordinarySeals, i.ordinaryDependencies); err != nil {
+				return err
+			}
+		}
 		family := row.text("command_state") == commandFamily
 		if family != (row.cell("family_handoff") != nil) {
 			return errCutoverFamilyReturnLineage

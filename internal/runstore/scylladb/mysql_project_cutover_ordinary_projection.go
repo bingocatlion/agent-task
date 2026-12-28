@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
@@ -32,6 +33,7 @@ type MySQLScyllaCutoverOrdinaryProjectionReceipt struct {
 	FamilyCommands       int            `json:"familyCommands"`
 	UnsettledCommands    int            `json:"unsettledCommands"`
 	SealedCommands       int            `json:"sealedCommands"`
+	ProjectedSeals       int            `json:"projectedSeals,omitempty"`
 	DeletedCommands      int            `json:"deletedCommands"`
 	AbandonedCommands    int            `json:"abandonedCommands"`
 	RunnerTimelineRuns   int            `json:"runnerTimelineRuns"`
@@ -71,6 +73,10 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLOrdinaryRows(planSHA2
 	ordinary := make(map[string]domain.Run)
 	ordinaryCommands := make(map[string]ScyllaMySQLReverseNativeRow)
 	imported := make(map[string]bool)
+	sealClocks := make(map[string]int64, len(archive.OrdinarySealClocks))
+	for _, seal := range archive.OrdinarySealClocks {
+		sealClocks[seal.Address] = seal.WriteMicros
+	}
 	for _, row := range native[runCommandTable] {
 		command := runCommand{address: row.text("command_id"), projectID: row.text("project_id"),
 			key: row.text("dispatch_key"), fingerprint: row.text("fingerprint"), state: row.text("command_state"),
@@ -98,6 +104,14 @@ func (archive MySQLScyllaCutoverFamilyArchive) ProjectMySQLOrdinaryRows(planSHA2
 			proof.FamilyCommands++
 		case command.state == commandSealed:
 			proof.SealedCommands++
+			if clock := sealClocks[command.address]; clock > 0 {
+				codec.requiresTextWidth("run_dispatch_keys.dispatch_key", command.key, 128)
+				if err := codec.add("run_dispatch_keys", map[string]any{"project_id": command.projectID, "dispatch_key": command.key,
+					"run_id": "", "fingerprint": "", "created_at": time.UnixMicro(clock).UTC()}); err != nil {
+					return zero, err
+				}
+				proof.ProjectedSeals++
+			}
 		case command.state == commandDeleted:
 			proof.DeletedCommands++
 		case command.state == commandAbandoned:

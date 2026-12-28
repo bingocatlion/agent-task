@@ -79,6 +79,13 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 	if _, err := execute(executionstorage.ScyllaMySQLFamilyApply, strings.Repeat("1", 64), "", nil); err == nil {
 		t.Fatal("typed family restore accepted an unrelated archive stage pin")
 	}
+	f.exec(t, `INSERT INTO run_dispatch_keys (project_id,dispatch_key,fingerprint,run_id,created_at)
+		VALUES ('family-return','cancelled-before-run','','',UTC_TIMESTAMP())`)
+	if _, err := execute(executionstorage.ScyllaMySQLFamilyApply, stageSHA, "", nil); err == nil ||
+		!strings.Contains(err.Error(), "run scope already contains data") {
+		t.Fatalf("typed restore accepted an existing sealed dispatch key in the same project: %v", err)
+	}
+	f.exec(t, `UPDATE run_dispatch_keys SET project_id='another-project' WHERE project_id='family-return' AND dispatch_key='cancelled-before-run'`)
 	f.exec(t, "ALTER TABLE run_artifacts MODIFY id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL")
 	if _, err := execute(executionstorage.ScyllaMySQLFamilyApply, stageSHA, "", nil); err == nil ||
 		!strings.Contains(err.Error(), "target capacity insufficient for run_artifacts.id") {
@@ -134,7 +141,7 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 		return proof, err
 	}
 	view, err := checkRepo()
-	if err != nil || view.Runs != 2 || view.Dispatches != 1 || view.Artifacts != 1 || view.RunnerTasks != 1 || view.RunnerEvents != 1 ||
+	if err != nil || view.Runs != 2 || view.Dispatches != 2 || view.SealedDispatches != 1 || view.Artifacts != 1 || view.RunnerTasks != 1 || view.RunnerEvents != 1 ||
 		view.Lineage != 2 || view.UnpublishedAttempts != 1 || view.MaterializationRowsSHA256 != applied.RowsSHA256 {
 		t.Fatalf("typed family restore repository readback failed: %v", err)
 	}
@@ -161,6 +168,8 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 	}
 	count(1, "SELECT COUNT(*) FROM runs WHERE id='unrelated-family-sentinel'")
 	count(1, "SELECT COUNT(*) FROM runs")
+	count(1, "SELECT COUNT(*) FROM run_dispatch_keys WHERE dispatch_key='cancelled-before-run' AND project_id='another-project'")
+	count(0, "SELECT COUNT(*) FROM run_dispatch_keys WHERE dispatch_key='cancelled-before-run' AND project_id='family-return'")
 	count(0, "SELECT COUNT(*) FROM runner_tasks")
 	count(0, "SELECT COUNT(*) FROM "+executionstorage.ScyllaMySQLFamilyReturnLineageTable)
 	count(2, "SELECT COUNT(*) FROM "+journal)
@@ -238,6 +247,10 @@ func scyllaFamilyMySQLFixtureRows(t *testing.T) []executionstorage.MySQLReverseS
 	add(executionstorage.NewMySQLReverseStageRow("run_dispatch_keys", map[string]any{
 		"project_id": "family-return", "dispatch_key": "family-original-dispatch", "run_id": root,
 		"fingerprint": strings.Repeat("d", 64), "created_at": instant,
+	}))
+	add(executionstorage.NewMySQLReverseStageRow("run_dispatch_keys", map[string]any{
+		"project_id": "family-return", "dispatch_key": "cancelled-before-run", "run_id": "",
+		"fingerprint": "", "created_at": instant,
 	}))
 	node, err := json.Marshal(domain.NodeRun{NodeID: "child", Status: "succeeded", Attempt: 2, ChildRunID: child,
 		Approval: &domain.NodeApproval{UserID: 71001, Login: "return-owner", Attempt: 2}})

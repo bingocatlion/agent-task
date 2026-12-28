@@ -984,6 +984,15 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		if len(ordinaryTasks) != 4 {
 			t.Fatal("source did not retain both original ordinary Shell and cleanup tasks")
 		}
+		combinedMaterialization := os.Getenv("MANTIS_EXECUTION_TEST_SCYLLA_COMBINED_MATERIALIZATION") == "1"
+		const sealedKey = "cutover-native-sealed-before-run"
+		if combinedMaterialization {
+			var denial struct{ Code string }
+			call(http.MethodPost, "/api/runs/dispatch/"+sealedKey+"/seal?projectId="+project, nil, &denial, http.StatusGone)
+			if denial.Code != "dispatch_key_sealed" {
+				t.Fatal("native API did not reserve the original dispatch key without creating a Run")
+			}
+		}
 		runner.stop(t)
 		worker.stop(t)
 		api.stop(t)
@@ -1069,7 +1078,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		if err != nil || json.Unmarshal(ordinaryRaw, &ordinary) != nil || ordinary.PlanSHA256 != planDigest ||
 			ordinary.ArchiveSHA256 != archiveReceipt.ArchiveSHA256 || ordinary.NativeSnapshotSHA256 != prepared.NativeSnapshotSHA256 ||
 			ordinary.ImportedCommands < 1 || ordinary.FamilyCommands != prepared.RootRuns ||
-			ordinary.Relations["runs"] < 2 || ordinary.Relations["run_dispatch_keys"] != ordinary.Relations["runs"] ||
+			ordinary.Relations["runs"] < 2 || ordinary.Relations["run_dispatch_keys"] != ordinary.Relations["runs"]+ordinary.ProjectedSeals ||
 			ordinary.Relations["run_artifact_blobs"] < 2 || len(ordinary.RowsSHA256) != 64 ||
 			ordinary.WorkflowRevisions < 1 || ordinary.InlineWorkflowRuns < 1 || len(ordinary.WorkflowsSHA256) != 64 ||
 			len(ordinary.RunnerRowsSHA256) != 64 || ordinary.RunnerRelations["runner_tasks"] < len(ordinaryTasks) ||
@@ -1082,6 +1091,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		if replay, err := ordinaryCommand().CombinedOutput(); err != nil || !bytes.Equal(replay, ordinaryRaw) {
 			t.Fatalf("v46 ordinary native Run projection changed after offline replay: %v", err)
 		}
+		if combinedMaterialization && (len(prepared.OrdinarySealClocksSHA256) != 64 || ordinary.ProjectedSeals == 0 || ordinary.ProjectedSeals != ordinary.SealedCommands) {
+			t.Fatal("combined native archive did not bind its sealed dispatch keys and source clocks")
+		}
 		if err := visitApprovedScyllaFamilyArchive(archivePath, planDigest, archiveReceipt.ArchiveSHA256,
 			func(archive scylladb.MySQLScyllaCutoverFamilyArchive) error {
 				projection, err := archive.ProjectMySQLOrdinaryRows(planDigest, archiveReceipt.ArchiveSHA256)
@@ -1090,7 +1102,15 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 				}
 				var present = make(map[string]bool)
 				var legacyScope *domain.TelemetryContext
+				var sealedDispatch bool
 				for _, row := range projection.Rows {
+					if row.Table == "run_dispatch_keys" && row.Values[slices.Index(row.Columns, "dispatch_key")] == sealedKey {
+						created, ok := row.Values[slices.Index(row.Columns, "created_at")].(time.Time)
+						if row.Values[slices.Index(row.Columns, "run_id")] != "" || !ok || created.IsZero() {
+							return errors.New("ordinary MySQL projection changed the original sealed dispatch key or source clock")
+						}
+						sealedDispatch = true
+					}
 					if row.Table == "runs" {
 						column := slices.Index(row.Columns, "id")
 						if column < 0 {
@@ -1113,6 +1133,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 							legacyScope = &scope
 						}
 					}
+				}
+				if combinedMaterialization && !sealedDispatch {
+					return errors.New("ordinary MySQL projection lost the original native dispatch seal")
 				}
 				if !present[first.ID] || !present[second.ID] || !present[historicalRunID] || present[parent.ID] || present[child.ID] {
 					return errors.New("ordinary Run projection changed the boundary between original ordinary and family runs")
@@ -1176,7 +1199,6 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		familyProjectionDigest := scyllaReverseReceiptDigest(mysqlPlan)
 		projectionDigest, projectionScope := familyProjectionDigest, ""
 		expectedRows := mysqlProjection
-		combinedMaterialization := os.Getenv("MANTIS_EXECUTION_TEST_SCYLLA_COMBINED_MATERIALIZATION") == "1"
 		if combinedMaterialization {
 			if mixedAuthorityDigest == "" {
 				t.Fatal("combined return fixture requires isolated target MySQL authority")

@@ -3,14 +3,18 @@
 package scylladb
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
+
+	"github.com/gocql/gocql"
 )
 
 func TestCutoverExecutionAuthorityKeepsOrdinaryRunActors(t *testing.T) {
@@ -98,7 +102,8 @@ func TestCutoverExecutionAuthorityMergesScopesAndRejectsConflicts(t *testing.T) 
 }
 
 func TestCutoverExecutionReturnRequiresCompleteOrdinaryHistory(t *testing.T) {
-	ready := MySQLScyllaCutoverOrdinaryProjectionReceipt{ImportedCommands: 6, FamilyCommands: 2, RunnerTimelineRuns: 3}
+	ready := MySQLScyllaCutoverOrdinaryProjectionReceipt{ImportedCommands: 6, FamilyCommands: 2, RunnerTimelineRuns: 3,
+		SealedCommands: 1, ProjectedSeals: 1}
 	if err := checkCutoverExecutionReturnReady(ready); err != nil {
 		t.Fatalf("settled execution inventory was rejected: %v", err)
 	}
@@ -108,7 +113,7 @@ func TestCutoverExecutionReturnRequiresCompleteOrdinaryHistory(t *testing.T) {
 	}{
 		{"unsettled", func(r *MySQLScyllaCutoverOrdinaryProjectionReceipt) { r.UnsettledCommands = 1 }},
 		{"missing Runner evidence", func(r *MySQLScyllaCutoverOrdinaryProjectionReceipt) { r.RunnerDeferredRuns = 1 }},
-		{"sealed reservation", func(r *MySQLScyllaCutoverOrdinaryProjectionReceipt) { r.SealedCommands = 1 }},
+		{"sealed reservation without its clock", func(r *MySQLScyllaCutoverOrdinaryProjectionReceipt) { r.ProjectedSeals = 0 }},
 		{"deleted reservation", func(r *MySQLScyllaCutoverOrdinaryProjectionReceipt) { r.DeletedCommands = 1 }},
 		{"abandoned reservation", func(r *MySQLScyllaCutoverOrdinaryProjectionReceipt) { r.AbandonedCommands = 1 }},
 	} {
@@ -119,5 +124,41 @@ func TestCutoverExecutionReturnRequiresCompleteOrdinaryHistory(t *testing.T) {
 				t.Fatal("combined write accepted an incomplete archive")
 			}
 		})
+	}
+}
+
+func TestCutoverOrdinarySealClockBindsNativeOperation(t *testing.T) {
+	const project, key = "sealed-project", "cancelled-before-run"
+	id, err := runIDForCommand(project, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := id[len(runIDPrefix):]
+	op := gocql.UUID{1, 2, 3}
+	row := ScyllaMySQLReverseNativeRow{
+		Columns: []string{`"project_id"`, `"dispatch_key"`, `"command_id"`, `"command_state"`, `"operation_id"`, `"command_version"`},
+		Cells:   [][]byte{[]byte(project), []byte(key), []byte(address), []byte(commandSealed), op[:], binary.BigEndian.AppendUint64(nil, 1)},
+	}
+	deps := newCutoverFamilyDependencies()
+	seals := make(map[string]gocql.UUID)
+	if err := captureCutoverOrdinarySeal(row, seals, &deps); err != nil || seals[address] != op || !deps.projects[project] {
+		t.Fatalf("failed to bind the native sealed command and its project: %v", err)
+	}
+	clock := cutoverOrdinarySealClock{Address: address, Operation: op, WriteMicros: time.Date(2026, 12, 18, 1, 2, 3, 123456000, time.UTC).UnixMicro()}
+	digest, err := bindCutoverOrdinarySealClocks([]cutoverOrdinarySealClock{clock}, seals)
+	if err != nil || len(digest) != 64 {
+		t.Fatalf("could not bind the exact CQL write time: %v", err)
+	}
+	changed := clock
+	changed.WriteMicros++
+	if altered, err := bindCutoverOrdinarySealClocks([]cutoverOrdinarySealClock{changed}, seals); err != nil || digest == altered {
+		t.Fatal("a microsecond edit did not alter the seal evidence digest")
+	}
+	changed.Operation[0]++
+	if _, err := bindCutoverOrdinarySealClocks([]cutoverOrdinarySealClock{changed}, seals); !errors.Is(err, errCutoverOrdinarySealClock) {
+		t.Fatalf("accepted the write time of a different operation: %v", err)
+	}
+	if _, err := bindCutoverOrdinarySealClocks(nil, seals); !errors.Is(err, errCutoverOrdinarySealClock) {
+		t.Fatalf("accepted a native seal without its write time: %v", err)
 	}
 }

@@ -52,7 +52,7 @@ type ScyllaMySQLFamilyMaterializationReceipt struct {
 func ProcessScyllaMySQLFamilyMaterialization(ctx context.Context, db *sql.DB, intent ScyllaMySQLFamilyReturnStageIntent,
 	stageSHA, appliedSHA string, action ScyllaMySQLFamilyMaterializationAction, source ScyllaMySQLFamilyReturnSource,
 ) (ScyllaMySQLFamilyMaterializationReceipt, error) {
-	return processFamilyMaterialization(ctx, db, intent, stageSHA, appliedSHA, action, source, nil)
+	return processFamilyMaterialization(ctx, db, intent, stageSHA, appliedSHA, action, source, nil, nil)
 }
 
 // ScyllaMySQLFamilyRepositoryReader reads the verified family through ordinary
@@ -65,13 +65,13 @@ func WithVerifiedScyllaMySQLFamilyMaterialization(ctx context.Context, db *sql.D
 	if read == nil {
 		return errFamilyMaterialization
 	}
-	_, err := processFamilyMaterialization(ctx, db, intent, stageSHA, appliedSHA, ScyllaMySQLFamilyVerify, source, read)
+	_, err := processFamilyMaterialization(ctx, db, intent, stageSHA, appliedSHA, ScyllaMySQLFamilyVerify, source, read, nil)
 	return err
 }
 
 func processFamilyMaterialization(ctx context.Context, db *sql.DB, intent ScyllaMySQLFamilyReturnStageIntent,
 	stageSHA, appliedSHA string, action ScyllaMySQLFamilyMaterializationAction, source ScyllaMySQLFamilyReturnSource,
-	read ScyllaMySQLFamilyRepositoryReader,
+	read ScyllaMySQLFamilyRepositoryReader, activation *scyllaFamilyRuntimeOperation,
 ) (ScyllaMySQLFamilyMaterializationReceipt, error) {
 	var result ScyllaMySQLFamilyMaterializationReceipt
 	if err := validateFamilyReturnStageIntent(intent); err != nil {
@@ -89,7 +89,7 @@ func processFamilyMaterialization(ctx context.Context, db *sql.DB, intent Scylla
 		}
 		processed = true
 		var err error
-		result, err = materializeFamilyReturn(ctx, db, intent, stageSHA, appliedSHA, action, evidence, recheck, read)
+		result, err = materializeFamilyReturn(ctx, db, intent, stageSHA, appliedSHA, action, evidence, recheck, read, activation)
 		return err
 	})
 	if err != nil {
@@ -103,7 +103,7 @@ func processFamilyMaterialization(ctx context.Context, db *sql.DB, intent Scylla
 
 func materializeFamilyReturn(ctx context.Context, db *sql.DB, intent ScyllaMySQLFamilyReturnStageIntent, stageSHA, appliedSHA string,
 	action ScyllaMySQLFamilyMaterializationAction, evidence ScyllaMySQLFamilyReturnSourceEvidence, recheck func(context.Context) error,
-	read ScyllaMySQLFamilyRepositoryReader,
+	read ScyllaMySQLFamilyRepositoryReader, activation *scyllaFamilyRuntimeOperation,
 ) (ScyllaMySQLFamilyMaterializationReceipt, error) {
 	var zero ScyllaMySQLFamilyMaterializationReceipt
 	expected, err := bindFamilyMaterializationRows(stageSHA, intent.ProjectionSHA256, evidence.Rows, evidence.DeletedRunIDs)
@@ -116,12 +116,16 @@ func materializeFamilyReturn(ctx context.Context, db *sql.DB, intent ScyllaMySQL
 	}
 	defer release()
 	checkFence := func(q mysqlReverseQueries) error {
+		if activation != nil {
+			return activation.checkAccounts(ctx, q, intent.Candidate)
+		}
 		return checkFamilyMaterializationAccount(ctx, q, intent.Candidate, action)
 	}
 	if err := checkFence(conn); err != nil {
 		return zero, err
 	}
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: action == ScyllaMySQLFamilyVerify})
+	readOnly := action == ScyllaMySQLFamilyVerify && (activation == nil || !activation.authorize)
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: readOnly})
 	if err != nil {
 		return zero, err
 	}
@@ -148,9 +152,13 @@ func materializeFamilyReturn(ctx context.Context, db *sql.DB, intent ScyllaMySQL
 	if err != nil || observed != stageSHA {
 		return zero, errFamilyMaterialization
 	}
-	applied, rolledBack, err := readFamilyMaterializationJournal(ctx, tx)
+	journal, err := readFamilyMaterializationJournal(ctx, tx)
+	applied, rolledBack := journal.applied, journal.rolledBack
 	if err != nil || !aborted.AbortedAt.IsZero() && (action != ScyllaMySQLFamilyVerify || rolledBack.RolledBackAt.IsZero()) {
 		return zero, errors.Join(errFamilyMaterialization, err)
+	}
+	if activation == nil && journal.authority.Kind != "" {
+		return zero, errors.New("MySQL family materialization is closed by its runtime authority")
 	}
 	present := applied.Kind != "" && rolledBack.Kind == ""
 	if err := verifyFamilyMaterializationRows(ctx, tx, stageSHA, intent.ProjectionSHA256, expected, present); err != nil {
@@ -214,8 +222,18 @@ func materializeFamilyReturn(ctx context.Context, db *sql.DB, intent ScyllaMySQL
 			return zero, err
 		}
 	}
-	again, rollbackProof, err := readFamilyMaterializationJournal(ctx, tx)
-	if err != nil || again != applied || rollbackProof != rolledBack {
+	if activation != nil {
+		if !present {
+			return zero, ErrScyllaMySQLFamilyRuntimeAuthority
+		}
+		journal.authority, err = activation.record(ctx, tx, journal.authority, expected.ordered)
+		if err != nil {
+			return zero, err
+		}
+	}
+	journal.applied, journal.rolledBack = applied, rolledBack
+	again, err := readFamilyMaterializationJournal(ctx, tx)
+	if err != nil || again != journal {
 		return zero, errors.Join(errFamilyMaterialization, err)
 	}
 	if err := checkFence(tx); err != nil {
@@ -260,7 +278,7 @@ func checkFamilyMaterializationAccount(ctx context.Context, q mysqlReverseQuerie
 	})
 }
 
-func insertFamilyMaterializationReceipt(ctx context.Context, tx *sql.Tx, slot int64, receipt ScyllaMySQLFamilyMaterializationReceipt) error {
+func insertFamilyMaterializationReceipt(ctx context.Context, tx *sql.Tx, slot int64, receipt any) error {
 	raw, err := json.Marshal(receipt)
 	if err != nil {
 		return err
@@ -271,41 +289,64 @@ func insertFamilyMaterializationReceipt(ctx context.Context, tx *sql.Tx, slot in
 	})
 }
 
-func readFamilyMaterializationJournal(ctx context.Context, tx *sql.Tx) (ScyllaMySQLFamilyMaterializationReceipt, ScyllaMySQLFamilyMaterializationReceipt, error) {
-	var applied, rolledBack, zero ScyllaMySQLFamilyMaterializationReceipt
+type scyllaFamilyMaterializationJournal struct {
+	applied, rolledBack ScyllaMySQLFamilyMaterializationReceipt
+	authority           ScyllaMySQLFamilyRuntimeAuthority
+}
+
+func readFamilyMaterializationJournal(ctx context.Context, tx *sql.Tx) (scyllaFamilyMaterializationJournal, error) {
+	var journal, zero scyllaFamilyMaterializationJournal
 	rows, err := tx.QueryContext(ctx, "SELECT slot, receipt FROM "+ScyllaMySQLFamilyReturnRowsTable+" ORDER BY slot LIMIT 3")
 	if err != nil {
-		return zero, zero, err
+		return zero, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var slot int
 		var raw []byte
 		if err := rows.Scan(&slot, &raw); err != nil {
-			return zero, zero, err
+			return zero, err
 		}
-		var receipt ScyllaMySQLFamilyMaterializationReceipt
-		decoder := json.NewDecoder(bytes.NewReader(raw))
-		decoder.DisallowUnknownFields()
-		if len(raw) > 4096 || decoder.Decode(&receipt) != nil || receipt.Kind != familyMaterializationKind || receipt.Version != 1 ||
-			receipt.AppliedAt.IsZero() {
-			return zero, zero, errFamilyMaterialization
-		}
-		switch {
-		case slot == 1 && applied.Kind == "" && receipt.RolledBackAt.IsZero():
-			applied = receipt
-		case slot == 2 && applied.Kind != "" && rolledBack.Kind == "" && !receipt.RolledBackAt.IsZero() &&
-			!receipt.RolledBackAt.Before(applied.AppliedAt):
-			rolledBack = receipt
-			receipt.RolledBackAt = time.Time{}
-			if receipt != applied {
-				return zero, zero, errFamilyMaterialization
-			}
-		default:
-			return zero, zero, errFamilyMaterialization
+		if err := journal.readSlot(slot, raw); err != nil {
+			return zero, err
 		}
 	}
-	return applied, rolledBack, rows.Err()
+	return journal, rows.Err()
+}
+
+func (j *scyllaFamilyMaterializationJournal) readSlot(slot int, raw []byte) error {
+	var header struct{ Kind string }
+	if len(raw) > 4096 || json.Unmarshal(raw, &header) != nil {
+		return errFamilyMaterialization
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	terminal := slot == 2 && j.applied.Kind != "" && j.rolledBack.Kind == "" && j.authority.Kind == ""
+	if header.Kind == scyllaFamilyRuntimeAuthorityKind {
+		var authority ScyllaMySQLFamilyRuntimeAuthority
+		if !terminal || decoder.Decode(&authority) != nil || !authority.matches(j.applied) {
+			return ErrScyllaMySQLFamilyRuntimeAuthority
+		}
+		j.authority = authority
+		return nil
+	}
+	var receipt ScyllaMySQLFamilyMaterializationReceipt
+	if header.Kind != familyMaterializationKind || decoder.Decode(&receipt) != nil || receipt.Version != 1 || receipt.AppliedAt.IsZero() {
+		return errFamilyMaterialization
+	}
+	if slot == 1 && j.applied.Kind == "" && receipt.RolledBackAt.IsZero() {
+		j.applied = receipt
+		return nil
+	}
+	if terminal && !receipt.RolledBackAt.IsZero() && !receipt.RolledBackAt.Before(j.applied.AppliedAt) {
+		original := receipt
+		original.RolledBackAt = time.Time{}
+		if original == j.applied {
+			j.rolledBack = receipt
+			return nil
+		}
+	}
+	return errFamilyMaterialization
 }
 
 func checkFamilyMaterializationAbort(ctx context.Context, tx *sql.Tx, stageSHA string) error {
@@ -314,11 +355,11 @@ func checkFamilyMaterializationAbort(ctx context.Context, tx *sql.Tx, stageSHA s
 		ScyllaMySQLFamilyReturnRowsTable).Scan(&installed); err != nil || !installed {
 		return err
 	}
-	applied, rolledBack, err := readFamilyMaterializationJournal(ctx, tx)
+	journal, err := readFamilyMaterializationJournal(ctx, tx)
 	if err != nil {
 		return err
 	}
-	if applied.Kind != "" && (applied.StageSHA256 != stageSHA || rolledBack.Kind == "") {
+	if journal.applied.Kind != "" && (journal.applied.StageSHA256 != stageSHA || journal.rolledBack.Kind == "") {
 		return errors.New("MySQL family return archive requires exact row rollback before abort")
 	}
 	return nil

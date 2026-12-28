@@ -101,23 +101,7 @@ func VerifyScyllaMySQLRetainedExecutionHistory(ctx context.Context, db *sql.DB, 
 		return receipt, errScyllaMySQLRetainedHistory
 	}
 	var history ScyllaMySQLRetainedExecutionHistory
-	withHistory := func(ctx context.Context, use func(ScyllaMySQLFamilyReturnSourceEvidence, func(context.Context) error) error) error {
-		return source(ctx, func(evidence ScyllaMySQLFamilyReturnSourceEvidence, recheck func(context.Context) error) error {
-			if evidence.ReadRetainedHistory == nil {
-				return errScyllaMySQLRetainedHistory
-			}
-			var err error
-			history, err = evidence.ReadRetainedHistory(ctx)
-			if err != nil {
-				return err
-			}
-			if history.Audit.Binding.CandidateServerUUID != evidence.ReturnedServerUUID || !migrationDigestPattern.MatchString(history.Audit.AuditSHA256) {
-				return errScyllaMySQLRetainedHistory
-			}
-			return use(evidence, recheck)
-		})
-	}
-	err := WithVerifiedScyllaMySQLFamilyMaterialization(ctx, db, intent, stageSHA, appliedSHA, withHistory,
+	err := WithVerifiedScyllaMySQLFamilyMaterialization(ctx, db, intent, stageSHA, appliedSHA, withScyllaMySQLRetainedHistory(source, &history),
 		func(ctx context.Context, tx *sql.Tx, _ ScyllaMySQLFamilyMaterializationReceipt, materialized []MySQLReverseStageRow) error {
 			var err error
 			receipt, err = verifyScyllaMySQLRetainedExecutionRows(ctx, tx, intent.Candidate, appliedSHA, history, materialized)
@@ -127,6 +111,25 @@ func VerifyScyllaMySQLRetainedExecutionHistory(ctx context.Context, db *sql.DB, 
 		return ScyllaMySQLRetainedExecutionHistoryReceipt{}, errors.Join(errScyllaMySQLRetainedHistory, err)
 	}
 	return receipt, nil
+}
+
+func withScyllaMySQLRetainedHistory(source ScyllaMySQLFamilyReturnSource, history *ScyllaMySQLRetainedExecutionHistory) ScyllaMySQLFamilyReturnSource {
+	return func(ctx context.Context, use func(ScyllaMySQLFamilyReturnSourceEvidence, func(context.Context) error) error) error {
+		return source(ctx, func(evidence ScyllaMySQLFamilyReturnSourceEvidence, recheck func(context.Context) error) error {
+			if evidence.ReadRetainedHistory == nil {
+				return errScyllaMySQLRetainedHistory
+			}
+			var err error
+			*history, err = evidence.ReadRetainedHistory(ctx)
+			if err != nil {
+				return err
+			}
+			if history.Audit.Binding.CandidateServerUUID != evidence.ReturnedServerUUID || !migrationDigestPattern.MatchString(history.Audit.AuditSHA256) {
+				return errScyllaMySQLRetainedHistory
+			}
+			return use(evidence, recheck)
+		})
+	}
 }
 
 func verifyScyllaMySQLRetainedExecutionRows(ctx context.Context, tx *sql.Tx, candidate MySQLReverseCandidate, appliedSHA string,

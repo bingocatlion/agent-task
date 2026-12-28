@@ -155,22 +155,24 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 		view.Lineage != 2 || view.UnpublishedAttempts != 1 || view.MaterializationRowsSHA256 != applied.RowsSHA256 {
 		t.Fatalf("typed family restore repository readback failed: %v", err)
 	}
+	retainedSource := func(history []executionstorage.MySQLReverseStageRow, failure error) executionstorage.ScyllaMySQLFamilyReturnSource {
+		return func(_ context.Context, use func(executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, func(context.Context) error) error) error {
+			input := evidence
+			input.ReadRetainedHistory = func(context.Context) (executionstorage.ScyllaMySQLRetainedExecutionHistory, error) {
+				return executionstorage.ScyllaMySQLRetainedExecutionHistory{
+					Audit: executionstorage.ScyllaMySQLPostWriteAudit{AuditSHA256: strings.Repeat("a", 64),
+						Binding: executionstorage.ScyllaMySQLReturnBinding{CandidateServerUUID: evidence.ReturnedServerUUID}}, Rows: history,
+				}, nil
+			}
+			return use(input, func(context.Context) error { return failure })
+		}
+	}
 	checkRetained := func(history []executionstorage.MySQLReverseStageRow) (executionstorage.ScyllaMySQLRetainedExecutionHistoryReceipt, error) {
 		t.Helper()
 		awaitReverseCandidateFixtureClients(t, f.admin)
 		db := openReverseCandidateFixture(t, f.readerDSN)
 		defer db.Close()
-		return executionstorage.VerifyScyllaMySQLRetainedExecutionHistory(t.Context(), db, intent, stageSHA, appliedSHA,
-			func(ctx context.Context, use func(executionstorage.ScyllaMySQLFamilyReturnSourceEvidence, func(context.Context) error) error) error {
-				input := evidence
-				input.ReadRetainedHistory = func(context.Context) (executionstorage.ScyllaMySQLRetainedExecutionHistory, error) {
-					return executionstorage.ScyllaMySQLRetainedExecutionHistory{
-						Audit: executionstorage.ScyllaMySQLPostWriteAudit{AuditSHA256: strings.Repeat("a", 64),
-							Binding: executionstorage.ScyllaMySQLReturnBinding{CandidateServerUUID: evidence.ReturnedServerUUID}}, Rows: history,
-					}, nil
-				}
-				return use(input, func(context.Context) error { return nil })
-			})
+		return executionstorage.VerifyScyllaMySQLRetainedExecutionHistory(t.Context(), db, intent, stageSHA, appliedSHA, retainedSource(history, nil))
 	}
 	if _, err := checkRetained(nil); err == nil {
 		t.Fatal("retained history verification accepted unreviewed execution rows on the target")
@@ -211,11 +213,25 @@ func testScyllaFamilyMySQLMaterialization(t *testing.T, f reverseCandidateFixtur
 	if replay, err := checkRetained(retained); err != nil || replay.TargetRowsSHA256 != baseline.TargetRowsSHA256 {
 		t.Fatalf("retained history verification changed on exact replay: %v", err)
 	}
+	if os.Getenv(scyllaFamilyRuntimeAuthorityFixtureEnv) == "1" {
+		f.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
+		testScyllaFamilyRuntimeAuthority(t, f, intent, stageSHA, appliedSHA, baseline, retainedSource(retained, nil), retainedSource(retained, lateRefusal), lateRefusal)
+	}
 	useWriter()
 	for _, relation := range relations {
 		table := database + "." + relation
 		f.exec(t, "REVOKE INSERT ON "+table+" FROM "+writer)
 		f.exec(t, "GRANT DELETE ON "+table+" TO "+writer)
+	}
+	if os.Getenv(scyllaFamilyRuntimeAuthorityFixtureEnv) == "1" {
+		if _, err := execute(executionstorage.ScyllaMySQLFamilyRollback, stageSHA, appliedSHA, nil); err == nil || !strings.Contains(err.Error(), "closed by its runtime authority") {
+			t.Fatalf("typed family rollback accepted a runtime authorization: %v", err)
+		}
+		count(3, "SELECT COUNT(*) FROM runs")
+		count(2, "SELECT COUNT(*) FROM "+journal)
+		f.exec(t, "ALTER USER "+writer+" ACCOUNT LOCK")
+		t.Log("SCYLLA_FAMILY_MYSQL_RUNTIME_AUTHORITY verified grant audit, late source refusal, exact replay and rollback exclusion")
+		return
 	}
 	f.exec(t, "UPDATE run_events SET message='unapproved' WHERE run_id='family-root-stage'")
 	if _, err := execute(executionstorage.ScyllaMySQLFamilyRollback, stageSHA, appliedSHA, nil); err == nil {

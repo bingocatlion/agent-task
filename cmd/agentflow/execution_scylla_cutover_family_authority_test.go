@@ -416,6 +416,9 @@ func testScyllaFamilyMySQLArchiveStage(t *testing.T, f reverseCandidateFixture, 
 		t.Fatalf("ordinary MySQL startup accepted the offline family stage: %v", err)
 	}
 	testScyllaFamilyMySQLMaterialization(t, f, table, intent, pin, evidence)
+	if os.Getenv(scyllaFamilyRuntimeAuthorityFixtureEnv) == "1" {
+		return
+	}
 	f.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
 	f.exec(t, "ALTER USER "+writer+" ACCOUNT UNLOCK")
 	if _, err := operation(f.writerDSN, nil, pin, true, intent, evidence, closing); !errors.Is(err, closing) {

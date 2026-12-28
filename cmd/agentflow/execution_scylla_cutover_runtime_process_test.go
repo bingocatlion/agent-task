@@ -1033,6 +1033,10 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			t.Fatalf("offline v46 typed MySQL projection changed on replay: %v", err)
 		}
 		t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_PROJECTION verified typed root and child rows, dispatch, approval, artifacts and exact replay")
+		if dsn := os.Getenv(scyllaFamilyArchiveMySQLFixtureDSN); dsn != "" {
+			testScyllaFamilyArchiveMySQLAuthority(t, f.cli.binary, dsn, candidate.binding.ServerUUID, archivePath,
+				archiveReceipt, prepared.DependencySHA256)
+		}
 	}
 }
 

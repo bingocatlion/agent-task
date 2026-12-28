@@ -240,15 +240,26 @@ func seedMySQLFamilyWorkflowRevision(t *testing.T, f reverseCandidateFixture, wo
 		VALUES (?,?,?,?,?,?,?,?)`, id, "workflow", workflow.ID, workflow.Version, workflow.Revision, workflow.Name, payload, workflow.UpdatedAt)
 }
 
+func prepareScyllaFamilyMySQLStageFixture(t *testing.T, target reverseCandidateFixture) string {
+	t.Helper()
+	const writer = "'reverse_e2e_writer'@'%'"
+	database := quoteReverseCandidateFixtureName(target.binding.Database)
+	table := database + "." + executionstorage.ScyllaMySQLFamilyReturnStageTable
+	// The reused reverse fixture starts with INSERT access to the legacy
+	// runtime relations. This writer is authorized for the archive only.
+	for _, relation := range reverseCandidateFixtureRelations {
+		target.exec(t, "REVOKE INSERT ON "+database+"."+quoteReverseCandidateFixtureName(relation)+" FROM "+writer)
+	}
+	target.exec(t, migrations.ExecutionMySQLScyllaFamilyReturnStageRelease)
+	target.exec(t, "GRANT SHOW DATABASES ON *.* TO "+writer)
+	target.exec(t, "GRANT INSERT ON "+table+" TO "+writer)
+	return table
+}
 func testScyllaFamilyMySQLArchiveStage(t *testing.T, f reverseCandidateFixture, dependencies executionstorage.ScyllaMySQLFamilyDependencies, workflows []domain.WorkflowDefinition) {
 	t.Helper()
 	const reader = "'reverse_e2e_reader'@'%'"
 	const writer = "'reverse_e2e_writer'@'%'"
-	db := quoteReverseCandidateFixtureName(f.binding.Database)
-	table := db + "." + executionstorage.ScyllaMySQLFamilyReturnStageTable
-	f.exec(t, migrations.ExecutionMySQLScyllaFamilyReturnStageRelease)
-	f.exec(t, "GRANT SHOW DATABASES ON *.* TO "+writer)
-	f.exec(t, "GRANT INSERT ON "+table+" TO "+writer)
+	table := prepareScyllaFamilyMySQLStageFixture(t, f)
 	// Include several SQL chunks and byte values that must not be converted by
 	// the connection character set. The Scylla source callback is injected to
 	// force a late failure, while all destination transactions use real MySQL.
@@ -367,10 +378,7 @@ func testScyllaCutoverFamilyStageCommands(t *testing.T, target reverseCandidateF
 	t.Helper()
 	const reader = "'reverse_e2e_reader'@'%'"
 	const writer = "'reverse_e2e_writer'@'%'"
-	table := quoteReverseCandidateFixtureName(target.binding.Database) + "." + executionstorage.ScyllaMySQLFamilyReturnStageTable
-	target.exec(t, migrations.ExecutionMySQLScyllaFamilyReturnStageRelease)
-	target.exec(t, "GRANT SHOW DATABASES ON *.* TO "+writer)
-	target.exec(t, "GRANT INSERT ON "+table+" TO "+writer)
+	prepareScyllaFamilyMySQLStageFixture(t, target)
 	target.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
 	target.exec(t, "ALTER USER "+writer+" ACCOUNT UNLOCK")
 	run := func(action, pin string) []byte {

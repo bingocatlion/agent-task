@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,6 +50,18 @@ func TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate(t *testing.T) {
 	f.exec(t, `INSERT INTO project_members (project_id,user_id,role,created_at)
 		VALUES ('family-return',71002,'viewer',UTC_TIMESTAMP())`)
 	when := time.Date(2026, 7, 1, 1, 2, 3, 0, time.UTC)
+	workflow := domain.WorkflowDefinition{ID: "family-flow", ProjectID: "family-return", Version: 1, Revision: 2,
+		PublishedRevision: 2, Status: "published", Name: "Approved workflow", CreatedAt: when, UpdatedAt: when}
+	seedMySQLFamilyWorkflowRevision(t, f, workflow)
+	head := workflow
+	head.Version, head.Revision, head.PublishedRevision, head.UpdatedAt = 2, 3, 3, when.Add(time.Minute)
+	head.Description = "Later release"
+	headPayload, err := json.Marshal(head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mysqlExecFixture(t, f.admin, `INSERT INTO workflows (id, name, version, revision, status, payload, created_at, updated_at)
+		VALUES (?,?,?,?,?,?,?,?)`, head.ID, head.Name, head.Version, head.Revision, head.Status, headPayload, head.CreatedAt, head.UpdatedAt)
 	expected := executionstorage.ScyllaMySQLFamilyDependencies{
 		Projects: []executionstorage.ScyllaMySQLFamilyProject{{ID: "family-return", OwnerID: 71001,
 			Members: []domain.ProjectMember{{UserID: 71002, Role: domain.ProjectRoleViewer}}, ArchivedAt: &when, ArchivedBy: 71001}},
@@ -67,7 +80,7 @@ func TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate(t *testing.T) {
 		reader := openReverseCandidateFixture(t, f.readerDSN)
 		defer reader.Close()
 		return executionstorage.VerifyScyllaMySQLFamilyAuthority(t.Context(), reader, target,
-			strings.Repeat("a", 64), strings.Repeat("b", 64), dependency, expected)
+			strings.Repeat("a", 64), strings.Repeat("b", 64), dependency, expected, []domain.WorkflowDefinition{workflow})
 	}
 	mustRefuse := func(target executionstorage.MySQLReverseCandidate, dependency, reason string) {
 		t.Helper()
@@ -78,7 +91,8 @@ func TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate(t *testing.T) {
 	}
 	first, err := read(f.binding, digest)
 	if err != nil || first.Kind != "scylladb-mysql-cutover-family-authority" || first.Projects != 1 ||
-		first.Accounts != 2 || first.DependencySHA256 != digest || len(first.CandidateIdentitySHA256) != 64 {
+		first.Accounts != 2 || first.DependencySHA256 != digest || len(first.CandidateIdentitySHA256) != 64 ||
+		first.WorkflowRevisions != 1 || len(first.WorkflowsSHA256) != 64 {
 		t.Fatalf("MySQL target preflight did not verify exact account and project authority: %v", err)
 	}
 	wrong := f.binding
@@ -95,6 +109,12 @@ func TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate(t *testing.T) {
 	f.exec(t, `UPDATE projects SET payload=JSON_SET(payload,'$.archivedBy',71002) WHERE id='family-return'`)
 	mustRefuse(f.binding, digest, "archive history differs")
 	f.exec(t, `UPDATE projects SET payload=JSON_SET(payload,'$.archivedBy',71001) WHERE id='family-return'`)
+	f.exec(t, `UPDATE definition_revisions SET payload=JSON_SET(payload,'$.payload.description','drift') WHERE entity_id='family-flow'`)
+	mustRefuse(f.binding, digest, "workflow revision differs")
+	f.exec(t, `UPDATE definition_revisions SET payload=JSON_SET(payload,'$.payload.description','') WHERE entity_id='family-flow'`)
+	f.exec(t, "DELETE FROM definition_revisions WHERE entity_id='family-flow'")
+	mustRefuse(f.binding, digest, "workflow revision differs")
+	seedMySQLFamilyWorkflowRevision(t, f, workflow)
 	again, err := read(f.binding, digest)
 	if err != nil || again != first {
 		t.Fatalf("replayed authority preflight changed the exact receipt: %v", err)
@@ -109,12 +129,15 @@ func testScyllaFamilyArchiveMySQLAuthority(t *testing.T, binary, dsn, originalUU
 ) {
 	t.Helper()
 	var dependencies executionstorage.ScyllaMySQLFamilyDependencies
+	var workflows []domain.WorkflowDefinition
 	if err := visitApprovedScyllaFamilyArchive(path, archiveReceipt.PlanSHA256, archiveReceipt.ArchiveSHA256,
 		func(archive scylladb.MySQLScyllaCutoverFamilyArchive) error {
 			if archive.Dependencies != nil {
 				dependencies = *archive.Dependencies
 			}
-			return nil
+			var err error
+			workflows, err = archive.MySQLFamilyWorkflowRevisions(archiveReceipt.PlanSHA256)
+			return err
 		}); err != nil || len(dependencies.Accounts) == 0 || len(dependencies.Projects) == 0 {
 		t.Fatalf("family archive must retain source-authorized SQL dependencies: %v", err)
 	}
@@ -140,6 +163,12 @@ func testScyllaFamilyArchiveMySQLAuthority(t *testing.T, binary, dsn, originalUU
 				VALUES (?,?,?,UTC_TIMESTAMP())`, project.ID, member.UserID, member.Role)
 		}
 	}
+	if len(workflows) < 2 {
+		t.Fatal("archive did not bind the root and child workflow revisions")
+	}
+	for _, workflow := range workflows {
+		seedMySQLFamilyWorkflowRevision(t, f, workflow)
+	}
 	run := func() ([]byte, error) {
 		t.Helper()
 		awaitReverseCandidateFixtureClients(t, f.admin)
@@ -157,7 +186,8 @@ func testScyllaFamilyArchiveMySQLAuthority(t *testing.T, binary, dsn, originalUU
 	if err != nil || json.Unmarshal(raw, &receipt) != nil || receipt.Kind != "scylladb-mysql-cutover-family-authority" ||
 		receipt.PlanSHA256 != archiveReceipt.PlanSHA256 || receipt.DependencySHA256 != dependencySHA ||
 		receipt.ArchiveSHA256 != archiveReceipt.ArchiveSHA256 || len(receipt.CandidateIdentitySHA256) != 64 ||
-		receipt.Accounts != len(dependencies.Accounts) || receipt.Projects != len(dependencies.Projects) {
+		receipt.Accounts != len(dependencies.Accounts) || receipt.Projects != len(dependencies.Projects) ||
+		receipt.WorkflowRevisions != len(workflows) || len(receipt.WorkflowsSHA256) != 64 {
 		t.Fatal("independent MySQL verifier did not reproduce the original archive authority")
 	}
 	first := dependencies.Accounts[0]
@@ -174,4 +204,20 @@ func testScyllaFamilyArchiveMySQLAuthority(t *testing.T, binary, dsn, originalUU
 		t.Fatal("independent MySQL replay did not preserve the original archive authority receipt")
 	}
 	t.Log("RECOMMISSION_CUTOVER_FAMILY_MYSQL_AUTHORITY verified the exact ScyllaDB archive through an independent MySQL verifier")
+}
+
+func seedMySQLFamilyWorkflowRevision(t *testing.T, f reverseCandidateFixture, workflow domain.WorkflowDefinition) {
+	t.Helper()
+	definition, err := json.Marshal(workflow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := fmt.Sprintf("fixture-%s-%d-%d", workflow.ID, workflow.Version, workflow.Revision)
+	payload, err := json.Marshal(domain.DefinitionRevision{ID: id, Kind: "workflow", EntityID: workflow.ID,
+		Version: workflow.Version, Revision: workflow.Revision, Name: workflow.Name, Payload: definition, CreatedAt: workflow.UpdatedAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mysqlExecFixture(t, f.admin, `INSERT INTO definition_revisions (id,kind,entity_id,version,revision,name,payload,created_at)
+		VALUES (?,?,?,?,?,?,?,?)`, id, "workflow", workflow.ID, workflow.Version, workflow.Revision, workflow.Name, payload, workflow.UpdatedAt)
 }

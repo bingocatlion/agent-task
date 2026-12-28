@@ -45,6 +45,10 @@ func childReferenceCommand(part workflowReferencePartition, target workflowChild
 	return cmd, nil
 }
 
+func familyWorkflowReferenceFingerprint(workflow domain.WorkflowDefinition) string {
+	return issueDispatchDigest(fmt.Appendf(nil, "%q/%d/%d", workflow.ID, workflow.Revision, workflow.Version))
+}
+
 func (s runFamilyAuthority) reserveChildReference(ctx context.Context, locator familyChildLocator,
 	workflow domain.WorkflowDefinition,
 ) (*familyChildReference, error) {
@@ -61,7 +65,7 @@ func (s runFamilyAuthority) reserveChildReference(ctx context.Context, locator f
 	if err != nil || part.generation == 0 {
 		return nil, err
 	}
-	fingerprint := issueDispatchDigest(fmt.Appendf(nil, "%q/%d/%d", workflow.ID, workflow.Revision, workflow.Version))
+	fingerprint := familyWorkflowReferenceFingerprint(workflow)
 	target := workflowChildTarget{Root: locator.Root, Child: locator.Attempt.childID()}
 	cmd, err := childReferenceCommand(part, target, fingerprint)
 	if err != nil {

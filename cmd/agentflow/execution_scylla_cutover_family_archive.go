@@ -174,13 +174,17 @@ func (db executionDatabase) verifyScyllaFamilyMySQLAuthority(ctx context.Context
 		if archive.Dependencies == nil {
 			return errors.New("MySQL family verification requires an archive with approved project and account dependencies")
 		}
+		workflows, err := archive.MySQLFamilyWorkflowRevisions(plan)
+		if err != nil {
+			return err
+		}
 		reader, err := connectReverseMySQL(ctx, action, reverseMySQLReaderEnv, db.mysqlReverseReader)
 		if err != nil {
 			return err
 		}
 		defer reader.Close()
 		receipt, err = executionstorage.VerifyScyllaMySQLFamilyAuthority(ctx, reader, db.reverseCandidate,
-			plan, digest, archive.Plan.DependencySHA256, *archive.Dependencies)
+			plan, digest, archive.Plan.DependencySHA256, *archive.Dependencies, workflows)
 		return err
 	})
 	if err != nil {

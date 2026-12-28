@@ -242,7 +242,7 @@ v29 普通运行沿用回切目录和裁决表。现有业务域读取器要求�
 
 使用 `-db-action=verify-scylladb-cutover-family-mysql-authority -db-driver=scylladb`。复用行清单的归档文件、回迁计划摘要和文件摘要。用 `MANTIS_EXECUTION_MYSQL_REVERSE_VERIFY_DSN` 提供独立的 SELECT 账号。通过 `-db-reverse-candidate-server-uuid`、`-db-reverse-candidate-database`、`-db-reverse-candidate-writer-account` 和 `-db-reverse-candidate-reader-account` 指定已准备的独立目标。命令仅使用验证凭据。
 
-在同一只读事务中核对账号编号、规范登录名、平台角色、项目属主、完整名册和归档操作者。仅在目标数据库标识和维护隔离条件一致时签发可重复的回执。发现退役账号时拒绝，待目标能保留原编号并阻止注册复用后继续校验。工作流历史定义、Runner 台账和事务暂存仍需专项验收。
+在同一只读事务中核对账号编号、规范登录名、平台角色、项目属主、完整名册和归档操作者。仅在目标数据库标识和维护隔离条件一致时签发可重复的回执。发现退役账号时拒绝，待目标能保留原编号并阻止注册复用后继续校验。从原生归档按 Run 的版本和修订号核对工作流定义。子 Run 的审批接续引用还要匹配原工作流代次。目标库可从当前定义或历史版本复核，权威范围、流程内容或版本冲突时拒绝。Runner 台账和事务暂存另行验收。
 
 使用 `mantis-execution -db-driver=scylladb -db-action=plan-scylladb-cutover-business-report` 预检 v29 实例。该命令复用 v29 API 启动的独立审核账号、API 账号、裁决摘要和两套 MySQL 只读连接。在两库停写和实际 ScyllaDB 目录通过验证后，返回已应用的 29 条记录以及 v30 至 v42 的 13 条待执行迁移及各自的 CQL 摘要。命令仅生成清单，无数据库写入或心跳。候选 `b64629ca` 在两套真实 MySQL 和认证 TLS ScyllaDB RF1 上通过，错误的裁决摘要在启动前被拒绝，MongoDB 历史 Insight 兼容同提交通过。 [目录预检回执](scylladb-cutover-business-report-catalog-51839928558-receipt.json)
 

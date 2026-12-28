@@ -51,12 +51,14 @@ type ScyllaMySQLFamilyAuthorityReceipt struct {
 	CandidateIdentitySHA256 string `json:"candidateIdentitySha256"`
 	Projects                int    `json:"projects"`
 	Accounts                int    `json:"accounts"`
+	WorkflowRevisions       int    `json:"workflowRevisions"`
+	WorkflowsSHA256         string `json:"workflowsSha256"`
 }
 
 // VerifyScyllaMySQLFamilyAuthority reads the prepared destination with the
 // independent verifier. This receipt does not authorize staging or startup.
 func VerifyScyllaMySQLFamilyAuthority(ctx context.Context, db *sql.DB, target MySQLReverseCandidate,
-	plan, archive, dependency string, expected ScyllaMySQLFamilyDependencies,
+	plan, archive, dependency string, expected ScyllaMySQLFamilyDependencies, workflows []domain.WorkflowDefinition,
 ) (ScyllaMySQLFamilyAuthorityReceipt, error) {
 	var zero ScyllaMySQLFamilyAuthorityReceipt
 	if err := target.validate(); err != nil {
@@ -70,6 +72,14 @@ func VerifyScyllaMySQLFamilyAuthority(ctx context.Context, db *sql.DB, target My
 	if db == nil {
 		return zero, errors.New("MySQL family authority requires a dedicated candidate reader")
 	}
+	if workflows == nil {
+		return zero, errors.New("MySQL family authority requires the archived workflow revision inventory")
+	}
+	workflowJSON, err := json.Marshal(workflows)
+	if err != nil {
+		return zero, err
+	}
+	workflowSHA := mysqlReverseHash(string(workflowJSON) + "\n")
 	conn, release, err := lockMySQL(ctx, db, 0)
 	if err != nil {
 		return zero, sanitizeMySQLReverseCandidateError(err)
@@ -89,6 +99,9 @@ func VerifyScyllaMySQLFamilyAuthority(ctx context.Context, db *sql.DB, target My
 	if err := checkScyllaMySQLFamilyAuthority(ctx, tx, expected); err != nil {
 		return zero, sanitizeMySQLReverseCandidateError(err)
 	}
+	if err := checkMySQLScyllaFamilyWorkflows(ctx, tx, workflows); err != nil {
+		return zero, sanitizeMySQLReverseCandidateError(err)
+	}
 	if err := checkFence(tx); err != nil {
 		return zero, sanitizeMySQLReverseCandidateError(err)
 	}
@@ -97,7 +110,8 @@ func VerifyScyllaMySQLFamilyAuthority(ctx context.Context, db *sql.DB, target My
 	}
 	return ScyllaMySQLFamilyAuthorityReceipt{Kind: "scylladb-mysql-cutover-family-authority",
 		PlanSHA256: plan, ArchiveSHA256: archive, DependencySHA256: dependency,
-		CandidateIdentitySHA256: mysqlReverseCandidateIdentity(target), Projects: len(expected.Projects), Accounts: len(expected.Accounts)}, nil
+		CandidateIdentitySHA256: mysqlReverseCandidateIdentity(target), Projects: len(expected.Projects), Accounts: len(expected.Accounts),
+		WorkflowRevisions: len(workflows), WorkflowsSHA256: workflowSHA}, nil
 }
 
 func checkScyllaMySQLFamilyAuthority(ctx context.Context, tx *sql.Tx, expected ScyllaMySQLFamilyDependencies) error {

@@ -95,6 +95,12 @@ func SameContent(a, b domain.WorkflowDefinition) bool {
 	return leftErr == nil && rightErr == nil && bytes.Equal(left, right)
 }
 
+// SameRevision compares the stored definition including release history metadata.
+func SameRevision(a, b domain.WorkflowDefinition) bool {
+	return a.Revision == b.Revision && a.PublishedRevision == b.PublishedRevision &&
+		a.CreatedAt.Equal(b.CreatedAt) && a.UpdatedAt.Equal(b.UpdatedAt) && SameContent(a, b)
+}
+
 func PublishedRevision(v domain.WorkflowDefinition) int {
 	if v.PublishedRevision == 0 && v.Status == "published" {
 		return v.Revision

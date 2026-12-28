@@ -69,6 +69,14 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded chat assets for the Execution test binary
+        run: |
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          test -s web/native-chat/index.html
       - name: Verify live MySQL execution contracts and instrument adapter coverage
         run: |
           set -euo pipefail

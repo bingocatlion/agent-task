@@ -1144,14 +1144,14 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			t.Fatal("v46 combined MySQL projection accepted a different archive")
 		}
 		mixedPlan, err := mysqlCommand(planScyllaCutoverExecutionMySQL, archiveReceipt.ArchiveSHA256).CombinedOutput()
-		var mixed scylladb.MySQLScyllaCutoverExecutionProjectionReceipt
-		if err != nil || json.Unmarshal(mixedPlan, &mixed) != nil || mixed.PlanSHA256 != planDigest ||
-			mixed.ArchiveSHA256 != archiveReceipt.ArchiveSHA256 || mixed.NativeSnapshotSHA256 != prepared.NativeSnapshotSHA256 ||
-			mixed.FamilyProjectionSHA256 != scyllaReverseReceiptDigest(mysqlPlan) || mixed.Ordinary.RowsSHA256 != ordinary.RowsSHA256 ||
-			mixed.Relations["runs"] != ordinary.Relations["runs"]+mysqlProjection.Relations["runs"] ||
-			mixed.Relations["runner_tasks"] != ordinary.RunnerRelations["runner_tasks"]+mysqlProjection.RunnerRelations["runner_tasks"] ||
-			mixed.Relations[executionstorage.ScyllaMySQLFamilyReturnLineageTable] != 1 || len(mixed.RowsSHA256) != 64 ||
-			len(mixed.DependencySHA256) != 64 || len(mixed.WorkflowsSHA256) != 64 {
+		var combinedProjection scylladb.MySQLScyllaCutoverExecutionProjectionReceipt
+		if err != nil || json.Unmarshal(mixedPlan, &combinedProjection) != nil || combinedProjection.PlanSHA256 != planDigest ||
+			combinedProjection.ArchiveSHA256 != archiveReceipt.ArchiveSHA256 || combinedProjection.NativeSnapshotSHA256 != prepared.NativeSnapshotSHA256 ||
+			combinedProjection.FamilyProjectionSHA256 != scyllaReverseReceiptDigest(mysqlPlan) || combinedProjection.Ordinary.RowsSHA256 != ordinary.RowsSHA256 ||
+			combinedProjection.Relations["runs"] != ordinary.Relations["runs"]+mysqlProjection.Relations["runs"] ||
+			combinedProjection.Relations["runner_tasks"] != ordinary.RunnerRelations["runner_tasks"]+mysqlProjection.RunnerRelations["runner_tasks"] ||
+			combinedProjection.Relations[executionstorage.ScyllaMySQLFamilyReturnLineageTable] != 1 || len(combinedProjection.RowsSHA256) != 64 ||
+			len(combinedProjection.DependencySHA256) != 64 || len(combinedProjection.WorkflowsSHA256) != 64 {
 			t.Fatalf("v46 combined MySQL projection lost the exact ordinary and family identities: %v: %s", err, redact.Replace(string(mixedPlan)))
 		}
 		if again, err := mysqlCommand(planScyllaCutoverExecutionMySQL, archiveReceipt.ArchiveSHA256).CombinedOutput(); err != nil || !bytes.Equal(again, mixedPlan) {

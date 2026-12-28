@@ -902,7 +902,8 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		}
 		reportControl("cutover-run-family-reopen")
 		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr), "catalog verification failed")
-		env[len(env)-1] = scyllaCutoverBusinessDigest + "=" + scyllaReverseReceiptDigest(familyReceiptRaw)
+		familyReceiptDigest := scyllaReverseReceiptDigest(familyReceiptRaw)
+		env[len(env)-1] = scyllaCutoverBusinessDigest + "=" + familyReceiptDigest
 		api, base = startAPI(strings.TrimPrefix(base, "http://"))
 		worker = startWorker()
 		session = viewerCookies[viewerCookie]
@@ -1017,7 +1018,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			candidateConfig.Administrator.Password = ""
 			runtime, err := scylladb.OpenMySQLScyllaCutoverRuntime(ctx, candidateConfig,
 				auditorRole, auditorPassword, cutoverFixtureAPIRole, apiPassword, f.sourceReader, returned, authorization,
-				scyllaReverseReceiptDigest(nativeOutput), "api", func(startup context.Context, conn *gocql.Session) (func(), error) {
+				familyReceiptDigest, "api", func(startup context.Context, conn *gocql.Session) (func(), error) {
 					var err error
 					runs, err = scylladb.OpenRunsRepo(startup, conn, cfg.Keyspace)
 					return nil, err
@@ -1036,6 +1037,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			if deleteErr != nil || !errors.Is(replayErr, runstore.ErrRunDispatchDeleted) {
 				t.Fatalf("native deletion did not retain the original dispatch refusal: %v, %v", deleteErr, replayErr)
 			}
+			t.Log("RECOMMISSION_CUTOVER_NATIVE_DELETION verified v46 admission, terminal deletion and original dispatch refusal")
 		}
 		runner.stop(t)
 		worker.stop(t)
@@ -1137,6 +1139,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		}
 		if combinedMaterialization && (len(prepared.OrdinarySealClocksSHA256) != 64 || ordinary.ProjectedSeals == 0 || ordinary.ProjectedSeals != ordinary.SealedCommands) {
 			t.Fatal("combined native archive did not bind its sealed dispatch keys and source clocks")
+		}
+		if deletedRunID != "" && (ordinary.DeletedCommands != 1 || ordinary.ProjectedDeletions != 1) {
+			t.Fatal("combined native archive did not preserve its one deleted dispatch")
 		}
 		if err := visitApprovedScyllaFamilyArchive(archivePath, planDigest, archiveReceipt.ArchiveSHA256,
 			func(archive scylladb.MySQLScyllaCutoverFamilyArchive) error {

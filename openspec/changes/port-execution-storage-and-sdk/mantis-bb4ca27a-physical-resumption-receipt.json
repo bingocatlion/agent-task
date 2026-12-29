@@ -1,0 +1,33 @@
+{
+  "source_commit": "bb4ca27aabfb3dcb190493b0ceab0958354a48dd",
+  "wireguard_hub_latest_handshake_verified": true,
+  "wireguard_four_ping_targets_verified": true,
+  "ssh_and_docker_preflight_members": [
+    "Server2",
+    "Server3",
+    "Server4"
+  ],
+  "mongodb": {
+    "four_round_capacity_original_runner_settlements": 400,
+    "one_member_down": "passed",
+    "loss_of_majority": "observer_timed_out_before_structured_response",
+    "raw_fault_archive_sha256": "6137bca3404b60c8594e547e879b41652b2c5a029698821d13df41ccfd4d3b7b",
+    "original_native_runner_service_result": "timeout",
+    "original_native_runner_process_exit": "exited (0)",
+    "original_bearer_credential_revoked": true,
+    "isolated_remote_fixtures_removed": [
+      "Server2",
+      "Server3",
+      "Server4"
+    ],
+    "majority_loss_and_recovery_remain_open": true
+  },
+  "scylladb": {
+    "isolated_physical_services_started": [
+      "Server2",
+      "Server3",
+      "Server4"
+    ],
+    "capacity_and_recovery_verdict": "pending"
+  }
+}

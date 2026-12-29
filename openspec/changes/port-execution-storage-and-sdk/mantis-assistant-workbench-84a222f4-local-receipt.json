@@ -1,0 +1,38 @@
+{
+  "source_commit": "84a222f4580b949c7a982ded717668f174c2402d",
+  "source_tree": "5532e3b9caf768a56af196af10058e4ec2a6149f",
+  "baseline_commit": "bfc1256f91c225a1a30c1808b27f1e60e3443dc9",
+  "baseline_reproduced": [
+    "transcript and generation disclosed across databases with the same numeric account ID",
+    "native approval and schedule read from the primary database",
+    "issue-link update written to the primary database"
+  ],
+  "local_sqlite_and_postgres": {
+    "tests_passed": [
+      "TestAttachmentSweepRetainsReferencesAcrossSelectedAndPrimaryHistory",
+      "TestAssistantWorkbenchUsesSelectedAccountStorage/private_history",
+      "TestAssistantWorkbenchUsesSelectedAccountStorage/generation_and_native_approval",
+      "TestAssistantWorkbenchUsesSelectedAccountStorage/personal_scheduled_tasks",
+      "TestAssistantWorkbenchUsesSelectedAccountStorage/session_settings",
+      "TestAssistantWorkbenchUsesSelectedAccountStorage/session_issue_binding",
+      "TestAssistantWorkbenchUsesSelectedAccountStorage",
+      "TestPostgresAssistantWorkbenchUsesSelectedAccountStorage/private_history",
+      "TestPostgresAssistantWorkbenchUsesSelectedAccountStorage/generation_and_native_approval",
+      "TestPostgresAssistantWorkbenchUsesSelectedAccountStorage/personal_scheduled_tasks",
+      "TestPostgresAssistantWorkbenchUsesSelectedAccountStorage/session_settings",
+      "TestPostgresAssistantWorkbenchUsesSelectedAccountStorage/session_issue_binding",
+      "TestPostgresAssistantWorkbenchUsesSelectedAccountStorage"
+    ],
+    "go_test_events_sha256": "ac0e469c7d82469a70515b0a6e6ea0070a0d727463da618ef8deabe3846b50ed",
+    "postgres_version": "16.15",
+    "postgres_tls": "TLSv1.3",
+    "postgres_client_sslmode": "verify-full",
+    "postgres_plaintext_refused": true,
+    "postgres_uses_separate_runtime_and_migration_roles": true,
+    "postgres_fixture_cleaned": true
+  },
+  "hosted_exact_candidate_workflows": {
+    "mysql": "https://github.com/bingocatlion/agent-task/actions/runs/52431419155",
+    "postgres": "https://github.com/bingocatlion/agent-task/actions/runs/52431419332"
+  }
+}

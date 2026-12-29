@@ -729,6 +729,14 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** creation with images publishes the complete validated manifest in one issue decision
 - **AND** a partial image upload cannot be presented as a published requirement attachment set
 
+#### Scenario: Keep assistant workbench records within the selected relational account authority
+
+- **GIVEN** the selected and primary relational databases can assign the same numeric ID to different accounts
+- **WHEN** a caller authenticates with the selected account and opens or changes assistant history, an active generation, a native approval, a session setting, or a personal scheduled task
+- **THEN** the account's selected database supplies and updates those records together
+- **AND** a primary-only conversation is unavailable to that caller
+- **AND** local attachment cleanup preserves any file still referenced by either database
+
 #### Scenario: Claim a scheduled assistant task through the selected relational store
 
 - **WHEN** a manual request and the scheduler race to start the same task

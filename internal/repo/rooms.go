@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/spacestore"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -15,6 +16,14 @@ import (
 // RoomsRepo stores project group chats and their messages.
 type RoomsRepo struct {
 	*deps
+}
+
+var _ spacestore.RoomRecords = (*RoomsRepo)(nil)
+
+// CollaborationRecords uses the project adapter's database for every room
+// surface, including the commands that lock that project's roster.
+func (r *ProjectsRepo) CollaborationRecords() (*RoomsRepo, *SpacesRepo) {
+	return &RoomsRepo{deps: r.deps}, &SpacesRepo{deps: r.deps, projects: r}
 }
 
 func (r *RoomsRepo) Rooms(projectID string) []domain.ChatRoom {
@@ -197,12 +206,7 @@ func (r *RoomsRepo) RoomAttachmentsInUse(ids []string) (map[string]bool, error) 
 	return payloadMentions(r.DB, "chat_messages", ids)
 }
 
-// RoomSignal summarises what needs attention in a room.
-type RoomSignal struct {
-	PendingApprovals int `json:"pendingApprovals"`
-	LiveRuns         int `json:"liveRuns"`
-	Lanes            int `json:"lanes"`
-}
+type RoomSignal = spacestore.RoomSignal
 
 // RoomSignals counts unresolved approvals and unfinished dispatched runs per
 // room.

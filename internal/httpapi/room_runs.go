@@ -187,6 +187,11 @@ func roomApprovalResolved(m domain.ChatMessage, run domain.Run) bool {
 	return nr == nil || nr.Status != "waiting_approval" || nr.Attempt != m.Attempt || domain.TerminalRunStatus(run.Status)
 }
 
+func roomContainsRun(room domain.ChatRoom, run domain.Run) bool {
+	projectID := run.ExecutionContext.ProjectID
+	return projectID == "" || projectID == room.ProjectID
+}
+
 // syncRoomRuns reconciles unfinished runs dispatched from this room and
 // returns the message list with live run fields filled in.
 //
@@ -216,7 +221,11 @@ func (h *roomsHandlers) syncRoomRuns(room domain.ChatRoom, messages []domain.Cha
 	if len(ids) == 0 {
 		return messages
 	}
-	revisions := h.repo.RunRevisions(ids)
+	reader, ok := h.runHTTPStorage().(interface{ RunRevisions([]string) map[string]int })
+	if !ok {
+		return messages
+	}
+	revisions := reader.RunRevisions(ids)
 	if revisions == nil {
 		return messages
 	}
@@ -228,11 +237,13 @@ func (h *roomsHandlers) syncRoomRuns(room domain.ChatRoom, messages []domain.Cha
 			continue
 		}
 		if run, hit := h.runCache.get(id, revision); hit {
-			runs[id] = run
+			if roomContainsRun(room, run) {
+				runs[id] = run
+			}
 			continue
 		}
-		run, ok := h.repo.RunView(id)
-		if !ok {
+		run, ok := h.runHTTPStorage().RunView(id)
+		if !ok || !roomContainsRun(room, run) {
 			continue
 		}
 		h.runCache.put(id, run)
@@ -250,7 +261,7 @@ func (h *roomsHandlers) syncRoomRuns(room domain.ChatRoom, messages []domain.Cha
 			return name
 		}
 		name := ""
-		if agent, ok := h.repo.Agent(id); ok {
+		if agent, ok := h.executionAssetCatalog().Agent(id); ok {
 			name = agent.Name
 		}
 		agentNames[id] = name
@@ -279,7 +290,7 @@ func (h *roomsHandlers) syncRoomRuns(room domain.ChatRoom, messages []domain.Cha
 					if known[msg.ID] {
 						continue
 					}
-					if err := h.repo.PutMessage(msg); err == nil {
+					if err := h.roomStorage().PutMessage(msg); err == nil {
 						known[msg.ID] = true
 						added = true
 					}
@@ -289,7 +300,7 @@ func (h *roomsHandlers) syncRoomRuns(room domain.ChatRoom, messages []domain.Cha
 			if domain.TerminalRunStatus(run.Status) {
 				m.RunFinal = run.Status
 				m.RunCurrent = nil
-				_ = h.repo.PutMessage(*m)
+				_ = h.roomStorage().PutMessage(*m)
 				added = true
 			}
 		case domain.ChatKindApproval:
@@ -299,7 +310,7 @@ func (h *roomsHandlers) syncRoomRuns(room domain.ChatRoom, messages []domain.Cha
 			if !exists || (loaded && roomApprovalResolved(*m, run)) {
 				m.Resolved = true
 				m.CanReject = false
-				_ = h.repo.PutMessage(*m)
+				_ = h.roomStorage().PutMessage(*m)
 				continue
 			}
 			if loaded {
@@ -311,7 +322,7 @@ func (h *roomsHandlers) syncRoomRuns(room domain.ChatRoom, messages []domain.Cha
 		return messages
 	}
 	h.touchRoom(room)
-	fresh := h.repo.Messages(room.ID, 200)
+	fresh := h.roomStorage().Messages(room.ID, 200)
 	for i := range fresh {
 		m := &fresh[i]
 		run, ok := runs[m.RunID]
@@ -324,7 +335,7 @@ func (h *roomsHandlers) syncRoomRuns(room domain.ChatRoom, messages []domain.Cha
 		case m.Kind == domain.ChatKindApproval && !m.Resolved:
 			if roomApprovalResolved(*m, run) {
 				m.Resolved = true
-				_ = h.repo.PutMessage(*m)
+				_ = h.roomStorage().PutMessage(*m)
 			} else {
 				m.CanReject = roomRejectTarget(run.WorkflowSnapshot, m.NodeID) != ""
 			}
@@ -343,7 +354,7 @@ type roomDecisionRequest struct {
 // decide lets a room member approve or send back a step of a run that was
 // dispatched from this room, and records the decision in the thread.
 func (h *roomsHandlers) decide(c *gin.Context) {
-	room, ok := h.repo.Room(c.Param("id"))
+	room, ok := h.roomStorage().Room(c.Param("id"))
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "room not found"})
 		return
@@ -362,13 +373,13 @@ func (h *roomsHandlers) decide(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "runId、nodeId 和 action(approve/reject) 必填"})
 		return
 	}
-	dispatch, found := h.repo.DispatchMessage(room.ID, req.RunID)
+	dispatch, found := h.roomStorage().DispatchMessage(room.ID, req.RunID)
 	if !found {
 		c.JSON(http.StatusForbidden, gin.H{"error": "这个运行不是从当前群派发的"})
 		return
 	}
-	run, ok := h.repo.RunView(req.RunID)
-	if !ok {
+	run, ok := h.runHTTPStorage().RunView(req.RunID)
+	if !ok || !roomContainsRun(room, run) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
 		return
 	}
@@ -410,7 +421,7 @@ func (h *roomsHandlers) decide(c *gin.Context) {
 	}
 	msg := domain.ChatMessage{ID: newChatID("msg"), RoomID: room.ID, UserID: userID, Author: author, Kind: domain.ChatKindDecision, Body: body, CreatedAt: time.Now().UTC(),
 		IssueID: dispatch.IssueID, IssueNumber: dispatch.IssueNumber, IssueTitle: dispatch.IssueTitle, RunID: req.RunID, NodeID: req.NodeID, NodeName: nodeName}
-	if err := h.repo.PutMessage(msg); err != nil {
+	if err := h.roomStorage().PutMessage(msg); err != nil {
 		respond(c, err)
 		return
 	}

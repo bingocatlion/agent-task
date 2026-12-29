@@ -110,7 +110,7 @@ func (h *spacesHandlers) agentNamer() func(string) string {
 			return name
 		}
 		name := ""
-		if agent, ok := h.repo.Agent(id); ok {
+		if agent, ok := h.executionAssetCatalog().Agent(id); ok {
 			name = agent.Name
 		}
 		cache[id] = name
@@ -141,7 +141,8 @@ func (h *spacesHandlers) lanes(space domain.RequirementSpace, data spaceViewData
 		lane.Inputs = space.LaneInputs[d.RunID]
 		if d.RunID != "" {
 			lane.ThreadID = threadIDs[d.RunID]
-			if run, ok := h.repo.RunView(d.RunID); ok {
+			if run, ok := h.runHTTPStorage().RunView(d.RunID); ok &&
+				(run.ExecutionContext.ProjectID == "" || run.ExecutionContext.ProjectID == space.ProjectID) {
 				fillLane(&lane, run, agentName)
 				lane.Workspace = h.laneWorkspace(run)
 			}
@@ -243,8 +244,8 @@ func (h *spacesHandlers) lane(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "这个运行不是从当前需求空间派发的"})
 		return
 	}
-	run, ok := h.repo.RunState(runID)
-	if !ok {
+	run, ok := h.collaborationRunState(runID)
+	if !ok || !roomContainsRun(room, run) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
 		return
 	}
@@ -253,7 +254,7 @@ func (h *spacesHandlers) lane(c *gin.Context) {
 		Nodes: []spaceLaneNode{}, Edges: []spaceLaneEdge{}}, Events: []spaceLaneEvent{}, Artifacts: []spaceLaneArtifact{}}
 	detail.ThreadID = data.runThreads()[runID]
 	fillLane(&detail.spaceLane, run, h.agentNamer())
-	if view, ok := h.repo.RunView(runID); ok {
+	if view, ok := h.runHTTPStorage().RunView(runID); ok {
 		// RunState carries raw usage only; RunView aggregates it.
 		detail.Tokens, detail.CostUSD, detail.ToolCalls = max(detail.Tokens, view.Usage.TotalTokens), max(detail.CostUSD, view.Usage.CostUSD), max(detail.ToolCalls, view.ToolCalls)
 	}
@@ -318,7 +319,7 @@ func (h *spacesHandlers) startSOPs(c *gin.Context) {
 	}
 	if linked := h.requirementOf(space); linked != nil {
 		req.IssueID = linked.ID
-		if issue, ok := h.repo.Issue(linked.ID); ok {
+		if issue, ok := h.issueStorage().Issue(linked.ID); ok {
 			req.Description = issue.Description
 		}
 	} else {
@@ -329,7 +330,7 @@ func (h *spacesHandlers) startSOPs(c *gin.Context) {
 		req.Description = withInputs(base, lines)
 		if req.IssueID != "" {
 			desc := req.Description
-			if _, err := h.repo.PatchIssue(req.IssueID, func(iss *domain.Issue) error {
+			if _, err := h.issueStorage().PatchIssue(req.IssueID, func(iss *domain.Issue) error {
 				iss.Description = desc
 				return nil
 			}); err != nil {
@@ -405,18 +406,18 @@ func (h *spacesHandlers) catalog(c *gin.Context) {
 		Agents    []agentItem   `json:"agents"`
 		Sandboxes []sandboxItem `json:"sandboxes"`
 	}{[]wfItem{}, []agentItem{}, []sandboxItem{}}
-	for _, wf := range h.repo.Workflows() {
+	for _, wf := range h.workflowCatalog().Workflows() {
 		if wf.Status == "archived" || (!wf.Generic && !catalogVisible(wf.ProjectID, wf.Shared, room.ProjectID)) {
 			continue
 		}
 		out.Workflows = append(out.Workflows, wfItem{ID: wf.ID, Name: wf.Name, Description: wf.Description, Status: wf.Status, SOPLane: wf.SOPLane, Nodes: len(wf.Nodes), ProjectID: wf.ProjectID})
 	}
-	for _, a := range h.repo.Agents() {
+	for _, a := range h.executionAssetCatalog().Agents() {
 		if catalogVisible(a.ProjectID, a.Shared, room.ProjectID) {
 			out.Agents = append(out.Agents, agentItem{ID: a.ID, Name: a.Name, Description: a.Description})
 		}
 	}
-	for _, s := range h.repo.Sandboxes() {
+	for _, s := range h.sandboxStorage().Sandboxes() {
 		if catalogVisible(s.ProjectID, s.Shared, room.ProjectID) {
 			out.Sandboxes = append(out.Sandboxes, sandboxItem{ID: s.ID, Name: fallbackName(s.Name, s.ID)})
 		}
@@ -523,7 +524,7 @@ func (h *spacesHandlers) flowWorkflow(room domain.ChatRoom, req spaceFlowRequest
 	wf := domain.WorkflowDefinition{ID: strings.TrimSpace(req.WorkflowID), Name: req.Name, Version: 1, Status: "draft", ProjectID: room.ProjectID,
 		Description: strings.TrimSpace(req.Description), SOPLane: strings.TrimSpace(req.SOPLane), SandboxProfileID: strings.TrimSpace(req.SandboxProfileID)}
 	if wf.ID != "" {
-		old, ok := h.repo.Workflow(wf.ID)
+		old, ok := h.workflowCatalog().Workflow(wf.ID)
 		if !ok || old.ProjectID != room.ProjectID {
 			return wf, "只能更新当前项目里由需求空间保存的 LOOP"
 		}
@@ -538,7 +539,7 @@ func (h *spacesHandlers) flowWorkflow(room domain.ChatRoom, req spaceFlowRequest
 		wf.ID = newChatID("wf")
 	}
 	if !wf.AutoSelectSandbox && wf.SandboxProfileID == "" {
-		for _, s := range h.repo.Sandboxes() {
+		for _, s := range h.sandboxStorage().Sandboxes() {
 			if s.ProjectID == room.ProjectID {
 				wf.SandboxProfileID = s.ID
 				break
@@ -562,7 +563,7 @@ func (h *spacesHandlers) flowWorkflow(room domain.ChatRoom, req spaceFlowRequest
 		node.Position.X, node.Position.Y = n.X, n.Y
 		switch n.Type {
 		case "agent":
-			agent, ok := h.repo.Agent(n.AgentID)
+			agent, ok := h.executionAssetCatalog().Agent(n.AgentID)
 			if !ok || !catalogVisible(agent.ProjectID, agent.Shared, room.ProjectID) {
 				return wf, fmt.Sprintf("第 %d 步「%s」还没有选定可用的角色", i+1, node.Name)
 			}

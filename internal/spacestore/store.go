@@ -43,6 +43,26 @@ type Change struct {
 	Milestone       *domain.ChatMessage
 }
 
+// RoomSignal summarizes the work in a room's timeline.
+type RoomSignal struct {
+	PendingApprovals int `json:"pendingApprovals"`
+	LiveRuns         int `json:"liveRuns"`
+	Lanes            int `json:"lanes"`
+}
+
+// RoomRecords supports the original rooms API and its run projections over
+// the same rooms and messages used by the space registration and timeline.
+type RoomRecords interface {
+	Rooms(projectID string) []domain.ChatRoom
+	Room(id string) (domain.ChatRoom, bool)
+	PutRoom(domain.ChatRoom) error
+	Messages(roomID string, limit int) []domain.ChatMessage
+	PutMessage(domain.ChatMessage) error
+	DispatchMessage(roomID, runID string) (domain.ChatMessage, bool)
+	RoomSignals(roomIDs []string) map[string]RoomSignal
+	RoomAttachmentsInUse(ids []string) (map[string]bool, error)
+}
+
 // Store owns room registration, metadata and roster annotations. Room access
 // follows project roles and is checked by the caller. SpaceForRoom projects
 // legacy rooms without writing a registration.

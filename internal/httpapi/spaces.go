@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
 	"agentflow/internal/spacestore"
 	"agentflow/internal/spacetimelinestore"
 
@@ -59,16 +58,14 @@ type spaceListItem struct {
 	domain.RequirementSpace
 	Title       string            `json:"title"`
 	Requirement *spaceRequirement `json:"requirement,omitempty"`
-	repo.RoomSignal
+	spacestore.RoomSignal
 }
 
 const spaceTimelineFailure = "暂时无法访问会话消息或子线程"
 
 func (d *deps) spaceTimelineStorage() spacetimelinestore.Store {
-	if d == nil || d.fixedExecution || d.repo == nil {
-		return nil
-	}
-	return d.repo.SpacesRepo
+	_, spaces := d.collaborationStorage()
+	return spaces
 }
 
 func respondSpaceTimelineError(c *gin.Context, err error, missing string) {
@@ -85,10 +82,8 @@ func respondSpaceTimelineError(c *gin.Context, err error, missing string) {
 const spaceRegistrationFailure = "暂时无法访问会话资料"
 
 func (d *deps) spaceStorage() spacestore.Store {
-	if d == nil || d.fixedExecution || d.repo == nil {
-		return nil
-	}
-	return d.repo.SpacesRepo
+	_, spaces := d.collaborationStorage()
+	return spaces
 }
 
 func respondSpaceRegistrationError(c *gin.Context, err error, missing string) {
@@ -134,8 +129,8 @@ func (h *spacesHandlers) requirementOf(space domain.RequirementSpace) *spaceRequ
 	if space.IssueID == "" {
 		return nil
 	}
-	issue, ok := h.repo.Issue(space.IssueID)
-	if !ok {
+	issue, ok := h.issueStorage().Issue(space.IssueID)
+	if !ok || issue.ProjectID != space.ProjectID {
 		return nil
 	}
 	return &spaceRequirement{ID: issue.ID, Number: issue.Number, Title: issue.Title, Status: issue.Status, Priority: issue.Priority, Updated: issue.UpdatedAt}
@@ -157,7 +152,7 @@ func (h *spacesHandlers) spaces(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "projectId is required"})
 			return
 		}
-		if _, ok := h.repo.Project(projectID); !ok {
+		if _, ok := h.executionProject(projectID); !ok {
 			c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 			return
 		}
@@ -173,7 +168,7 @@ func (h *spacesHandlers) spaces(c *gin.Context) {
 		for i, room := range rooms {
 			ids[i] = room.ID
 		}
-		signals := h.repo.RoomSignals(ids)
+		signals := h.roomStorage().RoomSignals(ids)
 		out := make([]spaceListItem, 0, len(rooms))
 		for _, room := range rooms {
 			space, err := h.spaceStorage().SpaceForRoom(c.Request.Context(), room)
@@ -224,7 +219,7 @@ func (h *spacesHandlers) createSpace(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "描述不能超过 4000 个字"})
 		return
 	}
-	if _, ok := h.repo.Project(req.ProjectID); !ok {
+	if _, ok := h.executionProject(req.ProjectID); !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "project not found"})
 		return
 	}
@@ -324,12 +319,12 @@ func (h *spacesHandlers) loadSpaceTimeline(ctx context.Context, roomID string) (
 
 func (h *spacesHandlers) respondSpaceView(c *gin.Context, room domain.ChatRoom, space domain.RequirementSpace, status int, data spaceViewData) {
 	v := spaceView{RequirementSpace: space, Title: room.Name, Requirement: h.requirementOf(space), Artifacts: data.artifacts, Threads: data.threads}
-	if project, ok := h.repo.Project(room.ProjectID); ok {
+	if project, ok := h.executionProject(room.ProjectID); ok {
 		v.ProjectName = project.Name
 	}
 	v.Members = memberViews(data.members, h.rosterIndex(room.ProjectID))
 	v.Lanes = h.lanes(space, data)
-	sig := h.repo.RoomSignals([]string{room.ID})[room.ID]
+	sig := h.roomStorage().RoomSignals([]string{room.ID})[room.ID]
 	v.PendingApprovals, v.LiveRuns = sig.PendingApprovals, sig.LiveRuns
 	c.JSON(status, v)
 }
@@ -454,10 +449,10 @@ func (h *spacesHandlers) createIssue(room domain.ChatRoom, title, description, p
 		issue.AssigneeUserID = userID
 	}
 	issue.AppendOperation(domain.IssueOperation{Actor: author, ActorUserID: userID, Action: "create", Detail: "从会话「" + room.Name + "」建需求"})
-	if err := h.repo.PutIssue(issue); err != nil {
+	if err := h.issueStorage().PutIssue(issue); err != nil {
 		return issue, err
 	}
-	stored, _ := h.repo.Issue(issue.ID)
+	stored, _ := h.issueStorage().Issue(issue.ID)
 	return stored, nil
 }
 

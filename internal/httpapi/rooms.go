@@ -63,14 +63,14 @@ func (h *roomsHandlers) rooms(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "projectId is required"})
 			return
 		}
-		if _, ok := h.repo.Project(projectID); !ok {
+		if _, ok := h.executionProject(projectID); !ok {
 			c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 			return
 		}
 		if !h.roomAccess(c, projectID, false) {
 			return
 		}
-		c.JSON(http.StatusOK, h.roomViews(h.repo.Rooms(projectID)))
+		c.JSON(http.StatusOK, h.roomViews(h.roomStorage().Rooms(projectID)))
 	case http.MethodPost:
 		var req struct {
 			ProjectID string `json:"projectId"`
@@ -85,7 +85,7 @@ func (h *roomsHandlers) rooms(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "projectId and name are required"})
 			return
 		}
-		if _, ok := h.repo.Project(req.ProjectID); !ok {
+		if _, ok := h.executionProject(req.ProjectID); !ok {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "project not found"})
 			return
 		}
@@ -98,11 +98,11 @@ func (h *roomsHandlers) rooms(c *gin.Context) {
 		}
 		userID, _ := h.roomActor(c)
 		room := domain.ChatRoom{ID: newChatID("room"), ProjectID: req.ProjectID, Name: req.Name, CreatedBy: userID}
-		if err := h.repo.PutRoom(room); err != nil {
+		if err := h.roomStorage().PutRoom(room); err != nil {
 			respond(c, err)
 			return
 		}
-		stored, _ := h.repo.Room(room.ID)
+		stored, _ := h.roomStorage().Room(room.ID)
 		c.JSON(http.StatusCreated, h.roomView(stored))
 	default:
 		c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "method not allowed"})
@@ -110,7 +110,7 @@ func (h *roomsHandlers) rooms(c *gin.Context) {
 }
 
 func (h *roomsHandlers) room(c *gin.Context) {
-	room, ok := h.repo.Room(c.Param("id"))
+	room, ok := h.roomStorage().Room(c.Param("id"))
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "room not found"})
 		return
@@ -141,11 +141,11 @@ func (h *roomsHandlers) room(c *gin.Context) {
 			return
 		}
 		room.Name = req.Name
-		if err := h.repo.PutRoom(room); err != nil {
+		if err := h.roomStorage().PutRoom(room); err != nil {
 			respond(c, err)
 			return
 		}
-		stored, _ := h.repo.Room(room.ID)
+		stored, _ := h.roomStorage().Room(room.ID)
 		c.JSON(http.StatusOK, h.roomView(stored))
 	default:
 		c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "method not allowed"})
@@ -153,7 +153,7 @@ func (h *roomsHandlers) room(c *gin.Context) {
 }
 
 func (h *roomsHandlers) messages(c *gin.Context) {
-	room, ok := h.repo.Room(c.Param("id"))
+	room, ok := h.roomStorage().Room(c.Param("id"))
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "room not found"})
 		return
@@ -163,7 +163,7 @@ func (h *roomsHandlers) messages(c *gin.Context) {
 	}
 	switch c.Request.Method {
 	case http.MethodGet:
-		c.JSON(http.StatusOK, h.syncRoomRuns(room, h.repo.Messages(room.ID, 200)))
+		c.JSON(http.StatusOK, h.syncRoomRuns(room, h.roomStorage().Messages(room.ID, 200)))
 	case http.MethodPost:
 		var req struct {
 			Body string `json:"body"`
@@ -182,7 +182,7 @@ func (h *roomsHandlers) messages(c *gin.Context) {
 		}
 		userID, author := h.roomActor(c)
 		msg := domain.ChatMessage{ID: newChatID("msg"), RoomID: room.ID, UserID: userID, Author: author, Kind: "text", Body: body, CreatedAt: time.Now().UTC()}
-		if err := h.repo.PutMessage(msg); err != nil {
+		if err := h.roomStorage().PutMessage(msg); err != nil {
 			respond(c, err)
 			return
 		}
@@ -198,7 +198,7 @@ func (h *roomsHandlers) createIssue(c *gin.Context) {
 		c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "method not allowed"})
 		return
 	}
-	room, ok := h.repo.Room(c.Param("id"))
+	room, ok := h.roomStorage().Room(c.Param("id"))
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "room not found"})
 		return
@@ -329,13 +329,13 @@ func (h *roomsHandlers) dispatchToIssue(c *gin.Context, room domain.ChatRoom, st
 	}
 	if len(result.Tasks) > 0 {
 		result.Task = &result.Tasks[0]
-		if again, ok := h.repo.Issue(stored.ID); ok {
+		if again, ok := h.issueStorage().Issue(stored.ID); ok {
 			result.Issue = again
 		}
 	}
 	result.DispatchError = strings.Join(errs, "；")
 	for _, msg := range messages {
-		if err := h.repo.PutMessage(msg); err != nil {
+		if err := h.roomStorage().PutMessage(msg); err != nil {
 			respond(c, err)
 			return roomIssueResult{}, false
 		}
@@ -398,7 +398,7 @@ func (h *roomsHandlers) roomAccess(c *gin.Context, projectID string, write bool)
 	if h.isPlatformAdmin(c.Request) {
 		return true
 	}
-	project, found := h.repo.Project(projectID)
+	project, found := h.executionProject(projectID)
 	if !found {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return false
@@ -437,7 +437,7 @@ func (h *roomsHandlers) roomActor(c *gin.Context) (int64, string) {
 
 func (h *roomsHandlers) touchRoom(room domain.ChatRoom) {
 	room.UpdatedAt = time.Now().UTC()
-	_ = h.repo.PutRoom(room)
+	_ = h.roomStorage().PutRoom(room)
 }
 
 func (h *roomsHandlers) roomViews(rooms []domain.ChatRoom) []domain.ChatRoomView {
@@ -462,7 +462,7 @@ func (h *roomsHandlers) roomView(room domain.ChatRoom) domain.ChatRoomView {
 // room membership follows the project.
 func (h *roomsHandlers) projectRoster(projectID string) []domain.ChatMember {
 	members := []domain.ChatMember{}
-	project, ok := h.repo.Project(projectID)
+	project, ok := h.executionProject(projectID)
 	if !ok {
 		return members
 	}
@@ -471,7 +471,7 @@ func (h *roomsHandlers) projectRoster(projectID string) []domain.ChatMember {
 		if id <= 0 || seen[id] {
 			return
 		}
-		user, found := h.repo.User(id)
+		user, found := h.identity(id)
 		if !found {
 			return
 		}

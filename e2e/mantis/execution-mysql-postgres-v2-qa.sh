@@ -420,6 +420,7 @@ if [[ -n $relational_contract ]]; then
     export MANTIS_EXECUTION_TEST_SPACE_TIMELINE_POSTGRES_DSN="$contract_postgres_dsn"
   elif [[ $mode == space-registration ]]; then
     tests=(TestSQLiteSpaceRegistrationContract TestMySQLSpaceRegistrationContract TestPostgresSpaceRegistrationContract
+      TestCollaborationUsesSelectedStorage TestCollaborationUsesSelectedMySQL TestCollaborationUsesSelectedPostgres
       TestSpaceRegistrationRoutesLegacyAndRollback TestSpaceFeaturesLifecycleAndAuthorization
       TestSpaceFeaturesThreadsMessagesAndDefaults TestSpaceFeaturesLanesCatalogFlowAndUsage
       TestConversationLifecycle TestConversationRequirementIsExplicit TestConversationMessageAttachments

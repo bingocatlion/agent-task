@@ -154,7 +154,7 @@ func (h *spacesHandlers) aiPrompt(ctx context.Context, room domain.ChatRoom, spa
 	fmt.Fprintf(&b, "你是会话「%s」里的 AI 协作者。回答要具体、简洁，用中文；不确定就直说。\n", room.Name)
 	if req := h.requirementOf(space); req != nil {
 		fmt.Fprintf(&b, "\n这个会话关联了平台需求 #%d「%s」，状态 %s，优先级 %s。\n", req.Number, req.Title, req.Status, req.Priority)
-		if issue, ok := h.repo.Issue(req.ID); ok && issue.Description != "" {
+		if issue, ok := h.issueStorage().Issue(req.ID); ok && issue.Description != "" {
 			fmt.Fprintf(&b, "需求描述：\n%s\n", roomTrim(issue.Description, 2000))
 		}
 	} else {
@@ -281,7 +281,7 @@ func (h *spacesHandlers) reconcileAI(room domain.ChatRoom, messages []domain.Cha
 			m.AIProgress = fmt.Sprintf("已处理 %d 步", len(g.Events))
 			continue
 		}
-		_ = h.repo.PutMessage(*m)
+		_ = h.roomStorage().PutMessage(*m)
 	}
 	return messages
 }

@@ -34,12 +34,8 @@ var spaceArtifactFormats = map[string]bool{"": true, "markdown": true, "html": t
 const spaceArtifactStoreFailure = "暂时无法访问产物"
 
 func (d *deps) spaceArtifactStorage() spaceartifactstore.Store {
-	// Collaboration artifacts and room membership share the legacy relational
-	// authority. The standalone execution router has no collaboration store.
-	if d == nil || d.fixedExecution || d.repo == nil {
-		return nil
-	}
-	return d.repo.SpacesRepo
+	_, spaces := d.collaborationStorage()
+	return spaces
 }
 
 func respondSpaceArtifactError(c *gin.Context, err error, missing string) {

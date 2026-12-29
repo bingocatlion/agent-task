@@ -137,6 +137,14 @@ func (h *assistantHandlers) sweepQueuedAttachments() int {
 				}
 			}
 		}
+		if roomsStore := h.roomStorage(); err == nil && roomsStore != nil && roomsStore != h.repo.RoomsRepo {
+			var rooms map[string]bool
+			if rooms, err = roomsStore.RoomAttachmentsInUse(ids); err == nil {
+				for id := range rooms {
+					inUse[id] = true
+				}
+			}
+		}
 		if err != nil {
 			log.Printf("attachment sweep: %v; %d files stay queued", err, len(queue)-start)
 			return removed

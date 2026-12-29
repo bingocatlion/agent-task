@@ -1181,14 +1181,16 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	if continued && result.status != domain.RunnerTaskSuccess {
 		return result, nil
 	}
-	result.outputs = collectTaskOutputs(workspace, inv)
-	if result.status != domain.RunnerTaskSuccess {
-		return result, nil
-	}
-	if repositoryFallback {
+	// A recovered checkout gets its frozen baseline during validation.
+	// Collect repository changes only after that baseline is available.
+	if repositoryFallback && result.status == domain.RunnerTaskSuccess {
 		if err := runtime.VerifyGitPreparation(invocationGitHTTPContext(checkoutCtx, inv), workspace, invocationRepositoryContexts(inv)); err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("Agent repository preparation failed validation: %v", err)}, nil
 		}
+	}
+	result.outputs = collectTaskOutputs(workspace, inv)
+	if result.status != domain.RunnerTaskSuccess {
+		return result, nil
 	}
 	return result, collectRunnerInvocationArtifacts(workspace, inv)
 }

@@ -1,0 +1,76 @@
+name: Mantis Runner checkout patch handoff
+on:
+  push:
+    branches: [codex/mantis-runner-fallback-patch-576f6d81-qa]
+permissions:
+  contents: read
+jobs:
+  runner-fallback-patch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      CANDIDATE: 576f6d8131e070ff5a76327b86e141807541a073
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded frontend assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Verify native Runner checkout and completion report
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          proof="$RUNNER_TEMP/runner-fallback-patch"
+          mkdir -p "$proof"
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$CANDIDATE" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$proof/provenance.txt"
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          knob=kernel.apparmor_restrict_unprivileged_userns
+          sysctl -n "$knob" > "$proof/userns-before.txt"
+          cleanup() {
+            result=$?
+            git restore -- internal/runner/daemon.go || exit 1
+            sudo sysctl -w "$knob=$(<"$proof/userns-before.txt")" >/dev/null || exit 1
+            sysctl -n "$knob" > "$proof/userns-after.txt" || exit 1
+            cmp -s "$proof/userns-before.txt" "$proof/userns-after.txt" || exit 1
+            exit "$result"
+          }
+          trap cleanup EXIT
+          sudo sysctl -w "$knob=0" >/dev/null
+          status=0
+          go test -mod=readonly -p=2 -count=2 -timeout=5m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$proof/runner.cover" ./internal/runner \
+            -run '^Test(RunnerFallbackReportsChangesAfterVerifyingCheckout|RunnerCompletionRetriesPreserveAttemptAndDeclaredArtifacts|RunnerReportedOutputsDriveArtifactsAndHandoff|RunnerReportedOutputsKeepFailedNodeArtifacts|PrepareRepositoryRetainsCreatedWorkBranch|CloneRepositoryCreatesOnlyNewWorkBranch)$' > "$proof/runner.jsonl" || status=$?
+          if ((status)); then
+            jq -rc 'select(.Action=="fail" or (.Action=="output" and (.Output|test("(repository_fallback|task_completion|reported_outputs)_test.go:[0-9]+:")))) | {Test,Action,Output}' "$proof/runner.jsonl" >&2
+            exit "$status"
+          fi
+          jq -es '([.[] | select(.Action=="pass" and (.Test // ""|startswith("TestRunnerFallbackReportsChangesAfterVerifyingCheckout/")))]|length)==8 and all(.[]; .Action!="fail" and .Action!="skip")' "$proof/runner.jsonl" >/dev/null
+          git show HEAD^:internal/runner/daemon.go > internal/runner/daemon.go
+          baseline=0
+          go test -mod=readonly -p=2 -count=1 -timeout=3m -json ./internal/runner \
+            -run '^TestRunnerFallbackReportsChangesAfterVerifyingCheckout$/^verified_checkout$' > "$proof/baseline.jsonl" || baseline=$?
+          test "$baseline" -eq 1
+          jq -es 'any(.[]; .Action=="fail" and .Test=="TestRunnerFallbackReportsChangesAfterVerifyingCheckout/verified_checkout") and
+            any(.[]; .Action=="output" and (.Output|contains("verified checkout omitted its patch inventory")))' "$proof/baseline.jsonl" >/dev/null
+          (cd "$proof"; sha256sum provenance.txt runner.cover runner.jsonl baseline.jsonl > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-runner-fallback-patch
+          path: ${{ runner.temp }}/runner-fallback-patch
+          if-no-files-found: error
+          retention-days: 14

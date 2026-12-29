@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - `b5fd4b21` 修正工作流解析 Git 提交身份时的 HTTPS 主机授权来源。双 SQLite 和真实 PostgreSQL 已通过同一主机配置不同授权地址的回归。PostgreSQL/MySQL 连续性 24 项通过，MySQL 的同用例专项另行运行。 [验收回执](mantis-workflow-git-authority-52488843687-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52488843687)
   - `bc11fd7c` 将定时派发的需求筛选、仓库、负责人及基线对齐接到选定执行库。双 SQLite 的 8 项测试通过。PostgreSQL/MySQL 连续性 24 项通过，含 PostgreSQL 两项新增回归。首次复验缺少原生沙箱，补齐后验证了回放和夹具清理。 [定时派发回执](mantis-scheduled-dispatch-52481677522-receipt.json) [真库复验](https://github.com/bingocatlion/agent-task/actions/runs/52481677522)
   - `8d969cf2` 将取消共享和版本恢复时的任务引用核对接到选定调度库。双 SQLite 的三项 HTTP 回归通过。旧实现允许解除仍被引用的角色。修复后选定库的引用返回 409，主库同 ID 的引用也不会误拦截。 [专项回执](mantis-shared-schedule-guard-52470264334-receipt.json) [CI](https://github.com/bingocatlion/agent-task/actions/runs/52470264334)
   - `fde28caa` 补齐主库项目的协作目录隔离。资产、LOOP 或沙箱来自另一库时，群与空间接口返回 503 并保留原消息。SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 的 15 项专项全部通过。已核对 PostgreSQL 五种角色的证书验证及夹具清理。 [三库回执](mantis-primary-collaboration-52469584373-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52469584373)
@@ -275,6 +276,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - `b5f77860` 的 103 项前置作业通过。以原始覆盖归档逐块复算，整仓覆盖率为 84.5921%（145,632 / 172,158），距 84.8% 门槛还差 358 条语句。正式三机容量复验尚未启动。 [整仓回执](mantis-platform-go-coverage-52483744189-receipt.json) [覆盖率 CI](https://github.com/bingocatlion/agent-task/actions/runs/52483744189/job/162384081467)
   - `9ba70caf` 的真实 ScyllaDB 与 Runner 通过工作区异步中继恢复和返工后的同步恢复。HTTP 验证恢复前不能读取文件，恢复后保留原检查点时间及只读状态。两种场景均核对大文件摘要、原审批和执行槽释放。 [验收回执](mantis-scylla-workspace-restore-52486902359-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52486902359)
   - `b5f77860` 的 Linux amd64 Execution 和 Runner 制品已通过独立校验。核对了源码树、实际二进制、归档摘要和非插桩构建信息。新三机夹具已验证六张节点证书，并核对上一轮两库使用同一制品的回执。物理复验等待同提交整仓结果。 [制品回执](mantis-linux-amd64-build-52483858519-receipt.json) [构建 CI](https://github.com/bingocatlion/agent-task/actions/runs/52483858519)
   - `41112a07` 在真 ScyllaDB 的两个 API 实例上验证六类拒绝请求，包括草稿 LOOP、无权限 Runner 和首次执行前请求重跑。被拒绝时原需求与派发键保持可用。后续并发派发取得同一 Task 和 Run，真实 Runner 执行并通过审批。夹具已清理。 [回执](mantis-scylla-issue-preflight-52485679080-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52485679080)

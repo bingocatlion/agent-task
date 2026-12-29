@@ -1,0 +1,31 @@
+{
+  "source_commit": "b5fd4b21147e99d2a49955965d4da7c175d1681e",
+  "source_tree": "7e1b60382fe5584d42ac417b2a1507c52d35bbfd",
+  "wrapper_commit": "cf12d0882a235f241c66842322509e334023de45",
+  "run": 52488843687,
+  "job": 162381581636,
+  "artifact_id": 18131826039,
+  "artifact_digest": "sha256:4ed6d14b0b18d138c0304c9de835d6b339fde1da186fbc56a9744ed8d82fce0e",
+  "relational_tests_passed": 24,
+  "selected_postgres_regression": "TestPostgresPersonalGitCredentialsUseSelectedStorage/workflow_commit_identity_uses_the_selected_HTTPS_host_authority",
+  "fixture_removed": true,
+  "native_userns_restored": true,
+  "sqlite": {
+    "source_commit": "b5fd4b21147e99d2a49955965d4da7c175d1681e",
+    "source_tree": "7e1b60382fe5584d42ac417b2a1507c52d35bbfd",
+    "run": 52488843687,
+    "job": 162381581303,
+    "artifact_id": 18130023988,
+    "artifact_digest": "sha256:d9f4c8bbc5e93cdf8f7295639b74aad773dd7262b45bbcdc4d75b174514508ef",
+    "passed_tests": [
+      "TestPersonalGitCredentialsUseSelectedStorage/manual_personal_settings_and_workspace_use_the_selected_account",
+      "TestPersonalGitCredentialsUseSelectedStorage/GitHub_device_authorization_and_repository_list",
+      "TestPersonalGitCredentialsUseSelectedStorage/Gongfeng_authorization_uses_the_selected_account",
+      "TestPersonalGitCredentialsUseSelectedStorage/SSH_keys_use_the_selected_account_for_settings_and_execution",
+      "TestPersonalGitCredentialsUseSelectedStorage/workflow_commit_identity_uses_the_selected_HTTPS_host_authority",
+      "TestPersonalGitCredentialsUseSelectedStorage/an_account-only_store_does_not_fall_back_to_primary_credentials",
+      "TestPersonalGitCredentialsUseSelectedStorage"
+    ],
+    "coverage_sha256": "697c08eabfe8cf7063fac31c686868742f15266556e285995fc66e1c44272480"
+  }
+}

@@ -284,6 +284,8 @@ SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 各用两个连接池同时提出 8 �
 
 ### 2.1 Git 主机信任存储接口
 
+`b5fd4b21` 修正工作流解析 Git 提交身份时的 HTTPS 主机授权来源。双 SQLite 和真实 PostgreSQL 已通过同一主机配置不同授权地址的回归。PostgreSQL/MySQL 连续性 24 项通过，MySQL 的同用例专项另行运行。 [验收回执](mantis-workflow-git-authority-52488843687-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52488843687)
+
 执行 API 通过 Git 主机信任接口读写 SSH 信任和明文 HTTP 授权。Runner 按主机与端口读取同一信任存储的 `known_hosts`。原 SQL 记录、管理员权限和修订号格式沿用既有合同。PostgreSQL 16.15 真库在修正前返回 `42883`。新谓词按 UTF-8 字节对照主机和修订号，SQLite 与 MySQL 沿用原比较。见 [PostgreSQL 字节函数](https://www.postgresql.org/docs/16/functions-binarystring.html)。
 
 SQLite、MySQL 8.4.13 和 TLS PostgreSQL 16.15 通过 SSH、HTTP、HTTPS 九种组合。两套连接竞争同一修订号时只有一次提交。旧 SSH 修订号、明文 HTTP 授权端口和 Runner 作用域保留。HTTP、Runner 和 Engine 定向回归共 15 项通过。 更改无需新增执行目录版本。见 [三库验收回执](git-host-trust-storage-contract-receipt.json)。
@@ -1431,7 +1433,9 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 `5f251c93` 的 SQLite Hub 与真实 Runner 联调通过 8 项和 3 个子场景。验证派发、待审通知、回执丢失、失败、取消、迟到结果与重启恢复。与 `288af976` 的逐块明细比对，Runner 维护和 Docker 专项在未改动源码上去重新增 58 条。此次 Hub 联调覆盖的语句已存在于整仓基线。`b5f77860` 将 Hub 联调纳入整仓门槛。 [联调回执](mantis-hub-runner-lifecycle-52481443332-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52483744189) [同提交 Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52483858519)
 
-`b5f77860` 的 Linux amd64 Execution 和 Runner 制品已通过独立校验。核对了源码树、实际二进制、归档摘要和非插桩构建信息。新三机夹具已验证六张节点证书，并核对上一轮两库使用同一制品的回执。物理复验等待同提交整仓结果。 [制品回执](mantis-linux-amd64-build-52483858519-receipt.json) [构建 CI](https://github.com/bingocatlion/agent-task/actions/runs/52483858519)
+`b5f77860` 的 Linux amd64 Execution 和 Runner 制品已通过独立校验。核对了源码树、实际二进制、归档摘要和非插桩构建信息。新三机夹具已验证六张节点证书，并核对上一轮两库使用同一制品的回执。本轮制品用于发布前复核。 [制品回执](mantis-linux-amd64-build-52483858519-receipt.json) [构建 CI](https://github.com/bingocatlion/agent-task/actions/runs/52483858519)
+
+`b5f77860` 的 103 项前置作业通过。以原始覆盖归档逐块复算，整仓覆盖率为 84.5921%（145,632 / 172,158），距 84.8% 门槛还差 358 条语句。正式三机容量复验尚未启动。 [整仓回执](mantis-platform-go-coverage-52483744189-receipt.json) [覆盖率 CI](https://github.com/bingocatlion/agent-task/actions/runs/52483744189/job/162384081467)
 
 `41112a07` 在真 ScyllaDB 的两个 API 实例上验证六类拒绝请求，包括草稿 LOOP、无权限 Runner 和首次执行前请求重跑。被拒绝时原需求与派发键保持可用。后续并发派发取得同一 Task 和 Run，真实 Runner 执行并通过审批。夹具已清理。 [回执](mantis-scylla-issue-preflight-52485679080-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52485679080)
 

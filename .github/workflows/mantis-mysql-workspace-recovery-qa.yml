@@ -1,0 +1,102 @@
+name: Mantis MySQL workspace recovery
+on:
+  push:
+    branches: [codex/mantis-mysql-workspace-recovery-46c55b50-qa]
+permissions:
+  contents: read
+jobs:
+  mysql-workspace-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      SOURCE_SHA: 46c55b50edfc223ab0a6b1b92dc2ec7d5574462f
+      MYSQL_IMAGE: mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+      WORKSPACE_CASES: |
+        TestAssistantWorkspaceTurnCheckpointsOnlyOnSwitchAndEnd
+        TestAssistantWorkspaceTurnGenerationAlwaysCheckpoints
+        TestAssistantWorkspaceTurnSwitchesDespiteFailedCheckpoint
+        TestAssistantWorkspaceTurnClosedRefusesSwitch
+        TestAssistantWorkspaceTurnGenerationDoesNotWaitForCheckpoint
+        TestAssistantCancelledGenerationDoesNotWaitForCheckpoint
+        TestAssistantWorkspaceTurnRestoresIdleWorkspaceBeforeNativeExecution
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Prepare embedded UI and native test sandbox
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Run checkpoint recovery contracts using an isolated MySQL 8.4.13 schema
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/mysql-workspace-recovery"
+          mkdir -m 700 "$evidence"
+          fixture="mantis-mysql-workspace-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          schema=agentflow_workspace_turn_test_ci
+          knob=kernel.apparmor_restrict_unprivileged_userns
+          previous=$(sysctl -n "$knob")
+          printf '%s\n' "$previous" > "$evidence/userns-before.txt"
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            sudo sysctl -qw "$knob=$previous" || rc=1
+            sysctl -n "$knob" > "$evidence/userns-after.txt"
+            cmp "$evidence/userns-before.txt" "$evidence/userns-after.txt" || rc=1
+            if docker container inspect "$fixture" >/dev/null 2>&1; then
+              docker rm -f -v "$fixture" >/dev/null || rc=1
+            fi
+            if docker container inspect "$fixture" >/dev/null 2>&1; then
+              rc=1
+            else
+              printf 'isolated MySQL workspace fixture removed\n' > "$evidence/cleanup.txt"
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          sudo sysctl -qw "$knob=0"
+          docker run --detach --name "$fixture" -p 127.0.0.1::3306 \
+            -e MYSQL_ROOT_PASSWORD=fixture-root-only -e MYSQL_DATABASE="$schema" \
+            -e MYSQL_USER=mantis_fixture -e MYSQL_PASSWORD=fixture-password-only "$MYSQL_IMAGE" >/dev/null
+          for _ in $(seq 1 45); do
+            if docker exec -e MYSQL_PWD=fixture-password-only "$fixture" \
+              mysql --protocol=TCP -h 127.0.0.1 -u mantis_fixture -N -e 'SELECT VERSION()' "$schema" \
+              > "$evidence/mysql-version.txt" 2>/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          grep -Fxq '8.4.13' "$evidence/mysql-version.txt"
+          docker inspect --format '{{.Image}}' "$fixture" > "$evidence/mysql-content-id.txt"
+          port=$(docker port "$fixture" 3306/tcp | cut -d: -f2)
+          export AGENTFLOW_WORKSPACE_TURN_TEST_MYSQL_DSN="mantis_fixture:fixture-password-only@tcp(127.0.0.1:$port)/$schema?parseTime=true"
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\nmysql_fixture=%s\n' \
+            "$SOURCE_SHA" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" "$MYSQL_IMAGE" > "$evidence/provenance.txt"
+          pattern=$(printf '%s' "$WORKSPACE_CASES" | paste -sd '|')
+          go test -mod=readonly -p=2 -count=1 -timeout=5m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$evidence/workspace.cover" -run "^($pattern)$" ./internal/httpapi | tee "$evidence/tests.jsonl"
+          jq -en --argjson expected "$(printf '%s' "$WORKSPACE_CASES" | jq -Rs '[split("\n")[] | select(length > 0)] | sort')" \
+            --slurpfile events "$evidence/tests.jsonl" \
+            '([ $events[] | select(.Action=="pass" and (.Test != null) and (.Test | contains("/") | not)) | .Test ] | map(select(.!=null)) | sort) == $expected and
+             all($events[]; .Action != "skip" and .Action != "fail")' >/dev/null
+          (cd "$evidence"; sha256sum provenance.txt workspace.cover tests.jsonl mysql-{version,content-id}.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-mysql-workspace-recovery
+          path: ${{ runner.temp }}/mysql-workspace-recovery/
+          if-no-files-found: error
+          retention-days: 14

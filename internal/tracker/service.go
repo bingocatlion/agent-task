@@ -863,24 +863,19 @@ type tapdPool struct {
 // workspace+iteration configured on the project row.
 func (s *Service) tapdPools(store IssueStoreAdapter) []tapdPool {
 	var pools []tapdPool
-	seenKey := map[string]bool{}
-	add := func(projectID, ws, it string) {
-		ws = strings.TrimSpace(ws)
-		it = strings.TrimSpace(it)
-		if ws == "" || it == "" {
-			return
+	for _, project := range store.Projects() {
+		workspaceID := strings.TrimSpace(project.TAPDWorkspaceID)
+		iterationID := strings.TrimSpace(project.TAPDIterationID)
+		if workspaceID != "" && iterationID != "" {
+			pools = append(pools, tapdPool{ProjectID: project.ID, WorkspaceID: workspaceID, IterationID: iterationID})
 		}
-		key := ws + "|" + it
-		if seenKey[key] {
-			return
-		}
-		seenKey[key] = true
-		pools = append(pools, tapdPool{ProjectID: projectID, WorkspaceID: ws, IterationID: it})
-	}
-	for _, p := range store.Projects() {
-		add(p.ID, p.TAPDWorkspaceID, p.TAPDIterationID)
 	}
 	return pools
+}
+
+type tapdPoolSnapshot struct {
+	workspaceID string
+	remoteIDs   map[string]bool
 }
 
 func (s *Service) pullTAPDStories(store IssueStoreAdapter) (int, error) {
@@ -890,7 +885,7 @@ func (s *Service) pullTAPDStories(store IssueStoreAdapter) (int, error) {
 		// No TAPD pool configured anywhere; do not reconcile (would delete all).
 		return 0, nil
 	}
-	seen := map[string]bool{}
+	snapshots := make(map[string]tapdPoolSnapshot, len(pools))
 	total := 0
 	var lastErr error
 	for _, pool := range pools {
@@ -906,7 +901,9 @@ func (s *Service) pullTAPDStories(store IssueStoreAdapter) (int, error) {
 			})
 			continue
 		}
+		seen := map[string]bool{}
 		n, err := s.pullTAPDPool(client, store, pool, seen)
+		snapshots[pool.ProjectID] = tapdPoolSnapshot{workspaceID: pool.WorkspaceID, remoteIDs: seen}
 		total += n
 		if err != nil {
 			// Log each failing pool immediately with its project owner so the
@@ -924,11 +921,9 @@ func (s *Service) pullTAPDStories(store IssueStoreAdapter) (int, error) {
 		}
 	}
 
-	// Reconcile once across all pools: a local TAPD issue is stale only if it
-	// is absent from every pool we successfully queried.
 	removed := 0
 	if lastErr == nil {
-		removed = reconcileTAPDIssues(store, seen)
+		removed = reconcileTAPDIssues(store, snapshots)
 	}
 
 	if lastErr != nil {
@@ -982,7 +977,7 @@ func scheduledTAPDIssueIDs(store IssueStoreAdapter, projectID string, seen map[s
 }
 
 // pullTAPDPool pulls stories and bugs from a single pool, writing them into
-// the store under pool.ProjectID, and records their TAPD IDs into the shared
+// the store under pool.ProjectID, and records their TAPD IDs in the pool's
 // seen map.
 func (s *Service) pullTAPDPool(client *MCPClient, store IssueStoreAdapter, pool tapdPool, seen map[string]bool) (int, error) {
 	const pageSize = 50
@@ -1651,16 +1646,20 @@ func retainImportedTAPDIssue(issue domain.Issue) bool {
 	return issue.Clarification.Gated
 }
 
-func reconcileTAPDIssues(store IssueStoreAdapter, remoteIDs map[string]bool) int {
+func reconcileTAPDIssues(store IssueStoreAdapter, snapshots map[string]tapdPoolSnapshot) int {
 	removed := 0
 	for _, issue := range store.Issues() {
-		if issue.Source != "tapd" {
+		snapshot, checked := snapshots[issue.ProjectID]
+		if issue.Source != "tapd" || !checked || retainImportedTAPDIssue(issue) || tapdIssueIsTask(issue) {
 			continue
 		}
-		if retainImportedTAPDIssue(issue) {
-			continue
+		if issue.ExternalRef != nil {
+			workspaceID := tapdWorkspaceFromURL(issue.ExternalRef.ExternalURL)
+			if workspaceID != "" && workspaceID != snapshot.workspaceID {
+				continue
+			}
 		}
-		if remoteIDs[tapdExternalID(issue)] {
+		if snapshot.remoteIDs[tapdExternalID(issue)] {
 			continue
 		}
 		if err := store.DeleteIssue(issue.ID); err != nil {

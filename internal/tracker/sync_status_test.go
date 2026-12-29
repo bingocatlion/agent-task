@@ -66,6 +66,67 @@ func TestTAPDSyncAndDeduplicationRespectProjectBindings(t *testing.T) {
 	}
 }
 
+func TestTAPDReconciliationKeepsProjectAndWorkspaceBoundaries(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	const active, second, unconfigured = "tapd-active", "tapd-second", "tapd-unconfigured"
+	const activeWorkspace, secondWorkspace, previousWorkspace = "10000000", "20000000", "30000000"
+	for _, project := range []domain.Project{
+		{ID: active, Name: active, TAPDWorkspaceID: activeWorkspace, TAPDIterationID: "active-iteration"},
+		{ID: second, Name: second, TAPDWorkspaceID: secondWorkspace, TAPDIterationID: "second-iteration"},
+		{ID: unconfigured, Name: unconfigured},
+	} {
+		if err := store.PutProject(project); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	svc := NewService()
+	gateway := mockTAPDTaskGateway(t, func(tool string, args map[string]any) string {
+		if tool == "stories_get" && args["workspace_id"] == activeWorkspace {
+			return `{"count":1,"data":[{"id":"1001","name":"Current active story","status":"new"}]}`
+		}
+		return `{"count":0,"data":[]}`
+	})
+	t.Cleanup(gateway.Close)
+	svc.Configure(domain.SyncConfig{TAPDMCPURL: gateway.URL})
+
+	for _, item := range []struct {
+		id, project, workspace, externalID string
+	}{
+		{"unconfigured-history", unconfigured, previousWorkspace, "1002"},
+		{"previous-workspace-history", active, previousWorkspace, "1003"},
+		{"active-stale", active, activeWorkspace, "1004"},
+		{"second-stale-with-shared-remote-id", second, secondWorkspace, "1001"},
+	} {
+		issue := domain.Issue{ID: item.id, ProjectID: item.project, Source: "tapd", Kind: "requirement", Title: item.id,
+			ExternalRef: &domain.ExternalRef{Source: "tapd", ExternalType: "requirement", ExternalID: item.externalID,
+				ExternalURL: fmt.Sprintf("https://www.tapd.cn/%s/prong/stories/view/%s", item.workspace, item.externalID)}}
+		if err := store.PutIssue(issue); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.PullAll(store); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"unconfigured-history", "previous-workspace-history"} {
+		if _, exists := store.Issue(id); !exists {
+			t.Fatalf("reconciliation removed unqueried record %s", id)
+		}
+	}
+	for _, id := range []string{"active-stale", "second-stale-with-shared-remote-id"} {
+		if _, exists := store.Issue(id); exists {
+			t.Fatalf("reconciliation retained stale record %s", id)
+		}
+	}
+	if issue, ok := store.Issue("tapd-1001"); !ok || issue.ProjectID != active || issue.Title != "Current active story" {
+		t.Fatalf("active pool did not import its own current story: %+v", issue)
+	}
+}
+
 func TestTAPDRepeatedSyncPreservesLocalStatus(t *testing.T) {
 	for _, kind := range []string{"requirement", "bug", "task"} {
 		t.Run(kind, func(t *testing.T) {

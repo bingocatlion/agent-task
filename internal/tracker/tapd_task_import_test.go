@@ -102,7 +102,7 @@ func TestImportAndResyncTAPDTask(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("expected import and resync reads, got %d calls", calls)
 	}
-	if removed := reconcileTAPDIssues(store, map[string]bool{}); removed != 0 {
+	if removed := reconcileTAPDIssues(store, map[string]tapdPoolSnapshot{issue.ProjectID: {workspaceID: "10000000"}}); removed != 0 {
 		t.Fatalf("iteration sync must retain manually imported tasks, removed %d", removed)
 	}
 }

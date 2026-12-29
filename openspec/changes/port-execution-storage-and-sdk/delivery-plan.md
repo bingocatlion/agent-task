@@ -1389,6 +1389,8 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 `29e6f22f` 在原生派发读取项目快照超时时返回 503 和 `dispatch_association_unavailable`。ScyllaDB 单节点专项通过 14 项测试。注入读超时后未留下运行或派发键，恢复后原请求成功创建预期 Run。专项也复验归档项目只能重放原运行。 [验收回执](mantis-native-dispatch-storage-refusal-52496955933-receipt.json)
 
+`e58093ff` 让按派发键查询与封存复用一次项目成员读取。ScyllaDB 专项通过 14 项，核对读取超时、原键恢复和只读用户封存拒绝。普通派发回归通过 26 个测试事件。已校验制品、夹具清理与主机设置恢复。 [查询与封存回执](mantis-dispatch-lookup-authority-52498528878-receipt.json)
+
 ### 4.3 ScyllaDB 派发授权分段复验
 
 已有项目写权限的请求在该权限分支通过后可以继续派发，需要平台管理员权限的请求仍实时核对平台角色。目标校验在两次 `LOCAL_SERIAL` Runner 权威读取之间并行核对项目权限和账户状态。相同发起人与属主只读一次账户，仍核对两次 Runner 的版本及操作 ID。真实 ScyllaDB 竞态用例通过权限拒绝、冲突与恢复，HTTP 用例通过成员、只读身份和外部用户访问边界及原运行重放。

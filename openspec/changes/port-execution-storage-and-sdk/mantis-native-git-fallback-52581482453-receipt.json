@@ -1,0 +1,25 @@
+{
+  "run": 52581482453,
+  "job": 162699255570,
+  "artifact": 18168414955,
+  "artifact_digest": "sha256:74de917712145cfd72d4955b8fee8a59773edbbe58a561be97d966a504f4ba6c",
+  "source_commit": "ab2a6f43baf3c881aee565b359bb72e8c2d3d728",
+  "source_tree": "b6b69919dd2237b5b6f3ed3ab55cd41870889b42",
+  "wrapper_commit": "c78720c483f7db9a3365df502d1cc9cea60cc1c4",
+  "native_cases_run_twice": [
+    "frozen_branch_and_local_snapshot",
+    "wrong_branch",
+    "wrong_origin",
+    "missing_local_source",
+    "remote_repaired_but_local_missing"
+  ],
+  "previous_handler_failed_missing_source_assertions": [
+    "missing_local_source",
+    "remote_repaired_but_local_missing"
+  ],
+  "linux_userns_restored": true,
+  "runtime_checks_passed": true,
+  "previous_downstream_started_with_missing_source": true,
+  "scope": "A real Git bundle, native Linux workspace, SQLite Engine, and real gate MCP. The supplied fixture uses only local repositories.",
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52581482453/job/162699255570"
+}

@@ -5,6 +5,8 @@ package gitcredentialstore
 import (
 	"context"
 	"errors"
+
+	"agentflow/internal/domain"
 )
 
 var (
@@ -13,6 +15,17 @@ var (
 	ErrHTTPHostExists  = errors.New("platform Git HTTP host authorization already exists")
 	ErrHTTPHostChanged = errors.New("platform Git HTTP host authorization changed")
 )
+
+type PersonalSSHKeys interface {
+	GitSSHKeyDescriptions(int64) ([]domain.GitSSHKey, error)
+	SaveGitSSHKey(userID int64, existingID, host, name, privateKey string) error
+	DeleteGitSSHKey(userID int64, id string) error
+}
+
+type SSHExecutionKeys interface {
+	GitSSHKeysByHost(int64) map[string]string
+	GitSSHKeysForRemotes(int64, []string) map[string]string
+}
 
 // SSHHost stores platform-wide trust for one SSH host and port. Revision is
 // opaque and can be blank on an older row.

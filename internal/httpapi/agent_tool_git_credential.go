@@ -15,6 +15,7 @@ import (
 
 	"agentflow/internal/accountstore"
 	"agentflow/internal/domain"
+	"agentflow/internal/gitcredentialstore"
 	"agentflow/internal/gitegress"
 	"agentflow/internal/gitwork"
 )
@@ -139,6 +140,29 @@ func (d deps) workspaceGitHTTPHosts(ctx context.Context, userID int64) map[strin
 		}
 	}
 	return hosts
+}
+
+func (d deps) workspaceGitSSHHosts(userID int64) map[string]string {
+	if keys, ok := d.accountStorage().(gitcredentialstore.SSHExecutionKeys); ok {
+		return keys.GitSSHKeysByHost(userID)
+	}
+	return nil
+}
+
+func (d deps) executionGitSSHKeys(userID int64, remotes []string) map[string]string {
+	if keys, ok := d.accountStorage().(gitcredentialstore.SSHExecutionKeys); ok {
+		return keys.GitSSHKeysForRemotes(userID, remotes)
+	}
+	return nil
+}
+
+func (d deps) executionGitHTTPCredentials(ctx context.Context, userID int64) map[string]domain.GitHTTPExecutionCredential {
+	if accounts, ok := d.accountStorage().(interface {
+		GitHTTPCredentialSecrets(context.Context, int64) map[string]domain.GitHTTPExecutionCredential
+	}); ok {
+		return accounts.GitHTTPCredentialSecrets(ctx, userID)
+	}
+	return nil
 }
 
 func (d deps) gitHTTPSHostLookup() gitegress.HTTPSHostLookup {

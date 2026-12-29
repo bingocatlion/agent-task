@@ -342,7 +342,7 @@ func (h *streamHandlers) prepareClarifyRepo(ctx context.Context, repo domain.Rep
 	cacheKey := repo.ID + "\x00" + resolvedBranch
 	ssh := repo.Provider == domain.RepositoryProviderSSH
 	if ssh {
-		keys := h.repo.GitSSHKeysForRemotes(responsibleUserID, []string{repo.CloneURL})
+		keys := h.executionGitSSHKeys(responsibleUserID, []string{repo.CloneURL})
 		key := keys[repo.CloneURL]
 		if key == "" {
 			return "", false, gitwork.ErrSSHKeyRequired.Error()
@@ -725,7 +725,7 @@ func (h *streamHandlers) executeClarify(ctx context.Context, issue domain.Issue,
 	if useCodeBuddy {
 		credentials = runtime.RunCredentials{
 			CodeBuddy:          runtime.CodeBuddyUserCredential(responsible),
-			GitHTTPCredentials: h.repo.GitHTTPCredentialSecrets(ctx, responsible.ID),
+			GitHTTPCredentials: h.executionGitHTTPCredentials(ctx, responsible.ID),
 		}
 	}
 	turnPrompt := userMsg

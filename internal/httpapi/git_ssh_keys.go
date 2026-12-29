@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"agentflow/internal/apperr"
+	"agentflow/internal/gitcredentialstore"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
 
@@ -22,6 +24,11 @@ func (h *usersHandlers) gitSSHKeys(c *gin.Context) {
 	}
 	if user, ok := h.requestUser(c.Request, false); !ok || user.ID != id {
 		c.JSON(http.StatusForbidden, gin.H{"error": "只能管理当前登录用户的 Git SSH 密钥"})
+		return
+	}
+	store, ok := h.accountStorage().(gitcredentialstore.PersonalSSHKeys)
+	if !ok {
+		respond(c, apperr.New(apperr.Unavailable, "暂时无法读取或更新 Git SSH 密钥"))
 		return
 	}
 	switch c.Request.Method {
@@ -54,7 +61,7 @@ func (h *usersHandlers) gitSSHKeys(c *gin.Context) {
 				return
 			}
 		}
-		if err := h.repo.SaveGitSSHKey(id, input.ID, host, name, privateKey); err != nil {
+		if err := store.SaveGitSSHKey(id, input.ID, host, name, privateKey); err != nil {
 			if errors.Is(err, gitwork.ErrSSHKeyRequired) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "添加密钥时请粘贴私钥"})
 				return
@@ -71,12 +78,12 @@ func (h *usersHandlers) gitSSHKeys(c *gin.Context) {
 			return
 		}
 	case http.MethodDelete:
-		if err := h.repo.DeleteGitSSHKey(id, c.Param("keyID")); err != nil {
+		if err := store.DeleteGitSSHKey(id, c.Param("keyID")); err != nil {
 			respond(c, err)
 			return
 		}
 	}
-	keys, err := h.repo.GitSSHKeyDescriptions(id)
+	keys, err := store.GitSSHKeyDescriptions(id)
 	if err != nil {
 		respond(c, err)
 		return

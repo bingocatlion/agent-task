@@ -17,6 +17,7 @@ import (
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/gitwork"
 	"agentflow/internal/notification"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
@@ -96,6 +97,10 @@ func testPersonalGitCredentialsUseSelectedStorage(t *testing.T, selected *repo.S
 		workspace, ok := d.workspaceGitHTTPCredential(t.Context(), user.ID, host)
 		if !ok || workspace.Token != manualToken || d.assistantGitHubMCPToken(t.Context(), user.ID) != manualToken {
 			t.Fatal("the workspace or MCP read from a different credential source")
+		}
+		if runtimeCredentials := d.executionGitHTTPCredentials(t.Context(), user.ID); len(runtimeCredentials) != 1 ||
+			runtimeCredentials[host].Token != manualToken {
+			t.Fatal("the execution credential set did not use the selected account")
 		}
 		if hosts := d.workspaceGitHTTPHosts(t.Context(), user.ID); len(hosts) != 1 || hosts[host] != domain.GitPlatformGitHub {
 			t.Fatal("the workspace advertised a host outside the selected account")
@@ -217,6 +222,42 @@ func testPersonalGitCredentialsUseSelectedStorage(t *testing.T, selected *repo.S
 		}
 	})
 
+	t.Run("SSH keys use the selected account for settings and execution", func(t *testing.T) {
+		const route = "/api/users/4806/git-ssh-keys"
+		const remote = "ssh://git@git-ssh.example.test:2222/team/source.git"
+		remoteHost, err := gitwork.SSHHostScope(remote)
+		if err != nil {
+			t.Fatal(err)
+		}
+		primaryKey, _ := sshTestIdentity(t)
+		selectedKey, _ := sshTestIdentity(t)
+		if err := primary.SaveGitSSHKey(user.ID, "", remoteHost, "Primary SSH key", primaryKey); err != nil {
+			t.Fatal(err)
+		}
+		if listed := requestJSONAuthed[[]domain.GitSSHKey](t, router, user, http.MethodGet, route, nil, http.StatusOK); len(listed) != 0 {
+			t.Fatal("the selected account received a primary SSH key description")
+		}
+		saved := requestJSONAuthed[[]map[string]string](t, router, user, http.MethodPut, route,
+			map[string]string{"host": remote, "name": "Selected SSH key", "privateKey": selectedKey}, http.StatusOK)
+		if len(saved) != 1 || saved[0]["name"] != "Selected SSH key" || saved[0]["host"] != remoteHost || len(saved[0]) != 3 {
+			t.Fatal("the response did not contain only the selected SSH key description")
+		}
+		d := deps{repo: primary, accountStore: selected.UsersRepo}
+		selectedMaterial, err := gitwork.NormalizeSSHPrivateKey(selectedKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.workspaceGitSSHHosts(user.ID)[remoteHost] != selectedMaterial ||
+			d.executionGitSSHKeys(user.ID, []string{remote})[remote] != selectedMaterial {
+			t.Fatal("workspace or execution received SSH key material outside the selected account")
+		}
+		requestJSONAuthed[[]domain.GitSSHKey](t, router, user, http.MethodDelete, route+"/"+saved[0]["id"], nil, http.StatusOK)
+		if d.executionGitSSHKeys(user.ID, []string{remote})[remote] != "" ||
+			primary.GitSSHKeysForRemotes(user.ID, []string{remote})[remote] != primaryKey {
+			t.Fatal("removing the selected key touched or reused the primary key")
+		}
+	})
+
 	t.Run("an account-only store does not fall back to primary credentials", func(t *testing.T) {
 		d := deps{repo: primary, accountStore: struct{ accountstore.Store }{selected.UsersRepo}}
 		if d.personalGitHTTPStorage() != nil {
@@ -227,6 +268,9 @@ func testPersonalGitCredentialsUseSelectedStorage(t *testing.T, selected *repo.S
 		}
 		if len(d.workspaceGitHTTPHosts(t.Context(), user.ID)) != 0 {
 			t.Fatal("an account-only adapter advertised primary credential hosts")
+		}
+		if len(d.workspaceGitSSHHosts(user.ID)) != 0 {
+			t.Fatal("an account-only adapter returned primary SSH keys")
 		}
 	})
 }

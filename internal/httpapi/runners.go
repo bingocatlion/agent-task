@@ -1279,7 +1279,7 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 			}
 		}
 		if h.repo != nil && task.Invocation != nil && task.Invocation.GitSSHUserID > 0 && runner.SupportsGitSSH() && len(task.Invocation.GitSSHRemotes()) > 0 {
-			task.Invocation.GitSSHKeys = h.repo.GitSSHKeysForRemotes(task.Invocation.GitSSHUserID, task.Invocation.GitSSHRemotes())
+			task.Invocation.GitSSHKeys = h.executionGitSSHKeys(task.Invocation.GitSSHUserID, task.Invocation.GitSSHRemotes())
 			if input.SupportsGitSSHKnownHosts {
 				ctx := gitwork.WithSSHKnownHostsLookup(c.Request.Context(), h.repo.PlatformSSHKnownHosts)
 				task.GitSSHKnownHosts = gitwork.SSHKnownHostsForKeys(ctx, task.Invocation.GitSSHKeys)
@@ -1288,7 +1288,7 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 			c.Header("Cache-Control", "no-store")
 		}
 		if h.repo != nil && task.Invocation != nil && task.Invocation.GitHTTPUserID > 0 && runner.SupportsGitHTTP() {
-			credentials := h.repo.GitHTTPCredentialSecrets(c.Request.Context(), task.Invocation.GitHTTPUserID)
+			credentials := h.executionGitHTTPCredentials(c.Request.Context(), task.Invocation.GitHTTPUserID)
 			task.Invocation.GitHTTPCredentials = runner.FilterGitHTTPCredentials(credentials)
 			task.Invocation.GitHTTPUserID = 0
 			c.Header("Cache-Control", "no-store")

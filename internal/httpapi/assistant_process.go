@@ -624,9 +624,7 @@ func (h *assistantHandlers) bindWorkspaceGit(ctx context.Context, s *AgentToolSe
 	if !found {
 		return runtime.WithCommandEnvironment(command, gitEnvironment), credentials
 	}
-	if h.repo != nil {
-		credentials.GitSSHHostKeys = h.repo.GitSSHKeysByHost(user.ID)
-	}
+	credentials.GitSSHHostKeys = h.workspaceGitSSHHosts(user.ID)
 	hosts := h.workspaceGitHTTPHosts(ctx, user.ID)
 	if name, email := h.resolveWorkspaceGitIdentity(ctx, user, s.ProjectID, hosts); name != "" && email != "" {
 		credentials.GitUserName = name

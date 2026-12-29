@@ -236,7 +236,7 @@ func testScyllaExecutionBinaryNativeWorkspace(t *testing.T, peer, rework bool) {
 		}
 		call(workspaceAPI, http.MethodPost, checkpoint, nil, owner, http.StatusOK, nil)
 		replacement, ok, err := runs.ReadNativeWorkspaceCheckpoint(ctx, run.ID)
-		if err != nil || !ok || replacement.Status != "saved" || replacement.Archive == nil || replacement.Archive.ID == stored.Archive.ID || replacement.Generation <= stored.Generation || replacement.Archive.SHA256 == stored.Archive.SHA256 {
+		if err != nil || !ok || replacement.Status != "saved" || replacement.SavedAt == nil || replacement.Archive == nil || replacement.Archive.ID == stored.Archive.ID || replacement.Generation <= stored.Generation || replacement.Archive.SHA256 == stored.Archive.SHA256 {
 			t.Fatalf("missing successor checkpoint %v", err)
 		}
 		stored = replacement
@@ -258,25 +258,47 @@ func testScyllaExecutionBinaryNativeWorkspace(t *testing.T, peer, rework bool) {
 	if !shared.Restorable {
 		t.Fatalf("verified cleanup did not make the snapshot restorable: %+v", shared)
 	}
+	var readiness struct {
+		Available         bool
+		ReadOnly          bool
+		Restorable        bool
+		CheckpointSavedAt *time.Time
+	}
+	call(workspaceAPI, http.MethodGet, path+"/workspace", nil, viewer, http.StatusOK, &readiness)
+	if readiness.Available || !readiness.ReadOnly || !readiness.Restorable || readiness.CheckpointSavedAt == nil || !readiness.CheckpointSavedAt.Equal(*stored.SavedAt) {
+		t.Fatalf("the archived workspace must report the original checkpoint before restore: %+v", readiness)
+	}
+	call(workspaceAPI, http.MethodGet, path+"/workspace/file?path="+file, nil, viewer, http.StatusConflict, nil)
 	call(workspaceAPI, http.MethodPost, restore, nil, viewer, http.StatusForbidden, nil)
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, workspaceAPI+restore, nil)
-	if err != nil {
-		t.Fatal(err)
+	if rework {
+		var restored struct {
+			Restored         bool
+			WorkspaceRestore scylladb.NativeWorkspaceCheckpoint
+		}
+		call(workspaceAPI, http.MethodPost, restore, nil, owner, http.StatusOK, &restored)
+		if !restored.Restored || restored.WorkspaceRestore.Status != "ready" || restored.WorkspaceRestore.RestoredAt == nil {
+			t.Fatalf("synchronous restore did not acknowledge the committed restore receipt: %+v", restored)
+		}
+	} else {
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, workspaceAPI+restore, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Origin", workspaceAPI)
+		request.Header.Set("Prefer", "respond-async")
+		request.AddCookie(owner)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var accepted struct{ WorkspaceRestore domain.WorkspaceRestoreStatus }
+		err = json.NewDecoder(response.Body).Decode(&accepted)
+		_ = response.Body.Close()
+		if err != nil || response.StatusCode != http.StatusAccepted || response.Header.Get("Preference-Applied") != "respond-async" || accepted.WorkspaceRestore.Status != "restoring" {
+			t.Fatalf("async restore response %d did not acknowledge the durable lease: %v", response.StatusCode, err)
+		}
 	}
-	request.Header.Set("Origin", workspaceAPI)
-	request.Header.Set("Prefer", "respond-async")
-	request.AddCookie(owner)
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var accepted struct{ WorkspaceRestore domain.WorkspaceRestoreStatus }
-	err = json.NewDecoder(response.Body).Decode(&accepted)
-	_ = response.Body.Close()
-	if err != nil || response.StatusCode != http.StatusAccepted || response.Header.Get("Preference-Applied") != "respond-async" || accepted.WorkspaceRestore.Status != "restoring" {
-		t.Fatalf("async restore response %d did not acknowledge the durable lease: %v", response.StatusCode, err)
-	}
-	awaitMongoWorkbench(t, ctx, "observer reads the completed original restore after HTTP acknowledgement", func() bool {
+	awaitMongoWorkbench(t, ctx, "observer reads the completed original restore", func() bool {
 		call(statusAPI, http.MethodGet, restore, nil, viewer, http.StatusOK, &shared)
 		if shared.Status == "failed" {
 			t.Fatalf("native restore failed: %s", shared.Error)
@@ -284,6 +306,14 @@ func testScyllaExecutionBinaryNativeWorkspace(t *testing.T, peer, rework bool) {
 		return shared.Status == "ready" && shared.RestoredAt != nil
 	})
 	call(workspaceAPI, http.MethodPost, restore, nil, owner, http.StatusOK, nil)
+	var ready struct {
+		ReadOnly          bool
+		CheckpointSavedAt *time.Time
+	}
+	call(workspaceAPI, http.MethodGet, path+"/workspace", nil, viewer, http.StatusOK, &ready)
+	if !ready.ReadOnly || ready.CheckpointSavedAt == nil || !ready.CheckpointSavedAt.Equal(*stored.SavedAt) {
+		t.Fatalf("restored workspace must stay read-only and identify its checkpoint: %+v", ready)
+	}
 	call(workspaceAPI, http.MethodGet, path+"/workspace/file?path="+file, nil, outsider, http.StatusForbidden, nil)
 	var read struct{ Content string }
 	call(workspaceAPI, http.MethodGet, path+"/workspace/file?path="+file, nil, viewer, http.StatusOK, &read)

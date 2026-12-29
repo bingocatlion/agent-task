@@ -135,9 +135,8 @@ jobs:
           EXECUTION_BACKEND: ${{ matrix.backend }}
           EXECUTION_PROFILE: ${{ matrix.profile }}
         run: |
-          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
-          rustup override set 1.98.1
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
           if [[ "$EXECUTION_BACKEND" == scylladb || "$EXECUTION_BACKEND" == relational-workbench || "$EXECUTION_PROFILE" == mongodb-child-authority || "$EXECUTION_PROFILE" == mongodb-http-* ]]; then
@@ -339,9 +338,8 @@ jobs:
           node-version: '22'
       - name: Build the embedded web assets for execution migration tests
         run: |
-          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
-          rustup override set 1.98.1
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
           make mantis-execution-web
@@ -482,10 +480,7 @@ jobs:
           node-version: '22'
       - run: python3 scripts/test-install.py -v
       - name: Install the execution SDK WASM toolchain
-        run: |
-          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
-          rustup override set 1.98.1
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+        run: bash scripts/install-ci-wasm-toolchain.sh
       - name: Build and test the chatbot frontend embedded by the platform binary
         run: bash scripts/build-chatbot.sh
       - name: Build the Mantis execution frontend embedded by the platform binary
@@ -1956,10 +1951,7 @@ jobs:
           fi
           echo "AGENTFLOW_ISOLATED_IMAGE=$sandbox_image" >> "$GITHUB_ENV"
       - name: Install the execution SDK WASM toolchain
-        run: |
-          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
-          rustup override set 1.98.1
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+        run: bash scripts/install-ci-wasm-toolchain.sh
       - name: Start clean local installation
         id: start-platform
         env:
@@ -2360,10 +2352,7 @@ jobs:
           npm ci --no-audit --no-fund
           bash ../scripts/install-playwright-deps.sh npx playwright
       - name: Install the execution SDK WASM toolchain
-        run: |
-          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
-          rustup override set 1.98.1
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+        run: bash scripts/install-ci-wasm-toolchain.sh
       - name: Build the Hub and registration web console
         run: make mantis-build MANTIS_OUT="$RUNNER_TEMP/mantis-registration"
       - name: Verify SQLite and PostgreSQL TLS registration

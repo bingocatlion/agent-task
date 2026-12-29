@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,8 @@ import (
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/gitcredentialstore"
+	"agentflow/internal/gitegress"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/notification"
 	"agentflow/internal/repo"
@@ -258,6 +262,47 @@ func testPersonalGitCredentialsUseSelectedStorage(t *testing.T, selected *repo.S
 		}
 	})
 
+	t.Run("workflow commit identity uses the selected HTTPS host authority", func(t *testing.T) {
+		const authority = "selected-commit-identity.example.test"
+		addresses := []netip.Addr{netip.MustParseAddr("192.0.2.21"), netip.MustParseAddr("192.0.2.22")}
+		for i, store := range []*repo.Store{primary, selected} {
+			if err := store.CreatePlatformGitHTTPSHost(t.Context(), &repo.PlatformGitHTTPSHost{
+				Host: authority, Platform: domain.GitPlatformGitLab, Addresses: addresses[i : i+1],
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/user" || r.Header.Get("PRIVATE-TOKEN") != manualToken {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte(`{"username":"selected","name":"Selected Identity","commit_email":"selected@example.test"}`))
+		}))
+		t.Cleanup(server.Close)
+		priorBase, priorClient := gitHostAPIBase, gitHostClient
+		t.Cleanup(func() { gitHostAPIBase, gitHostClient = priorBase, priorClient })
+		gitHostAPIBase = func(domain.GitHTTPCredential) string { return server.URL }
+		gitHostClient = func(lookup gitegress.HTTPSHostLookup) *http.Client {
+			approved, err := lookup(t.Context(), authority)
+			if err != nil || !slices.Equal(approved, addresses[1:]) {
+				t.Fatalf("workflow commit identity used the wrong host authority: %v (%v)", approved, err)
+			}
+			return server.Client()
+		}
+		execution := engine.New(primary, runtime.NewManager(t.TempDir()))
+		_, bg := NewWithNotificationsAndBackground(t.Context(), primary, execution, nil, "", "", notification.New(primary), BackgroundOptions{
+			ExecutionStorage: ExecutionHTTPStorage{Accounts: selected.UsersRepo, GitHTTPS: selectedCommitIdentityHosts{store: selected}},
+		})
+		t.Cleanup(bg.Stop)
+		name, email := execution.ResolveGitCommitIdentity(t.Context(), user.ID, domain.GitHTTPCredentialSecret{
+			GitHTTPCredential: domain.GitHTTPCredential{Host: authority, Platform: domain.GitPlatformGitLab}, Token: manualToken,
+		})
+		if name != "Selected Identity" || email != "selected@example.test" {
+			t.Fatalf("workflow commit identity = %q <%s>", name, email)
+		}
+	})
+
 	t.Run("an account-only store does not fall back to primary credentials", func(t *testing.T) {
 		d := deps{repo: primary, accountStore: struct{ accountstore.Store }{selected.UsersRepo}}
 		if d.personalGitHTTPStorage() != nil {
@@ -273,4 +318,13 @@ func testPersonalGitCredentialsUseSelectedStorage(t *testing.T, selected *repo.S
 			t.Fatal("an account-only adapter returned primary SSH keys")
 		}
 	})
+}
+
+type selectedCommitIdentityHosts struct {
+	gitcredentialstore.Store
+	store *repo.Store
+}
+
+func (h selectedCommitIdentityHosts) PlatformGitHTTPSAddresses(ctx context.Context, target string) ([]netip.Addr, error) {
+	return h.store.PlatformGitHTTPSAddresses(ctx, target)
 }

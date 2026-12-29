@@ -1,0 +1,22 @@
+{
+  "tested_source": "06f63721654141118b0e5bbdb99413b49230acd2",
+  "baseline_source": "cc9a78968fce28528db5923b330ff8f6c02f249c",
+  "run": 52475570792,
+  "sha256": "878e63b8449292274c55ae03f91f271b33f408a390ad93e3a160cc0a0181d28b",
+  "test_roots": [
+    "TestCLIMaintenanceKeepsAcceptedUpdateAcrossStatusRequests",
+    "TestGitDistributionRetriesWithoutPublishingIncompleteHelpers",
+    "TestNativeGitDistributionPreservesOlderWorkspaceSnapshot",
+    "TestRunnerUpdateInspectionDoesNotDownloadOrOverrideLocalPolicy"
+  ],
+  "passed_test_events": 8,
+  "additional_statements_against_baseline": 33,
+  "files": {
+    "agentflow/internal/runner/maintenance.go": 30,
+    "agentflow/internal/runtime/git_workspace_tools.go": 3
+  },
+  "workflow_commit": "a735c7bc8b1c43ea2452d56490dc675362796427",
+  "artifact_id": 18124264595,
+  "comparison_scope": "unchanged production source in Runner and runtime",
+  "official_merge_coverage": false
+}

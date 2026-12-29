@@ -1364,6 +1364,8 @@ jobs:
               for name in ("concurrent_same_key", "concurrent_same_key/source", "concurrent_same_key/peer")
           }:
               sys.exit("Native ScyllaDB dispatch did not verify both APIs and the original request key.")
+          if scenario == "issue-dispatch" and verdict.get("preflight_rejections_preserve_key") != {"run": 1, "pass": 1}:
+              sys.exit("Native ScyllaDB dispatch did not verify rejected requests preserved the original request key.")
           if scenario.startswith("issue-"):
               metrics = json.loads((evidence / "coverage-summary.json").read_text())
               if (metrics.get("scenario") != scenario or metrics.get("builds_with_counters", 0) < 2

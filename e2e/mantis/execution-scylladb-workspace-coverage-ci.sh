@@ -154,7 +154,7 @@ if mode == "insight-boundary":
     )})
 if mode == "issue-dispatch":
     cases.update({selector + "/" + suffix: Counter() for suffix in (
-        "concurrent_same_key", "concurrent_same_key/source", "concurrent_same_key/peer",
+        "preflight_rejections_preserve_key", "concurrent_same_key", "concurrent_same_key/source", "concurrent_same_key/peer",
     )})
 if mode == "hub-approval":
     direct = "TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask"
@@ -267,7 +267,8 @@ if mode == "issue-dispatch":
         {"location": location, "code": code} for location, code in sorted(run_detail_failures)
     ] if not passed else []
     report["concurrent_api_cases"] = {key.removeprefix(selector + "/"): dict(events)
-                                     for key, events in cases.items() if key != selector}
+                                     for key, events in cases.items() if key.startswith(selector + "/concurrent_same_key")}
+    report["preflight_rejections_preserve_key"] = dict(cases[selector + "/preflight_rejections_preserve_key"])
 if mode == "hub-approval":
     report["hub_cases"] = {name: dict(events) for name, events in cases.items()}
     report["hub_approval_receipts"] = dict(approvals)

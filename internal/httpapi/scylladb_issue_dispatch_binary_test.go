@@ -122,6 +122,44 @@ func TestScyllaExecutionBinaryDispatchesAndApprovesOriginalIssueTask(t *testing.
 	call(peer, http.MethodPost, dispatchPath, request, viewer, http.StatusForbidden, nil)
 	call(peer, http.MethodPost, dispatchPath, request, outsider, http.StatusForbidden, nil)
 	call(peer, http.MethodGet, issuePath+"/runs", nil, outsider, http.StatusForbidden, nil)
+	if !t.Run("preflight_rejections_preserve_key", func(t *testing.T) {
+		call := mongoExecutionHTTPCall(t, ctx)
+		var before struct{ Issue issueDeletionView }
+		call(peer, http.MethodGet, issuePath, nil, viewer, http.StatusOK, &before)
+		const draftID = "scylla-issue-unpublished"
+		call(base, http.MethodPut, "/api/workflows", domain.WorkflowDefinition{ID: draftID, Name: "Unpublished Issue workflow",
+			ProjectID: projectID, SandboxProfileID: sandboxID,
+			Nodes: []domain.WorkflowNode{{ID: "gate", Name: "Approval", Type: "approval"}},
+		}, owner, http.StatusOK, nil)
+		for _, rejection := range []struct {
+			path, workflow, runner string
+			rerun                  bool
+			status                 int
+			code                   string
+		}{
+			{dispatchPath, workflowID, "", false, http.StatusBadRequest, ""},
+			{"/api/issues/absent-native-issue/dispatch", workflowID, runnerID, false, http.StatusNotFound, ""},
+			{dispatchPath, "absent-native-workflow", runnerID, false, http.StatusBadRequest, ""},
+			{dispatchPath, workflowID, "absent-native-runner", false, http.StatusForbidden, "runner_denied"},
+			{dispatchPath, draftID, runnerID, false, http.StatusConflict, "workflow_unpublished"},
+			{dispatchPath, workflowID, runnerID, true, http.StatusConflict, "issue_dispatch_conflict"},
+		} {
+			var response struct{ Code string }
+			call(peer, http.MethodPost, rejection.path, map[string]any{"workflowId": rejection.workflow,
+				"runnerId": rejection.runner, "dispatchKey": dispatchKey, "rerun": rejection.rerun}, member, rejection.status, &response)
+			if response.Code != rejection.code {
+				t.Fatalf("dispatch preflight for %s with workflow %s and Runner %s returned code %q, want %q",
+					rejection.path, rejection.workflow, rejection.runner, response.Code, rejection.code)
+			}
+		}
+		var current struct{ Issue issueDeletionView }
+		call(peer, http.MethodGet, issuePath, nil, viewer, http.StatusOK, &current)
+		if current.Issue.LatestTaskID != "" || current.Issue.Status != "todo" || !reflect.DeepEqual(current.Issue.Operations, before.Issue.Operations) {
+			t.Fatalf("rejected preflight changed the original Issue: %+v", current.Issue)
+		}
+	}) {
+		t.FailNow()
+	}
 	var listed []domain.Run
 	call(peer, http.MethodGet, issuePath+"/runs", nil, viewer, http.StatusOK, &listed)
 	if len(listed) != 0 {

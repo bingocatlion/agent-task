@@ -1,0 +1,21 @@
+{
+  "run": 52570430519,
+  "job": 162660779823,
+  "source_commit": "29fef8f44f723dcd81bfe3995e1d2991aba1268a",
+  "source_tree": "8ee2550a6d483eeb23c3b134a32dac2c1d2c379e",
+  "wrapper_commit": "4fb0cb5c9f00f7ea4e1c2920e632816b0f852815",
+  "artifact": 18165432705,
+  "artifact_digest": "sha256:8fed00a10ed96d70fc2c0db2656df479c1d17925cb2a55ad7db0bdb75d1b51ec",
+  "scylla_image": "scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682",
+  "verified_case_counts": {
+    "tests.jsonl": 3,
+    "store.jsonl": 1
+  },
+  "previous_handler_reproduced": true,
+  "fixture_cleanup_verified": true,
+  "unchanged_source_coverage_comparison": {
+    "baseline_source": "017ce65f5f0840dfcccac36821c71cad853484ac",
+    "additional_matched_unchanged_statements": 0,
+    "statements_by_file": {}
+  }
+}

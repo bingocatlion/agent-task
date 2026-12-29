@@ -220,8 +220,15 @@ elif shard == "business-domains":
         "TestScyllaExecutionInsightSourceHistoryProvesScopedSequenceCoverage",
         "TestScyllaExecutionInsightProjectHistoryVerifiesRosterAndEverySource",
     }
+elif shard == "http":
+    required = {
+        anchor,
+        "TestScyllaExecutionRunnerHTTPReclaimsAndRejectsOldSession",
+        "TestScyllaExecutionRunnerLongPollRechecksRotatedSession",
+        "TestScyllaExecutionRunnerReleasesUnissuedClaimAfterSessionRotation",
+    }
 else:
-    required = {anchor} if shard == "http" else set(storage_anchors.values())
+    required = set(storage_anchors.values())
 if focused:
     include = "^(" + "|".join(sorted(required)) + ")$"
 if shard in storage_anchors:
@@ -345,7 +352,7 @@ def report(event):
         if shard in native_mr_shards and (proof := native_mr_proof_marker.fullmatch(output)):
             native_mr_proof[root].add(proof[1])
     if action == "skip":
-        if root == anchor:
+        if root in required:
             events[root]["required_skip"] += 1
         else:
             optional_skips += 1
@@ -378,6 +385,8 @@ failed = [name for name in selected if events[name]["fail"]]
 historical_not_passed = sorted(name for name in selected_set & historical_catalog_tests if events[name]["pass"] != 1)
 anchor_passed = (events[anchor]["run"] == 1 and events[anchor]["pass"] == 1 and
                  not events[anchor]["fail"] and not events[anchor]["required_skip"])
+required_http_not_passed = sorted(name for name in required
+                                  if shard == "http" and (events[name]["pass"] != 1 or events[name]["required_skip"]))
 summary.update(
     phase="tests", go_exit=test_status, package_result=package_result,
     build_failure=build_failure, timeout=timeout_seen, timed_out_tests=sorted(timed_out),
@@ -385,7 +394,7 @@ summary.update(
     historical_catalog_tests_not_passed=historical_not_passed,
     failed_test_log_locations={name: sorted(log_locations[name]) for name in failed if log_locations[name]},
     keyspace_cleanup={name: sorted(keyspace_cleanup[name]) for name in selected if keyspace_cleanup[name]},
-    required_test_passed=anchor_passed,
+    required_test_passed=anchor_passed, required_http_tests_not_passed=required_http_not_passed,
     passed=sum(events[name]["pass"] for name in selected),
 )
 if shard in native_mr_shards:
@@ -396,13 +405,15 @@ if shard in lineage_shards:
     lineage_key = "native_mr_lineages" if shard == "native-mr-discovery" else "catalog_lineages"
     summary[lineage_key] = {name: dict(events) for name, events in catalog_lineages.items()}
 write_json("test-summary.json", summary)
-if test_status or package_result != "pass" or missing or failed or historical_not_passed or not anchor_passed or (focused and optional_skips):
+if test_status or package_result != "pass" or missing or failed or historical_not_passed or required_http_not_passed or not anchor_passed or (focused and optional_skips):
     if build_failure:
         print("Go reported a build failure. Diagnostics are in the private fixture logs.")
     elif not timeout_seen:
         print("The ScyllaDB shard did not complete successfully. Diagnostics are in the private fixture logs.")
     if not anchor_passed:
         print(f"Required real test did not run and pass without skips: {anchor}")
+    if required_http_not_passed:
+        print("Required ScyllaDB HTTP tests without a pass: " + ", ".join(required_http_not_passed))
     if historical_not_passed:
         print("Required historical catalog tests without a pass: " + ", ".join(historical_not_passed))
     sys.exit(test_status or 1)

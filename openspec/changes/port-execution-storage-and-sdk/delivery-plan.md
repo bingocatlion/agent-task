@@ -1427,7 +1427,7 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 `b7c3d215` 的 103 项上游作业均通过。独立复算整仓 Go 覆盖率为 84.4569%，命中 145,276 / 172,012 条，距固定门槛还差 591 条。`b71872ed` 的运行评分、问题归并和 ScyllaDB 启动配置专项通过。相同源码与上一整仓明细逐条对照，可确认新增 101 条命中。该轮核心 CI 的工作区测试夹具缺少账号记录。 [正式覆盖回执](mantis-platform-go-coverage-52443903414-receipt.json) [专项回执](mantis-sop-storage-focused-52450303050-receipt.json) [当前集成 CI](https://github.com/bingocatlion/agent-task/actions/runs/52451451962)
 
-`b71872ed` 的核心 CI 在工作区凭据测试失败。旧夹具只有凭据行，缺少对应账号。`e814ab8c` 补齐账号，复验正在运行。 [原失败作业](https://github.com/bingocatlion/agent-task/actions/runs/52451451962/job/162258302382) [整仓复验](https://github.com/bingocatlion/agent-task/actions/runs/52454784652)
+`b71872ed` 的核心 CI 在工作区凭据测试失败。旧夹具只有凭据行，缺少对应账号。`e814ab8c` 补齐账号，核心作业的普通 Go 测试与真实浏览器测试均通过。 [原失败作业](https://github.com/bingocatlion/agent-task/actions/runs/52451451962/job/162258302382) [核心作业](https://github.com/bingocatlion/agent-task/actions/runs/52454784652/job/162269229672) [整仓复验](https://github.com/bingocatlion/agent-task/actions/runs/52454784652)
 
 `5cc1aa56` 在 Linux AMD64 和 ARM64 均通过固定 WASM 工具链和内嵌前端构建。已核对两个归档及二进制哈希。 [双架构回执](mantis-pinned-wasm-52452516779-receipt.json) [构建记录](https://github.com/bingocatlion/agent-task/actions/runs/52452516779)
 

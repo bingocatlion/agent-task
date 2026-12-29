@@ -1,0 +1,41 @@
+{
+  "source_commit": "41112a07e1bba0661878413efabbaa166f324142",
+  "source_tree": "df953ef46d95cd546426d716fb630523dbf60a0e",
+  "wrapper_commit": "1a5687641fa4e7632ac2f1f78d0109d93fcfad9b",
+  "run": 52485679080,
+  "job": 162370935910,
+  "artifact_id": 18129632154,
+  "artifact_digest": "sha256:c4a3df6852882f47b9155829a445ffec302cdabb008b844df570706fce972e24",
+  "coverage_sha256": "18a8d561da2affd4c5f9d74a48f1aaf1b529db1becdded8683967ca21c51319b",
+  "rejected_requests": 6,
+  "preflight_and_concurrent_tests": {
+    "concurrent_same_key": {
+      "run": 1,
+      "pass": 1
+    },
+    "concurrent_same_key/source": {
+      "run": 1,
+      "pass": 1
+    },
+    "concurrent_same_key/peer": {
+      "run": 1,
+      "pass": 1
+    },
+    "preflight_rejections_preserve_key": {
+      "run": 1,
+      "pass": 1
+    }
+  },
+  "fixture_removed": true,
+  "native_userns_restored": true,
+  "native_binaries_with_counters": 2,
+  "counter_files": 5,
+  "comparison": {
+    "official_source": "288af9763ddcac0064b340071270a6d05714ac6b",
+    "additional_covered_statements_in_unchanged_sources": 7,
+    "files": {
+      "agentflow/internal/httpapi/issue_fixed_dispatch.go": 6,
+      "agentflow/internal/httpapi/run_dispatch.go": 1
+    }
+  }
+}

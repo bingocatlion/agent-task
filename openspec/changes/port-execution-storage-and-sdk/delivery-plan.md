@@ -1431,6 +1431,10 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 `5f251c93` 的 SQLite Hub 与真实 Runner 联调通过 8 项和 3 个子场景。验证派发、待审通知、回执丢失、失败、取消、迟到结果与重启恢复。与 `288af976` 的逐块明细比对，Runner 维护和 Docker 专项在未改动源码上去重新增 58 条。此次 Hub 联调覆盖的语句已存在于整仓基线。`b5f77860` 将 Hub 联调纳入整仓门槛。 [联调回执](mantis-hub-runner-lifecycle-52481443332-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52483744189) [同提交 Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52483858519)
 
+`b5f77860` 的 Linux amd64 Execution 和 Runner 制品已通过独立校验。核对了源码树、实际二进制、归档摘要和非插桩构建信息。新三机夹具已验证六张节点证书，并核对上一轮两库使用同一制品的回执。物理复验等待同提交整仓结果。 [制品回执](mantis-linux-amd64-build-52483858519-receipt.json) [构建 CI](https://github.com/bingocatlion/agent-task/actions/runs/52483858519)
+
+`41112a07` 在真 ScyllaDB 的两个 API 实例上验证六类拒绝请求，包括草稿 LOOP、无权限 Runner 和首次执行前请求重跑。被拒绝时原需求与派发键保持可用。后续并发派发取得同一 Task 和 Run，真实 Runner 执行并通过审批。夹具已清理。 [回执](mantis-scylla-issue-preflight-52485679080-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52485679080)
+
 `5f251c93` 的扩展 Docker 工作区套件通过 27 项。已核对原生与 Docker 的只读 Git 助手凭据隔离、容器清理和主机设置恢复。原始覆盖归档符合 Platform 的当前准入规则。 [完整回执](mantis-expanded-docker-workspace-52478357376-receipt.json) [真实 Docker CI](https://github.com/bingocatlion/agent-task/actions/runs/52478357376)
 
 真实 Docker 专项验证了只读 Git 助手、无 Git 镜像首次使用凭据、旧容器空闲后修复。三项通过并清理容器。相对 Runner 专项去重后新增 24 条命中。已加入 Docker 工作区门禁，等待整套复测。 [专项回执](mantis-docker-git-coverage-52476833589-receipt.json) [CI](https://github.com/bingocatlion/agent-task/actions/runs/52476833589)

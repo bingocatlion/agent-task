@@ -45,6 +45,9 @@ jobs:
           output="$RUNNER_TEMP/mantis-workspace-docker"
           mkdir -m 700 "$output"
           export AGENTFLOW_TEST_GIT_HELPERS_ROOT="$RUNNER_TEMP"
+          export AGENTFLOW_TEST_GIT_HELPERS_HOST
+          AGENTFLOW_TEST_GIT_HELPERS_HOST=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+          test -n "$AGENTFLOW_TEST_GIT_HELPERS_HOST"
           export AGENTFLOW_DOCKER_TEST_ROOT="$RUNNER_TEMP"
           docker ps -a --no-trunc --format '{{.ID}}' | sort > "$output/containers-before.txt"
           userns_key=kernel.apparmor_restrict_unprivileged_userns
@@ -80,7 +83,7 @@ jobs:
           grep -Fxq 2 "$output/cgroup-version.txt"
           status=0
           go test -mod=readonly -p=1 ./internal/engine ./internal/httpapi ./internal/runner ./internal/runtime -count=1 -timeout=7m -json \
-            -run '^(TestSOPReusesConversationCheckoutInDocker|TestWorkspacePreparationRefreshesIdleLegacyDocker|TestSOPReusesRunnerConversationCheckoutInDocker|TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount|TestWorkspaceTerminalDockerBashPromptAndTabCompletion|TestWorkspaceTerminalDockerRealPTY|TestDockerSandboxResourceLimitsOnLiveDaemon|TestConversationWorkspaceOpenPreparesRunnerBeforeListing|TestConversationWorkspaceOpensBindsAndIsReused|TestDeletingConversationRemovesItsWorkspace|TestPersonalWorkspaceDockerWritesAndPublishes|TestRoleDeliverablesAreCollectedWhenTheDispatchEnds|TestDockerWorkspacePreviewServiceOutlivesConversation|TestDockerWorkspaceScriptsAndAgentsShareEnvironment|TestDockerWorkspaceRecreatesLegacyMaskedContainer|TestDockerWorkspaceRecoversExternallyStoppedOrRemovedContainer|TestDockerWorkspaceScriptPreservesNonRootUser|TestDockerSOPUsesCLIExecutableByTaskUser|TestRunnerDockerWorkspaceControlsPreviewService|TestRunnerWorkspacePreviewRequiresReusableFrozenSandbox|TestPrepareRepositoryRetainsCreatedWorkBranch|TestAntigravityRunnerLoginReusesAgentPrivateHome|TestManagedLoginRuntimePaths|TestDockerSandboxNativeOwner)$' \
+            -run '^(TestSOPReusesConversationCheckoutInDocker|TestWorkspacePreparationRefreshesIdleLegacyDocker|TestSOPReusesRunnerConversationCheckoutInDocker|TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount|TestWorkspaceTerminalDockerBashPromptAndTabCompletion|TestWorkspaceTerminalDockerRealPTY|TestDockerSandboxResourceLimitsOnLiveDaemon|TestConversationWorkspaceOpenPreparesRunnerBeforeListing|TestConversationWorkspaceOpensBindsAndIsReused|TestDeletingConversationRemovesItsWorkspace|TestPersonalWorkspaceDockerWritesAndPublishes|TestRoleDeliverablesAreCollectedWhenTheDispatchEnds|TestDockerWorkspacePreviewServiceOutlivesConversation|TestDockerWorkspaceScriptsAndAgentsShareEnvironment|TestDockerWorkspaceRecreatesLegacyMaskedContainer|TestDockerWorkspaceRecoversExternallyStoppedOrRemovedContainer|TestDockerWorkspaceScriptPreservesNonRootUser|TestDockerSOPUsesCLIExecutableByTaskUser|TestRunnerDockerWorkspaceControlsPreviewService|TestRunnerWorkspacePreviewRequiresReusableFrozenSandbox|TestPrepareRepositoryRetainsCreatedWorkBranch|TestAntigravityRunnerLoginReusesAgentPrivateHome|TestManagedLoginRuntimePaths|TestDockerSandboxNativeOwner|TestSharedWorkspaceGitHelpersReadOnly|TestDockerScriptWithGitCredentialOnImageWithoutGit|TestDockerGitToolsRefreshAfterLegacyContainerBecomesIdle)$' \
             -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$output/docker-workspace.cover" >"$output/tests.jsonl" || status=$?
           python3 -B - "$output" "$status" <<'PYTHON'
           from collections import Counter
@@ -108,7 +111,10 @@ jobs:
                   "TestPrepareRepositoryRetainsCreatedWorkBranch",
               },
               "agentflow/internal/runtime": {
+                  "TestDockerGitToolsRefreshAfterLegacyContainerBecomesIdle",
                   "TestDockerSandboxResourceLimitsOnLiveDaemon",
+                  "TestDockerScriptWithGitCredentialOnImageWithoutGit",
+                  "TestSharedWorkspaceGitHelpersReadOnly",
                   "TestWorkspaceTerminalDockerBashPromptAndTabCompletion",
                   "TestWorkspaceTerminalDockerRealPTY",
                   "TestDockerWorkspacePreviewServiceOutlivesConversation",
@@ -129,6 +135,8 @@ jobs:
               for driver in ("native", "docker")
               for mode in ("conversation", "sop")
           }
+          git_helper_paths = {f"TestSharedWorkspaceGitHelpersReadOnly/{driver}": Counter() for driver in ("docker", "native")}
+          required_paths = {**login_paths, **git_helper_paths}
           packages = {pkg: Counter() for pkg in spec}
           skips = []
           for line in (root / "tests.jsonl").open():
@@ -139,10 +147,10 @@ jobs:
                   continue
               if case in spec[pkg] and action in ("run", "pass", "fail", "skip"):
                   cases[case][action] += 1
-              if pkg == "agentflow/internal/runtime" and case and case.startswith("TestManagedLoginRuntimePaths/"):
-                  assert case in login_paths, case
+              if pkg == "agentflow/internal/runtime" and case and case.startswith(("TestManagedLoginRuntimePaths/", "TestSharedWorkspaceGitHelpersReadOnly/")):
+                  assert case in required_paths, case
                   if action in ("run", "pass", "fail", "skip"):
-                      login_paths[case][action] += 1
+                      required_paths[case][action] += 1
               if case is None and action in ("pass", "fail", "skip"):
                   packages[pkg][action] += 1
               if case and action == "skip":
@@ -150,11 +158,12 @@ jobs:
           print(json.dumps({"cases": cases, "login_paths": login_paths, "skips": skips}))
           assert sys.argv[2] == "0" and not skips
           assert all(count == {"run": 1, "pass": 1} for count in cases.values())
-          assert all(count == {"run": 1, "pass": 1} for count in login_paths.values())
+          assert all(count == {"run": 1, "pass": 1} for count in required_paths.values())
           assert all(count == {"pass": 1} for count in packages.values())
           profile = root / "docker-workspace.cover"
           proof = {"source_commit": os.environ["CANDIDATE"], "cases": sorted(cases),
                    "managed_login_paths": sorted(login_paths),
+                   "git_helper_paths": sorted(git_helper_paths),
                    "coverage_sha256": sha256(profile.read_bytes()).hexdigest(), "status": "passed"}
           (root / "docker-workspace-proof.json").write_text(json.dumps(proof, indent=2) + "\n")
           PYTHON

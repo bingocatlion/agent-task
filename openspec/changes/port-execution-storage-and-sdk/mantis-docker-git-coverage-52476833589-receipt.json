@@ -1,0 +1,22 @@
+{
+  "tested_source": "06f63721654141118b0e5bbdb99413b49230acd2",
+  "baseline_source": "cc9a78968fce28528db5923b330ff8f6c02f249c",
+  "workflow_commit": "972d13fe1ec81fcfe70aeb965cd688db309a3f3b",
+  "run": 52476833589,
+  "artifact_id": 18126495744,
+  "artifact_sha256": "bc9f990abbec9c072b9173dc73d4f62fcb3b1404dc14628e44bf6feef62a6896",
+  "passed": [
+    "TestDockerGitToolsRefreshAfterLegacyContainerBecomesIdle",
+    "TestDockerScriptWithGitCredentialOnImageWithoutGit",
+    "TestSharedWorkspaceGitHelpersReadOnly",
+    "TestSharedWorkspaceGitHelpersReadOnly/docker"
+  ],
+  "hosted_isolated_docker": true,
+  "containers_cleaned": true,
+  "additional_statements_against_baseline": 24,
+  "additional_statements_after_runner_regressions": 24,
+  "files": {
+    "agentflow/internal/runtime/git_workspace_tools.go": 18,
+    "agentflow/internal/runtime/sandbox_docker.go": 6
+  }
+}

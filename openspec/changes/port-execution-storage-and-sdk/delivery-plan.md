@@ -1425,6 +1425,8 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 ### 4.3 整仓与专项 Go 覆盖复验
 
+真实 Docker 专项验证了只读 Git 助手、无 Git 镜像首次使用凭据、旧容器空闲后修复。三项通过并清理容器。相对 Runner 专项去重后新增 24 条命中。已加入 Docker 工作区门禁，等待整套复测。 [专项回执](mantis-docker-git-coverage-52476833589-receipt.json) [CI](https://github.com/bingocatlion/agent-task/actions/runs/52476833589)
+
 `06f63721` 的 Runner 更新和 Git 助手专项四个用例均通过，含八个测试事件。对照 `cc9a7896` 的不变源码，专项新增 33 条语句命中。整仓覆盖率仍以同提交 Platform 汇总为准。 [专项回执](mantis-runner-git-coverage-52475570792-receipt.json) [CI](https://github.com/bingocatlion/agent-task/actions/runs/52475570792)
 
 `cc9a7896` 的 103 项前置作业通过，覆盖率汇总已产出归档。独立复算为 84.5741%（145,591 / 172,146），距 84.8% 门槛还差 389 条。 [整仓覆盖回执](mantis-platform-go-coverage-52467208212-receipt.json) [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52467208212/job/162329083907)

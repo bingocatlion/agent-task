@@ -924,15 +924,18 @@ jobs:
             .cases == [
               "TestAntigravityRunnerLoginReusesAgentPrivateHome", "TestConversationWorkspaceOpenPreparesRunnerBeforeListing",
               "TestConversationWorkspaceOpensBindsAndIsReused", "TestDeletingConversationRemovesItsWorkspace",
+              "TestDockerGitToolsRefreshAfterLegacyContainerBecomesIdle",
               "TestDockerSOPUsesCLIExecutableByTaskUser", "TestDockerSandboxNativeOwner", "TestDockerSandboxResourceLimitsOnLiveDaemon",
+              "TestDockerScriptWithGitCredentialOnImageWithoutGit",
               "TestDockerWorkspacePreviewServiceOutlivesConversation", "TestDockerWorkspaceRecoversExternallyStoppedOrRemovedContainer",
               "TestDockerWorkspaceRecreatesLegacyMaskedContainer", "TestDockerWorkspaceScriptPreservesNonRootUser",
               "TestDockerWorkspaceScriptsAndAgentsShareEnvironment", "TestManagedLoginRuntimePaths", "TestPersonalWorkspaceDockerWritesAndPublishes",
               "TestPrepareRepositoryRetainsCreatedWorkBranch", "TestRoleDeliverablesAreCollectedWhenTheDispatchEnds",
               "TestRunnerDockerWorkspaceControlsPreviewService", "TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount",
               "TestRunnerWorkspacePreviewRequiresReusableFrozenSandbox", "TestSOPReusesConversationCheckoutInDocker",
-              "TestSOPReusesRunnerConversationCheckoutInDocker", "TestWorkspacePreparationRefreshesIdleLegacyDocker",
+              "TestSOPReusesRunnerConversationCheckoutInDocker", "TestSharedWorkspaceGitHelpersReadOnly", "TestWorkspacePreparationRefreshesIdleLegacyDocker",
               "TestWorkspaceTerminalDockerBashPromptAndTabCompletion", "TestWorkspaceTerminalDockerRealPTY"] and
+            .git_helper_paths == ["TestSharedWorkspaceGitHelpersReadOnly/docker", "TestSharedWorkspaceGitHelpersReadOnly/native"] and
             .managed_login_paths == [
               "TestManagedLoginRuntimePaths/claude-code/docker/conversation", "TestManagedLoginRuntimePaths/claude-code/docker/sop",
               "TestManagedLoginRuntimePaths/claude-code/native/conversation", "TestManagedLoginRuntimePaths/claude-code/native/sop",

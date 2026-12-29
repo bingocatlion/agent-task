@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - `017ce65f` 的 103 项前置作业全部通过。整仓原始覆盖归档经逐块复算为 84.6560%（145,847 / 172,282），距 84.8% 门槛还差 249 条语句。较上一轮缺口缩小 64 条。Linux amd64 Execution 和 Runner 制品通过独立校验。该提交的物理容量复验尚未执行。 [整仓回执](mantis-platform-go-coverage-52553867186-receipt.json) [Linux 制品回执](mantis-linux-amd64-build-52553866818-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52553867186)
   - MySQL 8.4.13 的完整适配器复验通过。已核对 48 项既有仓储合同、19 项应用仓储、21 项应用 HTTP 和 4 项引擎测试。新纳入的 7 项工作区用例均在完整适配器中通过。独立核对了应用测试清单、合并覆盖摘要、两个夹具清理和主机配置恢复。 [MySQL 适配器回执](mantis-mysql-adapter-52543239750-receipt.json)
   - SQLite 与 MongoDB 8.0.32 的通知目录恢复用例分别通过 4 和 21 个测试事件，无跳过。目录读取失败返回可重试的 503，Bot 确认缺失时返回 404。恢复后，同一个 Hub 事件只生成一份投递回执。MongoDB 固定执行保留原已发送回执及代次。首轮专项因新增子用例未登记被门禁拒绝，后续补齐清单及固定执行夹具。 [通知恢复回执](mantis-notification-catalog-outage-52544027767-receipt.json)
   - `38ab7f82` 在渠道校验后、保存 Bot 配置前复核选定项目的成员和管理权限。MongoDB 真库验证成员降为只读后无法新建 Bot，维护者降为成员后无法轮换他人的凭据。两次拒绝均保留原配置、凭据和版本。旧实现的同一夹具分别返回了 200。SQLite 通知回归和 MongoDB HTTP 夹具均通过，夹具已清理。 [通知写入权限回执](mantis-notification-save-authority-52557447619-receipt.json)

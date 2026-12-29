@@ -1439,6 +1439,8 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 ### 4.3 整仓与专项 Go 覆盖复验
 
+`017ce65f` 的 103 项前置作业全部通过。整仓原始覆盖归档经逐块复算为 84.6560%（145,847 / 172,282），距 84.8% 门槛还差 249 条语句。较上一轮缺口缩小 64 条。Linux amd64 Execution 和 Runner 制品通过独立校验。该提交的物理容量复验尚未执行。 [整仓回执](mantis-platform-go-coverage-52553867186-receipt.json) [Linux 制品回执](mantis-linux-amd64-build-52553866818-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52553867186)
+
 发布证据现在要求故障与恢复样本绑定同一种数据库，并核对四个多数派拒绝请求的服务端耗时与客户端往返耗时。沿用 MongoDB 45 秒和 ScyllaDB 8 秒的故障探针期限。历史 `bb4ca27a` 的发布制品和两库四轮原始证据已通过离线复核。每库保留 400 项原运行及一个恢复探针。 [归档复核回执](mantis-rf3-quorum-deadline-archive-replay-receipt.json)
 
 MySQL 8.4.13 的完整适配器复验通过。已核对 48 项既有仓储合同、19 项应用仓储、21 项应用 HTTP 和 4 项引擎测试。新纳入的 7 项工作区用例均在完整适配器中通过。独立核对了应用测试清单、合并覆盖摘要、两个夹具清理和主机配置恢复。 [MySQL 适配器回执](mantis-mysql-adapter-52543239750-receipt.json)

@@ -1,0 +1,56 @@
+name: Mantis recovered Run and storage startup coverage QA
+on:
+  push:
+    branches: [codex/mantis-sop-storage-coverage-b71872ed]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: b71872ed571e9a57f012cb03649ae877618bc1e8
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the real embedded execution web assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          tool_dir="$(mktemp -d "$RUNNER_TEMP/mantis-postgres-wasm.XXXXXXXX")"
+          archive=wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$archive" -o "$tool_dir/$archive"
+          printf '%s  %s\n' 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f "$tool_dir/$archive" | sha256sum -c -
+          tar -xzf "$tool_dir/$archive" -C "$tool_dir" --strip-components=1 "${archive%.tar.gz}/wasm-bindgen"
+          export PATH="$tool_dir:$PATH"
+          test "$(wasm-bindgen --version)" = "wasm-bindgen 0.2.130"
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Verify immutable source and run regression contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = b71872ed571e9a57f012cb03649ae877618bc1e8
+          out="$RUNNER_TEMP/mantis-sop-storage-proof"
+          mkdir -p "$out"
+          printf 'source_commit=%s\nsource_tree=%s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" > "$out/provenance.txt"
+          go test -mod=readonly -p 2 -count=1 -timeout=4m -json \
+            -run '^(TestRecoveredRunScoreRetainsFailureAndDeliveryEvidence|TestSOPProblemsPrioritizeProjectPreferencesAndDeduplicateRunCounts|TestSOPProblemsFallbackAndLimit|TestExecutionConnectionRefusesInvalidConfigurationAndCancelledStartup)$' \
+            -covermode=set -coverpkg=./internal/evolution,./internal/runstore/scylladb \
+            -coverprofile="$out/coverage.out" ./internal/evolution ./internal/runstore/scylladb > "$out/tests.jsonl"
+          cd "$out"
+          sha256sum coverage.out tests.jsonl > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-sop-storage-focused-b71872ed
+          path: ${{ runner.temp }}/mantis-sop-storage-proof
+          if-no-files-found: error
+          retention-days: 14

@@ -55,7 +55,7 @@ func TestGongfengOAuthCallbackStoresGrant(t *testing.T) {
 	t.Setenv("AGENTFLOW_GONGFENG_OAUTH_API_BASE", srv.URL+"/api/v3")
 	t.Setenv("AGENTFLOW_GONGFENG_OAUTH_AUTHORIZE_URL", srv.URL+"/authorize")
 
-	state, err := signGongfengOAuthState(gongfengOAuthState{UserID: user.ID, Exp: time.Now().Add(time.Minute).Unix(), Nonce: "n"}, "oauth-test-secret")
+	state, err := signGongfengOAuthState(gongfengOAuthState{UserID: user.ID, Login: user.LoginName, Exp: time.Now().Add(time.Minute).Unix(), Nonce: "n"}, "oauth-test-secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestGongfengOAuthCallbackStoresGrant(t *testing.T) {
 
 	// Links started before the done page carry return=quick-access; they
 	// must land on the same page instead of opening a second workbench.
-	quick, err := signGongfengOAuthState(gongfengOAuthState{UserID: user.ID, Exp: time.Now().Add(time.Minute).Unix(), Nonce: "n1", Return: "quick-access"}, "oauth-test-secret")
+	quick, err := signGongfengOAuthState(gongfengOAuthState{UserID: user.ID, Login: user.LoginName, Exp: time.Now().Add(time.Minute).Unix(), Nonce: "n1", Return: "quick-access"}, "oauth-test-secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestGongfengOAuthCallbackStoresGrant(t *testing.T) {
 		t.Fatalf("quick-access status=%d location=%s", rec.Code, got)
 	}
 
-	other, err := signGongfengOAuthState(gongfengOAuthState{UserID: user.ID, Exp: time.Now().Add(time.Minute).Unix(), Nonce: "n2"}, "oauth-test-secret")
+	other, err := signGongfengOAuthState(gongfengOAuthState{UserID: user.ID, Login: user.LoginName, Exp: time.Now().Add(time.Minute).Unix(), Nonce: "n2"}, "oauth-test-secret")
 	if err != nil {
 		t.Fatal(err)
 	}

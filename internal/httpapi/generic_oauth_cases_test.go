@@ -92,12 +92,12 @@ func TestGongfengOAuthValidationBranches(t *testing.T) {
 	t.Setenv("AGENTFLOW_GONGFENG_OAUTH_REDIRECT_URI", "http://example.test/callback")
 	cvBGongfengCallRound2(t, h.gongfengOAuthCallback, "/api/auth/gongfeng/callback?error=denied%3Cbad%3E", http.StatusBadRequest)
 	cvBGongfengCallRound2(t, h.gongfengOAuthCallback, "/api/auth/gongfeng/callback?state=bad&code=x", http.StatusBadRequest)
-	state, err := signGongfengOAuthState(gongfengOAuthState{UserID: f.user.ID, Exp: time.Now().Add(time.Minute).Unix(), Nonce: "n"}, "cvb-oauth-secret")
+	state, err := signGongfengOAuthState(gongfengOAuthState{UserID: f.user.ID, Login: f.user.LoginName, Exp: time.Now().Add(time.Minute).Unix(), Nonce: "n"}, "cvb-oauth-secret")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cvBGongfengCallRound2(t, h.gongfengOAuthCallback, "/api/auth/gongfeng/callback?state="+url.QueryEscape(state), http.StatusBadRequest)
-	expired, _ := signGongfengOAuthState(gongfengOAuthState{UserID: f.user.ID, Exp: time.Now().Add(-time.Minute).Unix(), Nonce: "n"}, "cvb-oauth-secret")
+	expired, _ := signGongfengOAuthState(gongfengOAuthState{UserID: f.user.ID, Login: f.user.LoginName, Exp: time.Now().Add(-time.Minute).Unix(), Nonce: "n"}, "cvb-oauth-secret")
 	cvBGongfengCallRound2(t, h.gongfengOAuthCallback, "/api/auth/gongfeng/callback?state="+url.QueryEscape(expired)+"&code=x", http.StatusBadRequest)
 
 	if _, err := parseGongfengOAuthState("bad", "secret"); err == nil {

@@ -443,7 +443,7 @@ if [[ -n $relational_contract ]]; then
     tests+=(TestPostgresAntigravityRunnerModelProbeUsesSelectedAccount TestPostgresTrackerPublishUsesSelectedExecutionStores)
     tests+=(TestPostgresRunRelationsUseSelectedExecutionStores TestPostgresBotDraftUsesSelectedExecutionCatalog TestPostgresClarificationWriteBackUsesSelectedAuthority)
     tests+=(TestPostgresAssistantPreferencesUseSelectedAccountStorage TestPostgresAssistantWorkbenchUsesSelectedAccountStorage)
-    tests+=(TestPostgresRepositoryCommandsUseSelectedStorage)
+    tests+=(TestPostgresPersonalGitCredentialsUseSelectedStorage TestPostgresRepositoryCommandsUseSelectedStorage)
     lease_db=mantis_test_mysql_continuity_lease
     audit_db=mantis_test_mysql_continuity_audit
     mysql_root_query "$(<"$scratch/source.cid")" >"$scratch/continuity-databases.log" 2>&1 <<SQL
@@ -456,7 +456,7 @@ SQL
     export MANTIS_EXECUTION_TEST_POSTGRES_CONTINUITY_DSN="$contract_postgres_dsn"
     # Continuity must start from an empty catalog. Keep write-heavy HTTP
     # contracts on separate, fully migrated databases in the same cluster.
-    for kind in ISSUE_HISTORY CATALOG RUN_RELATIONS BOT_APPROVAL CLARIFICATION_WRITEBACK ASSISTANT_PREFERENCES ASSISTANT_WORKBENCH REPOSITORY_COMMANDS; do
+    for kind in ISSUE_HISTORY CATALOG RUN_RELATIONS BOT_APPROVAL CLARIFICATION_WRITEBACK ASSISTANT_PREFERENCES ASSISTANT_WORKBENCH PERSONAL_GIT REPOSITORY_COMMANDS; do
       database="mantis_test_${kind,,}"
       docker_local 20s exec "$postgres" createdb -h "$postgres_home/socket" -p "$pg_port" \
         -U fixture_admin "$database" >>"$scratch/continuity-postgres-databases.log" 2>&1

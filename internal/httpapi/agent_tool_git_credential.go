@@ -103,10 +103,7 @@ func (d deps) workspaceGitHTTPCredential(ctx context.Context, userID int64, host
 		return domain.GitHTTPCredentialSecret{}, false
 	}
 	if d.gitHTTPS == nil {
-		if d.repo == nil {
-			return domain.GitHTTPCredentialSecret{}, false
-		}
-		return d.repo.GitHTTPCredentialForHost(ctx, userID, host)
+		return d.personalGitHTTPCredentialForHost(ctx, userID, host)
 	}
 	if canonical, err := domain.HTTPSHostScope(host); err != nil || canonical != host {
 		return domain.GitHTTPCredentialSecret{}, false

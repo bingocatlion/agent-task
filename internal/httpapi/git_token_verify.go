@@ -49,7 +49,7 @@ func (h *usersHandlers) verifyGitToken(c *gin.Context) {
 		return
 	}
 	current, ok := h.requestUser(c.Request, false)
-	if !ok || current.ID != id {
+	if !ok || current.ID != id || !h.currentGitHTTPAccount(id, current.LoginName) {
 		c.JSON(http.StatusForbidden, gitTokenVerifyResult{Error: "只能校验当前登录用户的凭据"})
 		return
 	}
@@ -64,11 +64,7 @@ func (h *usersHandlers) verifyGitToken(c *gin.Context) {
 		token = strings.TrimSpace(req.Token)
 	}
 	if token == "" {
-		if h.repo == nil {
-			c.JSON(http.StatusOK, gitTokenVerifyResult{Error: "存储不可用"})
-			return
-		}
-		if credential, ok := h.repo.GitHTTPCredentialForHost(c.Request.Context(), id, "github.com"); ok {
+		if credential, ok := h.personalGitHTTPCredentialForHost(c.Request.Context(), id, "github.com"); ok {
 			token = credential.Token
 		}
 	}

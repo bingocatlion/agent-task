@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -403,6 +404,30 @@ func (r *UsersRepo) SaveGongfengOAuth(id int64, accessToken, refreshToken string
 		return domain.User{}, err
 	}
 	return user, nil
+}
+
+// SaveGongfengOAuthForIdentity commits the callback only for the account
+// that started it. It updates the grant without replacing other credentials.
+func (r *UsersRepo) SaveGongfengOAuthForIdentity(ctx context.Context, id int64, login, accessToken, refreshToken string, expiresAt time.Time) error {
+	return r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var user userRow
+		err := r.locking(tx).Select("id", "login_name").Where("id = ?", id).Take(&user).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return accountstore.ErrIdentityMismatch
+		}
+		if err != nil {
+			return err
+		}
+		if expected := accountstore.CanonicalLogin(login); expected == "" || accountstore.CanonicalLogin(user.LoginName) != expected {
+			return accountstore.ErrIdentityMismatch
+		}
+		now := time.Now().UTC()
+		return upsertColumns(tx, "user_configs", map[string]any{
+			"user_id": id, "git_token": nullableString(strings.TrimSpace(accessToken)),
+			"gongfeng_refresh_token":    nullableString(strings.TrimSpace(refreshToken)),
+			"gongfeng_token_expires_at": timePtr(expiresAt.UTC()), "created_at": timePtr(now), "updated_at": timePtr(now),
+		}, []string{"git_token", "gongfeng_refresh_token", "gongfeng_token_expires_at", "updated_at"})
+	})
 }
 
 func (r *UsersRepo) writeUserConfig(v domain.User) error {

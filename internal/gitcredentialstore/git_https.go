@@ -53,12 +53,17 @@ type HTTPSHosts interface {
 	PlatformGitHTTPSAddresses(context.Context, string) ([]netip.Addr, error)
 }
 
-type Store interface {
-	HTTPSHosts
+// PersonalStore manages the credentials belonging to an execution account.
+type PersonalStore interface {
 	GitHTTPCredentials(context.Context, int64) ([]domain.GitHTTPCredential, error)
 	SaveGitHTTPCredential(context.Context, int64, string, domain.GitHTTPCredentialSecret) error
 	DeleteGitHTTPCredential(context.Context, int64, string) error
 	GitHTTPCredentialByID(context.Context, int64, string) (domain.GitHTTPCredentialSecret, bool, error)
+}
+
+type Store interface {
+	HTTPSHosts
+	PersonalStore
 	ResolveGitHTTPSCheckout(context.Context, int64, []string) (Checkout, error)
 }
 

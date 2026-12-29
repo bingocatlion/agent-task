@@ -87,6 +87,7 @@ jobs:
         TestMySQLClarificationWriteBackUsesSelectedAuthority
         TestMySQLHTTPPinnedDispatchUsesBatch
         TestMySQLImportTAPDRepositoryBranches
+        TestMySQLPersonalGitCredentialsUseSelectedStorage
         TestMySQLPreviewDownloadAPI
         TestMySQLRepositoryCommandsUseSelectedStorage
         TestMySQLTrackerPublishUsesSelectedExecutionStores
@@ -229,6 +230,9 @@ jobs:
           create_fixture_schema mantis_test_execution_assistant_workbench
           initialize_fixture_schema mantis_test_execution_assistant_workbench
           export MANTIS_TEST_MYSQL_ASSISTANT_WORKBENCH_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          create_fixture_schema mantis_test_execution_personal_git
+          initialize_fixture_schema mantis_test_execution_personal_git
+          export MANTIS_TEST_MYSQL_PERSONAL_GIT_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
           create_fixture_schema mantis_test_execution_repository_commands
           initialize_fixture_schema mantis_test_execution_repository_commands
           export MANTIS_TEST_MYSQL_REPOSITORY_COMMANDS_DSN="$AGENTFLOW_TEST_MYSQL_DSN"

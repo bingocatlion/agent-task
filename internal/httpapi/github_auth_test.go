@@ -270,7 +270,7 @@ func TestGitHubReplicaRejectsChangedApplication(t *testing.T) {
 	if err := handler.repo.UsersRepo.SetGitHubClientID("Iv1.replacement-application"); err != nil {
 		t.Fatal(err)
 	}
-	handler.grants[userID] = &githubGrant{id: "flow", code: "old-app-code", clientID: "Iv1.original-application", expires: time.Now().Add(time.Minute)}
+	handler.grants[userID] = &githubGrant{id: "flow", login: "github-owner", code: "old-app-code", clientID: "Iv1.original-application", expires: time.Now().Add(time.Minute)}
 	handler.client.Transport = githubTestTransport(func(*http.Request) (*http.Response, error) {
 		t.Fatal("a replica contacted GitHub with a disabled application grant")
 		return nil, nil
@@ -286,7 +286,7 @@ func TestGitHubDeviceFlowRejectsInvalidRequests(t *testing.T) {
 	for _, scenario := range []string{"anonymous", "origin", "disabled", "expired", "denied", "expiring", "upstream"} {
 		t.Run(scenario, func(t *testing.T) {
 			handler, userID := githubTestHandler(t)
-			handler.grants[userID] = &githubGrant{id: "flow", code: "code", clientID: "test-client", expires: time.Now().Add(time.Minute), interval: 5 * time.Second}
+			handler.grants[userID] = &githubGrant{id: "flow", login: "github-owner", code: "code", clientID: "test-client", expires: time.Now().Add(time.Minute), interval: 5 * time.Second}
 			handler.client.Transport = githubTestTransport(func(*http.Request) (*http.Response, error) {
 				if scenario == "upstream" {
 					return &http.Response{StatusCode: 502, Body: io.NopCloser(strings.NewReader("private upstream detail"))}, nil

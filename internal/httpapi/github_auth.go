@@ -15,13 +15,17 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/accountstore"
+	"agentflow/internal/auth"
 	"agentflow/internal/domain"
+	"agentflow/internal/gitcredentialstore"
 
 	"github.com/gin-gonic/gin"
 )
 
 type githubGrant struct {
 	id, code      string
+	login         string
 	clientID      string
 	expires, next time.Time
 	interval      time.Duration
@@ -41,21 +45,21 @@ func newGitHubHandlers(shared *deps) *githubHandlers {
 	return &githubHandlers{deps: shared, client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, grants: make(map[int64]*githubGrant)}
 }
 
-func (h *githubHandlers) current(c *gin.Context) (int64, bool) {
+func (h *githubHandlers) current(c *gin.Context) (*auth.User, bool) {
 	c.Header("Cache-Control", "no-store")
 	user, ok := h.requestUser(c.Request, false)
 	if !ok || user == nil || user.IsGuest || user.ID <= 0 {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录 Mantis，再连接 GitHub"})
-		return 0, false
+		return nil, false
 	}
 	if c.Request.Method != http.MethodGet {
 		origin, err := url.Parse(c.GetHeader("Origin"))
 		if err != nil || origin.Host != c.Request.Host || (origin.Scheme != "http" && origin.Scheme != "https") {
 			c.JSON(http.StatusForbidden, gin.H{"error": "请求来源不允许"})
-			return 0, false
+			return nil, false
 		}
 	}
-	return user.ID, true
+	return user, true
 }
 
 func (h *githubHandlers) status(c *gin.Context) {
@@ -151,8 +155,17 @@ func (h *githubHandlers) request(c *gin.Context, method, endpoint, token string,
 }
 
 func (h *githubHandlers) start(c *gin.Context) {
-	userID, ok := h.current(c)
+	user, ok := h.current(c)
 	if !ok {
+		return
+	}
+	userID, login := user.ID, accountstore.CanonicalLogin(user.LoginName)
+	if h.personalGitHTTPStorage() == nil {
+		respondGitHTTPCredentialError(c, gitcredentialstore.ErrStoreUnavailable)
+		return
+	}
+	if !h.currentGitHTTPAccount(userID, login) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "当前执行账号已变更，请重新登录"})
 		return
 	}
 	clientID, err := h.clientID()
@@ -169,7 +182,7 @@ func (h *githubHandlers) start(c *gin.Context) {
 		respond(c, err)
 		return
 	}
-	grant := &githubGrant{id: hex.EncodeToString(nonce), clientID: clientID, expires: time.Now().Add(15 * time.Minute), next: time.Now().Add(10 * time.Second)}
+	grant := &githubGrant{id: hex.EncodeToString(nonce), login: login, clientID: clientID, expires: time.Now().Add(15 * time.Minute), next: time.Now().Add(10 * time.Second)}
 	h.mu.Lock()
 	currentClientID, configErr := h.clientID()
 	if configErr != nil || currentClientID != clientID {
@@ -181,6 +194,9 @@ func (h *githubHandlers) start(c *gin.Context) {
 		if time.Now().After(pending.expires) {
 			delete(h.grants, owner)
 		}
+	}
+	if pending := h.grants[userID]; pending != nil && pending.login != login {
+		delete(h.grants, userID)
 	}
 	if pending := h.grants[userID]; (pending != nil && (pending.busy || time.Now().Before(pending.next))) || len(h.grants) >= 1024 {
 		h.mu.Unlock()
@@ -218,8 +234,14 @@ func (h *githubHandlers) start(c *gin.Context) {
 }
 
 func (h *githubHandlers) poll(c *gin.Context) {
-	userID, ok := h.current(c)
+	user, ok := h.current(c)
 	if !ok {
+		return
+	}
+	userID, login := user.ID, accountstore.CanonicalLogin(user.LoginName)
+	store := h.personalGitHTTPStorage()
+	if store == nil {
+		respondGitHTTPCredentialError(c, gitcredentialstore.ErrStoreUnavailable)
 		return
 	}
 	var input struct {
@@ -230,7 +252,7 @@ func (h *githubHandlers) poll(c *gin.Context) {
 	}
 	h.mu.Lock()
 	grant := h.grants[userID]
-	if grant == nil || grant.id != input.FlowID || time.Now().After(grant.expires) {
+	if grant == nil || grant.id != input.FlowID || grant.login != login || time.Now().After(grant.expires) {
 		h.mu.Unlock()
 		c.JSON(http.StatusBadRequest, gin.H{"error": "授权已失效，请重新连接 GitHub"})
 		return
@@ -240,6 +262,12 @@ func (h *githubHandlers) poll(c *gin.Context) {
 		delete(h.grants, userID)
 		h.mu.Unlock()
 		c.JSON(http.StatusConflict, gin.H{"error": "GitHub 应用配置已变更，请重新连接"})
+		return
+	}
+	if !h.currentGitHTTPAccount(userID, login) {
+		delete(h.grants, userID)
+		h.mu.Unlock()
+		c.JSON(http.StatusForbidden, gin.H{"error": "当前执行账号已变更，请重新登录"})
 		return
 	}
 	if grant.busy || time.Now().Before(grant.next) {
@@ -292,6 +320,11 @@ func (h *githubHandlers) poll(c *gin.Context) {
 		return
 	}
 	delete(h.grants, userID)
+	saved, current := h.workspaceGitAccount(userID, login)
+	if !current {
+		c.JSON(http.StatusForbidden, gin.H{"error": "当前执行账号已变更，请重新登录"})
+		return
+	}
 	if result.AccessToken == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "GitHub 授权被拒绝或已过期，请重新连接"})
 		return
@@ -301,7 +334,8 @@ func (h *githubHandlers) poll(c *gin.Context) {
 		return
 	}
 	existingID := ""
-	credentials, err := h.repo.GitHTTPCredentials(userID)
+	ctx := c.Request.Context()
+	credentials, err := store.GitHTTPCredentials(ctx, userID)
 	if err != nil {
 		respond(c, err)
 		return
@@ -312,21 +346,24 @@ func (h *githubHandlers) poll(c *gin.Context) {
 			break
 		}
 	}
-	err = h.repo.SaveGitHTTPCredential(userID, existingID, domain.GitHTTPCredentialSecret{GitHTTPCredential: domain.GitHTTPCredential{Name: "GitHub", Host: "github.com", Platform: domain.GitPlatformGitHub, Username: domain.GitTokenHTTPUser}, Token: result.AccessToken})
+	err = store.SaveGitHTTPCredential(ctx, userID, existingID, domain.GitHTTPCredentialSecret{GitHTTPCredential: domain.GitHTTPCredential{Name: "GitHub", Host: "github.com", Platform: domain.GitPlatformGitHub, Username: domain.GitTokenHTTPUser}, Token: result.AccessToken})
 	if err != nil {
 		respond(c, err)
 		return
 	}
-	saved, _ := h.repo.User(userID)
 	c.JSON(http.StatusOK, gin.H{"status": "connected", "login": identity.Login, "user": domain.PublicUser(saved)})
 }
 
 func (h *githubHandlers) repositories(c *gin.Context) {
-	userID, ok := h.current(c)
+	user, ok := h.current(c)
 	if !ok {
 		return
 	}
-	credential, ok := h.repo.GitHTTPCredentialForHost(c.Request.Context(), userID, "github.com")
+	if !h.currentGitHTTPAccount(user.ID, user.LoginName) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "当前执行账号已变更，请重新登录"})
+		return
+	}
+	credential, ok := h.personalGitHTTPCredentialForHost(c.Request.Context(), user.ID, "github.com")
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请先连接 GitHub"})
 		return

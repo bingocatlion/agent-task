@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/accountstore"
 	"agentflow/internal/credcrypt"
 	"agentflow/internal/domain"
 	"agentflow/internal/gitcredentialstore"
@@ -39,9 +40,60 @@ type gitHTTPCredentialInput struct {
 	Token    string `json:"token"`
 }
 
+func (d deps) personalGitHTTPStorage() gitcredentialstore.PersonalStore {
+	if d.gitHTTPS != nil {
+		return d.gitHTTPS
+	}
+	if accounts, ok := d.accountStorage().(interface {
+		PersonalGitHTTPStorage() gitcredentialstore.PersonalStore
+	}); ok {
+		return accounts.PersonalGitHTTPStorage()
+	}
+	return nil
+}
+
+func (d deps) personalGitHTTPCredentialForHost(ctx context.Context, userID int64, host string) (domain.GitHTTPCredentialSecret, bool) {
+	if d.gitHTTPS == nil {
+		if accounts, ok := d.accountStorage().(interface {
+			GitHTTPCredentialForHost(context.Context, int64, string) (domain.GitHTTPCredentialSecret, bool)
+		}); ok {
+			return accounts.GitHTTPCredentialForHost(ctx, userID, host)
+		}
+		return domain.GitHTTPCredentialSecret{}, false
+	}
+	// A personal credential may be used at the fixed provider API even if
+	// its host has not been allowed for repository checkout.
+	items, err := d.gitHTTPS.GitHTTPCredentials(ctx, userID)
+	if err != nil {
+		return domain.GitHTTPCredentialSecret{}, false
+	}
+	for _, item := range items {
+		if item.Host != host || item.ID == "" {
+			continue
+		}
+		credential, found, err := d.gitHTTPS.GitHTTPCredentialByID(ctx, userID, item.ID)
+		if err == nil && found && credential.ID == item.ID && credential.Host == host &&
+			(credential.ExpiresAt.IsZero() || credential.ExpiresAt.After(time.Now())) {
+			return credential, true
+		}
+	}
+	return domain.GitHTTPCredentialSecret{}, false
+}
+
+func (d deps) currentGitHTTPAccount(userID int64, login string) bool {
+	expected := accountstore.CanonicalLogin(login)
+	_, found := d.workspaceGitAccount(userID, expected)
+	return expected != "" && found
+}
+
 func (h *usersHandlers) gitHTTPCredentials(c *gin.Context) {
 	id, ok := h.gitHTTPCredentialOwner(c)
 	if !ok {
+		return
+	}
+	store := h.personalGitHTTPStorage()
+	if store == nil {
+		respondGitHTTPCredentialError(c, gitcredentialstore.ErrStoreUnavailable)
 		return
 	}
 	ctx := c.Request.Context()
@@ -61,34 +113,17 @@ func (h *usersHandlers) gitHTTPCredentials(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		if h.gitHTTPS != nil {
-			err = h.gitHTTPS.SaveGitHTTPCredential(ctx, id, input.ID, cred)
-		} else {
-			err = h.repo.SaveGitHTTPCredential(id, input.ID, cred)
-		}
-		if err != nil {
+		if err := store.SaveGitHTTPCredential(ctx, id, input.ID, cred); err != nil {
 			respondGitHTTPCredentialError(c, err)
 			return
 		}
 	case http.MethodDelete:
-		var err error
-		if h.gitHTTPS != nil {
-			err = h.gitHTTPS.DeleteGitHTTPCredential(ctx, id, c.Param("credID"))
-		} else {
-			err = h.repo.DeleteGitHTTPCredential(id, c.Param("credID"))
-		}
-		if err != nil {
+		if err := store.DeleteGitHTTPCredential(ctx, id, c.Param("credID")); err != nil {
 			respondGitHTTPCredentialError(c, err)
 			return
 		}
 	}
-	var creds []domain.GitHTTPCredential
-	var err error
-	if h.gitHTTPS != nil {
-		creds, err = h.gitHTTPS.GitHTTPCredentials(ctx, id)
-	} else {
-		creds, err = h.repo.GitHTTPCredentials(id)
-	}
+	creds, err := store.GitHTTPCredentials(ctx, id)
 	if err != nil {
 		respondGitHTTPCredentialError(c, err)
 		return
@@ -118,6 +153,10 @@ func (h *usersHandlers) gitHTTPCredentialOwner(c *gin.Context) (int64, bool) {
 		return 0, false
 	}
 	if h.fixedExecution && c.Request.Method != http.MethodGet && !requireWriteOrigin(c) {
+		return 0, false
+	}
+	if !h.currentGitHTTPAccount(id, user.LoginName) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "当前执行账号已变更，请重新登录"})
 		return 0, false
 	}
 	return id, true
@@ -152,23 +191,23 @@ func (h *usersHandlers) verifyGitHTTPCredential(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()
-	if h.gitHTTPS != nil {
-		cred, found, err := h.gitHTTPS.GitHTTPCredentialByID(ctx, id, c.Param("credID"))
-		if err != nil {
-			respondGitHTTPCredentialError(c, err)
-			return
-		}
-		if !found {
-			c.JSON(http.StatusNotFound, gitTokenVerifyResult{Error: "此主机的访问令牌已不存在"})
-			return
-		}
-		c.Header("Cache-Control", "no-store")
-		c.JSON(http.StatusOK, verifyGitHTTPToken(ctx, cred, gitHTTPVerifyClient(h.gitHTTPS.PlatformGitHTTPSAddresses)))
+	store := h.personalGitHTTPStorage()
+	if store == nil {
+		respondGitHTTPCredentialError(c, gitcredentialstore.ErrStoreUnavailable)
 		return
 	}
-	cred, ok := h.repo.GitHTTPCredentialByID(ctx, id, c.Param("credID"))
-	if !ok {
+	cred, found, err := store.GitHTTPCredentialByID(ctx, id, c.Param("credID"))
+	if err != nil {
+		respondGitHTTPCredentialError(c, err)
+		return
+	}
+	if !found {
 		c.JSON(http.StatusNotFound, gitTokenVerifyResult{Error: "此主机的访问令牌已不存在"})
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	if h.gitHTTPS != nil {
+		c.JSON(http.StatusOK, verifyGitHTTPToken(ctx, cred, gitHTTPVerifyClient(h.gitHTTPS.PlatformGitHTTPSAddresses)))
 		return
 	}
 	if strings.HasPrefix(cred.Host, "http://") {

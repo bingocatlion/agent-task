@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/accountstore"
 	"agentflow/internal/config"
 	"agentflow/internal/gongfeng"
 
@@ -28,6 +29,7 @@ var errNoOAuthStateSecret = errors.New("session secret is not configured")
 
 type gongfengOAuthState struct {
 	UserID int64  `json:"uid"`
+	Login  string `json:"login"`
 	Exp    int64  `json:"exp"`
 	Nonce  string `json:"n"`
 	Return string `json:"ret,omitempty"`
@@ -50,6 +52,14 @@ func (h *authHandlers) gongfengOAuthStart(c *gin.Context) {
 		gongfengOAuthPage(c, http.StatusUnauthorized, "请先登录", "登录平台后再授权工蜂仓库访问。")
 		return
 	}
+	if _, ok := h.accountStorage().(accountGongfengOAuthStore); !ok {
+		gongfengOAuthPage(c, http.StatusServiceUnavailable, "授权存储不可用", "请联系管理员检查当前执行库。")
+		return
+	}
+	if !h.currentGitHTTPAccount(user.ID, user.LoginName) {
+		gongfengOAuthPage(c, http.StatusForbidden, "当前执行账号已变更", "请重新登录后再授权。")
+		return
+	}
 	nonce := make([]byte, 16)
 	if _, err := rand.Read(nonce); err != nil {
 		gongfengOAuthPage(c, http.StatusInternalServerError, "无法开始授权", "生成校验值失败，请重试。")
@@ -61,6 +71,7 @@ func (h *authHandlers) gongfengOAuthStart(c *gin.Context) {
 	}
 	state, err := signGongfengOAuthState(gongfengOAuthState{
 		UserID: user.ID,
+		Login:  accountstore.CanonicalLogin(user.LoginName),
 		Exp:    time.Now().Add(gongfengOAuthStateTTL).Unix(),
 		Nonce:  hex.EncodeToString(nonce),
 		Return: ret,
@@ -77,6 +88,10 @@ func (h *authHandlers) gongfengOAuthStart(c *gin.Context) {
 	c.Redirect(http.StatusFound, location)
 }
 
+type accountGongfengOAuthStore interface {
+	SaveGongfengOAuthForIdentity(context.Context, int64, string, string, string, time.Time) error
+}
+
 func (h *authHandlers) gongfengOAuthCallback(c *gin.Context) {
 	cfg := gongfeng.ConfigFromEnv()
 	if !cfg.Enabled() {
@@ -88,13 +103,23 @@ func (h *authHandlers) gongfengOAuthCallback(c *gin.Context) {
 		return
 	}
 	state, err := parseGongfengOAuthState(c.Query("state"), h.getAuthClient().Config().SessionSecret)
-	if err != nil || state.UserID <= 0 || time.Now().Unix() > state.Exp {
+	if err != nil || state.UserID <= 0 || state.Login == "" || time.Now().Unix() > state.Exp {
 		gongfengOAuthPage(c, http.StatusBadRequest, "授权已失效", "请回到个人配置，重新点击「用工蜂授权」。")
 		return
 	}
 	code := strings.TrimSpace(c.Query("code"))
 	if code == "" {
 		gongfengOAuthPage(c, http.StatusBadRequest, "授权没有返回码", "请回到个人配置，重新点击「用工蜂授权」。")
+		return
+	}
+	storage, ok := h.accountStorage().(accountGongfengOAuthStore)
+	if !ok {
+		gongfengOAuthPage(c, http.StatusServiceUnavailable, "授权存储不可用", "请联系管理员检查当前执行库。")
+		return
+	}
+	stored, current := h.workspaceGitAccount(state.UserID, state.Login)
+	if !current {
+		gongfengOAuthPage(c, http.StatusForbidden, "当前执行账号已变更", "请重新登录后再授权。")
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
@@ -109,16 +134,15 @@ func (h *authHandlers) gongfengOAuthCallback(c *gin.Context) {
 		gongfengOAuthPage(c, http.StatusBadGateway, "读取工蜂账号失败", html.EscapeString(err.Error()))
 		return
 	}
-	stored, ok := h.repo.User(state.UserID)
-	if !ok {
-		gongfengOAuthPage(c, http.StatusBadRequest, "找不到当前用户", "请重新登录后再授权。")
-		return
-	}
 	if !gongfengLoginMatches(stored.LoginName, login) {
 		gongfengOAuthPage(c, http.StatusForbidden, "工蜂账号和当前登录人不一致", "工蜂账号是 "+html.EscapeString(login)+"，当前登录是 "+html.EscapeString(stored.LoginName)+"。请换用同一个账号授权。")
 		return
 	}
-	if _, err := h.repo.SaveGongfengOAuth(stored.ID, tok.AccessToken, tok.RefreshToken, tok.Expiry(time.Now())); err != nil {
+	if err := storage.SaveGongfengOAuthForIdentity(ctx, stored.ID, state.Login, tok.AccessToken, tok.RefreshToken, tok.Expiry(time.Now())); err != nil {
+		if errors.Is(err, accountstore.ErrIdentityMismatch) {
+			gongfengOAuthPage(c, http.StatusForbidden, "当前执行账号已变更", "请重新登录后再授权。")
+			return
+		}
 		gongfengOAuthPage(c, http.StatusInternalServerError, "保存授权失败", "请稍后重试。")
 		return
 	}

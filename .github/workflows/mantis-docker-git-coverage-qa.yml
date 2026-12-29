@@ -1,0 +1,64 @@
+name: Mantis live Docker Git workspace regression
+on:
+  push:
+    branches: [codex/mantis-docker-git-coverage-06f63721-qa]
+permissions:
+  contents: read
+jobs:
+  docker-git:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 06f63721654141118b0e5bbdb99413b49230acd2
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Validate isolated Git workspace behavior on Docker
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 06f63721654141118b0e5bbdb99413b49230acd2
+          out="$RUNNER_TEMP/mantis-docker-git"
+          mkdir -m 700 "$out"
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$out/provenance.txt"
+          export AGENTFLOW_TEST_GIT_HELPERS_DOCKER=1
+          export AGENTFLOW_TEST_GIT_HELPERS_ROOT="$RUNNER_TEMP"
+          export AGENTFLOW_TEST_GIT_HELPERS_HOST="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')"
+          test -n "$AGENTFLOW_TEST_GIT_HELPERS_HOST"
+          docker pull golang:1.26.12-bookworm
+          docker image inspect --format '{{json .RepoDigests}}' golang:1.26.12-bookworm > "$out/image.json"
+          docker ps -a --no-trunc --format '{{.ID}}' | sort > "$out/containers-before.txt"
+          cleanup() {
+            original=$?
+            docker ps -a --no-trunc --format '{{.ID}}' | sort > "$out/containers-after.txt"
+            cmp -s "$out/containers-before.txt" "$out/containers-after.txt" || exit 1
+            printf '%s\n' 'isolated Docker Git test containers removed' > "$out/cleanup.txt"
+            exit "$original"
+          }
+          trap cleanup EXIT
+          go test -mod=readonly -p=2 -count=1 -timeout=5m -json -covermode=set \
+            -coverpkg=agentflow/internal/... -coverprofile="$out/shared.cover" \
+            -run '^TestSharedWorkspaceGitHelpersReadOnly$/^docker$' ./internal/runtime > "$out/shared.jsonl"
+          go test -mod=readonly -p=2 -count=1 -timeout=5m -json -covermode=set \
+            -coverpkg=agentflow/internal/... -coverprofile="$out/legacy.cover" \
+            -run '^TestDocker(ScriptWithGitCredentialOnImageWithoutGit|GitToolsRefreshAfterLegacyContainerBecomesIdle)$' \
+            ./internal/runtime > "$out/legacy.jsonl"
+          jq -s -e '
+            ([.[]|select(.Action == "pass" and .Test != null)|.Test] | sort) == [
+              "TestDockerGitToolsRefreshAfterLegacyContainerBecomesIdle",
+              "TestDockerScriptWithGitCredentialOnImageWithoutGit",
+              "TestSharedWorkspaceGitHelpersReadOnly",
+              "TestSharedWorkspaceGitHelpersReadOnly/docker"
+            ] and all(.[]; .Action != "skip" and .Action != "fail")
+          ' "$out/shared.jsonl" "$out/legacy.jsonl" >/dev/null
+          (cd "$out"; sha256sum provenance.txt *.jsonl *.cover > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-docker-git-coverage
+          path: ${{ runner.temp }}/mantis-docker-git
+          if-no-files-found: error
+          retention-days: 14

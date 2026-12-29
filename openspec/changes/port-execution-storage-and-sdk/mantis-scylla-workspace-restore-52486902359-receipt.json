@@ -1,0 +1,35 @@
+{
+  "source_commit": "9ba70caf85a0e5c660a60353bd37135febacff00",
+  "source_tree": "209de42d7dcf15ad6e664d501bce9448a3d0133b",
+  "wrapper_commit": "c221a245cabf0f8f9932565e010e5c277da31609",
+  "run": 52486902359,
+  "job": 162375069706,
+  "artifact_id": 18129848178,
+  "artifact_digest": "sha256:c6d100163331d9b3e70a713b76c80f56ecb6b4d8f59e39bea46c94d289ed5c66",
+  "modes": {
+    "relay": {
+      "restore_method": "asynchronous",
+      "test": "TestScyllaExecutionBinaryRelaysNativeRunnerCheckpoint",
+      "native_binaries_with_counters": 2,
+      "counter_files": 4,
+      "coverage_sha256": "196a60731e5350f71d894777a1caeb97c472722c1553720e759670567f15a88c"
+    },
+    "rework": {
+      "restore_method": "synchronous",
+      "test": "TestScyllaExecutionBinaryReworksNativeRunnerCheckpoint",
+      "native_binaries_with_counters": 2,
+      "counter_files": 4,
+      "coverage_sha256": "7f2bc66bc0e8272d0c6fb337f944ba24cde5500d35889b1c4e5d01958539c975"
+    }
+  },
+  "fixtures_removed": true,
+  "native_userns_restored": true,
+  "comparison": {
+    "official_source": "288af9763ddcac0064b340071270a6d05714ac6b",
+    "additional_covered_statements_in_unchanged_sources": 14,
+    "files": {
+      "agentflow/internal/httpapi/fixed_execution_workspace.go": 13,
+      "agentflow/internal/runstore/scylladb/project_auto_recovery.go": 1
+    }
+  }
+}

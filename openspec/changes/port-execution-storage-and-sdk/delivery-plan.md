@@ -1435,6 +1435,8 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 `41112a07` 在真 ScyllaDB 的两个 API 实例上验证六类拒绝请求，包括草稿 LOOP、无权限 Runner 和首次执行前请求重跑。被拒绝时原需求与派发键保持可用。后续并发派发取得同一 Task 和 Run，真实 Runner 执行并通过审批。夹具已清理。 [回执](mantis-scylla-issue-preflight-52485679080-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52485679080)
 
+`9ba70caf` 的真实 ScyllaDB 与 Runner 通过工作区异步中继恢复和返工后的同步恢复。HTTP 验证恢复前不能读取文件，恢复后保留原检查点时间及只读状态。两种场景均核对大文件摘要、原审批和执行槽释放。 [验收回执](mantis-scylla-workspace-restore-52486902359-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52486902359)
+
 `5f251c93` 的扩展 Docker 工作区套件通过 27 项。已核对原生与 Docker 的只读 Git 助手凭据隔离、容器清理和主机设置恢复。原始覆盖归档符合 Platform 的当前准入规则。 [完整回执](mantis-expanded-docker-workspace-52478357376-receipt.json) [真实 Docker CI](https://github.com/bingocatlion/agent-task/actions/runs/52478357376)
 
 真实 Docker 专项验证了只读 Git 助手、无 Git 镜像首次使用凭据、旧容器空闲后修复。三项通过并清理容器。相对 Runner 专项去重后新增 24 条命中。已加入 Docker 工作区门禁，等待整套复测。 [专项回执](mantis-docker-git-coverage-52476833589-receipt.json) [CI](https://github.com/bingocatlion/agent-task/actions/runs/52476833589)

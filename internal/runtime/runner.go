@@ -142,6 +142,11 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		return clipExecutorOutput(output), err
 	}
 	if output != "" {
+		// Partial assistant text is useful for inspection, but it cannot
+		// convert a failed process into a completed invocation.
+		if err != nil && !adapter.Finished() {
+			return clipExecutorOutput(output), err
+		}
 		return clipExecutorOutput(output), nil
 	}
 	if !adapter.Finished() {

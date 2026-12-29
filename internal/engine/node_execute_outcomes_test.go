@@ -326,21 +326,39 @@ if [ "$mode" = recovery ] && [ ! -f invocations.txt ]; then
 	exit 0
 fi
 printf '%s\n' fresh:verified-session >> invocations.txt
+if [ "$mode" = missing_gate_without_session ]; then
+	printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"partial review only"}]}}'
+	exit 0
+fi
 printf '%s\n' '{"type":"system","subtype":"init","session_id":"verified-session"}'
 AGENTFLOW_GATE_RESULT_PATH=.agentflow/gate-results/review/attempt-1.json \
 	.agentflow/config/session-outcome-agent/gate-mcp >/dev/null <<'MANTIS_GATE'
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"submit_gate_result","arguments":{"decision":"pass","reason":"verified review"}}}
 MANTIS_GATE
+case "$mode" in
+	partial_output_crash|partial_output_clean_exit)
+		printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"partial review only"}]}}'
+		if [ "$mode" = partial_output_crash ]; then
+			exit 23
+		fi
+		exit 0
+		;;
+esac
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"The review explains why no conversation found appears in the logs."}'
 `
 	for _, tc := range []struct {
-		name  string
-		trace string
-		drops int
+		name       string
+		trace      string
+		drops      int
+		wantStatus string
+		errorText  string
 	}{
-		{"successful_text", "fresh:verified-session\n", 0},
-		{"recovery", "fresh:original-session\nresume:original-session\nfresh:verified-session\n", 1},
+		{name: "successful_text", trace: "fresh:verified-session\n", wantStatus: "succeeded"},
+		{name: "recovery", trace: "fresh:original-session\nresume:original-session\nfresh:verified-session\n", drops: 1, wantStatus: "succeeded"},
+		{name: "partial_output_crash", trace: "fresh:verified-session\n", wantStatus: "failed", errorText: "exit status 23"},
+		{name: "partial_output_clean_exit", trace: "fresh:verified-session\n", wantStatus: "succeeded"},
+		{name: "missing_gate_without_session", trace: "fresh:verified-session\n", wantStatus: "waiting", errorText: "没有返回可恢复的 CLI session ID"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -382,11 +400,22 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"T
 				return (r.Status == "waiting" || domain.TerminalRunStatus(r.Status)) && r.OwnerInstanceID == "" && !e.isRunSchedulerActive(r.ID)
 			})
 			review, deliver := finished.Nodes["review"], finished.Nodes["deliver"]
-			if finished.ID != run.ID || finished.Status != "succeeded" || review.Attempt != 1 || review.GateResult == nil ||
-				review.GateResult.Decision != "pass" || review.SessionID != "verified-session" || deliver.Attempt != 1 ||
-				strings.TrimSpace(deliver.Output) != "delivered" {
-				t.Fatalf("same Run should complete with one review attempt and one delivery: status=%s review=%+v deliver=%+v",
-					finished.Status, review, deliver)
+			if finished.ID != run.ID || finished.Status != tc.wantStatus || review == nil || review.Attempt != 1 || deliver == nil {
+				t.Fatalf("run status = %s, want %s; review=%+v deliver=%+v", finished.Status, tc.wantStatus, review, deliver)
+			}
+			if tc.wantStatus == "succeeded" {
+				if review.GateResult == nil || review.GateResult.Decision != "pass" || review.SessionID != "verified-session" ||
+					deliver.Attempt != 1 || strings.TrimSpace(deliver.Output) != "delivered" {
+					t.Fatalf("completed run lost its gate decision or delivery: review=%+v deliver=%+v", review, deliver)
+				}
+			} else {
+				wantNode := "failed"
+				if tc.wantStatus == "waiting" {
+					wantNode = "waiting_approval"
+				}
+				if review.Status != wantNode || review.GateResult != nil || deliver.Attempt != 0 || !strings.Contains(review.Error, tc.errorText) {
+					t.Fatalf("unfinished review authorized delivery or lost its diagnostic: review=%+v deliver=%+v", review, deliver)
+				}
 			}
 			drops := 0
 			for _, event := range finished.Events {

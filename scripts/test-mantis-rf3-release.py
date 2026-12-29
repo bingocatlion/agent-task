@@ -28,11 +28,11 @@ class PhysicalCapacityTests(unittest.TestCase):
         (self.root / name).write_bytes(data)
         return hashlib.sha256(data).hexdigest()
 
-    def round(self, backend, *, service=70, peak=None, different_run=False):
+    def round(self, backend, *, service=70, peak=None, different_run=False, number=2, arm="candidate"):
         operations = {}
         for name, status in rf3.OPERATIONS.items():
             samples = [{
-                "dispatch_key": f"dispatch-{i}", "run_id": f"run-{i}",
+                "dispatch_key": f"dispatch-{number}-{i}", "run_id": f"run-{number}-{i}",
                 "verified": True, "errors": [], "http_status": status,
                 "service_ms": peak if name == "dispatch_replay" and peak is not None and i < 2 else service,
                 "client_round_trip_ms": 5000,
@@ -55,9 +55,9 @@ class PhysicalCapacityTests(unittest.TestCase):
         else:
             settlement = {"status": "passed", "phase": "settled", "errors": [], "samples": settled}
         return {
-            "round": 2, "arm": "candidate", "passing_service_latency": True, "terminal_original_runs": 100,
-            "capacity_sha256": self.write_receipt("round-2.capacity.json", measured),
-            "settlement_sha256": self.write_receipt("round-2.settled.json", settlement),
+            "round": number, "arm": arm, "passing_service_latency": True, "terminal_original_runs": 100,
+            "capacity_sha256": self.write_receipt(f"round-{number}.capacity.json", measured),
+            "settlement_sha256": self.write_receipt(f"round-{number}.settled.json", settlement),
             "create_service": operations["dispatch_create"]["service"],
             "replay_service": operations["dispatch_replay"]["service"],
             "client_create": {"samples": 100, "p95_ms": 5000, "p99_ms": 5000},
@@ -224,6 +224,38 @@ class PhysicalCapacityTests(unittest.TestCase):
             rf3.check_recovery(self.root, self.configure_recovery(workloads, wrong_parent_digest=True), workloads)
         with self.assertRaisesRegex(ValueError, "original Run from its measured workload"):
             rf3.check_recovery(self.root, self.configure_recovery(workloads, wrong_workload=True), workloads)
+
+    def test_release_requires_recovery_for_all_four_rounds(self):
+        root = self.root
+        for backend, prefix, p95, p99 in (("mongodb", "mongo", 100, None), ("scylladb", "scylla", 150, 200)):
+            with self.subTest(backend=backend):
+                evidence = root / f"{prefix}-evidence"
+                self.root = evidence / "evidence"
+                self.root.mkdir(parents=True)
+                if backend == "scylladb":
+                    self.write_ring_recovery()
+                cleanup = {"credentialRevoked": True, "runnerExit": "exited (0)"}
+                (evidence / "fixture").mkdir()
+                (evidence / "fixture" / "cleanup.json").write_text(json.dumps(cleanup))
+                rounds = [self.round(backend, number=i, arm=arm) for i, arm in enumerate(rf3.ARMS, 1)]
+                workloads = {entry["capacity_sha256"]: {
+                    (f"dispatch-{entry['round']}-{i}", f"run-{entry['round']}-{i}") for i in range(100)
+                } for entry in rounds}
+                candidates = {entry["capacity_sha256"]: workloads[entry["capacity_sha256"]]
+                              for entry in rounds if entry["arm"] == "candidate"}
+                receipt = {"topology": {"physical_hosts": rf3.HOSTS}, "all_candidate_capacity_rounds_passed": True,
+                           "p95_strictly_below_ms": p95, "p99_strictly_below_ms": p99,
+                           "owned_fixture_directories_removed_on": rf3.HOSTS, "owned_fixture_firewall_removed": True,
+                           "rounds": rounds, "cleanup": cleanup, "recovery": self.configure_recovery(candidates)}
+                for scope in ({}, {"recovery_scope": "candidate_rounds"}):
+                    with self.assertRaisesRegex(ValueError, "must cover all four measured rounds"):
+                        rf3.verify_backend(root, {**receipt, **scope}, backend)
+                receipt["recovery_scope"] = "all_rounds"
+                with self.assertRaisesRegex(ValueError, "does not cover the full expected scenario"):
+                    rf3.verify_backend(root, receipt, backend)
+                receipt["recovery"] = self.configure_recovery(workloads)
+                verified = rf3.verify_backend(root, receipt, backend)
+                self.assertEqual(verified["recovered_original_runs_and_probe"], 401)
 
     def test_cli_rejects_current_commit_with_unverified_binary(self):
         commit = "1" * 40

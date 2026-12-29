@@ -304,6 +304,8 @@ def verify_backend(root, receipt, backend):
             f"Incorrect {backend} release thresholds")
     require(receipt["all_candidate_capacity_rounds_passed"] is True and tuple(receipt["topology"]["physical_hosts"]) == HOSTS,
             f"{backend} did not pass on the three declared physical hosts")
+    require(receipt.get("recovery_scope") == "all_rounds",
+            f"{backend} release recovery must cover all four measured rounds")
     require(tuple(receipt["owned_fixture_directories_removed_on"]) == HOSTS, "Fixture closure lacks one or more physical hosts")
     if backend == "scylladb":
         require(receipt["owned_fixture_firewall_removed"] is True, "ScyllaDB fixture firewall was not removed")
@@ -312,7 +314,8 @@ def verify_backend(root, receipt, backend):
     if backend == "scylladb":
         verify_scylla_ring_recovery(folder)
     require(len(receipt["rounds"]) == len(ARMS), "Capacity evidence does not contain A/B/B/A rounds")
-    candidates, all_rounds = {}, {}
+    candidate_runs = 0
+    all_rounds = {}
     all_keys, all_runs = set(), set()
     for number, (round_receipt, arm) in enumerate(zip(receipt["rounds"], ARMS), 1):
         created = check_round(folder, round_receipt, number, arm, backend, p95, p99)
@@ -324,18 +327,15 @@ def verify_backend(root, receipt, backend):
         workload_digest = round_receipt["capacity_sha256"]
         all_rounds[workload_digest] = created
         if arm == "candidate":
-            candidates[workload_digest] = created
-    recovery_scope = receipt.get("recovery_scope", "candidate_rounds")
-    require(recovery_scope in ("candidate_rounds", "all_rounds"), f"Unknown {backend} recovery scope")
-    workloads = all_rounds if recovery_scope == "all_rounds" else candidates
-    check_recovery(folder, receipt["recovery"], workloads)
+            candidate_runs += len(created)
+    check_recovery(folder, receipt["recovery"], all_rounds)
     cleanup = read_json(evidence / "fixture" / "cleanup.json")
     require(cleanup == receipt["cleanup"] and cleanup["credentialRevoked"] is True and cleanup["runnerExit"] == "exited (0)",
             f"{backend} Runner shutdown or credential revocation is missing")
     return {"settled_round_runs": len(all_runs),
-            "recovered_candidate_runs_and_probe": sum(len(round_runs) for round_runs in candidates.values()) + 1,
-            "recovered_original_runs_and_probe": sum(len(round_runs) for round_runs in workloads.values()) + 1,
-            "recovery_scope": recovery_scope}
+            "recovered_candidate_runs_and_probe": candidate_runs + 1,
+            "recovered_original_runs_and_probe": len(all_runs) + 1,
+            "recovery_scope": "all_rounds"}
 
 
 def main():

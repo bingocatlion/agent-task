@@ -1,0 +1,423 @@
+name: Mantis legacy MySQL and execution compatibility QA
+on:
+  push:
+    branches: [codex/mantis-legacy-mysql-d12c20ca-qa]
+permissions:
+  contents: read
+jobs:
+  mysql-adapter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CANDIDATE: 'd12c20ca82c8ca9e597cc92f71e26e99f1c727a4'
+      MYSQL_IMAGE: mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+      TEST_PLAN: |
+        TestMySQLReadsObserveExternalChangesWithoutReload
+        TestMySQLMCPFilesRoundTrip
+        TestMySQLGitSSHCredentialLifecycle
+        TestMySQLPlatformRunAdmissionConcurrentAcrossStores
+        TestMySQLProjectRunAdmissionStartedOutcomesAndFIFO
+        TestMySQLAdmissionBucketsDoNotBlockEachOther
+        TestMySQLConversationWorkspacesDoNotHoldSOPSlots
+        TestMySQLAutoAssignAdmissionConcurrentAcrossTargets
+        TestMySQLRunnerTaskCompletionScrubsCredentials
+        TestMySQLRunnerTaskWithLargeSkillFileIsListedAndClaimed
+        TestMySQLRunnerTaskClaimWithLargePayload
+        TestMySQLRunnerSharingPreservesGrantsAndClearsRevokedDefaults
+        TestMySQLSharedConversationSerialClaimAndReceiptCAS
+        TestMySQLNativeApprovalsShareGenerationControlState
+        TestMySQLAssistantParticipantProjectionReadOnly
+        TestMySQLHeartbeatAgeIsMeasuredOnTheDatabaseClock
+        TestMySQLConcurrentSOPsCannotClaimSameConversationWorkspace
+        TestMySQLConversationSandboxSelectionSerializesWithGeneration
+        TestMySQLConversationWorkspaceMigrationIsScopedAndIdempotent
+        TestMySQLWorkspaceCheckpointChunks
+        TestMySQLWorkspaceCheckpointSharedBackoff
+        TestMySQLWorkspaceCheckpointPublishCommitError
+        TestMySQLAbandonedLeaseAgeIsMeasuredOnTheDatabaseClock
+        TestMySQLLeaseJustTakenByAHolderWithASlowClockIsKept
+        TestMySQLConcurrentWorkflowPublish
+        TestMySQLNotificationConcurrentClaims
+        TestMySQLNotificationRetryReceiptSerializes
+        TestMySQLHubNoticeReplayReadsCommittedReceiptWhileBotConfigIsLocked
+        TestMySQLBotRetentionPurge
+        TestMySQLScheduledAINotificationTransaction
+        TestMySQLPushTrialReservation
+        TestMySQLPushTrialSettlement
+        TestMySQLWeComTrialReceipt
+        TestMySQLReservedSandboxIDUsesCatalogCollation
+        TestAnalyticsPublicPricesMySQL
+        TestBotBindingMySQLConcurrentConfirmation
+        TestBotInteractionMySQLLeaseCompetition
+        TestDBNowUSMatchesWallClockOnMySQL
+        TestEvolutionQueueMySQLConcurrentAdmission
+        TestMySQLChatOriginsAndClarifySessions
+        TestMySQLConcurrentRunEvalStartsKeepOne
+        TestMySQLConcurrentSavesKeepOneReceiver
+        TestMySQLDeleteRacesSendResultWithoutDeadlock
+        TestMySQLNotificationTargetReceipt
+        TestMySQLRunnerLoginCatalogSurvivesReregistration
+        TestMySQLStageGPushAndDrafts
+        TestMySQLUserOwnershipRelations
+        TestStore_UserMySQL
+      APP_REPOSITORY_PLAN: |
+        TestAnalyticsMultiRepositoryMRCounts
+        TestAssistantMessageSendPreference
+        TestBusinessDeliveryMetrics
+        TestBusinessDomainDeliveryBatchesAndGormColumns
+        TestBotCharsetMySQLMigration
+        TestConversationWorkspaceRunsInAnalytics
+        TestDeleteIssue
+        TestIssueDeletionStatesHistory
+        TestMRMergeAnalytics
+        TestMySQLConcurrentAssistantSessionCreation
+        TestMySQLSandboxMigrationAllocatesUnusedIDs
+        TestMySQLSkillBodyMigrationPreflight
+        TestProjectCredentialStorageAndRotation
+        TestProjectTriggerConfigSingleton
+        TestProviderUserCredentials
+        TestPutSyncedIssuePreservesCurrentLifecycle
+        TestScheduleJobDispatchLimitPersistence
+        TestScheduleJobExecutionsPruneAndFollowJobDelete
+        TestSharedScheduleImmutableVersions
+      APP_HTTP_PLAN: |
+        TestAssistantEffortMySQLRoundTrip
+        TestBusinessDomainsPermissionsAndCurrentAttribution
+        TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount
+        TestMySQLAssistantPreferencesUseSelectedAccountStorage
+        TestMySQLAssistantWorkbenchUsesSelectedAccountStorage
+        TestMySQLBotDraftUsesSelectedExecutionCatalog
+        TestMySQLClarificationWriteBackUsesSelectedAuthority
+        TestMySQLHTTPPinnedDispatchUsesBatch
+        TestMySQLImportTAPDRepositoryBranches
+        TestMySQLPersonalGitCredentialsUseSelectedStorage
+        TestMySQLPreviewDownloadAPI
+        TestMySQLRepositoryCommandsUseSelectedStorage
+        TestMySQLTrackerPublishUsesSelectedExecutionStores
+        TestTaskViewsUseSelectedMySQL
+      APP_ENGINE_PLAN: |
+        TestMySQLExecutionCredentialsRespectSelectedAccountAuthority
+        TestMySQLLoopRetroUsesSelectedExecutionStorage
+        TestMySQLRunControlsUseSelectedWorkflowCatalog
+        TestMySQLRunRelationsUseSelectedExecutionStores
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets for the Execution test binary
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+          test -s web/native-chat/index.html
+      - name: Verify live MySQL execution contracts and instrument adapter coverage
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          output="$RUNNER_TEMP/mantis-mysql-adapter"
+          mkdir -m 700 "$output"
+          fixture="mantis-execution-mysql-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          family_fixture="$fixture-family"
+          cleanup() {
+            result=$?
+            for container in "$fixture" "$family_fixture"; do
+              if docker container inspect "$container" >/dev/null 2>&1; then
+                docker container rm -f -v "$container" >/dev/null || exit 1
+              fi
+              if docker container inspect "$container" >/dev/null 2>&1; then
+                exit 1
+              fi
+            done
+            printf '%s\n' 'isolated MySQL fixture removed' 'isolated MySQL family authority fixture removed' > "$output/fixture-cleanup.txt"
+            exit "$result"
+          }
+          trap cleanup EXIT
+          docker run --detach --name "$fixture" -p 127.0.0.1::3306 \
+            -e MYSQL_ROOT_PASSWORD=fixture-root-only -e MYSQL_DATABASE=mantis_test_execution_adapter \
+            -e MYSQL_USER=mantis_fixture -e MYSQL_PASSWORD=fixture-password-only "$MYSQL_IMAGE" >/dev/null
+          for _ in $(seq 1 45); do
+            if docker exec -e MYSQL_PWD=fixture-password-only "$fixture" \
+                mysql --protocol=TCP -h 127.0.0.1 -u mantis_fixture -N -e 'SELECT VERSION()' mantis_test_execution_adapter \
+                >"$output/mysql-version.txt" 2>/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          grep -Fx '8.4.13' "$output/mysql-version.txt"
+          docker inspect --format '{{.Image}}' "$fixture" >"$output/mysql-content-id.txt"
+          port=$(docker port "$fixture" 3306/tcp | cut -d: -f2)
+          set_fixture_dsn() {
+            AGENTFLOW_TEST_MYSQL_DSN="mantis_fixture:fixture-password-only@tcp(127.0.0.1:$port)/$1?parseTime=true"
+            export AGENTFLOW_TEST_MYSQL_DSN
+            export AGENTFLOW_BOT_TEST_MYSQL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+            export AGENTFLOW_BOT_BINDING_TEST_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+            export AGENTFLOW_BUSINESS_DELIVERY_TEST_MYSQL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          }
+          set_fixture_dsn mantis_test_execution_adapter
+          init_dir=$(mktemp -d .mantis-mysql-bootstrap.XXXXXXXX)
+          cat >"$init_dir/main.go" <<'GO'
+          package main
+
+          import (
+              "log"
+              "os"
+              "agentflow/internal/repo"
+          )
+
+          func main() {
+              storage, err := repo.Open(os.Getenv("AGENTFLOW_TEST_MYSQL_DSN"))
+              if err != nil {
+                  log.Fatal("failed to initialize disposable MySQL schema")
+              }
+              storage.Close()
+          }
+          GO
+          initialize_fixture_schema() {
+            local schema=$1
+            set_fixture_dsn "$schema"
+            go run -mod=readonly -p=2 "./$init_dir"
+            docker exec -i -e MYSQL_PWD=fixture-password-only "$fixture" \
+              mysql --protocol=TCP -h 127.0.0.1 -u mantis_fixture "$schema" \
+              < migrations/001_run_obs_generated_columns.sql
+          }
+          create_fixture_schema() {
+            local schema=$1
+            printf 'CREATE DATABASE `%s`; GRANT ALL ON `%s`.* TO mantis_fixture@\047%%\047;\n' "$schema" "$schema" |
+              docker exec -i -e MYSQL_PWD=fixture-root-only "$fixture" mysql -u root
+          }
+          initialize_fixture_schema mantis_test_execution_adapter
+          sha256sum migrations/001_run_obs_generated_columns.sql | cut -d' ' -f1 > "$output/mysql-schema-sha256.txt"
+
+          # Admission counts and notification claims read queues across projects.
+          global_queue='^TestMySQL(PlatformRunAdmissionConcurrentAcrossStores|ProjectRunAdmissionStartedOutcomesAndFIFO|AdmissionBucketsDoNotBlockEachOther|ConversationWorkspacesDoNotHoldSOPSlots|AutoAssignAdmissionConcurrentAcrossTargets|NotificationConcurrentClaims|StageGPushAndDrafts)$'
+          status=0
+          run_contracts() {
+            local shard=$1 pattern=$2
+            go test -mod=readonly -p=2 ./internal/repo -count=1 -timeout=8m -json -parallel=1 \
+              -run "$pattern" -covermode=set -coverpkg=agentflow/internal/... \
+              -coverprofile="$output/$shard.cover" >"$output/$shard.jsonl" || status=$?
+          }
+          main_pattern=$(printf '%s' "$TEST_PLAN" | grep -Ev "$global_queue" | paste -sd '|')
+          run_contracts shared "^($main_pattern)$"
+          shard=0
+          while read -r test_name; do
+            shard=$((shard + 1))
+            schema="mantis_test_global_queue_$shard"
+            create_fixture_schema "$schema"
+            set_fixture_dsn "$schema"
+            run_contracts "queue-$shard" "^$test_name$"
+          done < <(printf '%s' "$TEST_PLAN" | grep -E "$global_queue")
+          test "$shard" = 7
+
+          # Keep the application fixtures independent from global admission,
+          # and keep the HTTP account and requirements data out of repository analytics.
+          create_fixture_schema mantis_test_execution_application
+          initialize_fixture_schema mantis_test_execution_application
+          export AGENTFLOW_BUSINESS_REVIEW_MYSQL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          # These contracts recreate historical tables or change a table's
+          # character set. Each gets a newly created database on the fixture.
+          while read -r schema variable; do
+            create_fixture_schema "$schema"
+            set_fixture_dsn "$schema"
+            export "$variable=$AGENTFLOW_TEST_MYSQL_DSN"
+          done <<'FIXTURES'
+          mantis_test_legacy_assistant_concurrency AGENTFLOW_ASSISTANT_CONCURRENCY_TEST_DSN
+          mantis_test_legacy_bot_charset AGENTFLOW_BOT_CHARSET_TEST_DSN
+          mantis_test_legacy_sandbox AGENTFLOW_SANDBOX_MIGRATION_TEST_DSN
+          mantis_test_legacy_skill_body AGENTFLOW_SKILL_MIGRATION_TEST_DSN
+          FIXTURES
+          set_fixture_dsn mantis_test_execution_application
+          application_repo_pattern=$(printf '%s' "$APP_REPOSITORY_PLAN" | paste -sd '|')
+          run_contracts application-repository "^($application_repo_pattern)$"
+
+          create_fixture_schema mantis_test_execution_assistant_preferences
+          initialize_fixture_schema mantis_test_execution_assistant_preferences
+          export MANTIS_TEST_MYSQL_ASSISTANT_PREFERENCES_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          create_fixture_schema mantis_test_execution_assistant_workbench
+          initialize_fixture_schema mantis_test_execution_assistant_workbench
+          export MANTIS_TEST_MYSQL_ASSISTANT_WORKBENCH_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          create_fixture_schema mantis_test_execution_personal_git
+          initialize_fixture_schema mantis_test_execution_personal_git
+          export MANTIS_TEST_MYSQL_PERSONAL_GIT_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          create_fixture_schema mantis_test_execution_repository_commands
+          initialize_fixture_schema mantis_test_execution_repository_commands
+          export MANTIS_TEST_MYSQL_REPOSITORY_COMMANDS_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          create_fixture_schema mantis_test_execution_bot_approval
+          initialize_fixture_schema mantis_test_execution_bot_approval
+          export MANTIS_TEST_MYSQL_BOT_APPROVAL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          create_fixture_schema mantis_test_execution_clarification_writeback
+          initialize_fixture_schema mantis_test_execution_clarification_writeback
+          export MANTIS_TEST_MYSQL_CLARIFICATION_WRITEBACK_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          create_fixture_schema agentflow_chat_test_execution_http
+          initialize_fixture_schema agentflow_chat_test_execution_http
+          export AGENTFLOW_CHAT_REVIEW_TEST_MYSQL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          export AGENTFLOW_BUSINESS_TEST_MYSQL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          application_http_pattern=$(printf '%s' "$APP_HTTP_PLAN" | paste -sd '|')
+          go test -mod=readonly -p=2 ./internal/httpapi -count=1 -timeout=5m -json -parallel=1 \
+            -run "^($application_http_pattern)$" -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$output/application-http.cover" >"$output/application-http.jsonl" || status=$?
+
+          create_fixture_schema mantis_test_execution_model_accounts
+          initialize_fixture_schema mantis_test_execution_model_accounts
+          export MANTIS_TEST_MYSQL_EXECUTION_ACCOUNTS_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          # Relation controls may keep Runs alive for assertions. Their admission
+          # slots must not influence the separate workflow catalog contract.
+          create_fixture_schema mantis_test_execution_run_relations
+          initialize_fixture_schema mantis_test_execution_run_relations
+          export MANTIS_TEST_MYSQL_RUN_RELATIONS_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          application_engine_pattern=$(printf '%s' "$APP_ENGINE_PLAN" | paste -sd '|')
+          go test -mod=readonly -p=2 ./internal/engine -count=1 -timeout=3m -json \
+            -run "^($application_engine_pattern)$" -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$output/application-engine.cover" >"$output/application-engine.jsonl" || status=$?
+          rm -f "$init_dir/main.go"
+          rmdir "$init_dir"
+
+          # Reverse authority verifies server identity and requires an otherwise empty candidate server.
+          family_schema=mantis_test_reverse_e2e_family_authority
+          docker run --detach --name "$family_fixture" -p 127.0.0.1::3306 \
+            -e MYSQL_ROOT_PASSWORD=fixture-root-only -e 'MYSQL_ROOT_HOST=%' \
+            -e MYSQL_DATABASE="$family_schema" "$MYSQL_IMAGE" --event-scheduler=OFF >/dev/null
+          family_port=$(docker port "$family_fixture" 3306/tcp | cut -d: -f2)
+          for _ in $(seq 1 45); do
+            # An explicit TCP hostname excludes the image's temporary initialization server.
+            if docker exec -e MYSQL_PWD=fixture-root-only "$family_fixture" \
+                mysql --protocol=TCP -h 127.0.0.1 -u root -N -e 'SELECT VERSION()' "$family_schema" \
+                >"$output/mysql-family-version.txt" 2>/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          grep -Fx '8.4.13' "$output/mysql-family-version.txt"
+          export MANTIS_EXECUTION_TEST_SCYLLA_FAMILY_AUTHORITY_MYSQL_DSN="root:fixture-root-only@tcp(127.0.0.1:$family_port)/$family_schema?parseTime=true"
+          go test -mod=readonly -p=2 ./cmd/agentflow -count=1 -timeout=8m -json \
+            -run '^TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate$' -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$output/family-authority.cover" >"$output/family-authority.jsonl" || status=$?
+          python3 -B - "$output" "$status" <<'PYTHON'
+          from collections import Counter
+          from hashlib import sha256
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          root = Path(sys.argv[1])
+          expected = set(os.environ["TEST_PLAN"].split())
+          actions = {case: Counter() for case in expected}
+          package = Counter()
+          skipped = set()
+          from itertools import chain
+          family_events = root / "family-authority.jsonl"
+          repo_events = root / "application-repository.jsonl"
+          http_events = root / "application-http.jsonl"
+          engine_events = root / "application-engine.jsonl"
+          event_files = sorted(set(root.glob("*.jsonl")) - {family_events, repo_events, http_events, engine_events})
+          assert len(event_files) == 8
+          for raw in chain.from_iterable(path.read_text().splitlines() for path in event_files):
+              event = json.loads(raw)
+              if event.get("Package") != "agentflow/internal/repo":
+                  continue
+              case, action = event.get("Test"), event["Action"]
+              if case is None and action in ("pass", "fail", "skip"):
+                  package[action] += 1
+              if case in actions and action in ("run", "pass", "fail", "skip"):
+                  actions[case][action] += 1
+              if case and action == "skip":
+                  skipped.add(case)
+          bad = {case: result for case, result in actions.items() if result != {"run": 1, "pass": 1}}
+          print(json.dumps({"passed": len(expected) - len(bad), "unverified": bad, "skipped": sorted(skipped)}))
+          assert package == {"pass": 8} and not bad and not skipped, (package, bad, sorted(skipped))
+
+          application = {}
+          direct_mysql = {
+              "TestBotCharsetMySQLMigration",
+              "TestBusinessDomainDeliveryBatchesAndGormColumns",
+              "TestMySQLConcurrentAssistantSessionCreation",
+              "TestMySQLSandboxMigrationAllocatesUnusedIDs",
+              "TestMySQLSkillBodyMigrationPreflight",
+          }
+          for name, log, pkg, plan in (
+              ("repository", repo_events, "agentflow/internal/repo", "APP_REPOSITORY_PLAN"),
+              ("http", http_events, "agentflow/internal/httpapi", "APP_HTTP_PLAN"),
+              ("engine", engine_events, "agentflow/internal/engine", "APP_ENGINE_PLAN"),
+          ):
+              cases = set(os.environ[plan].split())
+              required = cases | ({case + "/mysql" for case in cases - direct_mysql} if name == "repository" else set())
+              observed = {case: Counter() for case in required}
+              completed = Counter()
+              for event in map(json.loads, log.read_text().splitlines()):
+                  if event.get("Package") != pkg:
+                      continue
+                  case, action = event.get("Test"), event["Action"]
+                  assert action not in ("skip", "fail"), (case, action)
+                  if case is None and action == "pass":
+                      completed[action] += 1
+                  if case in observed and action in ("run", "pass"):
+                      observed[case][action] += 1
+              bad = {case: actions for case, actions in observed.items() if actions != {"run": 1, "pass": 1}}
+              assert completed == {"pass": 1} and not bad, (name, bad, completed)
+              application[name] = sorted(cases)
+
+          family_test = "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate"
+          family_subtest = family_test + "/archive_stage_and_rollback"
+          family_cases = {family_test: Counter(), family_subtest: Counter()}
+          family_package = Counter()
+          proof_markers = set()
+          for event in map(json.loads, family_events.read_text().splitlines()):
+              if event.get("Package") != "agentflow/cmd/agentflow":
+                  continue
+              case, action = event.get("Test"), event["Action"]
+              if case is None and action in ("pass", "fail", "skip"):
+                  family_package[action] += 1
+              if case and action in ("run", "pass", "fail", "skip"):
+                  assert case in family_cases
+                  family_cases[case][action] += 1
+              if case == family_test and "SCYLLA_FAMILY_MYSQL_AUTHORITY verified reader-only exact replay" in event.get("Output", ""):
+                  proof_markers.add("isolated_authority")
+              if case == family_subtest and "SCYLLA_FAMILY_MYSQL_ROWS verified atomic typed apply" in event.get("Output", ""):
+                  proof_markers.add("typed_apply_readback_and_rollback")
+          assert family_package == {"pass": 1} and all(case == {"run": 1, "pass": 1} for case in family_cases.values())
+          assert proof_markers == {"isolated_authority", "typed_apply_readback_and_rollback"}
+          assert sys.argv[2] == "0", ("MySQL contract runner exit", sys.argv[2])
+          profile = root / "mysql-adapter.cover"
+          profile_inputs = sorted(root.glob("*.cover"))
+          assert len(profile_inputs) == 12
+          statements = {}
+          counters = {}
+          for shard in profile_inputs:
+              with shard.open() as lines:
+                  assert next(lines).strip() == "mode: set"
+                  for line in lines:
+                      position, size, hit = line.split()
+                      assert statements.setdefault(position, size) == size
+                      counters[position] = max(counters.get(position, 0), int(hit))
+          with profile.open("w") as combined:
+              combined.write("mode: set\n")
+              for position in sorted(statements):
+                  combined.write(f"{position} {statements[position]} {counters[position]}\n")
+          proof = {
+              "status": "passed", "source_commit": os.environ["CANDIDATE"],
+              "mysql_image": os.environ["MYSQL_IMAGE"], "mysql_version": (root / "mysql-version.txt").read_text().strip(),
+              "mysql_content_id": (root / "mysql-content-id.txt").read_text().strip(),
+              "cases": sorted(expected), "independent_admission_schemas": 5,
+              "isolated_notification_claim_schema": True, "isolated_stage_g_schema": True,
+              "application_contracts": application,
+              "isolated_family_authority": {"tests": sorted(family_cases), "markers": sorted(proof_markers)},
+              "schema_migration_sha256": (root / "mysql-schema-sha256.txt").read_text().strip(), "coverage_sha256": sha256(profile.read_bytes()).hexdigest(),
+          }
+          (root / "mysql-adapter-proof.json").write_text(json.dumps(proof, indent=2) + "\n")
+          PYTHON
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mysql-execution-adapter-coverage
+          path: ${{ runner.temp }}/mantis-mysql-adapter/
+          if-no-files-found: warn

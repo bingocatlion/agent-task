@@ -1,0 +1,28 @@
+{
+  "source_commit": "46c55b50edfc223ab0a6b1b92dc2ec7d5574462f",
+  "source_tree": "c8e5357850d00342576bc5c7695f5f5dee29e7fc",
+  "wrapper_commit": "890a1f02764130d13f8c1e009a9ccec3ac3fa8da",
+  "run": 52541816698,
+  "job": 162561307260,
+  "artifact_id": 18153232554,
+  "artifact_digest": "sha256:738e312856419272decc85ccdb5ecb9f6226b0426947ef6afa140406a59959da",
+  "mysql_version": "8.4.13",
+  "mysql_image": "mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5",
+  "profile_sha256": "c95399ab7fa8be08fedc40e49872fb9f988c6ffeb19ee8e49a99cd5364928fc6",
+  "tests": [
+    "TestAssistantCancelledGenerationDoesNotWaitForCheckpoint",
+    "TestAssistantWorkspaceTurnCheckpointsOnlyOnSwitchAndEnd",
+    "TestAssistantWorkspaceTurnClosedRefusesSwitch",
+    "TestAssistantWorkspaceTurnGenerationAlwaysCheckpoints",
+    "TestAssistantWorkspaceTurnGenerationDoesNotWaitForCheckpoint",
+    "TestAssistantWorkspaceTurnRestoresIdleWorkspaceBeforeNativeExecution",
+    "TestAssistantWorkspaceTurnSwitchesDespiteFailedCheckpoint"
+  ],
+  "test_events_passed": 11,
+  "skipped": 0,
+  "native_userns_restored": true,
+  "fixture_removed": true,
+  "baseline_source": "4386c6eddca9e32f42083df1d1e8ba41b8f2280a",
+  "additional_matched_unchanged_statements": 0,
+  "statements_by_file": {}
+}

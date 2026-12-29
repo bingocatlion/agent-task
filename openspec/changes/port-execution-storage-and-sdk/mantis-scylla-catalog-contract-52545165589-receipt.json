@@ -1,0 +1,26 @@
+{
+  "source_commit": "11ce4b41180928726f08ba2e4e16691f95d1a6d0",
+  "source_tree": "95e75f147f1f41413c5d02ee07e0f35d4554ce62",
+  "wrapper_commit": "da47249b933315dae374dafb6066c3e676136446",
+  "run": 52545165589,
+  "job": 162572869847,
+  "artifact_id": 18155011696,
+  "artifact_digest": "sha256:226d4ab938b0f5ccfcf04a9db692d41f4eb31b9aa977cd0e4ae8f94b587ada50",
+  "coverage_sha256": "ffc2b7cf36c87529deb7f21e84fac9fddb635d436e52d7536e59471787eda1ee",
+  "scylla_image": "scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682",
+  "tests": [
+    "TestScyllaExecutionAssetRoleSharesOwnedDependenciesAndKeepsHistoryScoped",
+    "TestScyllaExecutionGitHTTPSAuthorityAndEncryptedOwnerScope",
+    "TestScyllaExecutionIssueContentPublishesImageSetAtomically"
+  ],
+  "fixture_removed": true,
+  "real_test_skips": 0,
+  "compared_platform_source": "4386c6eddca9e32f42083df1d1e8ba41b8f2280a",
+  "additional_matched_unchanged_statements": 43,
+  "statements_by_file": {
+    "agentflow/internal/runstore/scylladb/asset_roles.go": 13,
+    "agentflow/internal/runstore/scylladb/asset_rules.go": 10,
+    "agentflow/internal/runstore/scylladb/git_https_credentials.go": 10,
+    "agentflow/internal/runstore/scylladb/issue_content_images.go": 10
+  }
+}

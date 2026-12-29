@@ -1439,6 +1439,14 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 ### 4.3 整仓与专项 Go 覆盖复验
 
+MySQL 8.4.13 的完整适配器复验通过。已核对 48 项既有仓储合同、19 项应用仓储、21 项应用 HTTP 和 4 项引擎测试。新纳入的 7 项工作区用例均在完整适配器中通过。独立核对了应用测试清单、合并覆盖摘要、两个夹具清理和主机配置恢复。 [MySQL 适配器回执](mantis-mysql-adapter-52543239750-receipt.json)
+
+SQLite 与 MongoDB 8.0.32 的通知目录恢复用例分别通过 4 和 21 个测试事件，无跳过。目录读取失败返回可重试的 503，Bot 确认缺失时返回 404。恢复后，同一个 Hub 事件只生成一份投递回执。MongoDB 固定执行保留原已发送回执及代次。首轮专项因新增子用例未登记被门禁拒绝，后续补齐清单及固定执行夹具。 [通知恢复回执](mantis-notification-catalog-outage-52544027767-receipt.json)
+
+ScyllaDB 的角色列表、规则删除、附件目录及个人 Git HTTPS 凭据删除通过三项真库兼容性用例，无跳过。已核对角色顺序、附件清单损坏时拒绝部分结果、凭据删除后其他账户授权有效。三批专项与 `4386c6ed` 逐块比对，在未改动的源码上共新增 44 条命中，其中 ScyllaDB 专项新增 43 条。正式整仓结果仍为 84.6183%。 [ScyllaDB 兼容性回执](mantis-scylla-catalog-contract-52545165589-receipt.json)
+
+MySQL 8.4.13 的工作区恢复专项通过 7 项顶层用例和 11 个测试事件，无跳过。已验证切换工作区保存检查点、保存失败后的切换、取消不等待后台保存和空闲工作区回收后的原文件恢复。已核对夹具清理和主机设置恢复。对照 `4386c6ed`，本专项在未改动源码上未确认新增覆盖语句。 `b697b32a` 将这些用例接入 MySQL 的 Platform 作业，完整适配器复验已通过。 [MySQL 专项回执](mantis-mysql-workspace-recovery-52541816698-receipt.json) [适配器复验](https://github.com/bingocatlion/agent-task/actions/runs/52543239750)
+
 `3a27b075` 的 SQLite 回归覆盖 TAPD 全量同步清理。保留未配置项目和旧工作区的历史，分别依据各项目抓取结果清理过期项。两轮共 526 个通过事件，4 个外部服务事件按配置跳过。旧版复现了未查询项目的记录被删除。 [TAPD 全量同步回执](mantis-tapd-project-reconcile-52538538776-receipt.json)
 
 `4386c6ed` 的 Linux amd64 Execution 和 Runner 已通过独立校验。已核对源码树、归档与实际 ELF 文件，确认使用未插桩的发布构建。新三机夹具的六张 TLS 节点证书已在本机验证。执行脚本拒绝缺失或过期的覆盖回执。103 项前置作业通过。整仓 Go 覆盖率独立复算为 84.6183%（145,733 / 172,224），距 84.8% 门槛还差 313 条语句。该候选的正式三机复验未启动。 [整仓覆盖回执](mantis-platform-go-coverage-52531008581-receipt.json) [Linux 制品回执](mantis-linux-amd64-build-52531110117-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52531008581) [Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52531110117)

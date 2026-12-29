@@ -1,0 +1,38 @@
+{
+  "source_commit": "2e0244809d571294d17f744fdea1e3afa8446714",
+  "source_tree": "987e062dac778cc82a8b72d331f30f1f7d5379da",
+  "wrapper_commit": "4d0b0928e90fcaf596319fcb73f92a58b2574e5f",
+  "run": 52544027767,
+  "job": 162568924467,
+  "artifact_id": 18154581698,
+  "artifact_digest": "sha256:99b239a1a92383b138c5a8b61b93c3770beef2738fbc6de79021b20cac6e8440",
+  "test_events": {
+    "sqlite": {
+      "pass": 4,
+      "skip": 0,
+      "fail": 0
+    },
+    "mongodb": {
+      "pass": 21,
+      "skip": 0,
+      "fail": 0
+    }
+  },
+  "profiles": {
+    "sqlite.cover": "bb29aba0201476cc0b13a660ff1cf3862423e736cd8ad843c59b290c296b55b1",
+    "mongodb/coverage.out": "082953c2dda12de20945fec8383d11a1f41cf986a755269bea7c2b0ad02c242d"
+  },
+  "cleanup_verified": true,
+  "checks": [
+    "absent and deleted bots return 404",
+    "unreadable selected catalog returns a sanitized 503",
+    "original Hub event is retryable and deduplicates after SQLite recovery",
+    "failed MongoDB reads preserve the original bot versions",
+    "the fixed delivery retry returns 503 during failure and leaves the sent generation and receipt intact after recovery"
+  ],
+  "compared_platform_source": "4386c6eddca9e32f42083df1d1e8ba41b8f2280a",
+  "additional_matched_unchanged_statements": 1,
+  "statements_by_file": {
+    "agentflow/internal/runstore/mongodb/issue_tapd.go": 1
+  }
+}

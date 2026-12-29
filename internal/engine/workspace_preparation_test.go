@@ -55,6 +55,9 @@ func TestPreparedWorkspaceRequestScopesTerminalGitCredentials(t *testing.T) {
 	const preparationHost = "prepare.example.invalid"
 	const terminalHost = "terminal.example.invalid"
 	for userID, host := range map[int64]string{run.ExecutionContext.ResponsibleUserID: preparationHost, ownerID: terminalHost} {
+		if err := st.PutUser(domain.User{ID: userID, StaffID: int(userID), LoginName: strings.TrimSuffix(host, ".example.invalid")}); err != nil {
+			t.Fatal(err)
+		}
 		if err := st.CreatePlatformGitHTTPHost(t.Context(), &repo.PlatformGitHTTPHost{Host: host}); err != nil {
 			t.Fatal(err)
 		}

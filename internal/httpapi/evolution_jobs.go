@@ -156,43 +156,43 @@ func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("evolution proposal %s panic: %v", p.ID, r)
-			h.failProposal(p, fmt.Sprintf("提案任务异常：%v", r))
+			h.persistFailedProposal(p, fmt.Sprintf("提案任务异常：%v", r))
 		}
 	}()
 	select {
 	case h.jobs <- struct{}{}:
 		defer func() { <-h.jobs }()
 	case <-ctx.Done():
-		h.failProposal(p, "提案排队超时")
+		h.persistFailedProposal(p, "提案排队超时")
 		return
 	}
 	current, exists := h.repo.EvoProposal(p.ID)
-	if !exists || current.Status != domain.EvoProposalDrafting {
+	if !exists || current.Status != domain.EvoProposalDrafting || current.Revision != p.Revision {
 		return
 	}
 	p = current
 	user, authorized := h.resolveProposalActor(ctx, p, allowSharedKey)
 	if !authorized {
-		h.failProposal(p, "无法确认提案任务所需的 LOOP、项目权限或模型凭据")
+		h.persistFailedProposal(p, "无法确认提案任务所需的 LOOP、项目权限或模型凭据")
 		return
 	}
 	asset, ok := h.loadAsset(p.AssetKind, p.AssetID)
 	if !ok {
-		h.failProposal(p, "资产已删除")
+		h.persistFailedProposal(p, "资产已删除")
 		return
 	}
 	if err := privateEvolutionAsset(asset, p.ProjectID); err != nil {
-		h.failProposal(p, err.Error())
+		h.persistFailedProposal(p, err.Error())
 		return
 	}
 	plans, err := h.planReplays(p, finding, asset)
 	if err != nil {
-		h.failProposal(p, err.Error())
+		h.persistFailedProposal(p, err.Error())
 		return
 	}
 	for _, plan := range plans {
 		if err := h.engine.ValidateEvolutionReplay(plan.Run); err != nil {
-			h.failProposal(p, "样本 "+plan.Run.ID+" 不可回放："+err.Error())
+			h.persistFailedProposal(p, "样本 "+plan.Run.ID+" 不可回放："+err.Error())
 			return
 		}
 	}
@@ -204,40 +204,46 @@ func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.
 		}
 	}
 	if len(evidence) == 0 {
-		h.failProposal(p, "没有可回放的样本（样本运行可能已删除、仍在运行，或不属于可回放的 LOOP）")
+		h.persistFailedProposal(p, "没有可回放的样本（样本运行可能已删除、仍在运行，或不属于可回放的 LOOP）")
 		return
 	}
 	system, prompt := evolution.BuildImproverPrompt(asset.Kind, asset.Name, asset.Content, finding, evidence, h.experienceLines(p))
 	raw, err := currentEvoImprove()(ctx, p, system, prompt, user)
 	if err != nil {
-		h.failProposal(p, "改进器调用失败："+err.Error())
+		h.persistFailedProposal(p, "改进器调用失败："+err.Error())
 		return
 	}
 	candidate, err := evolution.ParseCandidate(raw)
 	if err != nil {
-		h.failProposal(p, err.Error())
+		h.persistFailedProposal(p, err.Error())
 		return
 	}
 	if err := evolution.StaticCheck(asset.Content, candidate.Content); err != nil {
-		h.failProposal(p, "静态检查未通过："+err.Error())
+		h.persistFailedProposal(p, "静态检查未通过："+err.Error())
 		return
 	}
 	if latest, ok := h.loadAsset(p.AssetKind, p.AssetID); !ok || privateEvolutionAsset(latest, p.ProjectID) != nil || domain.ContentHash(latest.Content) != p.BaseHash {
-		h.failProposal(p, "生成期间资产被修改过，请重新生成")
+		h.persistFailedProposal(p, "生成期间资产被修改过，请重新生成")
 		return
 	}
-	if current, ok := h.repo.EvoProposal(p.ID); ok {
-		if current.Status != domain.EvoProposalDrafting {
-			return
-		}
-		p = current
+	if current, ok := h.repo.EvoProposal(p.ID); !ok || current.Status != domain.EvoProposalDrafting || current.Revision != p.Revision {
+		return
+	}
+	// The provider call can outlive a change to the execution catalog,
+	// project membership or model credentials. Recheck before starting runs.
+	user, authorized = h.resolveProposalActor(ctx, p, allowSharedKey)
+	if !authorized {
+		h.persistFailedProposal(p, "生成期间 LOOP、项目权限或模型凭据已变化")
+		return
 	}
 	p.Title, p.Rationale, p.CandidateContent = candidate.Title, candidate.Rationale, candidate.Content
 	p.Review = evolution.CandidateReview(candidate, p.BaseContent, evidence)
 	p.ExpectedReplays = len(plans)
 	p.Status = domain.EvoProposalValidating
 	if err := h.repo.PutEvoProposal(p); err != nil {
-		h.failProposal(p, err.Error())
+		if !errors.Is(err, repo.ErrEvoStale) {
+			h.persistFailedProposal(p, err.Error())
+		}
 		return
 	}
 	overrides := domain.EvoAssetOverride{}

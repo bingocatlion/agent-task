@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -105,6 +106,97 @@ func TestEvolutionInitialProposalRechecksAuthorityAfterQueue(t *testing.T) {
 		default:
 		}
 	})
+}
+
+func TestEvolutionInitialProposalFencesProviderReturn(t *testing.T) {
+	const projectID = "evo-p"
+	const nextTitle = "Resumed by the current job"
+	for _, name := range []string{"member revoked", "workflow removed", "newer draft with old success", "newer draft with old failure"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+			t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "")
+			env := newEvoTestEnv(t)
+			selected, err := repo.OpenTest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(selected.Close)
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			project, ok := env.store.Project(projectID)
+			if !ok {
+				t.Fatal("project fixture is missing")
+			}
+			project.Members = []domain.ProjectMember{{UserID: env.user.ID, Role: domain.ProjectRoleMember}}
+			must(env.store.PutProject(project))
+			must(selected.PutProject(project))
+			must(selected.PutWorkflow(env.wf))
+			source := env.seedRun(t, "provider-return-original-sample", "failed", "failed", "missing a test")
+			must(selected.PutRun(source))
+			d := &deps{repo: env.store, engine: env.engine}
+			ExecutionHTTPStorage{Projects: selected.ProjectsRepo, Runs: selected.RunsRepo, Workflows: selected.CatalogRepo}.configure(d)
+			h := newEvolutionHandlers(d)
+			finding := domain.EvoFinding{
+				ID: "provider-return-finding", ProjectID: projectID, AssetKind: domain.EvoAssetAgent,
+				AssetID: env.agent.ID, Status: domain.EvoFindingOpen, SampleRunIDs: []string{source.ID},
+			}
+			must(env.store.PutEvoFinding(finding))
+			p, queued, created, err := env.store.SubmitEvoProposal(domain.EvoProposal{
+				ID: "provider-return-proposal", ProjectID: projectID, FindingID: finding.ID,
+				WorkflowID: env.wf.ID, CreatedBy: env.user.ID, Status: domain.EvoProposalDrafting,
+				AssetKind: finding.AssetKind, AssetID: finding.AssetID,
+			}, "provider-return-queue", "")
+			must(err)
+			if !created || queued != nil {
+				t.Fatal("test proposal was not reserved")
+			}
+			calls := 0
+			setEvoImproveForTest(func(_ context.Context, _ domain.EvoProposal, _, _ string, _ domain.User) (string, error) {
+				calls++
+				switch name {
+				case "member revoked":
+					project.Members[0].Role = domain.ProjectRoleViewer
+					must(selected.PutProject(project))
+				case "workflow removed":
+					must(selected.DeleteWorkflow(env.wf.ID))
+				default:
+					next, found := env.store.EvoProposal(p.ID)
+					if !found {
+						t.Fatal("original draft is missing")
+					}
+					next.Title = nextTitle
+					must(env.store.PutEvoProposal(next))
+					if name == "newer draft with old failure" {
+						return "", errors.New("older provider request failed")
+					}
+				}
+				return `{"title":"Add the missing test","rationale":"Replay the original failure","content":"原始正文：请完成开发任务并自测。提交前必须运行单元测试。"}`, nil
+			})
+			t.Cleanup(func() { setEvoImproveForTest(nil) })
+			h.runProposalJob(p, finding, false)
+			current, found := env.store.EvoProposal(p.ID)
+			if calls != 1 || !found {
+				t.Fatalf("unexpected provider call count or missing proposal: calls=%d found=%t error=%q", calls, found, current.Error)
+			}
+			if name == "member revoked" || name == "workflow removed" {
+				if current.Status != domain.EvoProposalFailed || !strings.Contains(current.Error, "项目权限或模型凭据已变化") ||
+					current.CandidateContent != "" || len(current.Replays) != 0 {
+					t.Fatalf("provider return bypassed selected authority: status=%s candidate=%q replays=%d error=%q",
+						current.Status, current.CandidateContent, len(current.Replays), current.Error)
+				}
+				return
+			}
+			if current.Status != domain.EvoProposalDrafting || current.Title != nextTitle ||
+				current.Revision != p.Revision+1 || current.CandidateContent != "" || len(current.Replays) != 0 {
+				t.Fatalf("stale provider return changed a newer draft: status=%s title=%q revision=%d replays=%d",
+					current.Status, current.Title, current.Revision, len(current.Replays))
+			}
+		})
+	}
 }
 
 func TestEvolutionProposalUsesSelectedAccountAuthority(t *testing.T) {

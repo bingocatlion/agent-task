@@ -34,5 +34,18 @@
   "hosted_exact_candidate_workflows": {
     "mysql": "https://github.com/bingocatlion/agent-task/actions/runs/52431419155",
     "postgres": "https://github.com/bingocatlion/agent-task/actions/runs/52431419332"
-  }
+  },
+  "local_full_packages": {
+    "internal/httpapi": {
+      "passed_tests": 2465,
+      "skipped_tests": 151,
+      "package_passed": true
+    },
+    "internal/repo": {
+      "passed_tests": 761,
+      "skipped_tests": 132,
+      "package_passed": true
+    }
+  },
+  "full_package_events_sha256": "1034a998f43920dbe32c6303fc5c7ee7cca7d1bc42cb4eda588db649882055db"
 }

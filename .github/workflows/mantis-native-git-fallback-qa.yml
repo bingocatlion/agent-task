@@ -1,0 +1,76 @@
+name: Mantis native checkout recovery
+on:
+  push:
+    branches: [codex/mantis-native-git-fallback-ab2a6f43-qa]
+permissions:
+  contents: read
+jobs:
+  native-session:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CANDIDATE: ab2a6f43baf3c881aee565b359bb72e8c2d3d728
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify frozen repositories and artifact handoff with the native CLI
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          out="$RUNNER_TEMP/native-session-proof"
+          mkdir -p "$out"
+          knob=kernel.apparmor_restrict_unprivileged_userns
+          sysctl -n "$knob" > "$out/userns-before.txt"
+          cleanup() {
+            result=$?
+            git restore -- internal/engine/node_execute.go internal/engine/repository_workspace.go internal/runtime/git_preparation_fallback.go || exit 1
+            sudo sysctl -w "$knob=$(<"$out/userns-before.txt")" >/dev/null || exit 1
+            sysctl -n "$knob" > "$out/userns-after.txt" || exit 1
+            cmp -s "$out/userns-before.txt" "$out/userns-after.txt" || exit 1
+            exit "$result"
+          }
+          trap cleanup EXIT
+          sudo sysctl -w "$knob=0" >/dev/null
+          go build -mod=readonly -p=2 -o "$RUNNER_TEMP/gate-mcp" ./cmd/agentflow-gate-mcp
+          export AGENTFLOW_GATE_MCP_BINARY="$RUNNER_TEMP/gate-mcp"
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$CANDIDATE" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$out/provenance.txt"
+          current=0
+          go test -mod=readonly -p=2 -count=2 -timeout=5m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$out/engine.cover" ./internal/engine \
+            -run '^Test(NativeRepositoryFallbackPreservesFrozenCheckout|NativeCLISessionRecoveryUsesProcessOutcome|RepositoryFallbackIsOwnedByTheFirstAgent|RepositoryScopedRoleGateAndScriptArtifacts|ContinueExistingBranchKeepsNameAndUnpublishedWork)$' > "$out/engine.jsonl" || current=$?
+          if ((current)); then
+            jq -rc 'select(.Action=="fail" or (.Action=="output" and (.Output|test("(git_preparation_fallback|node_execute_outcomes|engine)_test.go:[0-9]+:")))) | {Test,Action,Output}' "$out/engine.jsonl" >&2
+            exit "$current"
+          fi
+          jq -es '([.[] | select(.Action=="pass" and (.Test // ""|startswith("TestNativeRepositoryFallbackPreservesFrozenCheckout/")))]|length)==10 and all(.[]; .Action!="fail" and .Action!="skip")' "$out/engine.jsonl" >/dev/null
+          for file in internal/engine/node_execute.go internal/engine/repository_workspace.go internal/runtime/git_preparation_fallback.go; do
+            git show "HEAD^:$file" > "$file"
+          done
+          baseline=0
+          go test -mod=readonly -p=2 -count=1 -timeout=3m -json ./internal/engine \
+            -run '^TestNativeRepositoryFallbackPreservesFrozenCheckout$/^(missing_local_source|remote_repaired_but_local_missing)$' > "$out/baseline.jsonl" || baseline=$?
+          test "$baseline" -eq 1
+          jq -es 'any(.[]; .Action=="fail" and .Test=="TestNativeRepositoryFallbackPreservesFrozenCheckout/missing_local_source") and
+            any(.[]; .Action=="fail" and .Test=="TestNativeRepositoryFallbackPreservesFrozenCheckout/remote_repaired_but_local_missing") and
+            any(.[]; .Action=="output" and (.Output|contains("invalid checkout reached downstream or lost its diagnosis")))' "$out/baseline.jsonl" >/dev/null
+          git restore -- internal/engine/node_execute.go internal/engine/repository_workspace.go internal/runtime/git_preparation_fallback.go
+          go test -mod=readonly -p=2 -count=1 -timeout=5m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$out/runtime.cover" ./internal/runtime \
+            -run '^(TestGitPreparationFallback.*|TestExecutorRunProtocolOutcomes)$' > "$out/runtime.jsonl"
+          jq -es 'any(.[]; .Action=="pass" and .Test=="TestExecutorRunProtocolOutcomes") and all(.[]; .Action!="fail" and .Action!="skip")' "$out/runtime.jsonl" >/dev/null
+          (cd "$out"; sha256sum provenance.txt engine.cover engine.jsonl baseline.jsonl runtime.cover runtime.jsonl > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-native-git-fallback
+          path: ${{ runner.temp }}/native-session-proof
+          if-no-files-found: error
+          retention-days: 14

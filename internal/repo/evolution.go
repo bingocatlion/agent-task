@@ -589,7 +589,8 @@ func (r *EvolutionRepo) BeginEvoRefinementValidation(p domain.EvoProposal, previ
 		if err != nil {
 			return err
 		}
-		if !found || current.ID != p.ID || current.Status != domain.EvoProposalDrafting || current.Revision != p.Revision || current.RefineRound != p.RefineRound {
+		if !found || current.ID != p.ID || current.Status != domain.EvoProposalDrafting || current.Revision != p.Revision ||
+			current.RefineRound != p.RefineRound || current.ExpectedReplays > 0 && current.ExpectedReplays != p.ExpectedReplays {
 			return ErrEvoStale
 		}
 		stored, err := tr.ReadEvoReplays(p.ID)
@@ -604,7 +605,8 @@ func (r *EvolutionRepo) BeginEvoRefinementValidation(p domain.EvoProposal, previ
 		for i, replay := range stored {
 			prior := previous[i]
 			if replay.ID != prior.ID || replay.RunID != prior.RunID || replay.SourceRunID != prior.SourceRunID ||
-				replay.Group != prior.Group || replay.Outcome != prior.Outcome || replay.Outcome == "" {
+				replay.Group != prior.Group || replay.Outcome != prior.Outcome || replay.Outcome == "" ||
+				replay.SourceStatus != prior.SourceStatus || replay.SourceScore != prior.SourceScore {
 				return ErrEvoStale
 			}
 		}

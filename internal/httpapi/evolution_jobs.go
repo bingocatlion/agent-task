@@ -482,6 +482,10 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 		return
 	}
 
+	if len(prevReplays) == 0 || p.ExpectedReplays > 0 && len(prevReplays) != p.ExpectedReplays {
+		h.persistFailedProposal(p, "反思修正缺少完整的上轮回放记录")
+		return
+	}
 	plans := make([]evolution.SamplePlan, 0, len(prevReplays))
 	critiques := make([]evolution.ReplayCritique, 0, len(prevReplays))
 	diagEvidence := make([]evolution.Evidence, 0, len(prevReplays))
@@ -579,11 +583,6 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 		}
 		critiques = append(critiques, c)
 	}
-	if len(plans) == 0 {
-		h.persistFailedProposal(p, "反思修正缺少可回放样本")
-		return
-	}
-
 	hiddenNote := ""
 	if hiddenTotal > 0 {
 		hiddenNote = fmt.Sprintf("隐藏留出/回归集共 %d 条：修好 %d，回归 %d", hiddenTotal, hiddenFixed, hiddenRegressed)

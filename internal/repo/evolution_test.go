@@ -280,28 +280,25 @@ func exerciseEvolutionRefinementReplayReset(t *testing.T, writer, reader *Store,
 	}
 	assertOriginal()
 
-	const trigger = "fail_evolution_refine_replay_delete"
-	triggerSQL := fmt.Sprintf(`CREATE TRIGGER %s BEFORE DELETE ON evo_replays
-		WHEN OLD.proposal_id = '%s' BEGIN SELECT RAISE(ABORT, 'fixture replay deletion failed'); END`, trigger, proposal.ID)
-	if writer.DB.Dialector.Name() == "mysql" {
-		triggerSQL = fmt.Sprintf(`CREATE TRIGGER %s BEFORE DELETE ON evo_replays FOR EACH ROW
-			BEGIN IF OLD.proposal_id = '%s' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture replay deletion failed'; END IF; END`, trigger, proposal.ID)
-	}
-	if err := writer.DB.Exec(triggerSQL).Error; err != nil {
+	const callback = "test:fail_evolution_refine_replay_delete"
+	blocked := errors.New("fixture replay deletion failed")
+	var deleteAttempted bool
+	if err := writer.DB.Callback().Delete().Before("gorm:delete").Register(callback, func(tx *gorm.DB) {
+		if tx.Statement.Table == "evo_replays" {
+			deleteAttempted = true
+			tx.AddError(blocked)
+		}
+	}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := writer.DB.Exec("DROP TRIGGER IF EXISTS " + trigger).Error; err != nil {
-			t.Error(err)
-		}
-	})
-	if err := writer.BeginEvoRefinementValidation(candidate, original.Replays); err == nil {
-		t.Fatal("trigger failure committed the new candidate")
+	err := writer.BeginEvoRefinementValidation(candidate, original.Replays)
+	if removeErr := writer.DB.Callback().Delete().Remove(callback); removeErr != nil {
+		t.Fatal(removeErr)
+	}
+	if !deleteAttempted || !errors.Is(err, blocked) {
+		t.Fatalf("refinement did not reach the guarded deletion: %v", err)
 	}
 	assertOriginal()
-	if err := writer.DB.Exec("DROP TRIGGER " + trigger).Error; err != nil {
-		t.Fatal(err)
-	}
 	if err := writer.BeginEvoRefinementValidation(candidate, original.Replays); err != nil {
 		t.Fatal(err)
 	}

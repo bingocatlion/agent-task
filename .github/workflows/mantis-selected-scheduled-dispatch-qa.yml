@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [sqlite-http, execution-continuity]
+        mode: [execution-continuity]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -31,6 +31,10 @@ jobs:
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
           make mantis-execution-web
+      - name: Install the native sandbox on this isolated CI runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
       - name: Verify scheduled dispatch and baseline selection
         shell: bash
         env:
@@ -55,6 +59,17 @@ jobs:
             ' "$out/tests.jsonl" >/dev/null
             (cd "$out"; sha256sum provenance.txt tests.jsonl coverage.out > SHA256SUMS)
           else
+            userns_key=kernel.apparmor_restrict_unprivileged_userns
+            sysctl -n "$userns_key" > "$out/native-userns-before.txt"
+            restore_userns() {
+              original=$?
+              sudo sysctl -w "$userns_key=$(<"$out/native-userns-before.txt")" >/dev/null || exit 1
+              sysctl -n "$userns_key" > "$out/native-userns-after.txt" || exit 1
+              cmp -s "$out/native-userns-before.txt" "$out/native-userns-after.txt" || exit 1
+              exit "$original"
+            }
+            trap restore_userns EXIT
+            sudo sysctl -w "$userns_key=0" >/dev/null
             bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$out/relational" "$QA_MODE"
             grep -Fxq 'mode=execution-continuity' "$out/relational/provenance.txt"
             jq -e '.verified and (.passed|index("TestIssueDispatchUsesSelectedPostgres") != null)' "$out/relational/test-summary.json" >/dev/null

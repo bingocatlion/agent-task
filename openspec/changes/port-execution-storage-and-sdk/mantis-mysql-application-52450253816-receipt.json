@@ -1,0 +1,174 @@
+{
+  "source_commit": "b71872ed571e9a57f012cb03649ae877618bc1e8",
+  "run": 52450253816,
+  "job": 162254366418,
+  "artifact_id": 18115656082,
+  "artifact_digest": "sha256:03cd10a04e8ebfade1cd555f2568abf3fcd0c5620f8e6845bbab2d403a66aae3",
+  "mysql_version": "8.4.13",
+  "mysql_image": "mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5",
+  "coverage_sha256": "592ea073eb90a51fc8a3240afa1a5d22cd1093c3e569d85997d4bd27bbe62808",
+  "independently_verified": true,
+  "fixture_cleanup": true,
+  "existing_adapter_cases": 48,
+  "application_contracts": {
+    "repository": [
+      "TestAnalyticsMultiRepositoryMRCounts",
+      "TestAssistantMessageSendPreference",
+      "TestBusinessDeliveryMetrics",
+      "TestBusinessDomainDeliveryBatchesAndGormColumns",
+      "TestConversationWorkspaceRunsInAnalytics",
+      "TestDeleteIssue",
+      "TestIssueDeletionStatesHistory",
+      "TestMRMergeAnalytics",
+      "TestProjectCredentialStorageAndRotation",
+      "TestProjectTriggerConfigSingleton",
+      "TestProviderUserCredentials",
+      "TestPutSyncedIssuePreservesCurrentLifecycle",
+      "TestScheduleJobDispatchLimitPersistence",
+      "TestScheduleJobExecutionsPruneAndFollowJobDelete",
+      "TestSharedScheduleImmutableVersions"
+    ],
+    "http": [
+      "TestAssistantEffortMySQLRoundTrip",
+      "TestBusinessDomainsPermissionsAndCurrentAttribution",
+      "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount",
+      "TestMySQLAssistantPreferencesUseSelectedAccountStorage",
+      "TestMySQLAssistantWorkbenchUsesSelectedAccountStorage",
+      "TestMySQLBotDraftUsesSelectedExecutionCatalog",
+      "TestMySQLClarificationWriteBackUsesSelectedAuthority",
+      "TestMySQLHTTPPinnedDispatchUsesBatch",
+      "TestMySQLImportTAPDRepositoryBranches",
+      "TestMySQLPersonalGitCredentialsUseSelectedStorage",
+      "TestMySQLPreviewDownloadAPI",
+      "TestMySQLRepositoryCommandsUseSelectedStorage",
+      "TestMySQLTrackerPublishUsesSelectedExecutionStores",
+      "TestTaskViewsUseSelectedMySQL"
+    ],
+    "engine": [
+      "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority",
+      "TestMySQLLoopRetroUsesSelectedExecutionStorage",
+      "TestMySQLRunControlsUseSelectedWorkflowCatalog",
+      "TestMySQLRunRelationsUseSelectedExecutionStores"
+    ]
+  },
+  "bot_approval_statuses": {
+    "GET 200": 1,
+    "POST 200": 3,
+    "PUT 200": 1,
+    "POST 409": 1
+  },
+  "tracker_statuses": {
+    "/api/sync/create 403": 2,
+    "/api/sync/create 200": 2,
+    "/api/sync/create 409": 2,
+    "/api/issues 200": 1
+  },
+  "preferences_statuses": {
+    "GET /api/assistant/preferences 200": 1,
+    "POST /api/assistant/approval-review/probe 200": 1,
+    "PUT /api/assistant/preferences 200": 1,
+    "GET /api/assistant/preferences 503": 1,
+    "POST /api/assistant/approval-review/probe 503": 1
+  },
+  "clarification_cases": [
+    "TestMySQLClarificationWriteBackUsesSelectedAuthority/preserves_concurrent_issue_edit",
+    "TestMySQLClarificationWriteBackUsesSelectedAuthority/refuses_a_late_result_after_a_project_move",
+    "TestMySQLClarificationWriteBackUsesSelectedAuthority/refuses_a_superseded_summary",
+    "TestMySQLClarificationWriteBackUsesSelectedAuthority/analysis_uses_the_selected_account"
+  ],
+  "clarification_statuses": {
+    "59001": 200,
+    "59002": 409,
+    "59003": 409
+  },
+  "workbench_cases": [
+    "TestMySQLAssistantWorkbenchUsesSelectedAccountStorage/private_history",
+    "TestMySQLAssistantWorkbenchUsesSelectedAccountStorage/generation_and_native_approval",
+    "TestMySQLAssistantWorkbenchUsesSelectedAccountStorage/personal_scheduled_tasks",
+    "TestMySQLAssistantWorkbenchUsesSelectedAccountStorage/session_settings",
+    "TestMySQLAssistantWorkbenchUsesSelectedAccountStorage/session_issue_binding"
+  ],
+  "repository_cases": [
+    "TestMySQLRepositoryCommandsUseSelectedStorage/primary_only_id",
+    "TestMySQLRepositoryCommandsUseSelectedStorage/read-only_catalog_cannot_write",
+    "TestMySQLRepositoryCommandsUseSelectedStorage/update_and_move",
+    "TestMySQLRepositoryCommandsUseSelectedStorage/stale_snapshot_and_changed_owner",
+    "TestMySQLRepositoryCommandsUseSelectedStorage/delete_and_default_commit_together"
+  ],
+  "personal_git_cases": [
+    "TestMySQLPersonalGitCredentialsUseSelectedStorage/manual_personal_settings_and_workspace_use_the_selected_account",
+    "TestMySQLPersonalGitCredentialsUseSelectedStorage/GitHub_device_authorization_and_repository_list",
+    "TestMySQLPersonalGitCredentialsUseSelectedStorage/Gongfeng_authorization_uses_the_selected_account",
+    "TestMySQLPersonalGitCredentialsUseSelectedStorage/SSH_keys_use_the_selected_account_for_settings_and_execution",
+    "TestMySQLPersonalGitCredentialsUseSelectedStorage/an_account-only_store_does_not_fall_back_to_primary_credentials"
+  ],
+  "repository_statuses": {
+    "DELETE 200": 2,
+    "PUT 503": 1,
+    "DELETE 503": 1,
+    "PUT 200": 2
+  },
+  "workbench_statuses": {
+    "GET /api/assistant/sessions/workbench-authority-shared-id 200": 1,
+    "GET /api/assistant/sessions/workbench-primary-only 404": 1,
+    "PUT /api/assistant/sessions/workbench-authority-shared-id/title 200": 1,
+    "GET /api/assistant/sessions/workbench-authority-shared-id/generation 200": 1,
+    "GET /api/assistant/sessions/workbench-authority-shared-id/native-approvals 200": 1,
+    "POST /api/assistant/sessions/workbench-authority-shared-id/native-approvals/selected-approval 200": 1,
+    "GET /api/assistant/tasks 200": 1,
+    "PUT /api/assistant/tasks 200": 1,
+    "PUT /api/assistant/sessions/workbench-authority-context/sandbox 200": 1,
+    "PUT /api/assistant/sessions/workbench-authority-context/project-credentials 200": 1,
+    "PUT /api/assistant/sessions/workbench-authority-context/issue 200": 1
+  },
+  "engine_cases": [
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/same_numeric_ID_with_different_login",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/provider_read_failure",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/wrong_provider_identity",
+    "TestMySQLExecutionCredentialsRespectSelectedAccountAuthority/selected_account_is_missing",
+    "TestMySQLLoopRetroUsesSelectedExecutionStorage",
+    "TestMySQLLoopRetroUsesSelectedExecutionStorage/default_legacy_storage",
+    "TestMySQLLoopRetroUsesSelectedExecutionStorage/selected_lifecycle_and_timeline",
+    "TestMySQLLoopRetroUsesSelectedExecutionStorage/explicit_timeline_uses_selected_run_scope_and_filters_nodes",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/recovery_waits_for_selected_gate",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_script_can_be_passed",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_gate_reject_resets_selected_descendants",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/retry_overlays_only_selected_bindings",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_retry_recovers_selected_dependencies",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/refresh_preserves_frozen_sandbox_and_outcomes",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/frozen_script_survives_catalog_edit",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_run_requires_matching_selected_definition",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_run_requires_matching_selected_definition/missing",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_run_requires_matching_selected_definition/different_graph",
+    "TestMySQLRunControlsUseSelectedWorkflowCatalog/legacy_run_requires_matching_selected_definition/private_to_other_project",
+    "TestMySQLRunRelationsUseSelectedExecutionStores",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/pass_updates_selected_links",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/alternate_lifecycle_supplies_its_issue_store",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/selected_closed_issue_blocks_control",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/primary_closed_issue_does_not_block_retry",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/task_owned_by_another_run_stays_intact",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/moved_selected_issue_blocks_control",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/worker_failure_persists_task_without_an_HTTP_read",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/queued_cancellation_persists_task_without_an_HTTP_read",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/terminal_outcome_cannot_change_a_task_after_its_issue_moved",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/late_projection_cannot_reverse_a_terminal_result",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/delivery",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/delivery-moved",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/delivery-reopened",
+    "TestMySQLRunRelationsUseSelectedExecutionStores/delete_preserves_terminal_outcome_in_selected_store"
+  ],
+  "runner_probe_cases": [
+    "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount/selected_catalog",
+    "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount/stale_login_with_the_same_numeric_identity",
+    "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount/cleared_catalog"
+  ],
+  "isolated_authority": [
+    "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate",
+    "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate/archive_stage_and_rollback"
+  ],
+  "coverage_baseline": "bb4ca27aabfb3dcb190493b0ceab0958354a48dd",
+  "comparable_engine_additional_statements": 0,
+  "comparable_application_additional_statements": 2
+}

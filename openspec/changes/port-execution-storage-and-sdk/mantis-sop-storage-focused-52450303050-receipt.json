@@ -1,0 +1,38 @@
+{
+  "source_commit": "b71872ed571e9a57f012cb03649ae877618bc1e8",
+  "source_tree": "fe5f16ac10b840032e28e54ede073b7fd04fac50",
+  "wrapper_commit": "16112cf7c8ae309eda3f43cacf277883219591b3",
+  "run": 52450303050,
+  "job": 162254527919,
+  "artifact_id": 18113369915,
+  "artifact_digest": "sha256:ecfd368959f9ab9980c25eaa24be55d6d038745e7bfe1aa48521030ddf4a0c9a",
+  "tests": [
+    "TestExecutionConnectionRefusesInvalidConfigurationAndCancelledStartup",
+    "TestRecoveredRunScoreRetainsFailureAndDeliveryEvidence",
+    "TestSOPProblemsFallbackAndLimit",
+    "TestSOPProblemsPrioritizeProjectPreferencesAndDeduplicateRunCounts"
+  ],
+  "startup_subtests": [
+    "TestExecutionConnectionRefusesInvalidConfigurationAndCancelledStartup/TLS_in_plaintext_fixture",
+    "TestExecutionConnectionRefusesInvalidConfigurationAndCancelledStartup/invalid_CA",
+    "TestExecutionConnectionRefusesInvalidConfigurationAndCancelledStartup/invalid_data_center",
+    "TestExecutionConnectionRefusesInvalidConfigurationAndCancelledStartup/invalid_keyspace",
+    "TestExecutionConnectionRefusesInvalidConfigurationAndCancelledStartup/missing_CA",
+    "TestExecutionConnectionRefusesInvalidConfigurationAndCancelledStartup/missing_hosts",
+    "TestExecutionConnectionRefusesInvalidConfigurationAndCancelledStartup/oversized_hostname"
+  ],
+  "profile_sha256": "7774bcba78f54fd293a7328f89689da8c32e8de6e76465a43bba560277c78472",
+  "comparable_baseline_commit": "bb4ca27aabfb3dcb190493b0ceab0958354a48dd",
+  "additional_covered_statements_on_unchanged_source": {
+    "internal/evolution/scorer.go": 47,
+    "internal/evolution/sop_metrics.go": 45,
+    "internal/runstore/scylladb/connection.go": 9
+  },
+  "total_additional_covered_statements": 101,
+  "independently_verified": true,
+  "also_compared_against_whole_platform": {
+    "commit": "b7c3d215e5eb81f4009b7fa71273051a6456c84d",
+    "run": 52443903414,
+    "nonoverlapping_statements_on_unchanged_source": 101
+  }
+}

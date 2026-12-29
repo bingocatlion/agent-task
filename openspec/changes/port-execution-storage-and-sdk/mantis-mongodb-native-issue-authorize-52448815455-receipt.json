@@ -1,0 +1,20 @@
+{
+  "source_commit": "86613a51d8691f975213bb9183110813667b4122",
+  "run": 52448815455,
+  "job": 162249594782,
+  "verified_artifact": 18113274034,
+  "artifact_digest": "sha256:7f8da8cf825a8ece7e9b06281825e2aa797b693402b9c5dcfb2a3938617796eb",
+  "test": "TestMySQLMongoReverseCandidateCLI",
+  "reverse_stage": "native-issue-dispatch",
+  "handoff_mode": "authorize",
+  "phase_witnesses": [
+    "process-started",
+    "heartbeat-persisted",
+    "runtime-account-verified",
+    "committed-write-read-back",
+    "journal-and-source-fences-verified",
+    "process-stopped"
+  ],
+  "fixture_cleanup": true,
+  "independently_verified": true
+}

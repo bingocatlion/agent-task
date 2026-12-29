@@ -1423,6 +1423,10 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 相同三副本和 Runner 的并发 20 复测中，四类请求各核对 100 项。新派发服务端 p95 为 759.739 ms，重放为 27.462 ms。100 次新派发中有 90 次记录到事务重试。最慢的十次请求中，重试耗时均超过对应请求服务端耗时的一半。最慢请求共耗时 956.552 ms，其中事务重试为 906.756 ms。后续对同一个 Runner 的固定派发在进入事务前有界排队，授权、名额、幂等和多数派写入仍由原事务裁决。见 [MongoDB 派发事务重试诊断回执](mongodb-execution-rf3-dispatch-retry-receipt.json)。
 
+### 4.3 整仓与专项 Go 覆盖复验
+
+`b7c3d215` 的 103 项上游作业均通过。独立复算整仓 Go 覆盖率为 84.4569%，命中 145,276 / 172,012 条，距固定门槛还差 591 条。`b71872ed` 的运行评分、问题归并和 ScyllaDB 启动配置专项通过。相同源码与上一整仓明细逐条对照，可确认新增 101 条命中。本候选的整仓结果待当前集成 CI。 [正式覆盖回执](mantis-platform-go-coverage-52443903414-receipt.json) [专项回执](mantis-sop-storage-focused-52450303050-receipt.json) [当前集成 CI](https://github.com/bingocatlion/agent-task/actions/runs/52451451962)
+
 ### 4.3 MongoDB Linux 制品的物理 RF3 容量复验
 
 使用 `bb4ca27a` 的未插桩 Linux amd64 Execution 和 Runner。MongoDB 8.0.32 在三台物理机启用 TLS 与多数派写入。四轮使用同一 Runner 和原 Run ID 结算 400 个正式样本，另外结算 24 个预热样本。两轮候选的服务端新建派发 p95 为 67.756 和 66.006 ms，重放 p95 为 13.400 和 16.921 ms。客户端往返另行统计。SSH 连接中断后恢复原夹具，保留原样本和同一 Writer。Server3 故障后由 Server2 当选。四类操作在少数派时返回结构化 503。恢复后同一 Writer 和真实 Runner 核对 400 个原 Run 并结算 1 个恢复探针。Runner 凭证已撤销，三机隔离夹具和防火墙条目均已复查清理。 [故障恢复回执](mantis-mongodb-bb4ca27a-rf3-recovery-receipt.json) [容量复验回执](mantis-mongodb-bb4ca27a-rf3-capacity-retry-receipt.json)
@@ -2075,6 +2079,16 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 候选 `0c798bf2` 的 HTTP 与 SQL 仓储定向复验通过七项。首轮关闭仓库的测试在 Cookie 查询时提前返回 401。夹具改为在关闭前验证签名 Cookie，随后验证已认证用户遇到写入失败时仍返回 500。固定后端接入和 MySQL、PostgreSQL 独立实库复验按 2.1 继续推进。 [范围复验回执](workflow-metrics-project-scope-verification-receipt.json)。
 
 MongoDB 固定执行入口已接通同一报表。报表先按项目查询，在同一个快照按批读取运行和节点，缺失投影或损坏目录时拒绝输出部分数据。独立副本集验证 253 条运行都进入统计，保留运行耗时、节点重试及最近样本；共享目录也不会泄露其他项目的执行记录，已删除工作流的原项目历史可以读取。首次测试夹具使共享 LOOP 继续使用私有沙箱，被产品规则拒绝。改用自动沙箱后复验通过 3 项顶层及 1 项子用例，无跳过，已合入 `06d18c24`。 [MongoDB 工作流指标回执](mongodb-workflow-metrics-verification-receipt.json)。
+
+### 2.1 原生需求回迁 Worker 复验
+
+`86613a51` 的真实 MySQL 和 MongoDB 回迁授权专项通过。独立验证读取原 Worker 心跳和此 Worker 身份提交的业务写入。受保护的交接日志拒绝修改，源仍处于停写围栏下。已核对六个阶段、Worker 正常退出和夹具清理。该回执绑定本次专项提交，集成提交仍需通过同一检查。 [回迁授权回执](mantis-mongodb-native-issue-authorize-52448815455-receipt.json)
+
+### 2.1 Git SSH 密钥、Runner 凭据和后台澄清
+
+`b71872ed` 的普通执行准备、Runner 领单、工作区和澄清分析从选定账号读取个人凭据。默认未显式替换账号仓储时继续使用当前关系库的凭据。仅提供身份的适配器不提供个人模型或 Git 凭据。后台机器人按登录名核对原发起者，身份失效时停止分析。
+
+同一候选的 MySQL 真库通过五个个人 Git 场景、四个澄清场景和旧版执行引擎合同。PostgreSQL 的 24 项连续性及 47 个子场景均通过。已独立核对四份归档摘要、TLS 绑定和夹具清理。 [MySQL 回执](mantis-mysql-application-52450253816-receipt.json) [PostgreSQL 回执](mantis-relational-continuity-52450254424-receipt.json)
 
 ### 2.1 个人 Git HTTPS 凭据和授权的选定账号
 

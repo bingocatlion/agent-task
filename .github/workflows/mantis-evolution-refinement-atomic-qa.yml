@@ -1,0 +1,108 @@
+name: Mantis evolution refinement atomic recovery
+on:
+  push:
+    branches: [codex/mantis-evolution-refinement-atomic-66d29823-qa]
+permissions:
+  contents: read
+jobs:
+  evolution-refinement-atomic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      SOURCE_SHA: 66d298235f9500cd138d361d3add42a3990bbdc3
+      MYSQL_IMAGE: mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Prepare embedded UI and native test sandbox
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify refinement against SQLite and isolated MySQL 8.4.13
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/evolution-refinement-atomic"
+          mkdir -m 700 "$evidence"
+          fixture="mantis-evolution-refinement-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          schema=mantis_evolution_refinement_ci
+          knob=kernel.apparmor_restrict_unprivileged_userns
+          previous=$(sysctl -n "$knob")
+          printf '%s\n' "$previous" > "$evidence/userns-before.txt"
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            sudo sysctl -qw "$knob=$previous" || rc=1
+            sysctl -n "$knob" > "$evidence/userns-after.txt"
+            cmp "$evidence/userns-before.txt" "$evidence/userns-after.txt" || rc=1
+            if docker container inspect "$fixture" >/dev/null 2>&1; then
+              docker rm -f -v "$fixture" >/dev/null || rc=1
+            fi
+            if docker container inspect "$fixture" >/dev/null 2>&1; then
+              rc=1
+            else
+              printf 'isolated MySQL evolution fixture removed\n' > "$evidence/cleanup.txt"
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          sudo sysctl -qw "$knob=0"
+          docker run --detach --name "$fixture" -p 127.0.0.1::3306 \
+            -e MYSQL_ROOT_PASSWORD=fixture-root-only -e MYSQL_DATABASE="$schema" \
+            -e MYSQL_USER=mantis_fixture -e MYSQL_PASSWORD=fixture-password-only "$MYSQL_IMAGE" >/dev/null
+          for _ in $(seq 1 45); do
+            if docker exec -e MYSQL_PWD=fixture-password-only "$fixture" \
+              mysql --protocol=TCP -h 127.0.0.1 -u mantis_fixture -N -e 'SELECT VERSION()' "$schema" \
+              > "$evidence/mysql-version.txt" 2>/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          grep -Fxq '8.4.13' "$evidence/mysql-version.txt"
+          docker inspect --format '{{.Image}}' "$fixture" > "$evidence/mysql-content-id.txt"
+          port=$(docker port "$fixture" 3306/tcp | cut -d: -f2)
+          export AGENTFLOW_TEST_MYSQL_DSN="mantis_fixture:fixture-password-only@tcp(127.0.0.1:$port)/$schema?parseTime=true"
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\nmysql_fixture=%s\n' \
+            "$SOURCE_SHA" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" "$MYSQL_IMAGE" > "$evidence/provenance.txt"
+          go test -mod=readonly -p=2 -count=1 -timeout=4m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$evidence/repo.cover" -run '^Test(EvolutionRefinementReplayResetIsAtomic|MySQLEvolutionRefinementReplayResetIsAtomic)$' \
+            ./internal/repo | tee "$evidence/repo.jsonl"
+          jq -es 'any(.[]; .Test=="TestMySQLEvolutionRefinementReplayResetIsAtomic" and .Action=="pass") and
+            any(.[]; .Test=="TestEvolutionRefinementReplayResetIsAtomic" and .Action=="pass") and all(.[]; .Action!="skip" and .Action!="fail")' \
+            "$evidence/repo.jsonl" >/dev/null
+          pattern='^Test(EvolutionRefinementPreservesOriginalSampleSet|EvolutionP0ToolTraceAndReflectRefineLoop|EvolutionRefinementUsesCurrentSelectedWorkflow|EvolutionProposalWaitsForDurableReplaySettlement|EvolutionSOPRevokedWriterCannotRefineOrResumeAutomation|EvolutionLateGenerationCannotReviveRejectedProposal)$'
+          go test -mod=readonly -p=2 -count=1 -timeout=5m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$evidence/http.cover" -run "$pattern" ./internal/httpapi | tee "$evidence/http.jsonl"
+          jq -es 'all(.[]; .Action!="skip" and .Action!="fail") and
+            ([.[]|select(.Action=="pass" and ((.Test // "")|startswith("TestEvolutionRefinementPreservesOriginalSampleSet/")))]|length)==6' \
+            "$evidence/http.jsonl" >/dev/null
+          # Prove the old product code reaches the improver with an incomplete cohort.
+          git show HEAD^:internal/httpapi/evolution_jobs.go > internal/httpapi/evolution_jobs.go
+          baseline=0
+          go test -mod=readonly -p=2 -count=1 -timeout=2m -json ./internal/httpapi \
+            -run '^TestEvolutionRefinementPreservesOriginalSampleSet$/^missing_from_selected_store$' > "$evidence/baseline.jsonl" || baseline=$?
+          git restore -- internal/httpapi/evolution_jobs.go
+          test "$baseline" -eq 1
+          jq -es 'any(.[]; .Action=="output" and (.Output|contains("calls=1")))' "$evidence/baseline.jsonl" >/dev/null
+          (cd "$evidence"; sha256sum provenance.txt repo.cover http.cover repo.jsonl http.jsonl baseline.jsonl mysql-{version,content-id}.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-evolution-refinement-atomic
+          path: ${{ runner.temp }}/evolution-refinement-atomic/
+          if-no-files-found: error
+          retention-days: 14

@@ -55,6 +55,18 @@ func repositoryWorkspaceDirs(workspace string, repositories []domain.RepositoryC
 	return dirs
 }
 
+type repositoryPreparationError struct {
+	name   string
+	remote bool
+	err    error
+}
+
+func (e *repositoryPreparationError) Error() string {
+	return fmt.Sprintf("repository %s: %v", e.name, e.err)
+}
+
+func (e *repositoryPreparationError) Unwrap() error { return e.err }
+
 // prepareRepositories checks out every run repository into its WorkspaceDir
 // (a first-level sub-directory of the run workspace).
 func prepareRepositories(ctx context.Context, workspace string, repositories []domain.RepositoryContext, preserveCheckout ...bool) error {
@@ -71,7 +83,7 @@ func prepareRepositories(ctx context.Context, workspace string, repositories []d
 	for _, rc := range repositories {
 		dir := repositoryWorkspacePath(workspace, rc)
 		if err := prepare(ctx, dir, rc); err != nil {
-			return fmt.Errorf("repository %s: %w", rc.Name, err)
+			return &repositoryPreparationError{name: rc.Name, remote: strings.TrimSpace(rc.CloneURL) != "", err: err}
 		}
 	}
 	return nil

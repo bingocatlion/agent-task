@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -40,9 +41,6 @@ func GitPreparationFallbackPrompt(repositories []domain.RepositoryContext, failu
 // convention that the platform helper failed to provide.
 func VerifyGitPreparation(ctx context.Context, workspace string, repositories []domain.RepositoryContext) error {
 	for _, r := range repositories {
-		if r.CloneURL == "" {
-			continue
-		}
 		dir := filepath.Join(workspace, filepath.FromSlash(r.WorkspaceDir))
 		rel, err := filepath.Rel(workspace, dir)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -64,6 +62,14 @@ func VerifyGitPreparation(ctx context.Context, workspace string, repositories []
 		rel, err = filepath.Rel(root, expected)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("repository %s: checkout escapes the workspace", r.Name)
+		}
+		if strings.TrimSpace(r.CloneURL) == "" {
+			// A local snapshot must already have been materialized by the
+			// platform. The fallback Agent only repairs remote checkouts.
+			if baseline, err := os.Lstat(gitwork.BaselinePath(dir)); err != nil || !baseline.Mode().IsRegular() {
+				return fmt.Errorf("repository %s: local checkout has no recorded baseline", r.Name)
+			}
+			continue
 		}
 		origin, err := gitwork.C(ctx, dir, "config", "--local", "--get", "remote.origin.url")
 		if err != nil || domain.URLHasCredentials(origin) || canonicalGitRemote(origin) != canonicalGitRemote(r.CloneURL) {

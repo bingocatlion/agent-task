@@ -157,6 +157,7 @@ type TasksRepo struct {
 type UsersRepo struct {
 	*deps
 	gitHTTPHosts *GitHTTPHostTrustRepo
+	assistant    *AssistantRepo
 	// keyring seals Bot credentials; installed by SetCredentialKeyring.
 	keyringMu sync.RWMutex
 	keyring   *credcrypt.Keyring
@@ -253,8 +254,7 @@ type Store struct {
 	*EvolutionRepo
 }
 
-// newStore wires the shared deps and every cross-domain pointer. Domains have
-// no cycles, so a single construction pass is enough.
+// newStore wires all domain adapters to the same connection.
 func newStore(db *gorm.DB) *Store {
 	d := &deps{DB: db}
 	s := &Store{deps: d}
@@ -266,6 +266,7 @@ func newStore(db *gorm.DB) *Store {
 	s.BotInteractionsRepo = &BotInteractionsRepo{deps: d}
 	s.TokensRepo = &TokensRepo{deps: d}
 	s.AssistantRepo = &AssistantRepo{deps: d, users: s.UsersRepo}
+	s.UsersRepo.assistant = s.AssistantRepo
 	s.TasksRepo = &TasksRepo{deps: d}
 	s.NotificationsRepo = &NotificationsRepo{deps: d, users: s.UsersRepo, projects: s.ProjectsRepo, interactions: s.BotInteractionsRepo}
 	s.AssistantRepo.notifications = s.NotificationsRepo

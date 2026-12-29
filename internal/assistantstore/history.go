@@ -38,6 +38,11 @@ type HistoryReader interface {
 // publishes a reply through Generations, which fences against its running lease.
 type History interface {
 	HistoryReader
+	ExistingAssistantSessionIDs(ids []string) map[string]bool
+	AssistantAttachmentsInUse(ids []string) (map[string]bool, error)
+	SetAssistantSessionIssue(ownerID int64, id, issueID string, expected time.Time) (domain.AssistantSession, error)
+	SetAssistantSessionSandbox(ownerID int64, id, sandboxID string) error
+	SetAssistantSessionProjectCredentials(ownerID int64, id, projectID string, ids []string) error
 	EnsureRunAssistantSession(runID, projectID, title string, ownerID int64, execution ...domain.AssistantExecutionTarget) (domain.AssistantSession, error)
 	PutAssistantSession(ownerID int64, session domain.AssistantSession) error
 	PutAssistantSessionIfUnchanged(ownerID int64, next, expected domain.AssistantSession) error

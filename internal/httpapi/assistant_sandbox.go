@@ -21,7 +21,7 @@ func (h *assistantHandlers) sessionSandbox(c *gin.Context) {
 		c.JSON(403, gin.H{"error": err.Error()})
 		return
 	}
-	s, ok := h.repo.AssistantSession(ownerID, c.Param("id"))
+	s, ok := h.historyStorage().AssistantSession(ownerID, c.Param("id"))
 	if !ok || s.ProjectID == "" || s.Shared || s.RunID != "" {
 		c.JSON(403, gin.H{"error": "仅普通项目会话可以选择运行环境"})
 		return
@@ -45,10 +45,10 @@ func (h *assistantHandlers) sessionSandbox(c *gin.Context) {
 		}
 		id = profile.ID
 	}
-	if err := h.repo.SetAssistantSessionSandbox(ownerID, s.ID, id); err != nil {
+	if err := h.historyStorage().SetAssistantSessionSandbox(ownerID, s.ID, id); err != nil {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
 	}
-	stored, _ := h.repo.AssistantSession(ownerID, s.ID)
+	stored, _ := h.historyStorage().AssistantSession(ownerID, s.ID)
 	c.JSON(200, sanitizeAssistantSessionForViewer(stored, u.ID))
 }

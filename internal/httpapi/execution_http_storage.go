@@ -5,6 +5,7 @@ package httpapi
 import (
 	"agentflow/internal/accountstore"
 	"agentflow/internal/assetstore"
+	"agentflow/internal/assistantstore"
 	"agentflow/internal/botinteraction"
 	"agentflow/internal/deliverystore"
 	"agentflow/internal/domain"
@@ -76,6 +77,15 @@ func (stores ExecutionHTTPStorage) configure(d *deps) {
 	}
 	if stores.Accounts != nil {
 		d.accountStore = stores.Accounts
+		if source, ok := stores.Accounts.(interface {
+			AssistantWorkbenchStorage() assistantstore.Workbench
+		}); !d.fixedExecution && ok {
+			if workbench := source.AssistantWorkbenchStorage(); workbench != nil {
+				d.historyStore = workbench
+				d.generationStore = workbench
+				d.scheduledTasks = workbench
+			}
+		}
 	}
 	if stores.Tokens != nil {
 		d.tokenStore = stores.Tokens

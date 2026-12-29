@@ -32,7 +32,7 @@ func (h *assistantHandlers) sessionIssue(c *gin.Context) {
 		c.JSON(403, gin.H{"error": err.Error()})
 		return
 	}
-	s, ok := h.repo.AssistantSession(owner, c.Param("id"))
+	s, ok := h.historyStorage().AssistantSession(owner, c.Param("id"))
 	if !ok {
 		c.JSON(404, gin.H{"error": "会话不存在"})
 		return
@@ -49,7 +49,7 @@ func (h *assistantHandlers) sessionIssue(c *gin.Context) {
 		c.JSON(403, gin.H{"error": err.Error()})
 		return
 	}
-	saved, err := h.repo.SetAssistantSessionIssue(owner, s.ID, body.IssueID, body.UpdatedAt)
+	saved, err := h.historyStorage().SetAssistantSessionIssue(owner, s.ID, body.IssueID, body.UpdatedAt)
 	if err != nil {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return

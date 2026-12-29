@@ -82,6 +82,7 @@ jobs:
         TestBusinessDomainsPermissionsAndCurrentAttribution
         TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount
         TestMySQLAssistantPreferencesUseSelectedAccountStorage
+        TestMySQLAssistantWorkbenchUsesSelectedAccountStorage
         TestMySQLBotDraftUsesSelectedExecutionCatalog
         TestMySQLClarificationWriteBackUsesSelectedAuthority
         TestMySQLHTTPPinnedDispatchUsesBatch
@@ -224,6 +225,9 @@ jobs:
           create_fixture_schema mantis_test_execution_assistant_preferences
           initialize_fixture_schema mantis_test_execution_assistant_preferences
           export MANTIS_TEST_MYSQL_ASSISTANT_PREFERENCES_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          create_fixture_schema mantis_test_execution_assistant_workbench
+          initialize_fixture_schema mantis_test_execution_assistant_workbench
+          export MANTIS_TEST_MYSQL_ASSISTANT_WORKBENCH_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
           create_fixture_schema mantis_test_execution_bot_approval
           initialize_fixture_schema mantis_test_execution_bot_approval
           export MANTIS_TEST_MYSQL_BOT_APPROVAL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"

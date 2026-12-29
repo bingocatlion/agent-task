@@ -84,7 +84,7 @@ func (h *scheduleHandlers) visibleScheduleJobs(r *http.Request, jobs []domain.Sc
 		}
 	}
 	if len(sessionIDs) > 0 {
-		exists := h.repo.ExistingAssistantSessionIDs(sessionIDs)
+		exists := h.historyStorage().ExistingAssistantSessionIDs(sessionIDs)
 		for i := range out {
 			if out[i].LastSessionID != "" && out[i].LastStatus != "running" {
 				if alive, checked := exists[out[i].LastSessionID]; checked && !alive {

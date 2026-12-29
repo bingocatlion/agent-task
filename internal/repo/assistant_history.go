@@ -7,7 +7,16 @@ import (
 	"agentflow/internal/domain"
 )
 
-var _ assistantstore.History = (*AssistantRepo)(nil)
+var _ assistantstore.Workbench = (*AssistantRepo)(nil)
+
+// AssistantWorkbenchStorage exposes the fully wired assistant repository for
+// this account adapter's database.
+func (r *UsersRepo) AssistantWorkbenchStorage() assistantstore.Workbench {
+	if r == nil || r.assistant == nil {
+		return nil
+	}
+	return r.assistant
+}
 
 var (
 	ErrAssistantSessionNotFound          = assistantstore.ErrSessionNotFound

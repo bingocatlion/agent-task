@@ -117,7 +117,18 @@ func (h *assistantHandlers) sweepQueuedAttachments() int {
 		for i, q := range batch {
 			ids[i] = q.id
 		}
-		inUse, err := h.repo.AssistantAttachmentsInUse(ids)
+		history := h.historyStorage()
+		inUse, err := history.AssistantAttachmentsInUse(ids)
+		// The file queue is local to this installation. Both databases can
+		// still reference its files during a selected-storage deployment.
+		if err == nil && history != h.repo.AssistantRepo {
+			var primary map[string]bool
+			if primary, err = h.repo.AssistantAttachmentsInUse(ids); err == nil {
+				for id := range primary {
+					inUse[id] = true
+				}
+			}
+		}
 		if err == nil {
 			var rooms map[string]bool
 			if rooms, err = h.repo.RoomAttachmentsInUse(ids); err == nil {

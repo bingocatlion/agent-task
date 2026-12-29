@@ -146,7 +146,7 @@ func (h *scheduleHandlers) scheduleExecutionViews(items []domain.ScheduleJobExec
 	}
 	exists := map[string]bool{}
 	if len(sessionIDs) > 0 {
-		exists = h.repo.ExistingAssistantSessionIDs(sessionIDs)
+		exists = h.historyStorage().ExistingAssistantSessionIDs(sessionIDs)
 	}
 	out := make([]scheduleJobExecutionView, len(items))
 	for i, e := range items {

@@ -172,3 +172,38 @@ func TestAttachmentSweepBatchesDeletionsAndRetriesOnError(t *testing.T) {
 		t.Fatalf("the retried sweep removed %d files", removed)
 	}
 }
+
+func TestAttachmentSweepRetainsReferencesAcrossSelectedAndPrimaryHistory(t *testing.T) {
+	t.Setenv("AGENTFLOW_ASSISTANT_SESSION_DIR", t.TempDir())
+	h, owner, _ := scheduleSessionFixture(t)
+	selected := cvAStore(t)
+	ExecutionHTTPStorage{Accounts: selected.UsersRepo}.configure(h.deps)
+	primaryID, selectedID, unreferencedID := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32)
+	for _, id := range []string{primaryID, selectedID, unreferencedID} {
+		writeTestAttachment(t, owner.ID, id)
+		h.queueConversationAttachments(domain.AssistantSession{
+			ID: "deleted-chat", UserID: owner.ID,
+			Messages: []domain.AssistantMessage{{Attachments: []domain.AssistantAttachment{{ID: id}}}},
+		})
+	}
+	if err := h.repo.PutAssistantSession(owner.ID, domain.AssistantSession{
+		ID: "primary-file", Messages: []domain.AssistantMessage{{Attachments: []domain.AssistantAttachment{{ID: primaryID}}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := selected.PutAssistantSession(owner.ID, domain.AssistantSession{
+		ID: "selected-file", Messages: []domain.AssistantMessage{{Attachments: []domain.AssistantAttachment{{ID: selectedID}}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if removed := h.sweepQueuedAttachments(); removed != 1 {
+		t.Errorf("sweep removed %d files, want 1", removed)
+	}
+	if !testAttachmentExists(owner.ID, primaryID) || !testAttachmentExists(owner.ID, selectedID) {
+		t.Error("the sweep removed a file still referenced by one of the databases")
+	}
+	if testAttachmentExists(owner.ID, unreferencedID) {
+		t.Error("the sweep kept an unreferenced file")
+	}
+}

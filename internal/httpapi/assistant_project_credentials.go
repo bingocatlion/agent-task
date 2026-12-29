@@ -132,7 +132,7 @@ func (h *assistantHandlers) sessionProjectCredentials(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
 		return
 	}
-	session, ok := h.repo.AssistantSession(user.ID, c.Param("id"))
+	session, ok := h.historyStorage().AssistantSession(user.ID, c.Param("id"))
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "会话不存在"})
 		return
@@ -151,11 +151,11 @@ func (h *assistantHandlers) sessionProjectCredentials(c *gin.Context) {
 	if !h.validateSessionProjectCredentials(c, session, user.ID) {
 		return
 	}
-	if err := h.repo.SetAssistantSessionProjectCredentials(user.ID, session.ID, session.ProjectID, body.IDs); err != nil {
+	if err := h.historyStorage().SetAssistantSessionProjectCredentials(user.ID, session.ID, session.ProjectID, body.IDs); err != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
 	}
-	stored, _ := h.repo.AssistantSession(user.ID, session.ID)
+	stored, _ := h.historyStorage().AssistantSession(user.ID, session.ID)
 	c.JSON(http.StatusOK, stored)
 }
 

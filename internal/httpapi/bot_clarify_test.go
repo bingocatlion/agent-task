@@ -673,13 +673,13 @@ func TestChatClarificationRunsAsTheStarter(t *testing.T) {
 	}
 	sess := f.waitStatus(t, start.ConversationID, domain.BotClarifyAsking)
 	f.mu.Lock()
-	actor := f.inputs[0].ActorUserID
+	request := f.inputs[0]
 	f.mu.Unlock()
-	if actor != 43 {
-		t.Fatalf("round ran as %d, want the starter 43", actor)
+	if request.ActorUserID != 43 || request.actorLogin == "" {
+		t.Fatal("round did not carry the identity of starter 43")
 	}
 	issue, _ := f.s.Issue("iss-7")
-	if user, err := f.h.clarify.clarifyUser(issue, chatClarifyRequest{ActorUserID: 43}); err != nil || user.ID != 43 {
+	if user, err := f.h.clarify.clarifyUser(issue, request); err != nil || user.ID != 43 {
 		t.Fatalf("chat clarification user = %+v %v", user, err)
 	}
 	responsible, _ := f.s.ResponsibleUser(issue)

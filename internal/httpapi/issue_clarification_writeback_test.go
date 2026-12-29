@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"agentflow/internal/accountstore"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/notification"
@@ -56,6 +57,36 @@ func testClarificationWriteBackUsesSelectedAuthority(t *testing.T, selected *rep
 	}
 	must(selected.PutUser(domain.User{ID: 54211, LoginName: "clarification-destination-owner"}))
 	must(selected.PutProject(domain.Project{ID: destinationProject, OwnerID: 54211}))
+
+	t.Run("analysis uses the selected account", func(t *testing.T) {
+		_, err := primary.UpdateUserCredentials(actor.ID, repo.UserCredentialUpdate{CodexAPIKey: "fixture-primary-analysis"})
+		must(err)
+		_, err = selected.UpdateUserCredentials(actor.ID, repo.UserCredentialUpdate{CodexAPIKey: "fixture-selected-analysis"})
+		must(err)
+		d := deps{repo: primary, issueStore: selected.IssuesRepo, accountStore: selected.UsersRepo}
+		stream := &streamHandlers{deps: &d}
+		issue := domain.Issue{ProjectID: sourceProject, AssigneeUserID: actor.ID}
+		requests := []chatClarifyRequest{{ActorUserID: actor.ID, actorLogin: actor.LoginName}, {}}
+		for _, request := range requests {
+			user, loadErr := stream.clarifyUser(issue, request)
+			if loadErr != nil || user.ID != actor.ID || user.CodexAPIKey != "fixture-selected-analysis" {
+				t.Fatal("clarification analysis did not resolve the selected actor or responsible account")
+			}
+		}
+		issue.AssigneeUserID = 0
+		if user, loadErr := stream.clarifyUser(issue, chatClarifyRequest{}); loadErr != nil || user.CodexAPIKey != "fixture-selected-analysis" {
+			t.Fatal("clarification did not resolve the owner from the selected repository")
+		}
+		for _, stale := range []chatClarifyRequest{{ActorUserID: actor.ID}, {ActorUserID: actor.ID, actorLogin: "another-platform-account"}} {
+			if user, loadErr := stream.clarifyUser(issue, stale); loadErr == nil || user.ID != 0 {
+				t.Fatal("a stale or incomplete bot identity received analysis credentials")
+			}
+		}
+		d.accountStore = struct{ accountstore.Store }{selected.UsersRepo}
+		if user, loadErr := stream.clarifyUser(issue, requests[0]); loadErr == nil || user.ID != 0 {
+			t.Fatal("an account-only repository fell back to primary analysis credentials")
+		}
+	})
 	var primaryCalls, selectedCalls atomic.Int32
 	primaryProvider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		primaryCalls.Add(1)

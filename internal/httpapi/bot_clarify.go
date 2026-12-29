@@ -288,7 +288,10 @@ func (h *assistantHandlers) runBotClarifyRound(bot domain.NotificationBot, sess 
 	if starter.ID != sess.StarterUserID {
 		return errors.New("发起澄清的成员已改绑其他平台账号")
 	}
-	request := chatClarifyRequest{ProjectID: issue.ProjectID, Message: message, Model: botClarifyModel(bot), History: historyToClarify(issue.Clarification.History), ActorUserID: starter.ID}
+	request := chatClarifyRequest{
+		ProjectID: issue.ProjectID, Message: message, Model: botClarifyModel(bot),
+		History: historyToClarify(issue.Clarification.History), ActorUserID: starter.ID, actorLogin: starter.LoginName,
+	}
 	id := sess.ID
 	_, err = h.clarify.startClarifyJob(issue, request, clarifyJobOptions{HoldReady: true, OnDone: func(model clarifyModelResult, err error) {
 		h.finishBotClarifyRound(id, model, err)

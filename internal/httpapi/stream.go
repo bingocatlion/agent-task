@@ -135,6 +135,7 @@ type chatClarifyRequest struct {
 	// access) instead of the requirement's responsible person. Set only by
 	// the server, for chat clarification.
 	ActorUserID int64 `json:"-"`
+	actorLogin  string
 	History     []struct {
 		Role    string `json:"role"`
 		Content string `json:"content"`
@@ -437,12 +438,21 @@ func clarifyAssistantRounds(history []struct {
 
 // clarifyUser is the account a clarification analysis runs as.
 func (h *streamHandlers) clarifyUser(issue domain.Issue, request chatClarifyRequest) (domain.User, error) {
-	if request.ActorUserID == 0 {
-		return h.issueStorage().ResponsibleUser(issue)
-	}
-	user, ok := h.repo.User(request.ActorUserID)
-	if !ok || user.ID == 0 {
+	if request.ActorUserID != 0 {
+		if strings.TrimSpace(request.actorLogin) != "" {
+			if user, ok := h.assistantAccount(request.ActorUserID, request.actorLogin); ok {
+				return user, nil
+			}
+		}
 		return domain.User{}, errors.New("发起澄清的平台账号不可用")
+	}
+	responsible, err := h.issueStorage().ResponsibleUser(issue)
+	if err != nil {
+		return domain.User{}, err
+	}
+	user, ok := h.assistantAccount(responsible.ID, responsible.LoginName)
+	if !ok {
+		return domain.User{}, errors.New("需求责任人或项目 Owner 未关联有效执行账号")
 	}
 	return user, nil
 }

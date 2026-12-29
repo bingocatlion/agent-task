@@ -82,6 +82,27 @@ func TestSpaceTimelineRoutesScopeAndStorageFailures(t *testing.T) {
 	}
 	execSQL("DROP TRIGGER fail_thread_message")
 
+	// The original room route must commit the same timeline and room update
+	// together even when the room write is the operation that fails.
+	legacy := "/api/rooms/" + room.ID + "/messages"
+	legacyPost := map[string]any{"body": "Legacy room reply"}
+	execSQL(`CREATE TRIGGER fail_legacy_room_touch BEFORE UPDATE ON chat_rooms
+		BEGIN SELECT RAISE(FAIL, 'forced room metadata failure'); END`)
+	request(http.MethodPost, legacy, legacyPost, http.StatusInternalServerError, nil)
+	request(http.MethodGet, base+"/messages", nil, http.StatusOK, &main)
+	if len(main) != 1 || main[0].ID != origin.Message.ID {
+		t.Fatalf("failed room write left a timeline message: %+v", main)
+	}
+	execSQL("DROP TRIGGER fail_legacy_room_touch")
+	var legacyReply domain.ChatMessage
+	request(http.MethodPost, legacy, legacyPost, http.StatusCreated, &legacyReply)
+	request(http.MethodGet, base+"/messages", nil, http.StatusOK, &main)
+	retried, err := f.s.TimelineRoom(t.Context(), room.ID)
+	if err != nil || len(main) != 2 || main[1].ID != legacyReply.ID || main[1].Body != "Legacy room reply" ||
+		!retried.UpdatedAt.Equal(legacyReply.CreatedAt) {
+		t.Fatalf("room retry did not commit a matching timeline and timestamp: room=%+v, timeline=%+v, error=%v", retried, main, err)
+	}
+
 	execSQL("ALTER TABLE space_threads RENAME TO unavailable_threads")
 	request(http.MethodGet, base+"/threads", nil, http.StatusInternalServerError, nil)
 	request(http.MethodGet, base, nil, http.StatusInternalServerError, nil)

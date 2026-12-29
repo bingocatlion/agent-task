@@ -181,12 +181,13 @@ func (h *roomsHandlers) messages(c *gin.Context) {
 			return
 		}
 		userID, author := h.roomActor(c)
-		msg := domain.ChatMessage{ID: newChatID("msg"), RoomID: room.ID, UserID: userID, Author: author, Kind: "text", Body: body, CreatedAt: time.Now().UTC()}
-		if err := h.roomStorage().PutMessage(msg); err != nil {
-			respond(c, err)
+		msg, err := h.spaceTimelineStorage().PostSpaceMessage(c.Request.Context(), room.ProjectID, domain.ChatMessage{
+			ID: newChatID("msg"), RoomID: room.ID, UserID: userID, Author: author, Kind: domain.ChatKindText, Body: body,
+		})
+		if err != nil {
+			respondSpaceTimelineError(c, err, "room not found")
 			return
 		}
-		h.touchRoom(room)
 		c.JSON(http.StatusCreated, msg)
 	default:
 		c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "method not allowed"})

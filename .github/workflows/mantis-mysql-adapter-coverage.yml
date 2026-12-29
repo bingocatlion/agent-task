@@ -72,6 +72,7 @@ jobs:
         TestIssueDeletionStatesHistory
         TestMRMergeAnalytics
         TestMySQLConcurrentAssistantSessionCreation
+        TestMySQLEvolutionRefinementReplayResetIsAtomic
         TestMySQLSandboxMigrationAllocatesUnusedIDs
         TestMySQLSkillBodyMigrationPreflight
         TestProjectCredentialStorageAndRotation
@@ -362,6 +363,7 @@ jobs:
               "TestBotCharsetMySQLMigration",
               "TestBusinessDomainDeliveryBatchesAndGormColumns",
               "TestMySQLConcurrentAssistantSessionCreation",
+              "TestMySQLEvolutionRefinementReplayResetIsAtomic",
               "TestMySQLSandboxMigrationAllocatesUnusedIDs",
               "TestMySQLSkillBodyMigrationPreflight",
           }

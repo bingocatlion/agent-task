@@ -1,0 +1,38 @@
+{
+  "source_commit": "bacccf282e1b258fe44b732beca6077142d5c4ac",
+  "source_tree": "b48286c5102eab9f4d1ec0228dd2d0d26dd38366",
+  "wrapper_commit": "882f70cf036aa12fb2dca26d1cdc6ea41ec4ea0b",
+  "run": 52549635833,
+  "job": 162588291754,
+  "artifact_id": 18155598808,
+  "artifact_digest": "sha256:31890a2e6ffb81f2d7141904b4ca1e11ddf1e9b9e670492cb3e508a0e443751c",
+  "top_level_tests": {
+    "engine": [
+      "TestNodePreflightRechecksSharedScheduleAssetsBeforeWorkspace",
+      "TestNodePreflightRejectsProjectCredentialsOnAnOlderRunner",
+      "TestNodeWorkspaceInterruptionResumesSameAttemptOnNewWorker",
+      "TestSharedScheduleNestedSOPUsesImmediateParentBinding",
+      "TestSharedScheduleRejectsPrivateNestedDependencies",
+      "TestSharedScheduleRejectsPrivateNestedSOP",
+      "TestSharedScheduleRejectsPrivateNestedSOPSandboxResources",
+      "TestSharedScheduleScriptChecksSelectedGrantAfterWorkspacePreparation",
+      "TestSharedScheduleUsesNormalProjectAssetResolution"
+    ]
+  },
+  "test_events_passed": {
+    "engine": 16
+  },
+  "skipped": 0,
+  "native_userns_restored": true,
+  "old_source_regression_reproduced": true,
+  "checks": [
+    "authorized native script executes after reading the selected SQLite grant",
+    "revoked skill and unavailable version prevent invocation after workspace setup",
+    "old code ran the script after the grant had been revoked"
+  ],
+  "baseline_source": "4386c6eddca9e32f42083df1d1e8ba41b8f2280a",
+  "additional_matched_unchanged_statements": 3,
+  "coverage_profiles": {
+    "engine.cover": "de1aa7ccb11c3448a22a94bc489549898ae7991d961b74c995ab5b1b00473b78"
+  }
+}

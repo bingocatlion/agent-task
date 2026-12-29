@@ -1,0 +1,44 @@
+{
+  "source_commit": "6cdbd3b09216739a5732057007ea1a559796540a",
+  "source_tree": "727d453bc02bffd0a7160807865a3aa978327467",
+  "wrapper_commit": "dffee4d45ecb25f8e0f9c773d8206efe91f78667",
+  "run": 52549324900,
+  "job": 162587209730,
+  "artifact_id": 18156393830,
+  "artifact_digest": "sha256:082d1f1396afbe3d1a2cb9e4bc8eb5a91dfcc0082c7df3fcbc4bab59a6e11ebe",
+  "top_level_tests": {
+    "repository": [
+      "TestEvolutionRefinementReplayResetIsAtomic",
+      "TestMySQLEvolutionRefinementReplayResetIsAtomic"
+    ],
+    "http": [
+      "TestEvolutionLateGenerationCannotReviveRejectedProposal",
+      "TestEvolutionP0ToolTraceAndReflectRefineLoop",
+      "TestEvolutionProposalWaitsForDurableReplaySettlement",
+      "TestEvolutionRefinementPreservesOriginalSampleSet",
+      "TestEvolutionRefinementUsesCurrentSelectedWorkflow",
+      "TestEvolutionSOPRevokedWriterCannotRefineOrResumeAutomation"
+    ]
+  },
+  "test_events_passed": {
+    "repository": 2,
+    "http": 12
+  },
+  "skipped": 0,
+  "native_userns_restored": true,
+  "old_source_regression_reproduced": true,
+  "checks": [
+    "maintain the complete original replay cohort even if one original sample is absent, moved, running or unreadable",
+    "prevent stale writers and changed sample groups from replacing durable evidence",
+    "roll back a failed ledger reset on real SQLite and MySQL 8.4.13",
+    "reject the old code that called the improver with a reduced cohort"
+  ],
+  "baseline_source": "4386c6eddca9e32f42083df1d1e8ba41b8f2280a",
+  "additional_matched_unchanged_statements": 1,
+  "coverage_profiles": {
+    "repo.cover": "1c6a5d1162588903de081b06032832a0115f307c4379d6c10f99906c07513fe4",
+    "http.cover": "da7b2786a8981584836aad571169c932063540e4b6df48b90c5d63da55d4a9f9"
+  },
+  "mysql_version": "8.4.13",
+  "mysql_fixture_removed": true
+}

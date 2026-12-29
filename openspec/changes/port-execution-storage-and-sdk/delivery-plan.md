@@ -1475,6 +1475,8 @@ ScyllaDB 的角色列表、规则删除、附件目录及个人 Git HTTPS 凭据
 
 `5864c83f` 将 ScyllaDB 原生 Agent 接力纳入 Platform。真实 ScyllaDB 和同提交 Linux Execution、Runner 专项通过。审批前 Agent 未启动，审批后继承原工作区和冻结角色，写入预期产物，清理工作区后释放原名额。Codex 由确定性 CLI 协议夹具模拟。与上次整仓归档对比，该专项新增 4 条未改动语句命中。 [Agent 接力验收回执](mantis-scylla-agent-chain-52588035512-receipt.json)
 
+`a5e507be` 在 SQL 仓储交付最后一块快照之前核验整份归档。SQLite、MySQL 8.4.13、启用 TLS 的 PostgreSQL 和 HTTP Worker 共五项通过。旧版两项复现定长读取丢失校验错误。修复后损坏归档无法恢复，原回收时间保留，修正归档后可恢复原始文件。 [检查点验收回执](mantis-relational-checkpoint-52638451086-receipt.json)
+
 `32307f28` 的完整 MySQL 8.4.13 适配器复验通过。核对 48 项既有合同、21 项应用仓储、21 项应用 HTTP 和 4 项引擎测试。已独立重算 12 份覆盖配置并确认两套隔离夹具已清理与主机设置已恢复。 [MySQL 适配器回执](mantis-mysql-adapter-52568446851-receipt.json)
 
 共享计划在工作区准备之后、脚本或命令执行之前复核选定执行库的授权。原生 Linux 沙箱与双 SQLite 专项通过，核对合法脚本执行、共享授权撤销后停止、目录故障后停止，旧实现已复现撤权后执行。两批专项与 `4386c6ed` 对照新增命中 4 条未改动语句。正式整仓上次结果为 84.6183%。 [共享计划执行回执](mantis-shared-schedule-script-52549635833-receipt.json)

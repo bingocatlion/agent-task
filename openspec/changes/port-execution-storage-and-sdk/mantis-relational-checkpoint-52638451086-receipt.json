@@ -1,0 +1,28 @@
+{
+  "source_commit": "a5e507bed8a0f03fd656b37f71f58433815a68df",
+  "predecessor_commit": "4e7960821914abcdc7ef8221adf2db0733e06d8c",
+  "wrapper_commit": "641ae897879b82d99134eb2d4c3a55f8dabdcc59",
+  "run": 52638451086,
+  "job": 162893941174,
+  "artifact": 18193523094,
+  "artifact_digest": "sha256:0bb31a1a391ec6c4b1aa2f87f793290ea373221d8548139d171ea7db4c6dfac5",
+  "candidate_passes": [
+    "TestConversationWorkspaceChunkedWorkerTransportRoundTrip",
+    "TestConversationWorkspaceSurvivingDirectoryRequiresSavedChecksum",
+    "TestMySQLWorkspaceCheckpointChunks",
+    "TestPostgresWorkspaceCheckpointChunks",
+    "TestWorkspaceCheckpointChunksAtomicRoundTrip"
+  ],
+  "predecessor_reproduced": [
+    "TestConversationWorkspaceChunkedWorkerTransportRoundTrip",
+    "TestWorkspaceCheckpointChunksAtomicRoundTrip"
+  ],
+  "fixture_cleanup_verified": true,
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52638451086/job/162893941174",
+  "scope": "SQLite and MySQL 8.4.13, PostgreSQL with verify-full TLS, and legacy HTTP Worker transport on Go 1.26.12 Linux amd64.",
+  "checks": [
+    "Exact-sized reads report the checksum error without returning the final chunk.",
+    "The remote Worker receives no successful restore for the corrupted archive and the original cleanup receipt remains durable.",
+    "Restoring the original checksum permits the same leased run to recover the original file bytes."
+  ]
+}

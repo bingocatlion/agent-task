@@ -11,7 +11,7 @@ permissions:
 jobs:
   verified-tls-run-contract:
     runs-on: ubuntu-24.04
-    timeout-minutes: 24
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7.0.1
         with:

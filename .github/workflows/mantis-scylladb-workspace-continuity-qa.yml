@@ -3,7 +3,11 @@ name: Mantis ScyllaDB workspace continuity QA
 on:
   workflow_call:
   push:
-    branches: [codex/mantis-scylladb-workspace-continuity, codex/mantis-scylla-git-chain-qa, codex/mantis-scylla-hub-approval-qa]
+    branches:
+      - codex/mantis-scylladb-workspace-continuity
+      - codex/mantis-scylla-git-chain-qa
+      - codex/mantis-scylla-hub-approval-qa
+      - codex/mantis-scylla-project-auto-coverage
 
 permissions:
   contents: read
@@ -48,7 +52,13 @@ jobs:
           evidence="$RUNNER_TEMP/workspace-continuity"
           mkdir "$evidence"
           result=0
-          for scenario in script-chain git-checkout-chain gate-rework cleanup-recovery hub-approval; do
+          scenarios=(script-chain git-checkout-chain gate-rework cleanup-recovery hub-approval project-auto)
+          verify_args=()
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" == codex/mantis-scylla-project-auto-coverage ]]; then
+            scenarios=(project-auto)
+            verify_args=(--scylla-scenario project-auto)
+          fi
+          for scenario in "${scenarios[@]}"; do
             report="$evidence/$scenario"
             if ! bash e2e/mantis/execution-scylladb-workspace-coverage-ci.sh "$report" \
                 "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/mantis-runner" "$scenario"; then
@@ -65,7 +75,7 @@ jobs:
           done
           test "$result" = 0
           go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
-          python3 -B scripts/verify-native-workflow-coverage.py scylladb "$evidence" "$GITHUB_SHA" "$go_version"
+          python3 -B scripts/verify-native-workflow-coverage.py scylladb "$evidence" "$GITHUB_SHA" "$go_version" "${verify_args[@]}"
       - name: Preserve scenario test evidence and counters
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7

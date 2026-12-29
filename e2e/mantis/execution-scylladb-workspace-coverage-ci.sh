@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 
 if [[ $# -lt 3 || $# -gt 4 || $2 != /* || $3 != /* || ! -f $2 || ! -x $2 || ! -f $3 || ! -x $3 ]]; then
-  printf 'usage: %s evidence-directory /absolute/mantis-execution /absolute/mantis-runner [relay|rework|worker-recovery|git-checkout|git-checkout-chain|insight-boundary|issue-dispatch|issue-calendar|issue-deletion|script-chain|gate-rework|cleanup-recovery|hub-approval]\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory /absolute/mantis-execution /absolute/mantis-runner [relay|rework|worker-recovery|git-checkout|git-checkout-chain|insight-boundary|issue-dispatch|issue-calendar|issue-deletion|script-chain|gate-rework|cleanup-recovery|hub-approval|project-auto]\n' "${0##*/}" >&2
   exit 2
 fi
 
@@ -23,6 +23,13 @@ case "$mode" in
   script-chain) selector=TestScyllaNativeChainThroughHTTPAndProductionRunner ;;
   gate-rework) selector=TestScyllaNativeGateReworkThroughHTTPAndProductionRunner ;;
   cleanup-recovery) selector=TestScyllaExecutionBinaryRunnerRecoversCleanupBeforeRelease ;;
+  project-auto)
+    selector=TestScyllaExecutionBinaryProjectAutoMUIAndHubKeepOriginalDispatch
+    if [[ ${MANTIS_HUB_BIN:-} != /* || ! -x $MANTIS_HUB_BIN ]]; then
+      printf 'Provide an absolute path to the candidate Hub binary in MANTIS_HUB_BIN.\n' >&2
+      exit 2
+    fi
+    ;;
   hub-approval)
     selector='TestScyllaExecutionBinary(SeparateAPIAndWorkerApproveOriginalHubTask|ChainTerminalGateOriginalHubTask|ChainIntermediateGateOriginalHubTask|ChainMultipleGatesOriginalHubTask|NestedLOOPKeepsWorkspaceAndHubReceipt|NestedLOOPCancelsOriginalHubTask|NestedLOOPAutomaticallyPlacesOriginalHubTask)'
     if [[ ${MANTIS_HUB_BIN:-} != /* || ! -f $MANTIS_HUB_BIN || ! -x $MANTIS_HUB_BIN ]]; then
@@ -71,13 +78,13 @@ trap 'exit 143' TERM
 source_sha=$(git rev-parse HEAD)
 { printf '%s\n' "$source_sha"; go version; printf '%s\n' "$SCYLLA_IMAGE"; } >"$evidence/provenance.txt"
 http_coverage=()
-if [[ $mode == script-chain || $mode == gate-rework || $mode == cleanup-recovery || $mode == git-checkout-chain || $mode == hub-approval ]]; then
+if [[ $mode == script-chain || $mode == gate-rework || $mode == cleanup-recovery || $mode == git-checkout-chain || $mode == hub-approval || $mode == project-auto ]]; then
   http_coverage=(-covermode=set -coverpkg=agentflow/internal/... -coverprofile="$scratch/http.out")
 fi
 if [[ $mode == git-checkout || $mode == insight-boundary || $mode == issue-* || ${#http_coverage[@]} -gt 0 ]]; then
   go_version=$(go env GOVERSION)
   programs=("agentflow/cmd/agentflow:$2" "agentflow/cmd/agentflow-runner:$3")
-  if [[ $mode == hub-approval ]]; then
+  if [[ $mode == hub-approval || $mode == project-auto ]]; then
     programs+=("mantis.local/mantis/cmd/mantis-hub:$MANTIS_HUB_BIN")
   fi
   for program in "${programs[@]}"; do
@@ -162,6 +169,7 @@ if mode == "hub-approval":
     cases = {name: Counter() for name in sorted(hub_cases)}
     expected_approved = {direct, nested, nested_auto, *(test + "/approve" for test in chains)}
     approvals, active_cancellations, automatic_placements = Counter(), Counter(), Counter()
+project_auto_receipts = 0
 authenticated_checkouts = 0
 git_continuations = []
 git_scenario = mode in {"git-checkout", "git-checkout-chain"}
@@ -205,6 +213,11 @@ with Path(source).open() as stream:
                     })
             if mode == "worker-recovery" and (match := read_error.match(message)):
                 worker_read_errors.add(match[1])
+            if mode == "project-auto" and re.search(
+                r"Scylla project automatic assignment preserved manual Run \S+ and Hub task \S+ Run \S+ dispatch \S+\s*$",
+                message,
+            ):
+                project_auto_receipts += 1
             if mode == "hub-approval":
                 if "real Scylla API, Worker and native Runner approved run " in message and " for original Hub task " in message:
                     approvals[test] += 1
@@ -223,7 +236,8 @@ with Path(source).open() as stream:
 passed = (status == "0" and all(events == Counter({"run": 1, "pass": 1}) for events in cases.values())
           and package_actions == Counter({"pass": 1}) and not unexpected
           and (not git_scenario or authenticated_checkouts == 1)
-          and (mode != "git-checkout-chain" or len(git_continuations) == 1))
+          and (mode != "git-checkout-chain" or len(git_continuations) == 1)
+          and (mode != "project-auto" or project_auto_receipts == 1))
 if mode == "hub-approval":
     expected_cancellations = {direct + "/active_cancellation", nested_cancel}
     passed = (passed and approvals == Counter(dict.fromkeys(expected_approved, 1))
@@ -232,6 +246,8 @@ if mode == "hub-approval":
 report = {"scenario": mode, "test": selector, "go_test_exit": int(status), "test_events": dict(actions),
           "package_events": dict(package_actions), "unexpected_test_count": len(unexpected),
           "failure_locations": [] if passed else sorted(locations), "passed": passed}
+if mode == "project-auto":
+    report["project_auto_receipts"] = project_auto_receipts
 if git_scenario:
     report["authenticated_checkouts"] = authenticated_checkouts
 if mode == "git-checkout-chain":
@@ -325,6 +341,12 @@ files = {
     "cleanup-recovery": {
         "agentflow/internal/runstore/scylladb/fixed_native_cleanup.go",
         "agentflow/internal/runstore/scylladb/fixed_native_cleanup_coordinator.go",
+    },
+    "project-auto": {
+        "agentflow/internal/httpapi/fixed_execution_server.go",
+        "agentflow/internal/runstore/scylladb/project_auto_queue.go",
+        "agentflow/internal/runstore/scylladb/project_auto_runner_queue.go",
+        "agentflow/internal/runner/daemon.go",
     },
     "hub-approval": {
         "agentflow/internal/httpapi/fixed_execution_native.go",

@@ -55,6 +55,15 @@ SCYLLA_CASES = {
             "agentflow/internal/runstore/scylladb/fixed_native_cleanup_coordinator.go",
         },
     ),
+    "project-auto": (
+        "TestScyllaExecutionBinaryProjectAutoMUIAndHubKeepOriginalDispatch",
+        {
+            "agentflow/internal/httpapi/fixed_execution_server.go",
+            "agentflow/internal/runstore/scylladb/project_auto_queue.go",
+            "agentflow/internal/runstore/scylladb/project_auto_runner_queue.go",
+            "agentflow/internal/runner/daemon.go",
+        },
+    ),
     "hub-approval": (
         None,
         {
@@ -123,11 +132,12 @@ def verify_mongo(root, source, version):
             "MongoDB browser cases, cleanup or process counters are incomplete")
 
 
-def verify_scylla(root, source, version):
-    for scenario, (test, files) in SCYLLA_CASES.items():
+def verify_scylla(root, source, version, scenario_names=None):
+    for scenario in scenario_names or SCYLLA_CASES:
+        test, files = SCYLLA_CASES[scenario]
         report = root / scenario
         programs = ("agentflow/cmd/agentflow", "agentflow/cmd/agentflow-runner")
-        if scenario == "hub-approval":
+        if scenario in {"hub-approval", "project-auto"}:
             programs += ("mantis.local/mantis/cmd/mantis-hub",)
         verify_profile(report, source, version, programs, files,
                        "phase=complete\nfixture_exit=0\ncleanup_exit=0\n")
@@ -152,6 +162,8 @@ def verify_scylla(root, source, version):
         else:
             require(summary["test"] == test and summary["test_events"] == {"run": 1, "pass": 1},
                     f"ScyllaDB {scenario}: expected exactly one passing scenario")
+        if scenario == "project-auto":
+            require(summary["project_auto_receipts"] == 1, "ScyllaDB project auto: missing original Hub and Run receipts")
         if scenario == "git-checkout-chain":
             continuations = summary["git_continuations"]
             require(summary["authenticated_checkouts"] == 1 and len(continuations) == 1,
@@ -169,9 +181,15 @@ def main():
     parser.add_argument("evidence", type=Path)
     parser.add_argument("source")
     parser.add_argument("go_version")
+    parser.add_argument("--scylla-scenario", choices=SCYLLA_CASES)
     args = parser.parse_args()
+    if args.scylla_scenario and args.backend != "scylladb":
+        parser.error("--scylla-scenario requires the scylladb backend")
     try:
-        verifiers[args.backend](args.evidence, args.source, args.go_version)
+        if args.scylla_scenario:
+            verify_scylla(args.evidence, args.source, args.go_version, (args.scylla_scenario,))
+        else:
+            verifiers[args.backend](args.evidence, args.source, args.go_version)
     except (KeyError, OSError, TypeError, ValueError) as error:
         sys.exit(f"{args.backend} native workflow coverage rejected: {error}")
 

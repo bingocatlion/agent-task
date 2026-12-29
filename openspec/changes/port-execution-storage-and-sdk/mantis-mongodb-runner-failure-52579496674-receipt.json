@@ -1,0 +1,27 @@
+{
+  "run": 52579496674,
+  "job": 162692385473,
+  "artifact": 18168258404,
+  "artifact_digest": "sha256:7999e541905af92554d23a1d0ccf5f3fb162dded9175c9de4dd21d60f8fe8e3a",
+  "source_commit": "0ec6cfc6c71ace3c38fe3c539b4c5c06cbb81094",
+  "wrapper_commit": "a3549fb5813faa7395ad5d7d7270bd2fc6aced7a",
+  "selected_passes": [
+    "TestMongoEngineApprovalCommitsAcrossWaitingWorkerRelease",
+    "TestMongoEngineFixedAdmissionStartsFIFOOnWorkerStartup",
+    "TestMongoEngineRuntimeFixedDispatchDecisionAndInstanceControl",
+    "TestMongoEngineWorkspaceBindsAndFencesWorkerTakeover",
+    "TestMongoExecutionCatalogRuntimeBundleAndFrozenSandbox",
+    "TestMongoExecutionConfigurationRuntimeCredentialAndRepository",
+    "TestMongoFixedRunnerRuntimeWithoutSQLScriptApprovalAndCleanup",
+    "TestMongoProjectAutoRunnerEngineWaitsAndPreservesFrozenCheckout"
+  ],
+  "fixture_cleanup_verified": true,
+  "first_attempt": {
+    "run": 52577946072,
+    "artifact": 18168757034,
+    "digest": "sha256:9586b27e33f86e5ac6fe193e760902bad0f6652f6484ce6c2b68c1af85177be8",
+    "result": "Seven of eight cases passed. The new assertion compared a scoped command error with its unprefixed message."
+  },
+  "scope": "The real MongoDB engine-recovery shard. Verifies a failed command preserves the durable exit code and cannot start downstream approval.",
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52579496674/job/162692385473"
+}

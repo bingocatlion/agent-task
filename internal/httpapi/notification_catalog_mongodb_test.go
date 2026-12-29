@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"agentflow/internal/botinteraction"
 	"agentflow/internal/credcrypt"
 	"agentflow/internal/domain"
 	"agentflow/internal/notification"
@@ -22,6 +24,16 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
+
+type notificationSaveAuthorityChannel struct {
+	stubChannel
+	onVerify func(botinteraction.Credential)
+}
+
+func (c notificationSaveAuthorityChannel) Verify(_ context.Context, _ domain.NotificationBot, credential botinteraction.Credential) (botinteraction.Verification, error) {
+	c.onVerify(credential)
+	return botinteraction.Verification{}, nil
+}
 
 func TestMongoNotificationHTTPSetupWorkflowAndPermissions(t *testing.T) {
 	ctx, db := newHTTPMongoExecutionFixture(t)
@@ -168,6 +180,66 @@ func TestMongoNotificationHTTPSetupWorkflowAndPermissions(t *testing.T) {
 			t.Fatalf("read errors changed the selected bot configuration: %v", err)
 		}
 	})
+	for _, tc := range []struct {
+		name, method, path string
+		initialRole        string
+		roleDuringVerify   string
+		applicationID      string
+	}{
+		{"credential_create_rechecks_membership", http.MethodPost, botPath, domain.ProjectRoleMember, domain.ProjectRoleViewer, "revoked-create-app"},
+		{"credential_rotation_rechecks_management", http.MethodPut, item, domain.ProjectRoleMaintainer, domain.ProjectRoleMember, bot.BotID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setMemberRole := func(role string) {
+				t.Helper()
+				project, found := projects.Project(projectID)
+				if !found {
+					t.Fatal("read authoritative project membership")
+				}
+				project.Members = []domain.ProjectMember{
+					{UserID: member, Role: role}, {UserID: viewer, Role: domain.ProjectRoleViewer},
+				}
+				if err := projects.PutProject(project); err != nil {
+					t.Fatalf("change authoritative member role: %v", err)
+				}
+			}
+			setMemberRole(tc.initialRole)
+			t.Cleanup(func() { setMemberRole(domain.ProjectRoleMember) })
+			t.Cleanup(func() { service.Interactions.RegisterChannel(stubChannel{kind: domain.BotChannelDingTalk}) })
+
+			providerChecks := 0
+			service.Interactions.RegisterChannel(notificationSaveAuthorityChannel{
+				stubChannel: stubChannel{kind: domain.BotChannelDingTalk},
+				onVerify: func(credential botinteraction.Credential) {
+					providerChecks++
+					if credential.Secret != "fixture-replacement" {
+						t.Fatal("credential validation received an unexpected fixture value")
+					}
+					setMemberRole(tc.roleDuringVerify)
+				},
+			})
+			request := map[string]any{
+				"projectId": projectID, "name": "Changed notification", "channel": "dingtalk", "botId": tc.applicationID,
+				"secret": "fixture-replacement", "tenantKey": "local-corp", "enabled": true,
+			}
+			if tc.method == http.MethodPut {
+				request["configVersion"] = bot.ConfigVersion
+			}
+			response := requestWithHeaders(t, router, tc.method, tc.path, request, memberToken)
+			if response.Code != http.StatusForbidden || providerChecks != 1 {
+				t.Fatalf("permission changed during credential verification: status=%d provider checks=%d", response.Code, providerChecks)
+			}
+			current, err := notices.NotificationBots(projectID)
+			if err != nil || len(current) != 1 || current[0].ID != bot.ID ||
+				current[0].ConfigVersion != bot.ConfigVersion || current[0].CredentialVersion != bot.CredentialVersion || current[0].Name != bot.Name {
+				t.Fatalf("denied request changed stored notification configuration: count=%d err=%v", len(current), err)
+			}
+			credential, err := notices.BotCredential(bot.ID)
+			if err != nil || credential != "good" {
+				t.Fatalf("denied request changed the stored credential: %v", err)
+			}
+		})
+	}
 	wf := domain.WorkflowDefinition{
 		ID: "http-notification-workflow", Name: "Notification workflow", ProjectID: projectID, AutoSelectSandbox: true,
 		Notifications: []domain.NotificationBinding{{BotID: bot.ID, Events: []string{"succeeded"}, Scope: "run"}},

@@ -49,6 +49,14 @@ func (h *notificationHandlers) requireNotificationWorkers(c *gin.Context) bool {
 }
 
 func (h *notificationHandlers) access(c *gin.Context, projectID string, write bool) bool {
+	return h.notificationProjectAccess(c, projectID, write, nil)
+}
+
+func (h *notificationHandlers) managed(c *gin.Context, bot domain.NotificationBot) bool {
+	return h.notificationProjectAccess(c, bot.ProjectID, true, &bot)
+}
+
+func (h *notificationHandlers) notificationProjectAccess(c *gin.Context, projectID string, write bool, bot *domain.NotificationBot) bool {
 	project, ok, err := h.projectAccessStore().ProjectMembership(projectID)
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "项目权限暂不可用"})
@@ -66,38 +74,18 @@ func (h *notificationHandlers) access(c *gin.Context, projectID string, write bo
 		c.JSON(401, gin.H{"error": "请先登录"})
 		return false
 	}
-	if h.isPlatformAdmin(c.Request) || project.OwnerID == user.ID {
+	if h.isPlatformAdmin(c.Request) {
 		return true
 	}
-	for _, member := range project.Members {
-		if member.UserID == user.ID && (!write || !strings.EqualFold(strings.TrimSpace(member.Role), "viewer")) {
-			return true
-		}
-	}
-	c.JSON(403, gin.H{"error": "你没有该项目的通知管理权限"})
-	return false
-}
-func (h *notificationHandlers) managed(c *gin.Context, bot domain.NotificationBot) bool {
-	if !h.access(c, bot.ProjectID, true) {
+	if (write && !project.HasWritableMember(user.ID)) || (!write && !project.HasMember(user.ID)) {
+		c.JSON(403, gin.H{"error": "你没有该项目的通知管理权限"})
 		return false
 	}
-	if !h.authRequired() || h.isPlatformAdmin(c.Request) {
-		return true
-	}
-	user, ok := h.requestUser(c.Request, true)
-	if !ok || user == nil {
+	if bot != nil && h.authRequired() && !canManageNotificationBot(project, *bot, user.ID) {
+		c.JSON(403, gin.H{"error": "只有创建者或项目管理员可以修改机器人和发送测试通知"})
 		return false
 	}
-	project, _, err := h.projectAccessStore().ProjectMembership(bot.ProjectID)
-	if err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "项目权限暂不可用"})
-		return false
-	}
-	if canManageNotificationBot(project, bot, user.ID) {
-		return true
-	}
-	c.JSON(403, gin.H{"error": "只有创建者或项目管理员可以修改机器人和发送测试通知"})
-	return false
+	return true
 }
 
 func canManageNotificationBot(project domain.Project, bot domain.NotificationBot, userID int64) bool {
@@ -375,6 +363,7 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 			return
 		}
 	}
+	recheckProjectAccess := false
 	if req.Secret != "" {
 		bot.SecretConfigured = true
 		bot.Health = "unchecked"
@@ -395,6 +384,7 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 				c.JSON(409, gin.H{"error": "该渠道尚未开放", "code": "channel_not_ready"})
 				return
 			}
+			recheckProjectAccess = true
 			verified, err := adapter.Verify(c.Request.Context(), bot, botinteraction.Credential{Secret: req.Secret})
 			if err != nil {
 				c.JSON(400, gin.H{"error": "凭据校验失败：" + err.Error(), "code": "credential_invalid"})
@@ -445,6 +435,7 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 					pendingNotificationTargetChange(c, pending)
 					return
 				}
+				recheckProjectAccess = true
 				target, err := h.service.VerifyPushTargetForRequest(c.Request.Context(), bot, *req.TargetID, trialRequest)
 				if respondPushTrialReconciliation(c, err) {
 					return
@@ -469,6 +460,7 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 				c.JSON(400, gin.H{"error": "请先保存凭据，再刷新并选择接收会话"})
 				return
 			}
+			recheckProjectAccess = true
 			chats, err := h.service.Sessions(c.Request.Context(), bot)
 			if err != nil {
 				h.providerError(c, err)
@@ -491,6 +483,10 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 			now := time.Now().UTC()
 			bot.LastCheckedAt = &now
 		}
+	}
+	// A channel call can outlive the project grant that authorized it.
+	if recheckProjectAccess && !h.notificationProjectAccess(c, bot.ProjectID, true, old) {
+		return
 	}
 	var saved domain.NotificationBot
 	var err error

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/notification"
 	"agentflow/internal/repo"
 )
 
@@ -46,27 +47,74 @@ func TestSharedAgentReferences(t *testing.T) {
 
 func TestSharedScheduleDirectReferenceUnshareAndRestoreGuards(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
+	testSharedScheduleDirectReferenceUnshareAndRestoreGuards(t, f, f.s)
+}
+
+func TestSharedScheduleDirectReferenceGuardsUseSelectedStore(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	f := cvBNewHTTPFixture(t)
+	selected := cvAStore(t)
+	router, background := NewWithNotificationsAndBackground(t.Context(), f.s, f.e, nil, "", "", notification.New(f.s),
+		BackgroundOptions{ExecutionStorage: ExecutionHTTPStorage{
+			Assets: selected.CatalogRepo, Workflows: selected.CatalogRepo,
+			Schedules: selected.CatalogRepo, Projects: selected.ProjectsRepo,
+		}})
+	t.Cleanup(background.Stop)
+	f.h = router
+	testSharedScheduleDirectReferenceUnshareAndRestoreGuards(t, f, selected)
+
+	role := domain.AgentDefinition{ID: "primary-reference", Name: "Independent role", ProjectID: "direct-refs", Shared: true}
+	if err := selected.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.PutProject(domain.Project{ID: role.ProjectID, Name: "Primary project", OwnerID: f.user.ID}); err != nil {
+		t.Fatal(err)
+	}
+	primaryJob := domain.ScheduleJob{ID: "primary-reference-job", Name: "Primary plan", ProjectID: role.ProjectID,
+		SkipDispatch: true, AssistantPrompt: "inspect", References: []domain.AssistantReference{{Type: "agent", ID: role.ID}}}
+	if err := f.s.PutScheduleJob(primaryJob); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.PublishSharedSchedule(primaryJob.ID, role.ProjectID, domain.SharedScheduleVersion{Name: "Primary plan", Prompt: "inspect"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	role.Shared = false
+	if rec := cvBRequest(t, f, http.MethodPut, "/api/agents", role, true); rec.Code != http.StatusOK {
+		t.Fatalf("unsharing an unrelated selected role = %d: %s", rec.Code, rec.Body.String())
+	}
+	selectedRole, ok := selected.Agent(role.ID)
+	primaryRole, primaryOK := f.s.Agent(role.ID)
+	if !ok || selectedRole.Shared || !primaryOK || !primaryRole.Shared {
+		t.Fatalf("shared flags crossed stores: selected=%v primary=%v", selectedRole.Shared, primaryRole.Shared)
+	}
+}
+
+func testSharedScheduleDirectReferenceUnshareAndRestoreGuards(t *testing.T, f cvBHTTPFixture, store *repo.Store) {
+	t.Helper()
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	check(f.s.PutProject(domain.Project{ID: "direct-refs", Name: "References", OwnerID: f.user.ID}))
+	check(store.PutProject(domain.Project{ID: "direct-refs", Name: "References", OwnerID: f.user.ID}))
 	agent := domain.AgentDefinition{ID: "direct-agent", Name: "Agent", ProjectID: "direct-refs"}
-	check(f.s.PutAgent(agent))
+	check(store.PutAgent(agent))
 	agent.Shared = true
-	check(f.s.PutAgent(agent))
+	check(store.PutAgent(agent))
 	workflow := domain.WorkflowDefinition{ID: "direct-sop", Name: "LOOP", ProjectID: "direct-refs", SandboxProfileID: repo.TestNativeSandboxID, Nodes: []domain.WorkflowNode{{ID: "approval", Name: "Approval", Type: "approval"}}}
-	check(f.s.PutWorkflow(workflow))
-	workflow, _ = f.s.Workflow(workflow.ID)
+	check(store.PutWorkflow(workflow))
+	workflow, _ = store.Workflow(workflow.ID)
 	workflow.Shared = true
-	check(f.s.PutWorkflow(workflow))
+	check(store.PutWorkflow(workflow))
 	skill := domain.SkillDefinition{ID: "direct-skill", Name: "Skill", ProjectID: "direct-refs", Shared: true}
-	check(f.s.PutSkill(skill))
+	check(store.PutSkill(skill))
 	job := domain.ScheduleJob{ID: "direct-job", Name: "Job", ProjectID: "direct-refs", SkipDispatch: true, AssistantPrompt: "inspect", References: []domain.AssistantReference{{Type: "agent", ID: agent.ID}, {Type: "skill", ID: skill.ID}, {Type: "sop", ID: workflow.ID}}}
-	check(f.s.PutScheduleJob(job))
-	version, err := f.s.PublishSharedSchedule(job.ID, job.ProjectID, domain.SharedScheduleVersion{Name: "Shared", Prompt: "inspect"}, 0)
+	check(store.PutScheduleJob(job))
+	version, err := store.PublishSharedSchedule(job.ID, job.ProjectID, domain.SharedScheduleVersion{Name: "Shared", Prompt: "inspect"}, 0)
 	check(err)
 	for _, tc := range []struct {
 		path string
@@ -84,7 +132,7 @@ func TestSharedScheduleDirectReferenceUnshareAndRestoreGuards(t *testing.T) {
 		{"agent", agent.ID, "/api/agents/" + agent.ID},
 		{"workflow", workflow.ID, "/api/workflows/" + workflow.ID},
 	} {
-		revisions := f.s.Revisions(tc.kind, tc.id)
+		revisions := store.Revisions(tc.kind, tc.id)
 		if len(revisions) != 1 {
 			t.Fatalf("expected one private revision for %s: %+v", tc.kind, revisions)
 		}
@@ -92,7 +140,7 @@ func TestSharedScheduleDirectReferenceUnshareAndRestoreGuards(t *testing.T) {
 			t.Fatalf("restore %s = %d: %s", tc.kind, rec.Code, rec.Body.String())
 		}
 	}
-	check(f.s.ValidateSharedScheduleAssets(version))
+	check(store.ValidateSharedScheduleAssets(version))
 }
 
 func TestSharedScheduleReferences(t *testing.T) {

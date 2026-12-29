@@ -952,12 +952,13 @@ func (h *catalogHandlers) sharedScheduleReferences(kind, id string) bool {
 	if h.fixedExecution {
 		return false
 	}
-	items, err := h.repo.SharedScheduleTasks()
+	schedules := h.scheduleStorage()
+	items, err := schedules.SharedScheduleTasks()
 	if err != nil {
 		return true
 	}
 	for _, latest := range items {
-		versions, err := h.repo.SharedScheduleVersions(latest.ID)
+		versions, err := schedules.SharedScheduleVersions(latest.ID)
 		if err != nil {
 			return true
 		}

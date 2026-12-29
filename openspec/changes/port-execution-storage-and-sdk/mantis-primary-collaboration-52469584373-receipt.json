@@ -1,0 +1,33 @@
+{
+  "source_commit": "fde28caa6d06d16dc8be50496c50c75c52f5dbca",
+  "source_tree": "730d2c7637aa17204e83b41034c0c767154c519d",
+  "workflow_commit": "50bcd5f10f389c03298fdd637d14cb66fe4ea2c8",
+  "run": 52469584373,
+  "job": 162317743648,
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52469584373",
+  "artifact": 18123741365,
+  "outer_sha256": "d272061d68f4cbd5e842367e88c398865a2687316e2243fe0ae142bc828791c4",
+  "coverage_sha256": "f52002477f648876271dd68fd14070244f1e492f66f02ea761bca78a32e82159",
+  "test_mode": "space-registration-contract",
+  "passed": [
+    "TestCollaborationUsesSelectedMySQL",
+    "TestCollaborationUsesSelectedPostgres",
+    "TestCollaborationUsesSelectedStorage",
+    "TestConversationLifecycle",
+    "TestConversationMessageAttachments",
+    "TestConversationRequirementIsExplicit",
+    "TestMySQLSpaceRegistrationContract",
+    "TestPostgresSpaceRegistrationContract",
+    "TestSQLiteSpaceRegistrationContract",
+    "TestSpaceAIPromptAndPureHelpers",
+    "TestSpaceFeaturesLanesCatalogFlowAndUsage",
+    "TestSpaceFeaturesLifecycleAndAuthorization",
+    "TestSpaceFeaturesThreadsMessagesAndDefaults",
+    "TestSpaceRegistrationRoutesLegacyAndRollback",
+    "TestSpaceValidationAndArtifactBranches"
+  ],
+  "failed": [],
+  "skipped": [],
+  "postgres_verify_full_roles": 5,
+  "fixture_cleanup_exit": 0
+}

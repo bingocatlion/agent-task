@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - `3a27b075` 的 SQLite 回归覆盖 TAPD 全量同步清理。保留未配置项目和旧工作区的历史，分别依据各项目抓取结果清理过期项。两轮共 526 个通过事件，4 个外部服务事件按配置跳过。旧版复现了未查询项目的记录被删除。 [TAPD 全量同步回执](mantis-tapd-project-reconcile-52538538776-receipt.json)
   - `9b1f424a` 限定 TAPD 自动刷新和重复项清理的项目范围。SQLite 回归确认原项目仍可刷新，另一个项目的历史同源记录保留。旧实现复现了越界刷新。整包两轮共 524 个通过事件，另外两项外部服务用例在两轮中均按配置跳过。 [TAPD 项目隔离回执](mantis-tracker-project-scope-52533629244-receipt.json)
   - `b4e66677` 将个人 Runner 沙箱权限和 Git SSH 主机公钥预览接入选定 Runner 仓储。双 SQLite 通过 12 个测试事件，核对同 ID 异归属、写后会话读回、重新绑定和旧连接拒绝。 [Runner 管理回执](mantis-runner-admin-authority-52504615565-receipt.json)
   - `b5fd4b21` 修正工作流解析 Git 提交身份时的 HTTPS 主机授权来源。双 SQLite、PostgreSQL 和 MySQL 8.4.13 均通过同一主机配置不同授权地址的回归。两项真库专项分别验证实际选库、项目范围和旧库隔离。 [SQLite 与 PostgreSQL 回执](mantis-workflow-git-authority-52488843687-receipt.json) [MySQL 回执](mantis-workflow-git-authority-mysql-52491084044-receipt.json)
@@ -279,7 +280,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
-  - `4386c6ed` 的 Linux amd64 Execution 和 Runner 已通过独立校验。已核对源码树、归档与实际 ELF 文件，确认使用未插桩的发布构建。新三机夹具的六张 TLS 节点证书已在本机验证。执行脚本拒绝缺失或过期的覆盖回执。三机复验等待同一提交通过 84.8% 的整仓门槛。 [Linux 制品回执](mantis-linux-amd64-build-52531110117-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52531008581) [Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52531110117)
+  - `4386c6ed` 的 Linux amd64 Execution 和 Runner 已通过独立校验。已核对源码树、归档与实际 ELF 文件，确认使用未插桩的发布构建。新三机夹具的六张 TLS 节点证书已在本机验证。执行脚本拒绝缺失或过期的覆盖回执。103 项前置作业通过。整仓 Go 覆盖率独立复算为 84.6183%（145,733 / 172,224），距 84.8% 门槛还差 313 条语句。该候选的正式三机复验未启动。 [整仓覆盖回执](mantis-platform-go-coverage-52531008581-receipt.json) [Linux 制品回执](mantis-linux-amd64-build-52531110117-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52531008581) [Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52531110117)
   - `0514fcf1` 的真实 ScyllaDB 回归通过 14 项和 23 个测试事件。项目设置、已固定的 LOOP 或项目访问权限读取失败时返回相应的 503。恢复后原派发键可用，查看权限恢复。测试无跳过，夹具与主机设置已复查。 [ScyllaDB 派发回执](mantis-native-dispatch-dependency-52532877130-receipt.json)
   - `993094c0` 修复原生 CLI 成功输出中引用会话错误时重复执行节点的问题。变更前复现同一次 Run 尝试启动节点两次。修复后成功输出只执行一次。CLI 返回结构化会话丢失时，仍在原 Run 与原尝试继续，并核对实际 Gate MCP 回执、产物与下游只执行一次。两轮取得 16 个通过事件。 [原生会话回执](mantis-native-cli-session-outcome-52527771661-receipt.json)
   - `c490c954` 的 Docker 扩展验收通过 29 项与 65 个测试事件，含 16 条 Docker 和原生沙箱的 CLI 凭据路径。已核对 cgroup v2、容器清理和主机配置恢复。对照上一整仓明细，未确认新增覆盖语句。 [扩展 Docker 回执](mantis-expanded-docker-workspace-52503246139-receipt.json)

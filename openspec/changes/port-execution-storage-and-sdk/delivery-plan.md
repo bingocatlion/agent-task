@@ -1439,7 +1439,9 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 ### 4.3 整仓与专项 Go 覆盖复验
 
-`4386c6ed` 的 Linux amd64 Execution 和 Runner 已通过独立校验。已核对源码树、归档与实际 ELF 文件，确认使用未插桩的发布构建。新三机夹具的六张 TLS 节点证书已在本机验证。执行脚本拒绝缺失或过期的覆盖回执。三机复验等待同一提交通过 84.8% 的整仓门槛。 [Linux 制品回执](mantis-linux-amd64-build-52531110117-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52531008581) [Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52531110117)
+`3a27b075` 的 SQLite 回归覆盖 TAPD 全量同步清理。保留未配置项目和旧工作区的历史，分别依据各项目抓取结果清理过期项。两轮共 526 个通过事件，4 个外部服务事件按配置跳过。旧版复现了未查询项目的记录被删除。 [TAPD 全量同步回执](mantis-tapd-project-reconcile-52538538776-receipt.json)
+
+`4386c6ed` 的 Linux amd64 Execution 和 Runner 已通过独立校验。已核对源码树、归档与实际 ELF 文件，确认使用未插桩的发布构建。新三机夹具的六张 TLS 节点证书已在本机验证。执行脚本拒绝缺失或过期的覆盖回执。103 项前置作业通过。整仓 Go 覆盖率独立复算为 84.6183%（145,733 / 172,224），距 84.8% 门槛还差 313 条语句。该候选的正式三机复验未启动。 [整仓覆盖回执](mantis-platform-go-coverage-52531008581-receipt.json) [Linux 制品回执](mantis-linux-amd64-build-52531110117-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52531008581) [Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52531110117)
 
 `0514fcf1` 的真实 ScyllaDB 回归通过 14 项和 23 个测试事件。项目设置、已固定的 LOOP 或项目访问权限读取失败时返回相应的 503。恢复后原派发键可用，查看权限恢复。测试无跳过，夹具与主机设置已复查。 [ScyllaDB 派发回执](mantis-native-dispatch-dependency-52532877130-receipt.json)
 

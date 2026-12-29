@@ -1,0 +1,21 @@
+{
+  "source_commit": "3a27b07563a1378d0da04ed516a9df86344ffca1",
+  "source_tree": "761799e5c169456e88a0d64a98508b40f0b1e43a",
+  "wrapper_commit": "177ce5138f0c4ebe2a8397f676d65edf9c85cb91",
+  "run": 52538538776,
+  "job": 162550002876,
+  "artifact_id": 18152022757,
+  "artifact_digest": "sha256:f2359409f71e5cfe147419632b27f8d76ab9bcc470ecd6da5f2c90b4d5917fe4",
+  "coverage_sha256": "a8eec684ff7643319c5e600b31498807be221ca5435e2462ecad593c6ed2b389",
+  "test_events_passed": 526,
+  "external_fixture_test_events_skipped": 4,
+  "scoped_regression_repeated_passes": 2,
+  "old_source_regression_reproduced": true,
+  "checks": [
+    "unconfigured project history preserved",
+    "prior TAPD workspace history preserved",
+    "each configured project uses its own observed identifiers",
+    "a stale record is removed even when another workspace returned the same numeric ID",
+    "new current story is imported into the configured project"
+  ]
+}

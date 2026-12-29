@@ -5,11 +5,53 @@ package scylladb
 import (
 	"context"
 	"crypto/tls"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/gocql/gocql"
 )
+
+func TestExecutionConnectionRefusesInvalidConfigurationAndCancelledStartup(t *testing.T) {
+	config := ConnectionConfig{
+		Hosts: []string{"scylla.internal"}, Port: 9042, DataCenter: "dc1", Keyspace: "execution_fixture", ServerName: "scylla.internal",
+	}
+	badCA := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(badCA, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name   string
+		change func(*ConnectionConfig)
+		want   string
+	}{
+		{"missing hosts", func(c *ConnectionConfig) { c.Hosts = nil }, "HOSTS"},
+		{"invalid data center", func(c *ConnectionConfig) { c.DataCenter = "dc one" }, "DATACENTER"},
+		{"invalid keyspace", func(c *ConnectionConfig) { c.Keyspace = "mixed;value" }, "keyspace"},
+		{"oversized hostname", func(c *ConnectionConfig) { c.Hosts = []string{strings.Repeat("a", 254)} }, "hosts"},
+		{"missing CA", func(c *ConnectionConfig) { c.CAFile = badCA + ".missing" }, "cannot read"},
+		{"invalid CA", func(c *ConnectionConfig) { c.CAFile = badCA }, "PEM certificate"},
+		{"TLS in plaintext fixture", func(c *ConnectionConfig) { c.Hosts, c.Development = []string{"127.0.0.1"}, true }, "without TLS"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			altered := config
+			tc.change(&altered)
+			if session, err := OpenConnection(t.Context(), altered); session != nil || err == nil ||
+				!strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tc.want)) {
+				t.Fatalf("invalid configuration got session=%t, error=%v", session != nil, err)
+			}
+		})
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if session, err := OpenConnection(ctx, config); session != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled startup got session=%t, error=%v", session != nil, err)
+	}
+}
 
 func TestExecutionConnectionPinsDataCenterConsistencyAndVerifiesTLS(t *testing.T) {
 	config := ConnectionConfig{Hosts: []string{"scylla.internal"}, Port: 9042, DataCenter: "dc1", Keyspace: "execution_fixture",

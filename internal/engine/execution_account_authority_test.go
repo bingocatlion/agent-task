@@ -165,11 +165,12 @@ func testSelectedExecutionAccountAuthority(t *testing.T, selected *repo.Store) {
 			}
 		})
 	}
-	// Identity-only adapters can identify an owner, while provider secrets
-	// stay on the authenticated provider-account interface.
+	// An explicit identity-only adapter may identify the owner without
+	// authorizing any personal model or Git credentials.
 	e.executionConfiguration.Accounts = struct{ accountstore.Store }{selected.UsersRepo}
 	got = e.resolveRunCredentials(run)
-	if got.ClaudeCode.APIKey != "" || len(got.AgentCLI) != 0 || got.GitHTTPCredentials[host].Token != "fixture-git-link" {
-		t.Fatal("an identity-only adapter either yielded provider secrets or lost the verified legacy link")
+	if got.ClaudeCode.APIKey != "" || len(got.AgentCLI)+len(got.GitHTTPCredentials)+len(got.GitSSHKeys) != 0 ||
+		got.GitUserName != owner.LoginName {
+		t.Fatal("the identity-only adapter did not isolate the owner identity from personal credentials")
 	}
 }

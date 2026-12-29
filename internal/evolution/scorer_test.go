@@ -1,12 +1,60 @@
 package evolution
 
 import (
+	"maps"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
 )
+
+func TestRecoveredRunScoreRetainsFailureAndDeliveryEvidence(t *testing.T) {
+	failed := false
+	events := make([]domain.TelemetryEvent, 5)
+	for i := range events {
+		events[i] = domain.TelemetryEvent{
+			ID: strconv.Itoa(i + 1), Sequence: int64(i + 1), Category: "tool", ToolCallID: strconv.Itoa(i + 1),
+			Tool:       &domain.ToolObservation{Name: "read_file", Success: &failed},
+			Error:      &domain.ErrorObservation{Message: " Backend   unavailable "},
+			Attributes: map[string]any{"path": "report.json"},
+		}
+	}
+	run := domain.Run{
+		ID: "recovered-history", Status: "succeeded", Telemetry: events,
+		Nodes: map[string]*domain.NodeRun{
+			"generate": {Attempt: 5, ReworkCount: 2, Error: "backend unavailable", GateResult: &domain.GateResult{Decision: "rework"}},
+			"review":   {Attempt: 1, GateResult: &domain.GateResult{Decision: "fail"}},
+			"unused":   nil,
+		},
+		WorkflowSnapshot: domain.WorkflowDefinition{Nodes: []domain.WorkflowNode{{
+			ID: "generate", Name: "Generate report", ArtifactOutputs: []domain.ArtifactContract{
+				{Path: "report.json", Required: true}, {Name: "review.md", Required: true},
+			},
+		}}},
+		Artifacts: []domain.Artifact{{Name: "report.json", Path: "report.json"}},
+	}
+
+	score := ScoreRunProcess(run, nil)
+	want := map[string]int{"control": 0, "latency": 12, "tools": 0, "tokens": 8, "recovery": 0, "delivery": 5}
+	if !maps.Equal(score.Dimensions, want) || score.Score != 25 {
+		t.Fatalf("recovered run score = %d, dimensions = %v", score.Score, score.Dimensions)
+	}
+	reasons := map[string]domain.EvoScoreDeduction{}
+	for _, d := range score.Deductions {
+		if d.RunID != run.ID {
+			t.Fatalf("score deduction lost its source Run: %+v", d)
+		}
+		reasons[d.Label] = d
+	}
+	if reasons["重试"].EventRef != "node:generate:attempt=5" || reasons["返工"].NodeID != "generate" ||
+		reasons["工具报错"].Delta != -9 || !strings.Contains(reasons["工具报错"].EventRef, "report.json") ||
+		reasons["重复错误"].Delta != -6 || reasons["重复错误"].EventRef != "telemetry.error" ||
+		reasons["缺产物"].Delta != -5 || !strings.Contains(reasons["缺产物"].Reason, "review.md") {
+		t.Fatalf("score deductions lost retry, tool, or artifact evidence: %+v", score.Deductions)
+	}
+}
 
 func TestScoreRunProcessDeterministicAndRelativeBaseline(t *testing.T) {
 	now := time.Now().UTC()

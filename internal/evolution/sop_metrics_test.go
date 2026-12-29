@@ -1,12 +1,77 @@
 package evolution
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
 )
+
+func TestSOPProblemsPrioritizeProjectPreferencesAndDeduplicateRunCounts(t *testing.T) {
+	findings := []domain.EvoFinding{
+		{AssetName: "Summary", Title: "Repeated history lookup", Clusters: []domain.EvoSignalCluster{
+			{Kind: SignalSOPDetection, Count: 2, Runs: 1},
+			{Kind: SignalSOPDetection, Label: "Repeated history lookup", Count: 3, Runs: 3},
+		}},
+		{Title: "Extra processing", Summary: "A repeated export", Signals: []domain.EvoSignal{
+			{Kind: SignalSOPPreference, RunID: "first"},
+			{Kind: SignalSOPPreference, RunID: "first"},
+			{Kind: SignalSOPPreference, RunID: "second"},
+			{Kind: SignalUserFeedback, Detail: "Alpha complaint", RunID: "third"},
+			{Kind: "uncategorized", Detail: "Zeta symptom", RunID: "fourth"},
+		}},
+	}
+	active := &domain.EvoProposal{Title: "Optimize the report", Review: &domain.EvoChangeReview{
+		Changes: []domain.EvoChangePoint{{Title: "Reuse the cached history"}},
+	}}
+	items := BuildSOPProblems(findings, []domain.EvoSignal{{Kind: SignalRework}},
+		[]string{domain.EvoPrefDuration, domain.EvoPrefTools}, active)
+	want := []struct {
+		title string
+		key   string
+		hits  int
+		runs  int
+	}{
+		{"Extra processing", domain.EvoPrefDuration, 3, 2},
+		{"Repeated history lookup", domain.EvoPrefTools, 5, 3},
+		{"Alpha complaint", domain.EvoPrefClean, 1, 1},
+		{"Zeta symptom", domain.EvoPrefTokens, 1, 1},
+	}
+	if len(items) != len(want) {
+		t.Fatalf("wrong problem count or raw signals included: %+v", items)
+	}
+	for i, expected := range want {
+		item := items[i]
+		if item.Title != expected.title || item.Key != expected.key || item.Hits != expected.hits || item.Runs != expected.runs ||
+			item.Fix != "Reuse the cached history" {
+			t.Fatalf("problem %d = %+v, expected %+v", i, item, expected)
+		}
+	}
+	if !strings.Contains(items[1].Detail, "Summary") {
+		t.Fatal("the clustered problem lost its asset description")
+	}
+}
+
+func TestSOPProblemsFallbackAndLimit(t *testing.T) {
+	signals := []domain.EvoSignal{
+		{Kind: SignalNodeFailed, RunID: "first"}, {Kind: SignalNodeFailed, RunID: "first"}, {Kind: SignalNodeFailed, RunID: "second"},
+		{Kind: SignalRework}, {Kind: SignalEvalLow}, {Kind: SignalUserFeedback}, {Kind: SignalSOPDetection}, {Kind: SignalSOPPreference},
+	}
+	items := BuildSOPProblems(nil, signals, []string{domain.EvoPrefClean}, nil)
+	if len(items) != 6 || items[0].Title != "节点执行失败" || items[0].Hits != 3 || items[0].Runs != 2 {
+		t.Fatalf("fallback did not aggregate signals by Run: %+v", items)
+	}
+	clusters := make([]domain.EvoSignalCluster, 14)
+	for i := range clusters {
+		clusters[i] = domain.EvoSignalCluster{Kind: SignalSOPDetection, Label: fmt.Sprintf("Problem %02d", i), Count: i + 1}
+	}
+	items = BuildSOPProblems([]domain.EvoFinding{{AssetID: "report", Clusters: clusters}}, nil, nil, nil)
+	if len(items) != 12 || items[0].Title != "Problem 13" || items[len(items)-1].Title != "Problem 02" {
+		t.Fatalf("problem list did not retain the 12 most frequent findings: %+v", items)
+	}
+}
 
 func TestNormalizeSOPPreferencesAndBatchSize(t *testing.T) {
 	got := NormalizeSOPPreferences([]string{"tools", "tokens", "tools", "invalid", "clean"})

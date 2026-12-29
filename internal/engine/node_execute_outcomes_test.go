@@ -296,3 +296,113 @@ fi
 		})
 	}
 }
+
+func TestNativeCLISessionRecoveryUsesProcessOutcome(t *testing.T) {
+	const script = `#!/bin/sh
+set -eu
+if [ "${1:-}" = --version ]; then
+	printf '%s\n' '2.1.0 (Claude Code)'
+	exit 0
+fi
+resume=''
+while [ "$#" -gt 0 ]; do
+	if [ "$1" = --resume ]; then
+		resume="$2"
+		break
+	fi
+	shift
+done
+mode=__MODE__
+if [ -n "$resume" ]; then
+	test "$resume" = original-session
+	printf '%s\n' 'resume:original-session' >> invocations.txt
+	printf '%s\n' '{"type":"error","message":"No conversation found with that session ID"}'
+	exit 0
+fi
+if [ "$mode" = recovery ] && [ ! -f invocations.txt ]; then
+	printf '%s\n' fresh:original-session >> invocations.txt
+	printf '%s\n' '{"type":"system","subtype":"init","session_id":"original-session"}'
+	printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"initial review"}'
+	exit 0
+fi
+printf '%s\n' fresh:verified-session >> invocations.txt
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"verified-session"}'
+AGENTFLOW_GATE_RESULT_PATH=.agentflow/gate-results/review/attempt-1.json \
+	.agentflow/config/session-outcome-agent/gate-mcp >/dev/null <<'MANTIS_GATE'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"submit_gate_result","arguments":{"decision":"pass","reason":"verified review"}}}
+MANTIS_GATE
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"The review explains why no conversation found appears in the logs."}'
+`
+	for _, tc := range []struct {
+		name  string
+		trace string
+		drops int
+	}{
+		{"successful_text", "fresh:verified-session\n", 0},
+		{"recovery", "fresh:original-session\nresume:original-session\nfresh:verified-session\n", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			cli := filepath.Join(root, "claude")
+			if err := os.WriteFile(cli, []byte(strings.Replace(script, "__MODE__", tc.name, 1)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("AGENTFLOW_MANAGED_CLI_ROOT", root)
+			t.Setenv("AGENTFLOW_CLAUDE_BIN", cli)
+			store, err := repo.OpenTest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(store.Close)
+			const ownerID = 91
+			const agentID = "session-outcome-agent"
+			if err := store.PutUser(domain.User{ID: ownerID, LoginName: "session-reviewer", ClaudeCodeAPIKey: "fixture-only"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.PutAgent(domain.AgentDefinition{ID: agentID, Name: "Review", ExecutorID: "claude"}); err != nil {
+				t.Fatal(err)
+			}
+			workflow := domain.WorkflowDefinition{ID: "native-session-outcome", Name: "Session outcome", SandboxProfileID: repo.TestNativeSandboxID,
+				Nodes: []domain.WorkflowNode{
+					{ID: "review", Type: "agent", AgentID: agentID, ExecutorID: "claude", MaxAttempts: 1,
+						ArtifactOutputs: []domain.ArtifactContract{{Name: "invocations", Path: "invocations.txt", MediaType: "text/plain", Required: true}}},
+					{ID: "deliver", Type: "script", Script: "printf delivered"},
+				}, Edges: []domain.WorkflowEdge{{Source: "review", Target: "deliver", When: "success"}}}
+			if err := store.PutWorkflow(workflow); err != nil {
+				t.Fatal(err)
+			}
+			e := New(store, runtime.NewManager(t.TempDir()))
+			run, err := e.StartWithExecutionContext(workflow.ID, "review", domain.RepositoryContext{},
+				domain.TelemetryContext{ResponsibleUserID: ownerID, ExecutionMode: domain.ExecutionModeCloud})
+			if err != nil {
+				t.Fatal(err)
+			}
+			finished := waitRun(t, store, run.ID, 15*time.Second, func(r domain.Run) bool {
+				return (r.Status == "waiting" || domain.TerminalRunStatus(r.Status)) && r.OwnerInstanceID == "" && !e.isRunSchedulerActive(r.ID)
+			})
+			review, deliver := finished.Nodes["review"], finished.Nodes["deliver"]
+			if finished.ID != run.ID || finished.Status != "succeeded" || review.Attempt != 1 || review.GateResult == nil ||
+				review.GateResult.Decision != "pass" || review.SessionID != "verified-session" || deliver.Attempt != 1 ||
+				strings.TrimSpace(deliver.Output) != "delivered" {
+				t.Fatalf("same Run should complete with one review attempt and one delivery: status=%s review=%+v deliver=%+v",
+					finished.Status, review, deliver)
+			}
+			drops := 0
+			for _, event := range finished.Events {
+				if event.NodeID == "review" && event.Type == "agent.session.dropped" {
+					drops++
+				}
+			}
+			var trace string
+			for _, artifact := range finished.Artifacts {
+				if artifact.NodeID == "review" && artifact.Name == "invocations" && artifact.Attempt == 1 {
+					trace = artifact.Content
+				}
+			}
+			if drops != tc.drops || trace != tc.trace {
+				t.Fatalf("CLI recovery attempts: drops=%d, trace=%q, want %d, %q", drops, trace, tc.drops, tc.trace)
+			}
+		})
+	}
+}

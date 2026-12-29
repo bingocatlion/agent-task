@@ -8,6 +8,7 @@ import (
 	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -1471,10 +1472,22 @@ func (e *Engine) dropLostCLISession(runID, nodeID, output string, err error) boo
 }
 
 func lostCLISession(output string, err error) bool {
-	msg := strings.ToLower(output)
-	if err != nil {
-		msg += "\n" + strings.ToLower(err.Error())
+	if err == nil {
+		// Some providers emit an error frame and still exit zero. Ordinary
+		// successful output may quote the same wording in a report.
+		var frame struct {
+			Type    string `json:"type"`
+			Error   string `json:"error"`
+			Message string `json:"message"`
+		}
+		if json.Unmarshal([]byte(strings.TrimSpace(output)), &frame) != nil || frame.Type != "error" {
+			return false
+		}
+		output = frame.Error + "\n" + frame.Message
+	} else {
+		output += "\n" + err.Error()
 	}
+	msg := strings.ToLower(output)
 	return strings.Contains(msg, "no conversation found") ||
 		strings.Contains(msg, "session not found") ||
 		strings.Contains(msg, "no such session") ||

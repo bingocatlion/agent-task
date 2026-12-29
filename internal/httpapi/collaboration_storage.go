@@ -40,15 +40,15 @@ func (d *deps) collaborationStorage() (spacestore.RoomRecords, collaborationSpac
 	if d.engine != nil && !d.engine.UsesRelationalRunLifecycle(runs) {
 		return nil, nil
 	}
-	if projects == d.repo.ProjectsRepo {
-		return d.repo.RoomsRepo, d.repo.SpacesRepo
-	}
 	assets, _ := d.executionAssetCatalog().(*repo.CatalogRepo)
 	workflows, _ := d.workflowCatalog().(*repo.CatalogRepo)
 	sandboxes, _ := d.sandboxStorage().(*repo.CatalogRepo)
 	if assets == nil || workflows == nil || sandboxes == nil ||
 		projects.DB != assets.DB || projects.DB != workflows.DB || projects.DB != sandboxes.DB {
 		return nil, nil
+	}
+	if projects == d.repo.ProjectsRepo {
+		return d.repo.RoomsRepo, d.repo.SpacesRepo
 	}
 	rooms, spaces := projects.CollaborationRecords()
 	return rooms, spaces

@@ -127,4 +127,24 @@ func testCollaborationUsesSelectedStorage(t *testing.T, selected *repo.Store) {
 	if !strings.Contains(result["error"], "会话") {
 		t.Fatalf("mixed storage response: %+v", result)
 	}
+
+	primaryOwner := owner
+	primaryOwner.LoginName = "primary-room-owner"
+	primaryRouter := newRouter(ExecutionHTTPStorage{}, engine.New(primary, runtime.NewManager(t.TempDir())))
+	requestJSONAuthed[spaceView](t, primaryRouter, primaryOwner, http.MethodGet, base, nil, http.StatusOK)
+	for name, stores := range map[string]ExecutionHTTPStorage{
+		"assets":    {Assets: selected.CatalogRepo},
+		"workflows": {Workflows: selected.CatalogRepo},
+		"sandboxes": {Sandboxes: selected.CatalogRepo},
+	} {
+		t.Run("primary_project_with_external_"+name, func(t *testing.T) {
+			router := newRouter(stores, engine.New(primary, runtime.NewManager(t.TempDir())))
+			requestJSONAuthed[map[string]string](t, router, primaryOwner, http.MethodGet, base, nil, http.StatusServiceUnavailable)
+			requestJSONAuthed[map[string]string](t, router, primaryOwner, http.MethodPost, roomURL+"/messages",
+				map[string]any{"body": "mixed catalog must not write"}, http.StatusServiceUnavailable)
+		})
+	}
+	if messages := primary.Messages(roomID, 10); len(messages) != 2 {
+		t.Fatalf("mixed catalog wrote into primary room: %+v", messages)
+	}
 }

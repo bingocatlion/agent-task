@@ -41,6 +41,12 @@ type OwnedRunLimitWriter interface {
 	SetOwnedRunnerRunLimit(ctx context.Context, runnerID string, ownerID int64, limit int) error
 }
 
+// OwnedPrivilegedSandboxWriter compares ownership with the current Runner
+// binding when changing its sandbox settings.
+type OwnedPrivilegedSandboxWriter interface {
+	SetRunnerPrivilegedSandbox(ctx context.Context, runnerID string, ownerID int64, allowed bool) error
+}
+
 // SessionControls rechecks the authenticated token against current registry
 // authority within each daemon mutation.
 type SessionControls interface {

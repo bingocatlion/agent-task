@@ -210,7 +210,8 @@ func TestPlatformGitSSHHostProbeWithRunner(t *testing.T) {
 		t.Fatal(err)
 	}
 	hub := quietRunnerHub()
-	handler := &sshHostTrustHandlers{deps: &deps{repo: admin.s}, hosts: admin.s.SSHHostStorage(), runnerControls: hub}
+	selected := cvAStore(t)
+	handler := &sshHostTrustHandlers{deps: &deps{repo: admin.s, runnerStore: selected.RunnersRepo}, hosts: admin.s.SSHHostStorage(), runnerControls: hub}
 	router := gin.New()
 	router.POST("/preview", handler.preview)
 	admin.h = router
@@ -218,7 +219,12 @@ func TestPlatformGitSSHHostProbeWithRunner(t *testing.T) {
 	const runnerID = "probe-runner"
 	const host = "git.example.org:2222"
 	runner := domain.Runner{ID: runnerID, OwnerUserID: admin.user.ID + 1, Status: domain.RunnerStatusOnline}
-	if err := admin.s.PutRunner(runner); err != nil {
+	if err := selected.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	shadow := runner
+	shadow.OwnerUserID = admin.user.ID
+	if err := admin.s.PutRunner(shadow); err != nil {
 		t.Fatal(err)
 	}
 	input := platformSSHHostInput{Host: host, Probe: &platformSSHHostProbe{RunnerID: runnerID}}
@@ -226,7 +232,11 @@ func TestPlatformGitSSHHostProbeWithRunner(t *testing.T) {
 		t.Fatalf("probe through a Runner owned by someone else: HTTP %d %s", resp.Code, resp.Body)
 	}
 	runner.OwnerUserID = admin.user.ID
-	if err := admin.s.PutRunner(runner); err != nil {
+	if err := selected.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	shadow.OwnerUserID = admin.user.ID + 1
+	if err := admin.s.PutRunner(shadow); err != nil {
 		t.Fatal(err)
 	}
 	stale := testRunnerConn(runnerID)

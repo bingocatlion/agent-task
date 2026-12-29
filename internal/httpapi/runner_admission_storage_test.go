@@ -66,3 +66,61 @@ func TestPlatformRunnerUsesSelectedAdmissionStorage(t *testing.T) {
 		t.Fatalf("primary policy changed: %v, %v", allowed, err)
 	}
 }
+
+func TestPersonalRunnerSandboxUsesSelectedRegistry(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	selected := cvAStore(t)
+	const id = "runner-sandbox-selected"
+	token, digest, err := newRunnerSessionToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expires := time.Now().Add(time.Hour)
+	runner := domain.Runner{ID: id, OwnerUserID: f.user.ID, RunnerVersion: domain.RunnerVersionPrivilegedSandbox,
+		Status: domain.RunnerStatusOnline, SessionTokenHash: digest, SessionExpiresAt: &expires}
+	if err := selected.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	shadow := runner
+	shadow.OwnerUserID, shadow.SessionTokenHash = f.user.ID+1, ""
+	if err := f.s.PutRunner(shadow); err != nil {
+		t.Fatal(err)
+	}
+	e := engine.NewWithExecutionConfiguration(f.s, runtime.NewManager(t.TempDir()), nil, nil,
+		engine.ExecutionConfiguration{Runners: selected.RunnersRepo})
+	router := New(f.s, e, tracker.NewService(), "", "")
+	const path = "/api/runners/" + id + "/privileged-sandbox"
+	put := func(allowed string, want int) {
+		t.Helper()
+		req := authedRequest(t, httptest.NewRequest(http.MethodPut, "http://localhost"+path, strings.NewReader(allowed)), f.user)
+		req.Header.Set("Origin", "http://localhost")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("set selected Runner policy: HTTP %d %s, want %d", rec.Code, rec.Body, want)
+		}
+	}
+	put(`{"allowed":true}`, http.StatusNoContent)
+	rec := requestWithHeaders(t, router, http.MethodGet, "/runners/privileged-sandbox", nil,
+		map[string]string{"Authorization": "Bearer " + token})
+	var setting struct{ Allowed bool }
+	if err := json.Unmarshal(rec.Body.Bytes(), &setting); err != nil || rec.Code != http.StatusOK || !setting.Allowed {
+		t.Fatalf("selected Runner session did not see the persisted setting: %d %s", rec.Code, rec.Body)
+	}
+	runner, _ = selected.Runner(id)
+	runner.OwnerUserID = f.user.ID + 1
+	if err := selected.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	shadow.OwnerUserID = f.user.ID
+	if err := f.s.PutRunner(shadow); err != nil {
+		t.Fatal(err)
+	}
+	put(`{"allowed":false}`, http.StatusForbidden)
+	current, _ := selected.Runner(id)
+	old, _ := f.s.Runner(id)
+	if !current.AllowPrivilegedSandbox || old.AllowPrivilegedSandbox || old.OwnerUserID != f.user.ID {
+		t.Fatal("the request mutated a Runner outside its binding")
+	}
+}

@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	"agentflow/internal/repo"
+	"agentflow/internal/runnerstore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -53,9 +53,10 @@ func (h *runnersHandlers) runnerPrivilegedSandboxSet(c *gin.Context) {
 	if !requireWriteOrigin(c) {
 		return
 	}
-	runner, found := h.repo.Runner(strings.TrimSpace(c.Param("id")))
+	registry := h.runnerRegistry()
+	runner, found := registry.Runner(strings.TrimSpace(c.Param("id")))
 	if !found {
-		runnerPreferenceError(c, repo.ErrRunnerNotFound)
+		runnerPreferenceError(c, runnerstore.ErrNotFound)
 		return
 	}
 	if runner.OwnerUserID == 0 || runner.OwnerUserID != user.ID {
@@ -70,8 +71,13 @@ func (h *runnersHandlers) runnerPrivilegedSandboxSet(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.repo.SetRunnerPrivilegedSandbox(c.Request.Context(), runner.ID, user.ID, allowed); err != nil {
-		if errors.Is(err, repo.ErrRunnerNotFound) {
+	writer, ok := registry.(runnerstore.OwnedPrivilegedSandboxWriter)
+	if !ok {
+		fixedExecutionUnavailable(c)
+		return
+	}
+	if err := writer.SetRunnerPrivilegedSandbox(c.Request.Context(), runner.ID, user.ID, allowed); err != nil {
+		if errors.Is(err, runnerstore.ErrNotFound) {
 			runnerPreferenceError(c, err)
 		} else {
 			respond(c, err)

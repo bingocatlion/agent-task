@@ -143,7 +143,7 @@ func (h *sshHostTrustHandlers) probeSSHHostKey(r *http.Request, host, runnerID s
 	if !authenticated || user.ID <= 0 {
 		return "", HTTPError{Status: http.StatusForbidden, Message: "请选择自己绑定的执行机器"}
 	}
-	runner, found := h.repo.Runner(runnerID)
+	runner, found := h.runnerRegistry().Runner(runnerID)
 	if !found {
 		return "", HTTPError{Status: http.StatusNotFound, Message: "执行机器不存在"}
 	}

@@ -1,0 +1,22 @@
+{
+  "source_commit": "29e6f22fa0b95fc8a8a26de9f3e6d8fb7579b670",
+  "source_tree": "1b497a449ffe7847fa126e338bf8615025f1ee51",
+  "wrapper_commit": "10a69929e259e6f97b6dd682b52be031fee4924f",
+  "run": 52496955933,
+  "job": 162408903949,
+  "artifact_id": 18134497603,
+  "artifact_digest": "sha256:fced79c603ba78c7606f27ccad8ce2d82c523834ca968c35501cc26646447b6d",
+  "scylladb_fixture_image": "scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682",
+  "required_test": "TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput",
+  "top_level_tests_passed": 14,
+  "test_events_passed": 23,
+  "fixture_removed": true,
+  "native_userns_restored": true,
+  "coverage_sha256": "4e487de62dc8a2333f831eb92950198cc1a4b84652f9bd7572f24fe5870a9bf9",
+  "checks": [
+    "project snapshot read deadline returns structured HTTP 503",
+    "unacknowledged dispatch leaves its original key and deterministic ID unused",
+    "same request creates original run after recovery",
+    "archived project can replay the original run, while new dispatch is forbidden"
+  ]
+}

@@ -1,0 +1,75 @@
+name: Mantis selected chat execution authority
+on:
+  push:
+    branches: [codex/mantis-bot-run-authority-b9f2fe0c-qa]
+permissions:
+  contents: read
+jobs:
+  chat-authority:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CANDIDATE: b9f2fe0c803c65c3c4bab15616085f107610f94f
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Prepare embedded assets
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify notification and bot-interaction packages
+        run: |
+          out="$RUNNER_TEMP/bot-authority"
+          mkdir -p "$out"
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$CANDIDATE" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$out/provenance.txt"
+          go test -mod=readonly -p=2 -count=1 -timeout=5m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$out/notification.cover" ./internal/botinteraction ./internal/notification > "$out/notification.jsonl"
+      - name: Verify chat buttons and replies use the selected run authority
+        run: |
+          out="$RUNNER_TEMP/bot-authority"
+          test -d "$out"
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          knob=kernel.apparmor_restrict_unprivileged_userns
+          sysctl -n "$knob" > "$out/userns-before.txt"
+          cleanup() {
+            code=$?
+            sudo sysctl -w "$knob=$(<"$out/userns-before.txt")" >/dev/null || exit 1
+            sysctl -n "$knob" > "$out/userns-after.txt" || exit 1
+            cmp -s "$out/userns-before.txt" "$out/userns-after.txt" || exit 1
+            exit "$code"
+          }
+          trap cleanup EXIT
+          sudo sysctl -w "$knob=0" >/dev/null
+          if ! go test -mod=readonly -p=2 -count=1 -timeout=6m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$out/http.cover" ./internal/httpapi \
+            -run '^Test(Bot|Node|GroupAnswers|Feishu|DingTalk|WeCom|PlainMessage)' > "$out/http.jsonl"; then
+            jq -rc 'select(.Action=="fail" or (.Action=="output" and (.Output|test("bot_node_answer_test.go:[0-9]+:")))) | {Test,Action,Output}' "$out/http.jsonl" >&2
+            exit 1
+          fi
+          jq -s -e '([.[] | select(.Action=="pass" and .Test != null) | .Test] | contains([
+            "TestBotActionsUseSelectedRunState",
+            "TestBotActionsUseSelectedRunState/answer", "TestBotActionsUseSelectedRunState/approval",
+            "TestBotActionsUseSelectedRunState/closed_issue", "TestBotActionsUseSelectedRunState/foreign_project",
+            "TestBotActionsUseSelectedRunState/split_lifecycle"
+          ])) and all(.[]; .Action != "fail")' "$out/http.jsonl" >/dev/null
+          (cd "$out"; sha256sum provenance.txt http.cover http.jsonl notification.cover notification.jsonl > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-selected-chat-run-authority
+          path: ${{ runner.temp }}/bot-authority
+          if-no-files-found: error
+          retention-days: 14

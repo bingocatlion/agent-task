@@ -1,0 +1,74 @@
+name: Mantis shared schedule script grant
+on:
+  push:
+    branches: [codex/mantis-shared-schedule-script-fence-bacccf28-qa]
+permissions:
+  contents: read
+jobs:
+  shared-schedule-script:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    env:
+      SOURCE_SHA: bacccf282e1b258fe44b732beca6077142d5c4ac
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Prepare immutable UI and native sandbox test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify the selected SQLite grant again before actual native execution
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          evidence="$RUNNER_TEMP/shared-schedule-script"
+          mkdir -m 700 "$evidence"
+          knob=kernel.apparmor_restrict_unprivileged_userns
+          prior=$(sysctl -n "$knob")
+          printf '%s\n' "$prior" > "$evidence/userns-before.txt"
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            sudo sysctl -qw "$knob=$prior" || rc=1
+            sysctl -n "$knob" > "$evidence/userns-after.txt"
+            cmp "$evidence/userns-before.txt" "$evidence/userns-after.txt" || rc=1
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          sudo sysctl -qw "$knob=0"
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$SOURCE_SHA" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$evidence/provenance.txt"
+          go test -mod=readonly -p=2 -count=1 -timeout=4m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$evidence/engine.cover" -run '^Test(SharedSchedule|NodePreflight|NodeWorkspaceInterruption)' \
+            ./internal/engine | tee "$evidence/tests.jsonl"
+          jq -es 'all(.[]; .Action!="fail" and .Action!="skip") and
+            ([.[]|select(.Action=="pass" and ((.Test // "")|startswith("TestSharedScheduleScriptChecksSelectedGrantAfterWorkspacePreparation/")))]|length)==3' \
+            "$evidence/tests.jsonl" >/dev/null
+          git show HEAD^:internal/engine/node_execute.go > internal/engine/node_execute.go
+          baseline=0
+          go test -mod=readonly -p=2 -count=1 -timeout=2m -json ./internal/engine \
+            -run '^TestSharedScheduleScriptChecksSelectedGrantAfterWorkspacePreparation$/^script_after_share_revoked$' > "$evidence/baseline.jsonl" || baseline=$?
+          git restore -- internal/engine/node_execute.go
+          test "$baseline" -eq 1
+          jq -es 'any(.[]; .Action=="output" and (.Output|contains("shared-node-executed")))' "$evidence/baseline.jsonl" >/dev/null
+          (cd "$evidence"; sha256sum provenance.txt engine.cover tests.jsonl baseline.jsonl > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-shared-schedule-script-fence
+          path: ${{ runner.temp }}/shared-schedule-script/
+          if-no-files-found: error
+          retention-days: 14

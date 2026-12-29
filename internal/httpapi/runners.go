@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"slices"
@@ -1186,6 +1187,19 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 	}
+	releaseUnissued := func(task domain.RunnerTask) {
+		releaser, supported := h.taskStore.(runnertaskstore.UnissuedClaimReleaser)
+		if !supported || task.UnissuedClaimOperation == "" {
+			return
+		}
+		if err := releaser.ReleaseUnissuedClaim(context.WithoutCancel(c.Request.Context()), task); err != nil {
+			if !errors.Is(err, runnertaskstore.ErrLeaseLost) {
+				log.Printf("release unissued Runner claim %s: %v", task.ID, err)
+			}
+			return
+		}
+		h.runnerWaiters.notify([]string{task.Provider})
+	}
 	// Authentication already checked the initial request. An open poll
 	// needs a fresh check before it comes back around to the queue.
 	firstClaim := true
@@ -1232,6 +1246,14 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 				err = h.resolveFixedRunnerGitCheckout(c.Request.Context(), &task, runner)
 			}
 			if err != nil {
+				if ctxErr := c.Request.Context().Err(); ctxErr != nil {
+					releaseUnissued(task)
+					return domain.RunnerTask{}, false, ctxErr
+				}
+				if sessionErr := verifySession(); sessionErr != nil {
+					releaseUnissued(task)
+					return domain.RunnerTask{}, false, sessionErr
+				}
 				// Fail the attempt before sending an unusable invocation to the Runner.
 				if finishErr := h.taskStore.CompleteRunnerTask(task.ID, runner.ID, task.Attempt, domain.RunnerTaskFailed, nil, "", err.Error(), nil, nil, time.Now().UTC()); finishErr != nil {
 					return domain.RunnerTask{}, false, finishErr
@@ -1293,7 +1315,12 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 			task.Invocation.GitHTTPUserID = 0
 			c.Header("Cache-Control", "no-store")
 		}
+		if c.Request.Context().Err() != nil {
+			releaseUnissued(task)
+			return
+		}
 		if err := verifySession(); err != nil {
+			releaseUnissued(task)
 			writeClaimError(err)
 			return
 		}

@@ -19,9 +19,14 @@ import (
 )
 
 func (r *RunnerTasksRepo) updateTask(ctx context.Context, next scyllaTaskRow, condition leaseCondition, result []byte) (bool, error) {
+	applied, _, err := r.updateTaskWithOperation(ctx, next, condition, result)
+	return applied, err
+}
+
+func (r *RunnerTasksRepo) updateTaskWithOperation(ctx context.Context, next scyllaTaskRow, condition leaseCondition, result []byte) (bool, gocql.UUID, error) {
 	op, err := gocql.RandomUUID()
 	if err != nil {
-		return false, err
+		return false, gocql.UUID{}, err
 	}
 	clause := ` SET task_status = ?, desired_state = ?, lease_owner = ?, attempt = ?, lease_until_ms = ?,
 		updated_ms = ?, started_ms = ?, completed_ms = ?, task_version = ?, operation_id = ?, lease_expired = ?`
@@ -33,7 +38,8 @@ func (r *RunnerTasksRepo) updateTask(ctx context.Context, next scyllaTaskRow, co
 	args = append(args, next.id, next.version)
 	query := `UPDATE ` + r.authority + clause + ` WHERE task_id = ? AND cursor = 0 IF task_version = ?` + string(condition)
 	applied, err := r.cas(ctx, query, args...)
-	return r.confirmTaskCAS(ctx, next.id, next.version+1, op, applied, err)
+	applied, err = r.confirmTaskCAS(ctx, next.id, next.version+1, op, applied, err)
+	return applied, op, err
 }
 
 func acceptsTaskProvider(providers []string, provider string) bool {
@@ -120,7 +126,7 @@ func (r *RunnerTasksRepo) claimCandidate(ctx context.Context, candidate taskCand
 		next.attempt++
 		next.started = 0
 		next.updated, next.lease = next.now.UnixMilli(), next.now.Add(max(ttl, time.Millisecond)).UnixMilli()
-		applied, err := r.updateTask(ctx, next, noLeaseCondition, nil)
+		applied, operation, err := r.updateTaskWithOperation(ctx, next, noLeaseCondition, nil)
 		if err != nil {
 			return domain.RunnerTask{}, err
 		}
@@ -143,9 +149,43 @@ func (r *RunnerTasksRepo) claimCandidate(ctx context.Context, candidate taskCand
 			}
 			return domain.RunnerTask{}, err
 		}
-		return authority.task()
+		task, err := authority.task()
+		if err == nil && authority.operation == operation {
+			task.UnissuedClaimOperation = operation.String()
+		}
+		return task, err
 	}
 	return domain.RunnerTask{}, runnertaskstore.ErrTaskConflict
+}
+
+func (r *RunnerTasksRepo) ReleaseUnissuedClaim(ctx context.Context, task domain.RunnerTask) error {
+	operation, err := gocql.ParseUUID(task.UnissuedClaimOperation)
+	if err != nil || operation == (gocql.UUID{}) || task.ID == "" || task.LeaseOwner == "" {
+		return runnertaskstore.ErrLeaseLost
+	}
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	row, err := r.readTask(ctx, task.ID, false)
+	if err != nil {
+		return err
+	}
+	if row.operation != operation || !row.hasLease(task.LeaseOwner, task.Attempt) ||
+		row.status != domain.RunnerTaskLeased || row.started != 0 || row.desired != "" {
+		return runnertaskstore.ErrLeaseLost
+	}
+	// The exact original lease is still untouched and was never sent. Return
+	// its attempt so a one-attempt native command remains eligible to run.
+	row.status, row.owner, row.lease = domain.RunnerTaskQueued, "", 0
+	row.attempt--
+	row.updated = max(row.updated, row.now.UnixMilli())
+	applied, err := r.updateTask(ctx, row, liveLease, nil)
+	if err != nil {
+		return err
+	}
+	if !applied {
+		return runnertaskstore.ErrLeaseLost
+	}
+	return nil
 }
 
 func (row scyllaTaskRow) hasLease(runnerID string, attempt int) bool {

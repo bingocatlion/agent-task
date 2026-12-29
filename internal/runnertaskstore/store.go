@@ -5,6 +5,7 @@
 package runnertaskstore
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -30,6 +31,12 @@ type RunQueue interface {
 	OutstandingDispatchRunnerWork(runID string) (bool, error)
 	CancelRunnerTask(id string, now time.Time) error
 	CancelRunnerTasksForRun(runID string, now time.Time) ([]string, error)
+}
+
+// UnissuedClaimReleaser restores a claim whose response was never sent.
+// Stores use the internal claim operation and refuse anything updated since claim.
+type UnissuedClaimReleaser interface {
+	ReleaseUnissuedClaim(context.Context, domain.RunnerTask) error
 }
 
 // Store adds the operations that service authenticated runners. A backend

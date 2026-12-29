@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -410,6 +412,122 @@ func (p *runnerWaitProbe) ClaimRunnerTask(runner string, providers []string, now
 		close(p.waiting)
 	}
 	return task, claimed, err
+}
+
+type runnerClaimDeliveryProbe struct {
+	runnertaskstore.Store
+	runnertaskstore.UnissuedClaimReleaser
+	first   atomic.Bool
+	claimed chan domain.RunnerTask
+	resume  chan struct{}
+}
+
+func (p *runnerClaimDeliveryProbe) ClaimRunnerTask(runner string, providers []string, now time.Time, ttl time.Duration, reclaim bool) (domain.RunnerTask, bool, error) {
+	task, claimed, err := p.Store.ClaimRunnerTask(runner, providers, now, ttl, reclaim)
+	if claimed && err == nil && p.first.CompareAndSwap(false, true) {
+		p.claimed <- task
+		<-p.resume
+	}
+	return task, claimed, err
+}
+
+func TestScyllaExecutionRunnerReleasesUnissuedClaimAfterSessionRotation(t *testing.T) {
+	f := newScyllaRunnerHTTPFixture(t)
+	client := &http.Client{Timeout: 10 * time.Second}
+	bootstrap := map[string]string{"Authorization": "Bearer " + f.personalToken}
+	register := func(id string) (string, string) {
+		t.Helper()
+		var response struct{ RunnerID, SessionToken string }
+		scyllaRunnerRequest(t, f.ctx, client, f.server.URL, http.MethodPost, "/runners/register", map[string]any{
+			"runnerId": id, "name": "unissued-claim-fixture", "os": "darwin", "arch": "arm64",
+			"runtimes": []domain.RunnerRuntime{{Provider: "terminal", Status: domain.RuntimeStatusOnline}},
+		}, bootstrap, http.StatusOK, &response)
+		return response.RunnerID, response.SessionToken
+	}
+	id, originalToken := register("")
+	f.grantRunnerProject(t, id)
+	definition := domain.WorkflowDefinition{ID: "scylla-unissued-workflow", ProjectID: scyllaRunnerProjectID,
+		Nodes: []domain.WorkflowNode{{ID: "shell", Type: "script"}}}
+	task := f.prepareTerminal(t, id, "unissued-claim", "printf original", "", definition,
+		&domain.RunnerSandboxSpec{Profile: domain.SandboxProfile{Driver: domain.SandboxDriverNative}})
+	task.MaxAttempts = 1
+	if err := f.tasks.PutRunnerTask(task); err != nil {
+		t.Fatal(err)
+	}
+	releaser, ok := f.runnerAPI.taskStore.(runnertaskstore.UnissuedClaimReleaser)
+	if !ok {
+		t.Fatal("selected ScyllaDB Runner store cannot release an unissued claim")
+	}
+	probe := &runnerClaimDeliveryProbe{Store: f.runnerAPI.taskStore, UnissuedClaimReleaser: releaser,
+		claimed: make(chan domain.RunnerTask, 1), resume: make(chan struct{})}
+	f.runnerAPI.taskStore = probe
+	var releaseProbe sync.Once
+	unblock := func() { releaseProbe.Do(func() { close(probe.resume) }) }
+	t.Cleanup(unblock)
+	oldRequest, err := http.NewRequestWithContext(f.ctx, http.MethodPost, f.server.URL+"/runners/tasks/claim",
+		strings.NewReader(`{"availableRuntimes":["terminal"],"supportsTaskAttempt":true,"noWait":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRequest.Header.Set("Authorization", "Bearer "+originalToken)
+	oldRequest.Header.Set("Content-Type", "application/json")
+	type claimResponse struct {
+		status int
+		body   []byte
+		err    error
+	}
+	finished := make(chan claimResponse, 1)
+	go func() {
+		response, err := client.Do(oldRequest)
+		if err != nil {
+			finished <- claimResponse{err: err}
+			return
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		finished <- claimResponse{status: response.StatusCode, body: body, err: err}
+	}()
+	var first domain.RunnerTask
+	select {
+	case first = <-probe.claimed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("old session did not obtain a real queue lease before delivery")
+	}
+	if first.ID != task.ID || first.Attempt != 1 || first.UnissuedClaimOperation == "" {
+		t.Fatal("the real claim did not carry its exact internal write witness")
+	}
+
+	registered, currentToken := register(id)
+	if registered != id || currentToken == "" || currentToken == originalToken {
+		t.Fatal("registration did not rotate the original Runner session")
+	}
+	unblock()
+	select {
+	case result := <-finished:
+		if result.err != nil || result.status != http.StatusUnauthorized || bytes.Contains(result.body, []byte(task.ID)) {
+			t.Fatalf("rotated session received task data: status=%d err=%v", result.status, result.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("old claim did not reject the rotated session")
+	}
+
+	recovered, exists := f.tasks.RunnerTask(task.ID)
+	if !exists || recovered.Status != domain.RunnerTaskQueued || recovered.Attempt != 0 || recovered.LeaseOwner != "" {
+		t.Fatalf("unissued claim retained a lease after session rotation: found=%v status=%s attempt=%d", exists, recovered.Status, recovered.Attempt)
+	}
+	var claimed struct{ Task domain.RunnerTask }
+	scyllaRunnerRequest(t, f.ctx, client, f.server.URL, http.MethodPost, "/runners/tasks/claim",
+		map[string]any{"availableRuntimes": []string{"terminal"}, "supportsTaskAttempt": true, "noWait": true},
+		map[string]string{"Authorization": "Bearer " + currentToken}, http.StatusOK, &claimed)
+	if claimed.Task.ID != task.ID || claimed.Task.Attempt != 1 || claimed.Task.UnissuedClaimOperation != "" {
+		t.Fatal("new session did not receive the original task's only attempt")
+	}
+	if err := releaser.ReleaseUnissuedClaim(f.ctx, first); !errors.Is(err, runnertaskstore.ErrLeaseLost) {
+		t.Fatalf("older claim witness was accepted against the new lease: %v", err)
+	}
+	if latest, ok := f.tasks.RunnerTask(task.ID); !ok || latest.Status != domain.RunnerTaskLeased || latest.LeaseOwner != id {
+		t.Fatalf("replaying the old witness changed the new lease: found=%v status=%s", ok, latest.Status)
+	}
 }
 
 func TestScyllaExecutionRunnerHTTPReclaimsAndRejectsOldSession(t *testing.T) {

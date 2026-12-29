@@ -611,6 +611,8 @@ type RunnerTask struct {
 	ExecutionLeaseOwner      string `json:"-"`
 	ExecutionLeaseGeneration int    `json:"-"`
 	ExecutionNodeAttempt     int    `json:"-"`
+	// UnissuedClaimOperation identifies the initial lease write for an undelivered claim.
+	UnissuedClaimOperation string `json:"-"`
 	// GitSSHKnownHosts is attached on authenticated claim and is never queued.
 	GitSSHKnownHosts     *GitSSHKnownHosts `json:"gitSshKnownHosts,omitempty"`
 	ProjectCredentialIDs []string          `json:"projectCredentialIds,omitempty"`

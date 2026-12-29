@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	stdsync "sync"
@@ -145,8 +146,7 @@ func (h *streamHandlers) resumeClarifyIssue(issueID string) {
 	if h.jobRunning(issueID) {
 		return
 	}
-	req := clarificationResumeRequest(issue.Clarification.History)
-	if _, err := h.ensureClarifyJob(issue, req); err != nil {
+	if _, err := h.resumeClarifyJob(issue); err != nil && !errors.Is(err, issuestore.ErrIssueEditStale) {
 		log.Printf("resume clarify %s: %v", issueID, err)
 	}
 }
@@ -196,6 +196,8 @@ func historyToClarify(history []domain.ClarificationMessage) []struct {
 
 // clarifyJobOptions adapt a clarification job for chat clarification.
 type clarifyJobOptions struct {
+	// resume requires the interrupted round to still be current when claimed.
+	resume bool
 	// HoldReady keeps a ready conclusion out of the requirement: the
 	// analysis is recorded in the history and handed to OnDone, and the
 	// conclusion is saved later by an authorized member.
@@ -206,6 +208,10 @@ type clarifyJobOptions struct {
 
 func (h *streamHandlers) ensureClarifyJob(issue domain.Issue, request chatClarifyRequest) (*clarifyJob, error) {
 	return h.startClarifyJob(issue, request, clarifyJobOptions{})
+}
+
+func (h *streamHandlers) resumeClarifyJob(issue domain.Issue) (*clarifyJob, error) {
+	return h.startClarifyJob(issue, clarificationResumeRequest(issue.Clarification.History), clarifyJobOptions{resume: true})
 }
 
 // startClarifyJob is ensureClarifyJob with options. A round already running
@@ -245,7 +251,7 @@ func (h *streamHandlers) startClarifyJob(issue domain.Issue, request chatClarify
 		message = domain.ClarificationKickoff
 		request.Message = message
 	}
-	if err := h.markIssueAnalyzing(issue, message, request); err != nil {
+	if err := h.markIssueAnalyzing(issue, message, request, opts.resume); err != nil {
 		cancel()
 		h.jobs.mu.Lock()
 		job.fail(err.Error())
@@ -436,8 +442,15 @@ func (h *streamHandlers) patchClarification(scope domain.Issue, patch func(*doma
 	})
 }
 
-func (h *streamHandlers) markIssueAnalyzing(scope domain.Issue, message string, request chatClarifyRequest) error {
+func (h *streamHandlers) markIssueAnalyzing(scope domain.Issue, message string, request chatClarifyRequest, resume bool) error {
 	_, err := h.patchClarification(scope, func(issue *domain.Issue) error {
+		if resume {
+			current, previous := issue.Clarification, scope.Clarification
+			if current.Status != domain.ClarificationAnalyzing || !current.StartedAt.Equal(previous.StartedAt) ||
+				current.SessionID != previous.SessionID || !slices.Equal(current.History, previous.History) {
+				return issuestore.ErrIssueEditStale
+			}
+		}
 		if issue.Clarification.StartedAt.IsZero() {
 			issue.Clarification.StartedAt = time.Now().UTC()
 		}
@@ -1013,9 +1026,19 @@ func (h *streamHandlers) attachIssueClarify(c *gin.Context, issue domain.Issue) 
 			return
 		}
 		if issue.Clarification.Status == domain.ClarificationAnalyzing {
-			req := clarificationResumeRequest(issue.Clarification.History)
 			var err error
-			job, err = h.ensureClarifyJob(issue, req)
+			job, err = h.resumeClarifyJob(issue)
+			if errors.Is(err, issuestore.ErrIssueEditStale) {
+				// The predecessor or a manual save may have finished between
+				// the initial read and the recovery write.
+				current, ok := h.issueStorage().Issue(issue.ID)
+				if ok && current.ProjectID == issue.ProjectID && current.Clarification.Status != domain.ClarificationAnalyzing &&
+					h.clarificationStreamAccess(c.Request, issue.ProjectID, issue.ID)() {
+					writeClarifySSEHeaders(c)
+					writeStoredClarification(c, current)
+					return
+				}
+			}
 			if err != nil {
 				c.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
 				return
@@ -1052,12 +1075,7 @@ func (h *streamHandlers) followPredecessorClarify(c *gin.Context, initial domain
 		return
 	}
 	writeClarifySSEHeaders(c)
-	send := func(event string, payload any) {
-		data, _ := json.Marshal(payload)
-		fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", event, data)
-		c.Writer.Flush()
-	}
-	send("thought", map[string]string{"kind": "status", "text": "服务升级中，澄清仍在继续…"})
+	writeClarifySSEEvent(c, "thought", map[string]string{"kind": "status", "text": "服务升级中，澄清仍在继续…"})
 	poll := time.NewTicker(time.Second)
 	defer poll.Stop()
 	ping := time.NewTicker(15 * time.Second)
@@ -1080,25 +1098,38 @@ func (h *streamHandlers) followPredecessorClarify(c *gin.Context, initial domain
 		}
 		issue, ok := h.issueStorage().Issue(issueID)
 		if !ok {
-			send("error", map[string]string{"error": "issue not found"})
+			writeClarifySSEEvent(c, "error", map[string]string{"error": "issue not found"})
 			return
 		}
 		if issue.ProjectID != initial.ProjectID {
 			return
 		}
 		if issue.Clarification.Status != domain.ClarificationAnalyzing {
-			send("done", map[string]any{"parsed": clarificationAPIPayload(issue.Clarification), "issue": issue})
+			writeStoredClarification(c, issue)
 			return
 		}
 		h.jobs.mu.Lock()
 		job := h.jobs.jobs[issueID]
 		h.jobs.mu.Unlock()
-		if job != nil {
+		if job != nil && job.projectID == initial.ProjectID {
 			// The predecessor exited and startup recovery resumed it here.
 			h.streamClarifyJob(c, job, allowed)
 			return
 		}
 	}
+}
+
+func writeStoredClarification(c *gin.Context, issue domain.Issue) {
+	writeClarifySSEEvent(c, "done", map[string]any{"parsed": clarificationAPIPayload(issue.Clarification), "issue": issue})
+}
+
+func writeClarifySSEEvent(c *gin.Context, event string, payload any) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", event, data)
+	c.Writer.Flush()
 }
 
 func writeClarifySSEHeaders(c *gin.Context) {
@@ -1146,14 +1177,7 @@ func (h *streamHandlers) streamClarifyJob(c *gin.Context, job *clarifyJob, allow
 	if ch != nil {
 		defer job.unsubscribe(ch)
 	}
-	send := func(event string, payload any) {
-		data, err := json.Marshal(payload)
-		if err != nil {
-			return
-		}
-		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
-		c.Writer.Flush()
-	}
+	send := func(event string, payload any) { writeClarifySSEEvent(c, event, payload) }
 	if strings.HasPrefix(job.issueID, composerJobPrefix) {
 		send("job", map[string]string{"jobId": composerPublicJobID(job.issueID), "startedAt": job.startedAt.Format(time.RFC3339Nano)})
 	}

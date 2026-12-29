@@ -9,11 +9,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/issuestore"
 	"agentflow/internal/notification"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
@@ -243,6 +246,128 @@ func TestIssueClarifyRecoveryPreservesPendingUserTurn(t *testing.T) {
 			unmodified, _ := control.Issue(issueID)
 			if unmodified.Title != shadow.Title || unmodified.Clarification.Status != "" || len(unmodified.Clarification.History) != 0 {
 				t.Fatalf("recovery wrote to the control store: %+v", unmodified.Clarification)
+			}
+		})
+	}
+}
+
+type clarificationHandoffStore struct {
+	issuestore.ContentStore
+	once        sync.Once
+	issueID     string
+	predecessor domain.ClarificationAssessment
+	settled     chan struct{}
+}
+
+func (store *clarificationHandoffStore) PatchIssue(id string, patch func(*domain.Issue) error) (domain.Issue, error) {
+	if id != store.issueID {
+		return store.ContentStore.PatchIssue(id, patch)
+	}
+	var beforeErr error
+	first := false
+	store.once.Do(func() {
+		first = true
+		_, beforeErr = store.ContentStore.PatchIssue(id, func(issue *domain.Issue) error {
+			issue.Clarification = store.predecessor
+			return nil
+		})
+	})
+	if first {
+		defer close(store.settled)
+	}
+	if beforeErr != nil {
+		return domain.Issue{}, beforeErr
+	}
+	return store.ContentStore.PatchIssue(id, patch)
+}
+
+func TestIssueClarifyRecoveryDoesNotRestartAChangedRound(t *testing.T) {
+	const project, issueID = "handoff-project", "handoff-issue"
+	for _, tc := range []struct {
+		name       string
+		startup    bool
+		unfinished bool
+	}{
+		{name: "startup_after_predecessor_commits", startup: true},
+		{name: "attach_after_predecessor_commits"},
+		{name: "attach_after_newer_round_replaces_snapshot", unfinished: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			control, selected := cvAStore(t), cvAStore(t)
+			for _, st := range []*repo.Store{control, selected} {
+				if err := st.PutProject(domain.Project{ID: project, Name: "Upgrade handoff"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			shadow := domain.Issue{ID: issueID, ProjectID: project, Title: "Control copy", Status: "backlog"}
+			if err := control.PutIssue(shadow); err != nil {
+				t.Fatal(err)
+			}
+			issue := shadow
+			issue.Title = "Selected copy"
+			issue.Clarification = domain.ClarificationAssessment{
+				Status: domain.ClarificationAnalyzing, StartedAt: time.Now().UTC().Truncate(time.Millisecond),
+				History: []domain.ClarificationMessage{{Role: "user", Content: "Check the existing deployment plan."}},
+			}
+			latest := issue.Clarification
+			latest.Status = domain.ClarificationInProgress
+			latest.Summary = "Predecessor persisted its result"
+			latest.Questions = []domain.ClarificationQuestion{{ID: "target", Question: "Which deployment target?", Options: []string{"Linux", "macOS"}}}
+			latest.History = append(slices.Clone(latest.History), domain.ClarificationMessage{Role: "assistant", Content: latest.Summary})
+			if tc.unfinished {
+				latest.Status = domain.ClarificationAnalyzing
+				latest.History = append(latest.History, domain.ClarificationMessage{Role: "user", Content: "Use only Linux."})
+			}
+			storage := &clarificationHandoffStore{ContentStore: selected.IssuesRepo, issueID: issueID,
+				predecessor: latest, settled: make(chan struct{})}
+			var calls atomic.Int32
+			setClarifyExecForTest(func(context.Context, domain.Issue, chatClarifyRequest, func(string, any)) (any, string, map[string]any, error) {
+				calls.Add(1)
+				return nil, `{"ready":false,"summary":"Unexpected duplicate","questions":[{"question":"Duplicate?","options":["Yes","No"]}]}`, nil, nil
+			})
+			t.Cleanup(func() { setClarifyExecForTest(nil) })
+			if tc.startup {
+				if err := selected.PutIssue(issue); err != nil {
+					t.Fatal(err)
+				}
+			}
+			engine := engine.New(control, runtime.NewManager(t.TempDir()))
+			stores := ExecutionHTTPStorage{Issues: storage, Projects: selected.ProjectsRepo}
+			handler, background := NewWithNotificationsAndBackground(t.Context(), control, engine, tracker.NewService(),
+				"", "", notification.New(control), BackgroundOptions{ExecutionStorage: stores})
+			defer background.Stop()
+			if !tc.startup {
+				if err := selected.PutIssue(issue); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				request := httptest.NewRequest(http.MethodGet, "/api/issues/"+issueID+"/chat-clarify", nil).WithContext(ctx)
+				request.Header.Set("Accept", "text/event-stream")
+				recorder := newFlushRecorder()
+				handler.ServeHTTP(recorder, request)
+				if tc.unfinished {
+					if recorder.Code != http.StatusConflict {
+						t.Fatalf("stale attachment restarted a newer round: %d %s", recorder.Code, recorder.Body)
+					}
+				} else if recorder.Code != http.StatusOK || strings.Count(recorder.Body.String(), "event: done\n") != 1 ||
+					!strings.Contains(recorder.Body.String(), latest.Summary) {
+					t.Fatalf("stale attachment missed the predecessor's settled result: %d %s", recorder.Code, recorder.Body)
+				}
+			}
+			select {
+			case <-storage.settled:
+			case <-time.After(5 * time.Second):
+				t.Fatal("recovery did not reach the selected-store handoff boundary")
+			}
+			got, ok := selected.Issue(issueID)
+			if !ok || got.Clarification.Status != latest.Status || got.Clarification.Summary != latest.Summary ||
+				!slices.Equal(got.Clarification.History, latest.History) || calls.Load() != 0 {
+				t.Fatalf("recovery reopened the replaced snapshot: %+v calls=%d", got.Clarification, calls.Load())
+			}
+			original, _ := control.Issue(issueID)
+			if original.Title != shadow.Title || original.Clarification.Status != "" {
+				t.Fatalf("clarification recovery wrote into the control store: %+v", original.Clarification)
 			}
 		})
 	}

@@ -1,0 +1,71 @@
+name: Mantis shared schedule asset guard acceptance
+on:
+  push:
+    branches: [codex/mantis-schedule-asset-guard-8d969cf2-qa]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    name: Context bound tests (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [shared-schedule-asset-guard]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 8d969cf2f551ddcb0fc95a76198b11fb5983b86a
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded execution web assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify the selected shared schedule guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 8d969cf2f551ddcb0fc95a76198b11fb5983b86a
+          out="$RUNNER_TEMP/shared-schedule-guard"
+          mkdir -p "$out"
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$out/provenance.txt"
+          go test -mod=readonly -p=2 -count=1 -timeout=4m -json \
+            -run '^TestSharedSchedule(References|DirectReferenceUnshareAndRestoreGuards|DirectReferenceGuardsUseSelectedStore)$' \
+            ./internal/httpapi > "$out/tests.jsonl"
+          jq -s -e '
+            ([.[]|select(.Action == "pass" and .Test != null)|.Test] | sort) == [
+              "TestSharedScheduleDirectReferenceGuardsUseSelectedStore",
+              "TestSharedScheduleDirectReferenceUnshareAndRestoreGuards",
+              "TestSharedScheduleReferences"
+            ] and all(.[]; .Action != "skip" and .Action != "fail")
+          ' "$out/tests.jsonl" >/dev/null
+          git fetch --no-tags --depth=1 origin 4c0ea65dc36e8486c603cfae9d593fa1e637ddc4
+          git show FETCH_HEAD:internal/httpapi/catalog.go > "$RUNNER_TEMP/old-catalog.go"
+          jq -n --arg source "$PWD/internal/httpapi/catalog.go" --arg previous "$RUNNER_TEMP/old-catalog.go" \
+            '{Replace:{($source):$previous}}' > "$RUNNER_TEMP/overlay.json"
+          if go test -mod=readonly -p=2 -count=1 -timeout=4m -json -overlay="$RUNNER_TEMP/overlay.json" \
+            -run '^TestSharedScheduleDirectReferenceGuardsUseSelectedStore$' ./internal/httpapi > "$out/original.jsonl"; then
+            exit 1
+          fi
+          jq -s -e '
+            any(.[]; .Action == "fail" and .Test == "TestSharedScheduleDirectReferenceGuardsUseSelectedStore") and
+            any(.[]; .Action == "output" and ((.Output // "") | contains("unshare /api/agents = 200")))
+          ' "$out/original.jsonl" >/dev/null
+          (cd "$out"; sha256sum provenance.txt tests.jsonl original.jsonl > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-shared-schedule-asset-guard
+          path: ${{ runner.temp }}/shared-schedule-guard
+          if-no-files-found: error
+          retention-days: 14

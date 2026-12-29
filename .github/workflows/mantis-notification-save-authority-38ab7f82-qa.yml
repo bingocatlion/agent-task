@@ -1,0 +1,87 @@
+name: Mantis notification save authority
+on:
+  push:
+    branches: [codex/mantis-notification-save-authority-38ab7f82-qa]
+permissions:
+  contents: read
+jobs:
+  notification-save-authority:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [candidate, previous]
+    env:
+      SOURCE_SHA: 38ab7f826c11d588bfc088a34b150dc3abc29e81
+      SOURCE_TREE: 722679e8a0e139d6be0e36f9875c592465e2e421
+      BASELINE_SHA: 017ce65f5f0840dfcccac36821c71cad853484ac
+      ARM: ${{ matrix.arm }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded assets
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify project authority and persisted notifications
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/notification-save-authority"
+          mkdir -p "$proof"
+          file=internal/httpapi/notifications.go
+          effective_source="$SOURCE_SHA"
+          if [[ "$ARM" == previous ]]; then
+            git fetch --no-tags --depth=1 origin "$BASELINE_SHA"
+            git show "$BASELINE_SHA:$file" > "$file"
+            cmp "$file" <(git show "$BASELINE_SHA:$file")
+            effective_source="$BASELINE_SHA"
+          else
+            go test -mod=readonly -p=2 -count=1 -timeout=5m -json -covermode=set -coverpkg=agentflow/internal/... \
+              -coverprofile="$proof/sqlite.cover" -run '^Test(NotificationBot|DingTalkBotSave|NotificationDelivery|NotificationInteractive|NotificationCollection)' \
+              ./internal/httpapi | tee "$proof/sqlite.jsonl"
+            jq -es 'any(.[]; .Action=="pass" and .Test=="TestDingTalkBotSaveRequiresCorpIdAndVerifiesCredentials") and
+              all(.[]; .Action != "fail" and .Action != "skip")' "$proof/sqlite.jsonl" >/dev/null
+          fi
+          printf 'source_commit=%s\nsource_tree=%s\nnotification_source_commit=%s\nrun_id=%s\narm=%s\n' \
+            "$SOURCE_SHA" "$SOURCE_TREE" "$effective_source" "$GITHUB_RUN_ID" "$ARM" > "$proof/provenance.txt"
+          fixture_exit=0
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$proof/mongodb" http || fixture_exit=$?
+          grep -Fxq 'cleanup_exit=0' "$proof/mongodb/status.txt"
+          if [[ "$ARM" == candidate ]]; then
+            test "$fixture_exit" = 0
+            jq -e '.fixed_http.passed and
+              .fixed_http.test_results["TestMongoNotificationHTTPSetupWorkflowAndPermissions/credential_create_rechecks_membership"] == "pass" and
+              .fixed_http.test_results["TestMongoNotificationHTTPSetupWorkflowAndPermissions/credential_rotation_rechecks_management"] == "pass"' \
+              "$proof/mongodb/test-summary.json" >/dev/null
+            (cd "$proof"; sha256sum provenance.txt sqlite.cover sqlite.jsonl mongodb/{coverage.out,status.txt,test-summary.json,tests.jsonl} > SHA256SUMS)
+          else
+            test "$fixture_exit" != 0
+            for scenario in credential_create_rechecks_membership credential_rotation_rechecks_management; do
+              jq -es --arg test "TestMongoNotificationHTTPSetupWorkflowAndPermissions/$scenario" '
+                any(.[]; .Action == "fail" and .Test == $test) and
+                any(.[]; .Test == $test and ((.Output // "") | contains("status=200 provider checks=1")))' \
+                "$proof/mongodb/tests.jsonl" >/dev/null
+            done
+            (cd "$proof"; sha256sum provenance.txt mongodb/{status.txt,tests.jsonl} > SHA256SUMS)
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-notification-save-authority-${{ matrix.arm }}
+          path: ${{ runner.temp }}/notification-save-authority/
+          if-no-files-found: error
+          retention-days: 14

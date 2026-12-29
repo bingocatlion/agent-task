@@ -11,6 +11,7 @@ import (
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/projectstore"
+	"agentflow/internal/repositorystore"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -275,10 +276,16 @@ func (r *ProjectsRepo) setProjectArchivedInTx(tx *gorm.DB, id string, at *time.T
 // PutProject preserves members when omitted. Replacing an existing roster
 // requires the MembersVersion returned by Project or Projects.
 func (r *ProjectsRepo) PutProject(v domain.Project) error {
-	return r.writeProject(v)
+	return r.writeProject(v, nil)
 }
 
-func (r *ProjectsRepo) writeProject(v domain.Project) error {
+// PutProjectForRepositoryActor rechecks ownership and the default repository
+// under the same project lock used by a repository move or deletion.
+func (r *ProjectsRepo) PutProjectForRepositoryActor(v domain.Project, actor repositorystore.Actor) error {
+	return r.writeProject(v, &actor)
+}
+
+func (r *ProjectsRepo) writeProject(v domain.Project, actor *repositorystore.Actor) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		var current projectRow
 		err := r.locking(tx).Where("id = ?", v.ID).Take(&current).Error
@@ -306,6 +313,23 @@ func (r *ProjectsRepo) writeProject(v domain.Project) error {
 			}
 			if current.Created != nil {
 				v.CreatedAt = *current.Created
+			}
+		}
+		if actor != nil {
+			if current.ID != "" {
+				if err := validateRepositoryProjectActor(current, *actor); err != nil {
+					return err
+				}
+			}
+			if v.DefaultRepositoryID != "" {
+				var repository repositoryRow
+				err := r.locking(tx).Select("project_id").Where("id = ?", v.DefaultRepositoryID).Take(&repository).Error
+				if errors.Is(err, gorm.ErrRecordNotFound) || err == nil && repository.ProjectID != v.ID {
+					return apperr.New(apperr.Invalid, "default repository must belong to project")
+				}
+				if err != nil {
+					return err
+				}
 			}
 		}
 		// Separate RSI settings endpoints own SOPDetection and EvolutionBudget;

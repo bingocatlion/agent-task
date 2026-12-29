@@ -893,7 +893,7 @@ jobs:
                 "TestMySQLAssistantWorkbenchUsesSelectedAccountStorage", "TestMySQLBotDraftUsesSelectedExecutionCatalog",
                 "TestMySQLClarificationWriteBackUsesSelectedAuthority",
                 "TestMySQLHTTPPinnedDispatchUsesBatch", "TestMySQLImportTAPDRepositoryBranches",
-                "TestMySQLPreviewDownloadAPI", "TestMySQLTrackerPublishUsesSelectedExecutionStores",
+                "TestMySQLPreviewDownloadAPI", "TestMySQLRepositoryCommandsUseSelectedStorage", "TestMySQLTrackerPublishUsesSelectedExecutionStores",
                 "TestTaskViewsUseSelectedMySQL"
               ],
               engine: ["TestMySQLExecutionCredentialsRespectSelectedAccountAuthority", "TestMySQLLoopRetroUsesSelectedExecutionStorage",
@@ -1081,6 +1081,7 @@ jobs:
               "TestPostgresBotDraftUsesSelectedExecutionCatalog",
               "TestPostgresClarificationWriteBackUsesSelectedAuthority",
               "TestPostgresExecutionRunPages",
+              "TestPostgresRepositoryCommandsUseSelectedStorage",
               "TestPostgresRunRelationsUseSelectedExecutionStores",
               "TestPostgresTrackerPublishUsesSelectedExecutionStores",
               "TestPostgresWorkspaceCheckpointChunks",

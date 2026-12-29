@@ -9,7 +9,7 @@ import (
 	"agentflow/internal/repositorystore"
 )
 
-var _ repositorystore.Reader = (*CatalogRepo)(nil)
+var _ repositorystore.Store = (*CatalogRepo)(nil)
 
 func (r *CatalogRepo) DefaultRepository(ctx context.Context, projectID string) (domain.Repository, bool, error) {
 	if err := ctx.Err(); err != nil {

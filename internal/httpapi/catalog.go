@@ -77,26 +77,15 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 		if found && !h.canManageProjectRepositories(c, existing.ProjectID) {
 			return
 		}
-		if scoped, ok := h.repositoryStorage().(repositorystore.Store); ok {
-			if err := scoped.DeleteScopedRepository(c.Request.Context(), existing, h.repositoryActor(c)); err != nil {
-				respond(c, err)
-				return
-			}
-			c.JSON(200, gin.H{"status": "deleted"})
+		store, ok := h.repositoryWriter(c)
+		if !ok {
 			return
 		}
-		if err := h.repo.DeleteRepository(id); err != nil {
+		if err := store.DeleteScopedRepository(c.Request.Context(), existing, h.repositoryActor(c)); err != nil {
 			respond(c, err)
 			return
 		}
-		// 清除引用了该仓库的项目默认仓库设置
-		for _, p := range h.executionProjects() {
-			if p.DefaultRepositoryID == id {
-				p.DefaultRepositoryID = ""
-				_ = h.repo.PutProject(p)
-			}
-		}
-		c.JSON(200, map[string]string{"status": "deleted"})
+		c.JSON(200, gin.H{"status": "deleted"})
 		return
 	}
 	if c.Request.Method != http.MethodPost && c.Request.Method != http.MethodPut {
@@ -353,25 +342,24 @@ func (h *catalogHandlers) publicRepositories(allowed map[string]bool, restricted
 	return domain.PublicRepositories(repositories)
 }
 
+func (h *catalogHandlers) repositoryWriter(c *gin.Context) (repositorystore.Store, bool) {
+	store, ok := h.repositoryStorage().(repositorystore.Store)
+	if !ok {
+		respond(c, apperr.New(apperr.Unavailable, "当前仓库目录不支持写入"))
+	}
+	return store, ok
+}
+
 func (h *catalogHandlers) saveRepository(c *gin.Context, v, previous domain.Repository) {
-	if scoped, ok := h.repositoryStorage().(repositorystore.Store); ok {
-		stored, err := scoped.SaveRepository(c.Request.Context(), v, previous, h.repositoryActor(c))
-		if err != nil {
-			respond(c, err)
-			return
-		}
-		c.JSON(200, domain.PublicRepository(stored))
+	store, ok := h.repositoryWriter(c)
+	if !ok {
 		return
 	}
-	if _, ok := h.executionProject(v.ProjectID); !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "project not found"})
-		return
-	}
-	if err := h.repo.PutRepository(v); err != nil {
+	stored, err := store.SaveRepository(c.Request.Context(), v, previous, h.repositoryActor(c))
+	if err != nil {
 		respond(c, err)
 		return
 	}
-	stored, _ := h.repositoryStorage().Repository(v.ID)
 	c.JSON(200, domain.PublicRepository(stored))
 }
 

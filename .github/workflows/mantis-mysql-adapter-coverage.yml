@@ -88,6 +88,7 @@ jobs:
         TestMySQLHTTPPinnedDispatchUsesBatch
         TestMySQLImportTAPDRepositoryBranches
         TestMySQLPreviewDownloadAPI
+        TestMySQLRepositoryCommandsUseSelectedStorage
         TestMySQLTrackerPublishUsesSelectedExecutionStores
         TestTaskViewsUseSelectedMySQL
       APP_ENGINE_PLAN: |
@@ -228,6 +229,9 @@ jobs:
           create_fixture_schema mantis_test_execution_assistant_workbench
           initialize_fixture_schema mantis_test_execution_assistant_workbench
           export MANTIS_TEST_MYSQL_ASSISTANT_WORKBENCH_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          create_fixture_schema mantis_test_execution_repository_commands
+          initialize_fixture_schema mantis_test_execution_repository_commands
+          export MANTIS_TEST_MYSQL_REPOSITORY_COMMANDS_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
           create_fixture_schema mantis_test_execution_bot_approval
           initialize_fixture_schema mantis_test_execution_bot_approval
           export MANTIS_TEST_MYSQL_BOT_APPROVAL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"

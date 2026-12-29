@@ -1,0 +1,53 @@
+name: Mantis external tracker project boundaries
+on:
+  push:
+    branches: [codex/mantis-tracker-project-scope-9b1f424a-qa]
+permissions:
+  contents: read
+jobs:
+  tracker-project-scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      CANDIDATE: 9b1f424a28a854eb50d4d020810271965fa32013
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify tracker refresh and duplicate isolation in SQLite
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          out="$RUNNER_TEMP/tracker-project-proof"
+          mkdir -p "$out"
+          trap 'git restore -- internal/tracker/service.go' EXIT
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$CANDIDATE" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$out/provenance.txt"
+          rc=0
+          go test -mod=readonly -p=2 -count=2 -timeout=5m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$out/tracker.cover" ./internal/tracker > "$out/tests.jsonl" || rc=$?
+          if ((rc)); then
+            jq -rc 'select(.Action=="fail" or (.Action=="output" and (.Output|test("sync_status_test.go:[0-9]+:")))) | {Test,Action,Output}' "$out/tests.jsonl" >&2
+            exit "$rc"
+          fi
+          jq -es '([.[]|select(.Action=="pass" and .Test=="TestTAPDSyncAndDeduplicationRespectProjectBindings")]|length) == 2 and
+            all(.[]; .Action != "fail")' "$out/tests.jsonl" >/dev/null
+          git show HEAD^:internal/tracker/service.go > internal/tracker/service.go
+          baseline=0
+          go test -mod=readonly -p=2 -count=1 -timeout=2m -json ./internal/tracker \
+            -run '^TestTAPDSyncAndDeduplicationRespectProjectBindings$' > "$out/baseline.jsonl" || baseline=$?
+          test "$baseline" -eq 1
+          jq -es 'any(.[]; .Action=="fail" and .Test=="TestTAPDSyncAndDeduplicationRespectProjectBindings") and
+            any(.[]; .Action=="output" and (.Output|contains("cross-project refresh (manual=false) returned <nil>")))' "$out/baseline.jsonl" >/dev/null
+          (cd "$out"; sha256sum provenance.txt tracker.cover tests.jsonl baseline.jsonl > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-tracker-project-scope
+          path: ${{ runner.temp }}/tracker-project-proof
+          if-no-files-found: error
+          retention-days: 14

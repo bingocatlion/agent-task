@@ -85,8 +85,8 @@ func testIssueDispatchSelectedStore(t *testing.T, selected *repo.Store) {
 	must(selected.PutIssue(retried))
 
 	storage := ExecutionHTTPStorage{Accounts: selected.UsersRepo, Projects: selected.ProjectsRepo, Issues: selected.IssuesRepo, Runs: selected.RunsRepo,
-		Assets: selected.CatalogRepo, Workflows: selected.CatalogRepo, Repositories: selected.CatalogRepo}
-	newRouter := func(admission runstore.Admission) (http.Handler, *engine.Engine) {
+		Assets: selected.CatalogRepo, Workflows: selected.CatalogRepo, Repositories: selected.CatalogRepo, Schedules: selected.CatalogRepo}
+	newRouter := func(admission runstore.Admission) (http.Handler, *engine.Engine, *Background) {
 		t.Helper()
 		e := engine.NewWithExecutionRuntime(control, runtime.NewManager(t.TempDir()), selected.CatalogRepo, selected.CatalogRepo,
 			engine.ExecutionConfiguration{Accounts: selected.UsersRepo, Issues: selected.IssuesRepo, Projects: selected.ProjectsRepo},
@@ -94,16 +94,16 @@ func testIssueDispatchSelectedStore(t *testing.T, selected *repo.Store) {
 		e.ConfigureExecution("selected-dispatch-http", "fixture-host", time.Minute, false)
 		handler, bg := NewWithNotificationsAndBackground(t.Context(), control, e, nil, "", "", notification.New(control), BackgroundOptions{ExecutionStorage: storage})
 		t.Cleanup(bg.Stop)
-		return handler, e
+		return handler, e, bg
 	}
-	mixed, _ := newRouter(control.RunsRepo)
+	mixed, _, _ := newRouter(control.RunsRepo)
 	route := "/api/issues/" + firstID + "/dispatch"
 	requestJSONAuthed[map[string]any](t, mixed, operator, http.MethodPost, route, nil, http.StatusServiceUnavailable)
 	before, _ := selected.Issue(firstID)
 	if selected.IssueHasTask(firstID) || before.LatestTaskID != "" || before.Status != "todo" {
 		t.Fatalf("mixed admission changed the selected issue: %+v", before)
 	}
-	handler, execution := newRouter(selected.RunsRepo)
+	handler, execution, _ := newRouter(selected.RunsRepo)
 	for _, tc := range []struct {
 		id      string
 		account int64
@@ -174,4 +174,101 @@ func testIssueDispatchSelectedStore(t *testing.T, selected *repo.Store) {
 	if _, found := control.Task(retryTaskID); found {
 		t.Fatal("failed start or retry wrote the task into the control database")
 	}
+
+	t.Run("selected_schedule_candidates", func(t *testing.T) {
+		t.Setenv("AGENTFLOW_SCHEDULER_ENABLED", "true")
+		const jobID = "selected-dispatch-scheduled-job"
+		scheduled := first
+		scheduled.ID, scheduled.Title, scheduled.Source = "selected-dispatch-scheduled", "Scheduled issue", "tapd"
+		handled := scheduled
+		handled.ID, handled.Title = "selected-dispatch-previously-run", "Already handled issue"
+		primaryOnly := scheduled
+		primaryOnly.ID, primaryOnly.Title = "primary-only-scheduled-issue", "Control database only"
+		must(selected.PutIssue(scheduled))
+		must(selected.PutIssue(handled))
+		must(control.PutIssue(scheduled))
+		must(control.PutIssue(primaryOnly))
+		must(control.PutTask(domain.Task{ID: primaryTaskID(scheduled.ID, workflow), IssueID: scheduled.ID, WorkflowID: workflow, Status: "failed"}))
+		must(selected.PutTask(domain.Task{ID: primaryTaskID(handled.ID, workflow), IssueID: handled.ID, WorkflowID: workflow, Status: "completed"}))
+		must(selected.PutScheduleJob(domain.ScheduleJob{ID: jobID, ProjectID: projectID, Name: "Selected schedule",
+			WorkflowID: workflow, IssueStatuses: []string{"todo"}, Source: "tapd"}))
+
+		_, _, scheduledBG := newRouter(selected.RunsRepo)
+		if scheduledBG.scheduler == nil {
+			t.Fatal("the normal server did not wire the scheduler")
+		}
+		result, err := scheduledBG.scheduler.RunNow(jobID)
+		if err != nil || result.LastStatus != "success" || result.LastPulled != 2 || result.LastDispatched != 1 {
+			t.Fatalf("scheduled dispatch did not use the selected match and task history: %+v %v", result, err)
+		}
+		task, ok := selected.Task(primaryTaskID(scheduled.ID, workflow))
+		if !ok || task.RunID == "" {
+			t.Fatalf("eligible selected issue has no run: %+v", task)
+		}
+		run, ok := selected.Run(task.RunID)
+		if !ok || run.ExecutionContext.ScheduleJobID != jobID || run.ExecutionContext.IssueID != scheduled.ID {
+			t.Fatalf("selected run does not identify the original schedule and issue: %+v", run.ExecutionContext)
+		}
+		if _, exists := control.Run(task.RunID); exists || control.IssueHasTask(primaryOnly.ID) {
+			t.Fatal("selected schedule ran a control-database issue or wrote into the control database")
+		}
+	})
+
+	t.Run("selected_baseline_catalog_and_runs", func(t *testing.T) {
+		const repoID, extraID, controlOnly = "selected-align-repo", "selected-align-extra", "primary-align-repo"
+		for _, id := range []string{repoID, extraID} {
+			must(selected.PutRepository(domain.Repository{ID: id, ProjectID: projectID, Name: id, DefaultBranch: "main"}))
+		}
+		must(control.PutRepository(domain.Repository{ID: controlOnly, ProjectID: projectID, Name: "Control repository"}))
+		selectedProject, _ := selected.Project(projectID)
+		selectedProject.DefaultRepositoryID = repoID
+		must(selected.PutProject(selectedProject))
+		controlProject, _ := control.Project(projectID)
+		controlProject.DefaultRepositoryID = controlOnly
+		must(control.PutProject(controlProject))
+
+		h := &scheduleHandlers{deps: d}
+		repositories := h.issueRepositoriesForBaseline(domain.Issue{ProjectID: projectID})
+		if len(repositories) != 1 || repositories[0].ID != repoID {
+			t.Fatalf("baseline alignment used the wrong default repository: %+v", repositories)
+		}
+		target := repositories[0]
+		repositories = h.issueRepositoriesForBaseline(domain.Issue{ProjectID: projectID,
+			RepositoryIDs: []string{extraID, repoID, extraID, controlOnly}})
+		if len(repositories) != 2 || repositories[0].ID != extraID || repositories[1].ID != repoID {
+			t.Fatalf("baseline alignment did not retain the authorized repository order: %+v", repositories)
+		}
+
+		must(selected.PutSandbox(domain.SandboxProfile{ID: repo.DefaultSandboxProfileID,
+			Name: "Selected alignment sandbox", Driver: "native"}))
+		controlBefore, controlFound := control.Workflow(engine.BaselineAlignWorkflowID)
+		if !h.ensureBaselineAlignWorkflow(domain.ScheduleJob{}) {
+			t.Fatal("baseline workflow could not be prepared in the selected catalog")
+		}
+		workflow, ok := selected.Workflow(engine.BaselineAlignWorkflowID)
+		if !ok || !alignWorkflowUsesPlatformAgent(workflow) {
+			t.Fatalf("selected alignment workflow has no reserved resolver: %+v", workflow)
+		}
+		controlAfter, afterFound := control.Workflow(engine.BaselineAlignWorkflowID)
+		if controlFound != afterFound || controlBefore.Revision != controlAfter.Revision {
+			t.Fatal("preparing the selected workflow wrote into the control catalog")
+		}
+
+		active := domain.Run{ID: "selected-existing-align", WorkflowID: engine.BaselineAlignWorkflowID, Status: "waiting",
+			Repository: scheduledRepositoryContext(target), ExecutionContext: domain.TelemetryContext{ProjectID: projectID}}
+		must(selected.PutRun(active))
+		shadow := active
+		shadow.ID = "primary-existing-align"
+		must(control.PutRun(shadow))
+		id, err := h.startBaselineAlignRun(domain.ScheduleJob{}, target, nil, owner.ID)
+		if err != nil || id != active.ID {
+			t.Fatalf("alignment did not reuse the selected pending run: %q %v", id, err)
+		}
+		must(h.cancelStaleAlignRuns(repoID))
+		resolved, ok := selected.Run(active.ID)
+		controlRun, primaryOK := control.Run(shadow.ID)
+		if !ok || resolved.Status != "cancelled" || !primaryOK || controlRun.Status != "waiting" {
+			t.Fatalf("stale alignment cancellation crossed stores: selected=%s primary=%s", resolved.Status, controlRun.Status)
+		}
+	})
 }

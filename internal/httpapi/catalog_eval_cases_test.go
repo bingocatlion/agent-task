@@ -809,10 +809,10 @@ func TestScheduleRepositoryAndActiveRunHelpers(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &scheduleHandlers{deps: &deps{repo: f.s, engine: f.e}}
-	if got, ok := h.issueRepository(domain.Issue{ProjectID: project.ID}); !ok || got.ID != repository.ID {
-		t.Fatalf("default issue repository: %+v %v", got, ok)
+	if got := h.issueRepositoriesForBaseline(domain.Issue{ProjectID: project.ID}); len(got) != 1 || got[0].ID != repository.ID {
+		t.Fatalf("default issue repository: %+v", got)
 	}
-	if _, ok := h.issueRepository(domain.Issue{ProjectID: project.ID, RepositoryID: "missing"}); ok {
+	if got := h.issueRepositoriesForBaseline(domain.Issue{ProjectID: project.ID, RepositoryID: "missing"}); len(got) != 0 {
 		t.Fatal("missing issue repository resolved")
 	}
 	ctx := scheduledRepositoryContext(repository)
@@ -836,8 +836,8 @@ func TestScheduleRepositoryAndActiveRunHelpers(t *testing.T) {
 	if err := f.s.PutRun(active); err != nil {
 		t.Fatal(err)
 	}
-	if id, ok := h.activeAlignRunID(repository.ID); !ok || id != active.ID {
-		t.Fatalf("active align run = %q %v", id, ok)
+	if runs, err := h.activeAlignRuns(repository.ID); err != nil || len(runs) != 1 || runs[0].ID != active.ID {
+		t.Fatalf("active align runs = %+v %v", runs, err)
 	}
 	h.cancelStaleAlignRuns("")
 }

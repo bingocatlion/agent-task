@@ -122,10 +122,10 @@ func TestMiscScheduleRemainingHelpersAndHTTP(t *testing.T) {
 	if err := h.dispatchScheduled(domain.ScheduleJob{ID: "j", WorkflowID: "cvb-misc-wf"}, domain.Issue{ID: "missing"}, "schedule"); err == nil {
 		t.Fatal("dispatchScheduled missing issue returned nil error")
 	}
-	if got, ok := h.issueRepository(domain.Issue{ProjectID: "missing"}); ok || got.ID != "" {
+	if got := h.issueRepositoriesForBaseline(domain.Issue{ProjectID: "missing"}); len(got) != 0 {
 		t.Fatalf("unexpected repository: %+v", got)
 	}
-	if got, ok := h.issueRepository(domain.Issue{ProjectID: "cvb-misc-project"}); ok || got.ID != "" {
+	if got := h.issueRepositoriesForBaseline(domain.Issue{ProjectID: "cvb-misc-project"}); len(got) != 0 {
 		t.Fatalf("project without default repository resolved: %+v", got)
 	}
 	project, _ := f.s.Project("cvb-misc-project")
@@ -133,11 +133,12 @@ func TestMiscScheduleRemainingHelpersAndHTTP(t *testing.T) {
 	if err := f.s.PutProject(project); err != nil {
 		t.Fatal(err)
 	}
-	gotRepo, ok := h.issueRepository(domain.Issue{ProjectID: project.ID})
-	if !ok || gotRepo.ID != "cvb-misc-repo" {
-		t.Fatalf("default repository = %+v, %v", gotRepo, ok)
+	repositories := h.issueRepositoriesForBaseline(domain.Issue{ProjectID: project.ID})
+	if len(repositories) != 1 || repositories[0].ID != "cvb-misc-repo" {
+		t.Fatalf("default repository = %+v", repositories)
 	}
-	if _, ok := h.issueRepository(domain.Issue{ProjectID: "platform", RepositoryID: gotRepo.ID}); ok {
+	gotRepo := repositories[0]
+	if got := h.issueRepositoriesForBaseline(domain.Issue{ProjectID: "platform", RepositoryID: gotRepo.ID}); len(got) != 0 {
 		t.Fatal("cross-project repository accepted")
 	}
 	ctx := scheduledRepositoryContext(gotRepo)
@@ -178,11 +179,11 @@ func TestMiscScheduleRemainingHelpersAndHTTP(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if id, active := h.activeAlignRunID(" " + gotRepo.ID + " "); !active || id != "cvb-align-running" {
-		t.Fatalf("active run = %q, %v", id, active)
+	if runs, err := h.activeAlignRuns(" " + gotRepo.ID + " "); err != nil || len(runs) != 1 || runs[0].ID != "cvb-align-running" {
+		t.Fatalf("active runs = %+v, %v", runs, err)
 	}
-	if _, active := h.activeAlignRunID(""); active || !h.alignRunActive(gotRepo.ID) {
-		t.Fatal("active align predicates")
+	if runs, err := h.activeAlignRuns(""); err != nil || len(runs) != 0 {
+		t.Fatalf("empty repository selected alignment runs: %+v, %v", runs, err)
 	}
 	if id, err := h.startBaselineAlignRun(domain.ScheduleJob{}, gotRepo, conflict, f.user.ID); err != nil || id != "cvb-align-running" {
 		t.Fatalf("existing align run = %q, %v", id, err)

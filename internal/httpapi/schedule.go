@@ -14,6 +14,7 @@ import (
 	"agentflow/internal/repo"
 	"agentflow/internal/schedule"
 	"agentflow/internal/schedulestore"
+	"agentflow/internal/workflowstore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -22,6 +23,19 @@ type scheduleHandlers struct {
 	*deps
 	notifications *notificationHandlers
 	assistant     *assistantHandlers
+}
+
+func (h *scheduleHandlers) Project(id string) (domain.Project, bool) {
+	return h.executionProject(id)
+}
+
+func (h *scheduleHandlers) Issues() []domain.Issue {
+	return h.issueStorage().Issues()
+}
+
+func (h *scheduleHandlers) IssueHasTask(id string) bool {
+	lifecycle, ok := h.issueLifecycleStorage()
+	return ok && lifecycle.IssueHasTask(id)
 }
 
 // 路由: g.GET("/api/schedule-jobs", h.scheduleJobs)
@@ -432,35 +446,35 @@ func (h *scheduleHandlers) guardScheduledBaseline(job domain.ScheduleJob, issues
 	blocked := map[string]domain.ScheduleJobBlocker{}
 	seen := map[string]bool{}
 	for _, issue := range issues {
-		repo, ok := h.issueRepository(issue)
-		if !ok || seen[repo.ID] {
-			continue
-		}
-		seen[repo.ID] = true
-		ctx := scheduledRepositoryContext(repo)
-		responsible, responsibleErr := h.repo.ResponsibleUser(issue)
-		if responsibleErr != nil {
-			blocked[repo.ID] = domain.ScheduleJobBlocker{
-				RepositoryID:   repo.ID,
-				RepositoryName: repo.Name,
-				Reason:         responsibleErr.Error(),
+		for _, repository := range h.issueRepositoriesForBaseline(issue) {
+			if seen[repository.ID] {
+				continue
 			}
-			continue
-		}
-		err := h.engine.AlignBaselineForUser(ctx, responsible.ID)
-		if err == nil {
-			h.cancelStaleAlignRuns(repo.ID)
-			continue
-		}
-		var conflict *engine.AlignConflictError
-		if errors.As(err, &conflict) {
-			blocked[repo.ID] = h.blockerFromConflict(job, repo, conflict, responsible.ID)
-			continue
-		}
-		blocked[repo.ID] = domain.ScheduleJobBlocker{
-			RepositoryID:   repo.ID,
-			RepositoryName: repo.Name,
-			Reason:         err.Error(),
+			seen[repository.ID] = true
+			runs, ok := h.runHTTPStorage().(*repo.RunsRepo)
+			if !ok || h.engine == nil || !h.engine.UsesRelationalRunLifecycle(runs) {
+				return nil, errors.New("基线对齐需要同一套运行仓储")
+			}
+			responsible, err := h.issueStorage().ResponsibleUser(issue)
+			if err == nil {
+				err = h.engine.AlignBaselineForUser(scheduledRepositoryContext(repository), responsible.ID)
+				if err == nil {
+					if err := h.cancelStaleAlignRuns(repository.ID); err != nil {
+						return nil, err
+					}
+					continue
+				}
+				var conflict *engine.AlignConflictError
+				if errors.As(err, &conflict) {
+					blocked[repository.ID] = h.blockerFromConflict(job, repository, conflict, responsible.ID)
+					continue
+				}
+			}
+			blocked[repository.ID] = domain.ScheduleJobBlocker{
+				RepositoryID:   repository.ID,
+				RepositoryName: repository.Name,
+				Reason:         err.Error(),
+			}
 		}
 	}
 	return blocked, nil
@@ -483,29 +497,26 @@ func (h *scheduleHandlers) blockerFromConflict(job domain.ScheduleJob, repo doma
 	if runID, err := h.startBaselineAlignRun(job, repo, conflict, responsibleUserID); err != nil {
 		log.Printf("baseline align run start failed: repo=%s: %v", repo.ID, err)
 		blocker.Reason = blocker.Reason + "；对齐 Run 启动失败：" + err.Error()
-	} else if runID != "" {
-		blocker.AlignRunID = runID
-	} else if runID, ok := h.activeAlignRunID(repo.ID); ok {
+	} else {
 		blocker.AlignRunID = runID
 	}
 	return blocker
 }
 
-func (h *scheduleHandlers) issueRepository(issue domain.Issue) (domain.Repository, bool) {
-	id := strings.TrimSpace(issue.RepositoryID)
-	if id == "" {
-		if p, ok := h.repo.Project(issue.ProjectID); ok {
-			id = strings.TrimSpace(p.DefaultRepositoryID)
+func (h *scheduleHandlers) issueRepositoriesForBaseline(issue domain.Issue) []domain.Repository {
+	ids := issue.EffectiveRepositoryIDs()
+	if len(ids) == 0 {
+		if project, ok := h.executionProject(issue.ProjectID); ok && strings.TrimSpace(project.DefaultRepositoryID) != "" {
+			ids = []string{strings.TrimSpace(project.DefaultRepositoryID)}
 		}
 	}
-	if id == "" {
-		return domain.Repository{}, false
+	repositories := make([]domain.Repository, 0, len(ids))
+	for _, id := range ids {
+		if repository, ok := h.repositoryStorage().Repository(id); ok && repository.ProjectID == issue.ProjectID {
+			repositories = append(repositories, repository)
+		}
 	}
-	repo, ok := h.repo.Repository(id)
-	if !ok || repo.ProjectID != issue.ProjectID {
-		return domain.Repository{}, false
-	}
-	return repo, true
+	return repositories
 }
 
 func scheduledRepositoryContext(repo domain.Repository) domain.RepositoryContext {
@@ -532,11 +543,12 @@ func (h *scheduleHandlers) startBaselineAlignRun(job domain.ScheduleJob, repo do
 	if h.engine == nil {
 		return "", fmt.Errorf("engine is not configured")
 	}
-	if h.alignRunActive(repo.ID) {
-		if id, ok := h.activeAlignRunID(repo.ID); ok {
-			return id, nil
-		}
-		return "", fmt.Errorf("align run already active")
+	runs, err := h.activeAlignRuns(repo.ID)
+	if err != nil {
+		return "", err
+	}
+	if len(runs) > 0 {
+		return runs[0].ID, nil
 	}
 	if !h.ensureBaselineAlignWorkflow(job) {
 		return "", fmt.Errorf("ensure align workflow failed")
@@ -614,7 +626,10 @@ fi
 echo "校验通过：HEAD 为合并提交，无未解决冲突与残留标记"`
 
 func (h *scheduleHandlers) ensureBaselineAlignAgent() bool {
-	if err := h.repo.PutAgent(repo.BaselineAlignResolverAgent()); err != nil {
+	assets := h.executionAssetCatalog()
+	resolver := repo.BaselineAlignResolverAgent()
+	previous, _ := assets.Agent(resolver.ID)
+	if err := assets.SaveAgent(resolver, previous); err != nil {
 		log.Printf("baseline align agent upsert failed: %v", err)
 		return false
 	}
@@ -622,15 +637,18 @@ func (h *scheduleHandlers) ensureBaselineAlignAgent() bool {
 }
 
 func (h *scheduleHandlers) ensureBaselineAlignWorkflow(_ domain.ScheduleJob) bool {
+	workflows, ok := h.workflowCatalog().(workflowstore.Store)
+	if !ok {
+		return false
+	}
 	if !h.ensureBaselineAlignAgent() {
 		return false
 	}
-	if wf, ok := h.repo.Workflow(engine.BaselineAlignWorkflowID); ok {
-		if wf.Version >= baselineAlignWorkflowVersion && alignWorkflowUsesPlatformAgent(wf) {
-			return true
-		}
+	old, found := workflows.Workflow(engine.BaselineAlignWorkflowID)
+	if found && old.Version >= baselineAlignWorkflowVersion && alignWorkflowUsesPlatformAgent(old) {
+		return true
 	}
-	if _, ok := h.repo.Sandbox(repo.DefaultSandboxProfileID); !ok {
+	if _, ok := h.sandboxStorage().Sandbox(repo.DefaultSandboxProfileID); !ok {
 		return false
 	}
 	now := time.Now().UTC()
@@ -656,51 +674,52 @@ func (h *scheduleHandlers) ensureBaselineAlignWorkflow(_ domain.ScheduleJob) boo
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	if old, ok := h.repo.Workflow(engine.BaselineAlignWorkflowID); ok {
+	if found {
 		wf.CreatedAt = old.CreatedAt
 		wf.Revision = old.Revision
 	}
-	if err := h.repo.PutWorkflow(wf); err != nil {
+	if _, err := workflows.SaveWorkflow(wf); err != nil {
 		log.Printf("baseline align workflow upsert failed: %v", err)
 		return false
 	}
 	return true
 }
 
-func (h *scheduleHandlers) alignRunActive(repoID string) bool {
-	_, ok := h.activeAlignRunID(repoID)
-	return ok
-}
-
-// activeAlignRunID returns the ID of the pending (running/waiting) baseline
-// alignment run for a repository, if any.
-func (h *scheduleHandlers) activeAlignRunID(repoID string) (string, bool) {
+func (h *scheduleHandlers) activeAlignRuns(repoID string) ([]domain.Run, error) {
 	repoID = strings.TrimSpace(repoID)
 	if repoID == "" {
-		return "", false
+		return nil, nil
 	}
-	for _, run := range h.repo.Runs() {
-		if run.WorkflowID != engine.BaselineAlignWorkflowID || run.Repository.RepositoryID != repoID {
-			continue
-		}
-		if run.Status == "running" || run.Status == "waiting" {
-			return run.ID, true
+	reader, ok := h.runHTTPStorage().(interface {
+		RunsForRecovery() ([]domain.Run, error)
+	})
+	if !ok {
+		return nil, errors.New("基线对齐运行仓储暂不可用")
+	}
+	runs, err := reader.RunsForRecovery()
+	if err != nil {
+		return nil, fmt.Errorf("读取基线对齐运行失败: %w", err)
+	}
+	var matching []domain.Run
+	for _, run := range runs {
+		if run.WorkflowID == engine.BaselineAlignWorkflowID && run.Repository.RepositoryID == repoID &&
+			(run.Status == "running" || run.Status == "waiting") {
+			matching = append(matching, run)
 		}
 	}
-	return "", false
+	return matching, nil
 }
 
-func (h *scheduleHandlers) cancelStaleAlignRuns(repoID string) {
-	repoID = strings.TrimSpace(repoID)
-	if repoID == "" || h.engine == nil {
-		return
+func (h *scheduleHandlers) cancelStaleAlignRuns(repoID string) error {
+	if h.engine == nil {
+		return nil
 	}
-	for _, run := range h.repo.Runs() {
-		if run.WorkflowID != engine.BaselineAlignWorkflowID || run.Repository.RepositoryID != repoID {
-			continue
-		}
-		if run.Status == "running" || run.Status == "waiting" {
-			_ = h.engine.Cancel(run.ID)
-		}
+	runs, err := h.activeAlignRuns(repoID)
+	if err != nil {
+		return err
 	}
+	for _, run := range runs {
+		_ = h.engine.Cancel(run.ID)
+	}
+	return nil
 }

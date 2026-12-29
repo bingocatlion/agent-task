@@ -344,7 +344,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	e.SetRunnerDispatchNotify(func(provider string) { api.runners.runnerWaiters.notify([]string{provider}) })
 	// Push durable task controls (cancel) to connected runners over WebSocket.
 	e.SetRunnerControlNotify(api.runners.runnerControls.sendControl)
-	sched := schedule.NewWithStorage(d.scheduleStorage(), s, api.schedule.dispatchScheduled)
+	sched := schedule.NewWithStorage(d.scheduleStorage(), api.schedule, api.schedule.dispatchScheduled)
 	sched.SetBaselineGuard(api.schedule.guardScheduledBaseline)
 	sched.SetRunDispatcher(api.schedule.dispatchScheduledRun)
 	// deps 由所有领域共享，schedule 服务就绪后回填一次即全局可见。

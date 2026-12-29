@@ -94,7 +94,7 @@ func (h *agentToolGateway) conversationSandboxChoices(s *AgentToolSession) ([]do
 	choices = slices.DeleteFunc(choices, func(profile domain.SandboxProfile) bool {
 		return conversationSandboxKind(profile) == domain.SandboxDriverNative && !nativeAvailable(profile.Driver)
 	})
-	prefer := h.repo.AssistantPreferences(s.UserID).WorkspaceDriver
+	prefer := h.assistantPreferences(s.UserID).WorkspaceDriver
 	if prefer == "" {
 		return choices, ""
 	}

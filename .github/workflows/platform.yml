@@ -889,7 +889,8 @@ jobs:
               ],
               http: [
                 "TestAssistantEffortMySQLRoundTrip", "TestBusinessDomainsPermissionsAndCurrentAttribution",
-                "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount", "TestMySQLBotDraftUsesSelectedExecutionCatalog",
+                "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount", "TestMySQLAssistantPreferencesUseSelectedAccountStorage",
+                "TestMySQLBotDraftUsesSelectedExecutionCatalog",
                 "TestMySQLClarificationWriteBackUsesSelectedAuthority",
                 "TestMySQLHTTPPinnedDispatchUsesBatch", "TestMySQLImportTAPDRepositoryBranches",
                 "TestMySQLPreviewDownloadAPI", "TestMySQLTrackerPublishUsesSelectedExecutionStores",
@@ -1075,6 +1076,7 @@ jobs:
               "TestMySQLRunnerRejectsExpiredAndPriorLeaseWrites",
               "TestPostgresAntigravityRunnerModelProbeUsesSelectedAccount",
               "TestPostgresArtifactBlobInterruptedUpload",
+              "TestPostgresAssistantPreferencesUseSelectedAccountStorage",
               "TestPostgresBotDraftUsesSelectedExecutionCatalog",
               "TestPostgresClarificationWriteBackUsesSelectedAuthority",
               "TestPostgresExecutionRunPages",

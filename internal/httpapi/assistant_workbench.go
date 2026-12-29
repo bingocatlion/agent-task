@@ -405,7 +405,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 			req.attachmentOwners[a.ID] = attachmentOwner
 		}
 	}
-	prefs := h.repo.AssistantPreferences(user.ID)
+	prefs := h.assistantPreferences(user.ID)
 	if len(req.roles) > 0 {
 		context.WriteString("本项目的角色已作为子 Agent 提供（Agent 工具的 subagent_type=role-<角色ID>），各自带着角色的 prompt、规则和技能。")
 		if !prefs.ProactiveRoles {

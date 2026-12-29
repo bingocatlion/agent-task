@@ -266,10 +266,10 @@ func resolveApprovalReviewCandidatesForPrefs(req assistantRequest, user domain.U
 }
 
 func (h *assistantHandlers) approvalReviewPreferences(userID int64) domain.AssistantPreferences {
-	if h == nil || h.deps == nil || h.repo == nil || userID <= 0 {
+	if h == nil || userID <= 0 {
 		return domain.AssistantPreferences{}
 	}
-	return h.repo.AssistantPreferences(userID)
+	return h.assistantPreferences(userID)
 }
 
 func (h *assistantHandlers) approvalReviewer(req assistantRequest, user domain.User, notify func(assistantStreamEvent)) assistantApprovalReviewer {

@@ -6,19 +6,39 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/assistantstore"
 	"agentflow/internal/domain"
+
+	"gorm.io/gorm"
 )
 
-// AssistantPreferences returns the user's Main Bot settings; the zero value
-// when they never saved any.
+// AssistantPreferenceStorage binds settings to this account adapter's DB.
+func (r *UsersRepo) AssistantPreferenceStorage() assistantstore.Preferences {
+	if r == nil || r.deps == nil || r.DB == nil {
+		return nil
+	}
+	return &AssistantRepo{deps: r.deps}
+}
+
+// AssistantPreferences is the legacy convenience read for callers that accept
+// default settings when the repository is unavailable.
 func (r *AssistantRepo) AssistantPreferences(userID int64) domain.AssistantPreferences {
+	out, _ := r.ReadAssistantPreferences(userID)
+	return out
+}
+
+// ReadAssistantPreferences distinguishes unsaved preferences from a failed read.
+func (r *AssistantRepo) ReadAssistantPreferences(userID int64) (domain.AssistantPreferences, error) {
 	var out domain.AssistantPreferences
 	if userID <= 0 {
-		return out
+		return out, nil
 	}
 	var row assistantPreferenceRow
 	if err := r.DB.Where("user_id = ?", userID).Take(&row).Error; err != nil {
-		return out
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return out, nil
+		}
+		return out, err
 	}
 	out.ProactiveRoles = row.ProactiveRoles
 	out.ProactiveSOPs = row.ProactiveSOPs
@@ -45,7 +65,7 @@ func (r *AssistantRepo) AssistantPreferences(userID int64) domain.AssistantPrefe
 	if row.UpdatedAt != nil {
 		out.UpdatedAt = *row.UpdatedAt
 	}
-	return out
+	return out, nil
 }
 
 // PutAssistantPreferences replaces the user's Main Bot settings.
@@ -84,5 +104,5 @@ func (r *AssistantRepo) PutAssistantPreferences(userID int64, p domain.Assistant
 	if err := r.DB.Save(&row).Error; err != nil {
 		return p, err
 	}
-	return r.AssistantPreferences(userID), nil
+	return r.ReadAssistantPreferences(userID)
 }

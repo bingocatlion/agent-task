@@ -11,9 +11,32 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"agentflow/internal/assistantstore"
 	"agentflow/internal/domain"
 	"agentflow/internal/runtime"
 )
+
+func (d *deps) assistantPreferenceStorage() assistantstore.Preferences {
+	if d == nil {
+		return nil
+	}
+	if source, ok := d.accountStorage().(interface {
+		AssistantPreferenceStorage() assistantstore.Preferences
+	}); ok {
+		return source.AssistantPreferenceStorage()
+	}
+	return nil
+}
+
+func (d *deps) assistantPreferences(userID int64) domain.AssistantPreferences {
+	if storage := d.assistantPreferenceStorage(); storage != nil {
+		prefs, _ := storage.ReadAssistantPreferences(userID)
+		return prefs
+	}
+	return domain.AssistantPreferences{}
+}
+
+const assistantPreferencesUnavailable = "助手偏好设置暂不可用"
 
 // preferences handles GET/PUT /api/assistant/preferences: the signed-in
 // user's Main Bot settings.
@@ -23,8 +46,18 @@ func (h *assistantHandlers) preferences(c *gin.Context) {
 		c.JSON(401, gin.H{"error": "请先登录"})
 		return
 	}
-	if c.Request.Method == "GET" {
-		c.JSON(200, h.repo.AssistantPreferences(user.ID).Sanitized())
+	storage := h.assistantPreferenceStorage()
+	if storage == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": assistantPreferencesUnavailable})
+		return
+	}
+	if c.Request.Method == http.MethodGet {
+		prefs, err := storage.ReadAssistantPreferences(user.ID)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": assistantPreferencesUnavailable})
+			return
+		}
+		c.JSON(http.StatusOK, prefs.Sanitized())
 		return
 	}
 	var request struct {
@@ -40,7 +73,11 @@ func (h *assistantHandlers) preferences(c *gin.Context) {
 		c.JSON(400, gin.H{"error": fmt.Sprintf("自定义规则最多 %d 字", domain.AssistantPreferencesInstructionsMax)})
 		return
 	}
-	existing := h.repo.AssistantPreferences(user.ID)
+	existing, err := storage.ReadAssistantPreferences(user.ID)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": assistantPreferencesUnavailable})
+		return
+	}
 	body.WorkspaceDriver = existing.WorkspaceDriver
 	if request.WorkspaceDriver != nil {
 		body.WorkspaceDriver = strings.TrimSpace(*request.WorkspaceDriver)
@@ -54,7 +91,7 @@ func (h *assistantHandlers) preferences(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	saved, err := h.repo.PutAssistantPreferences(user.ID, normalized)
+	saved, err := storage.PutAssistantPreferences(user.ID, normalized)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "保存设置失败，请重试"})
 		return
@@ -87,10 +124,17 @@ func (h *assistantHandlers) probeApprovalReviewModels(c *gin.Context) {
 		c.JSON(http.StatusOK, cliModelProbeResult{Error: "请选择支持的接口协议（Chat Completions / Responses / Messages / Gemini）"})
 		return
 	}
-	var existingAPI *domain.ApprovalReviewAPIConfig
-	if h.repo != nil {
-		existingAPI = h.repo.AssistantPreferences(user.ID).ApprovalReviewAPI
+	storage := h.assistantPreferenceStorage()
+	if storage == nil {
+		c.JSON(http.StatusServiceUnavailable, cliModelProbeResult{Error: assistantPreferencesUnavailable})
+		return
 	}
+	prefs, err := storage.ReadAssistantPreferences(user.ID)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, cliModelProbeResult{Error: assistantPreferencesUnavailable})
+		return
+	}
+	existingAPI := prefs.ApprovalReviewAPI
 	baseURL := ""
 	if existingAPI != nil {
 		baseURL = strings.TrimSpace(existingAPI.BaseURL)

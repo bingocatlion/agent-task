@@ -1,0 +1,65 @@
+name: Mantis clarification handoff
+on:
+  push:
+    branches: [codex/mantis-clarification-handoff-020f20d0-qa]
+permissions:
+  contents: read
+jobs:
+  clarification-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      CANDIDATE: 020f20d08ba7174a647772387f14e130b952ec1d
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded frontend assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Verify stale and active handoffs against selected storage through HTTP
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          proof="$RUNNER_TEMP/clarification-recovery"
+          mkdir -p "$proof"
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$CANDIDATE" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$proof/provenance.txt"
+          trap 'git restore -- internal/httpapi/clarify_jobs.go' EXIT
+          status=0
+          go test -mod=readonly -p=2 -count=2 -timeout=5m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$proof/http.cover" ./internal/httpapi \
+            -run '^Test(IssueClarify(RecoveryDoesNotRestartAChangedRound|RecoveryPreservesPendingUserTurn|SSEReplayAfterAttach|UsesSelectedExecutionStorage|DoesNotCrossProjectMove|ContinuesAfterClientDisconnect)|ClarifyHubLifecycleAndPersistence|ClarifyStreamUsesStoredOutcomeWhenJobClosesWithoutTerminalEvent|SuccessorFollowsPredecessorClarificationWithoutStartingAnother)$' > "$proof/http.jsonl" || status=$?
+          if ((status)); then
+            jq -rc 'select(.Action=="fail" or (.Action=="output" and (.Output|test("clarify_(jobs|cases)_test.go:[0-9]+:")))) | {Test,Action,Output}' "$proof/http.jsonl" >&2
+            exit "$status"
+          fi
+          jq -es '([.[] | select(.Action=="pass" and (.Test // ""|startswith("TestIssueClarifyRecoveryDoesNotRestartAChangedRound/")))]|length)==6 and all(.[]; .Action!="fail" and .Action!="skip")' "$proof/http.jsonl" >/dev/null
+          git show HEAD^:internal/httpapi/clarify_jobs.go > internal/httpapi/clarify_jobs.go
+          baseline=0
+          go test -mod=readonly -p=2 -count=1 -timeout=3m -json ./internal/httpapi \
+            -run '^TestIssueClarifyRecoveryDoesNotRestartAChangedRound$/^(startup_after_predecessor_commits|attach_after_predecessor_commits|attach_after_newer_round_replaces_snapshot)$' > "$proof/baseline.jsonl" || baseline=$?
+          test "$baseline" -eq 1
+          jq -es 'any(.[]; .Action=="fail" and .Test=="TestIssueClarifyRecoveryDoesNotRestartAChangedRound/startup_after_predecessor_commits") and
+            any(.[]; .Action=="fail" and .Test=="TestIssueClarifyRecoveryDoesNotRestartAChangedRound/attach_after_predecessor_commits") and
+            any(.[]; .Action=="fail" and .Test=="TestIssueClarifyRecoveryDoesNotRestartAChangedRound/attach_after_newer_round_replaces_snapshot") and
+            any(.[]; .Action=="output" and (.Output|contains("recovery reopened the replaced snapshot")))' "$proof/baseline.jsonl" >/dev/null
+          (cd "$proof"; sha256sum provenance.txt http.cover http.jsonl baseline.jsonl > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-clarification-handoff
+          path: ${{ runner.temp }}/clarification-recovery
+          if-no-files-found: error
+          retention-days: 14

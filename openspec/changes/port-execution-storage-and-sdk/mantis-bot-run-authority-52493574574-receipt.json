@@ -1,0 +1,33 @@
+{
+  "source_commit": "b9f2fe0c803c65c3c4bab15616085f107610f94f",
+  "source_tree": "20edb3dd218f26a821290fe472b0b3d93bdecad3",
+  "wrapper_commit": "6c7bf088c39f2889e9b75f0ceba2d473e71583f6",
+  "run": 52493574574,
+  "job": 162397552743,
+  "artifact_id": 18131244928,
+  "artifact_digest": "sha256:2d5d6b37b1610d0715868c8c752b8e5548812e44f48a403af185c06b00efa273",
+  "native_userns_restored": true,
+  "results": {
+    "http": {
+      "pass_events": 66,
+      "skipped_tests": [],
+      "selected_run_authority_tests": [
+        "TestBotActionsUseSelectedRunState/answer",
+        "TestBotActionsUseSelectedRunState/approval",
+        "TestBotActionsUseSelectedRunState/closed_issue",
+        "TestBotActionsUseSelectedRunState/foreign_project",
+        "TestBotActionsUseSelectedRunState/split_lifecycle",
+        "TestBotActionsUseSelectedRunState"
+      ]
+    },
+    "notification": {
+      "pass_events": 242,
+      "skipped_tests": [
+        "TestDingTalkFaultChild",
+        "TestDingTalkFaultMySQL",
+        "TestFeishuFaultChild",
+        "TestFeishuFaultMySQL"
+      ]
+    }
+  }
+}

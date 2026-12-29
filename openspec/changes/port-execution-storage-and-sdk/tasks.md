@@ -7,7 +7,8 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
-  - `b5fd4b21` 修正工作流解析 Git 提交身份时的 HTTPS 主机授权来源。双 SQLite 和真实 PostgreSQL 已通过同一主机配置不同授权地址的回归。PostgreSQL/MySQL 连续性 24 项通过，MySQL 的同用例专项另行运行。 [验收回执](mantis-workflow-git-authority-52488843687-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52488843687)
+  - `b5fd4b21` 修正工作流解析 Git 提交身份时的 HTTPS 主机授权来源。双 SQLite、PostgreSQL 和 MySQL 8.4.13 均通过同一主机配置不同授权地址的回归。两项真库专项分别验证实际选库、项目范围和旧库隔离。 [SQLite 与 PostgreSQL 回执](mantis-workflow-git-authority-52488843687-receipt.json) [MySQL 回执](mantis-workflow-git-authority-mysql-52491084044-receipt.json)
+  - `b9f2fe0c` 将已有通知卡片、答复和审批的运行状态读取接到选定执行库。双 SQLite 复验答复、审批、已关闭需求、跨项目请求和运行引擎选库不一致。HTTP 66 个通过事件，通知服务和机器人交互 242 个通过事件，其中四项独立故障夹具条件跳过。本次验证范围为已有通知回执和运行控制。 [专项回执](mantis-bot-run-authority-52493574574-receipt.json)
   - `bc11fd7c` 将定时派发的需求筛选、仓库、负责人及基线对齐接到选定执行库。双 SQLite 的 8 项测试通过。PostgreSQL/MySQL 连续性 24 项通过，含 PostgreSQL 两项新增回归。首次复验缺少原生沙箱，补齐后验证了回放和夹具清理。 [定时派发回执](mantis-scheduled-dispatch-52481677522-receipt.json) [真库复验](https://github.com/bingocatlion/agent-task/actions/runs/52481677522)
   - `8d969cf2` 将取消共享和版本恢复时的任务引用核对接到选定调度库。双 SQLite 的三项 HTTP 回归通过。旧实现允许解除仍被引用的角色。修复后选定库的引用返回 409，主库同 ID 的引用也不会误拦截。 [专项回执](mantis-shared-schedule-guard-52470264334-receipt.json) [CI](https://github.com/bingocatlion/agent-task/actions/runs/52470264334)
   - `fde28caa` 补齐主库项目的协作目录隔离。资产、LOOP 或沙箱来自另一库时，群与空间接口返回 503 并保留原消息。SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 的 15 项专项全部通过。已核对 PostgreSQL 五种角色的证书验证及夹具清理。 [三库回执](mantis-primary-collaboration-52469584373-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52469584373)

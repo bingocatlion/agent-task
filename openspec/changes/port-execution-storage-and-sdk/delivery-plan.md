@@ -284,7 +284,9 @@ SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 各用两个连接池同时提出 8 �
 
 ### 2.1 Git 主机信任存储接口
 
-`b5fd4b21` 修正工作流解析 Git 提交身份时的 HTTPS 主机授权来源。双 SQLite 和真实 PostgreSQL 已通过同一主机配置不同授权地址的回归。PostgreSQL/MySQL 连续性 24 项通过，MySQL 的同用例专项另行运行。 [验收回执](mantis-workflow-git-authority-52488843687-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52488843687)
+`b5fd4b21` 修正工作流解析 Git 提交身份时的 HTTPS 主机授权来源。双 SQLite、PostgreSQL 和 MySQL 8.4.13 均通过同一主机配置不同授权地址的回归。两项真库专项分别验证实际选库、项目范围和旧库隔离。 [SQLite 与 PostgreSQL 回执](mantis-workflow-git-authority-52488843687-receipt.json) [MySQL 回执](mantis-workflow-git-authority-mysql-52491084044-receipt.json)
+
+`b9f2fe0c` 将已有通知卡片、答复和审批的运行状态读取接到选定执行库。双 SQLite 复验答复、审批、已关闭需求、跨项目请求和运行引擎选库不一致。HTTP 66 个通过事件，通知服务和机器人交互 242 个通过事件，其中四项独立故障夹具条件跳过。本次验证范围为已有通知回执和运行控制。 [专项回执](mantis-bot-run-authority-52493574574-receipt.json)
 
 执行 API 通过 Git 主机信任接口读写 SSH 信任和明文 HTTP 授权。Runner 按主机与端口读取同一信任存储的 `known_hosts`。原 SQL 记录、管理员权限和修订号格式沿用既有合同。PostgreSQL 16.15 真库在修正前返回 `42883`。新谓词按 UTF-8 字节对照主机和修订号，SQLite 与 MySQL 沿用原比较。见 [PostgreSQL 字节函数](https://www.postgresql.org/docs/16/functions-binarystring.html)。
 

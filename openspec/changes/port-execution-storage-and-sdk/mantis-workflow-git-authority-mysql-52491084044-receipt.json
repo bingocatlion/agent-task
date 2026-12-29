@@ -1,0 +1,21 @@
+{
+  "source_commit": "b5fd4b21147e99d2a49955965d4da7c175d1681e",
+  "source_tree": "7e1b60382fe5584d42ac417b2a1507c52d35bbfd",
+  "wrapper_commit": "4f00c0b295a4538f3bac099527a8917b15f4b78d",
+  "run": 52491084044,
+  "job": 162389112824,
+  "artifact_id": 18133175242,
+  "artifact_digest": "sha256:74ab0bd7292eaab1790d5154701de6b44021e19d2958d739b632b1f1d8c364db",
+  "mysql_version": "8.4.13",
+  "fixture_removed": true,
+  "passed_tests": [
+    "TestMySQLPersonalGitCredentialsUseSelectedStorage/manual_personal_settings_and_workspace_use_the_selected_account",
+    "TestMySQLPersonalGitCredentialsUseSelectedStorage/GitHub_device_authorization_and_repository_list",
+    "TestMySQLPersonalGitCredentialsUseSelectedStorage/Gongfeng_authorization_uses_the_selected_account",
+    "TestMySQLPersonalGitCredentialsUseSelectedStorage/SSH_keys_use_the_selected_account_for_settings_and_execution",
+    "TestMySQLPersonalGitCredentialsUseSelectedStorage/workflow_commit_identity_uses_the_selected_HTTPS_host_authority",
+    "TestMySQLPersonalGitCredentialsUseSelectedStorage/an_account-only_store_does_not_fall_back_to_primary_credentials",
+    "TestMySQLPersonalGitCredentialsUseSelectedStorage"
+  ],
+  "coverage_sha256": "f5c2b657ca4713b0754be11871ec4aee90deb0054a3974a6b386c2be83a63fb3"
+}

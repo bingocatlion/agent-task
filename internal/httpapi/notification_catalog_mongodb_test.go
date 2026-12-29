@@ -130,7 +130,8 @@ func TestMongoNotificationHTTPSetupWorkflowAndPermissions(t *testing.T) {
 	check(http.MethodGet, list, nil, outsiderToken, http.StatusForbidden)
 	item := botPath + "/" + bot.ID
 	check(http.MethodPut, botPath+"/missing", map[string]any{}, ownerToken, http.StatusNotFound)
-	t.Run("unreadable_catalog_preserves_configuration", func(t *testing.T) {
+	withUnreadableBot := func(t *testing.T, verify func()) {
+		t.Helper()
 		collection := db.Collection("execution_notification_bots")
 		key := bson.M{"_id": bot.ID}
 		var original struct {
@@ -142,19 +143,26 @@ func TestMongoNotificationHTTPSetupWorkflowAndPermissions(t *testing.T) {
 		if _, err := collection.UpdateOne(ctx, key, bson.M{"$set": bson.M{"payload": []byte("{")}}); err != nil {
 			t.Fatal(err)
 		}
-		for _, req := range []struct{ method, path string }{
-			{http.MethodGet, list},
-			{http.MethodPut, item},
-			{http.MethodDelete, item},
-		} {
-			body := check(req.method, req.path, map[string]any{}, ownerToken, http.StatusServiceUnavailable)
-			if !bytes.Contains(body, []byte("notification_catalog_unavailable")) || strings.Contains(string(body), "MongoDB") {
-				t.Fatalf("leaked storage details for %s: %s", req.method, body)
+		defer func() {
+			if result, err := collection.UpdateOne(ctx, key, bson.M{"$set": bson.M{"payload": original.Payload}}); err != nil || result.MatchedCount != 1 {
+				t.Errorf("restore original MongoDB bot payload: %v", err)
 			}
-		}
-		if result, err := collection.UpdateOne(ctx, key, bson.M{"$set": bson.M{"payload": original.Payload}}); err != nil || result.MatchedCount != 1 {
-			t.Fatalf("restore the original MongoDB bot payload: %v", err)
-		}
+		}()
+		verify()
+	}
+	t.Run("unreadable_catalog_preserves_configuration", func(t *testing.T) {
+		withUnreadableBot(t, func() {
+			for _, req := range []struct{ method, path string }{
+				{http.MethodGet, list},
+				{http.MethodPut, item},
+				{http.MethodDelete, item},
+			} {
+				body := check(req.method, req.path, map[string]any{}, ownerToken, http.StatusServiceUnavailable)
+				if !bytes.Contains(body, []byte("notification_catalog_unavailable")) || strings.Contains(string(body), "MongoDB") {
+					t.Fatalf("leaked storage details for %s: %s", req.method, body)
+				}
+			}
+		})
 		stored, err := notices.NotificationBot(bot.ID)
 		if err != nil || stored.ConfigVersion != bot.ConfigVersion || stored.CredentialVersion != bot.CredentialVersion {
 			t.Fatalf("read errors changed the selected bot configuration: %v", err)
@@ -198,6 +206,27 @@ func TestMongoNotificationHTTPSetupWorkflowAndPermissions(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("unreadable_catalog_preserves_fixed_delivery_receipt", func(t *testing.T) {
+		fixed := gin.New()
+		fixed.Use((&tokenHandlers{deps: d}).userAccessAuth())
+		registerFixedExecutionNotificationRoutes(fixed, &notificationHandlers{deps: d, catalog: notices, fixedStore: notices})
+		const deliveryID = "fixture-http-delivery"
+		retry := "/api/notification-deliveries/" + deliveryID + "/retry?projectId=" + projectID + "&requestId=catalog-retry&expectedGeneration=1"
+		withUnreadableBot(t, func() {
+			res := requestWithHeaders(t, fixed, http.MethodPost, retry, nil, ownerToken)
+			if res.Code != http.StatusServiceUnavailable || !strings.Contains(res.Body.String(), "notification_catalog_unavailable") {
+				t.Fatalf("fixed retry during a catalog read failure: %d %s", res.Code, res.Body.String())
+			}
+		})
+		res := requestWithHeaders(t, fixed, http.MethodPost, retry, nil, ownerToken)
+		if res.Code != http.StatusConflict {
+			t.Fatalf("an already-sent delivery must remain non-retryable after recovery: %d %s", res.Code, res.Body.String())
+		}
+		stored, err := notices.ExecutionDelivery(ctx, projectID, deliveryID)
+		if err != nil || stored.Status != "sent" || stored.DeliveryGeneration != 1 || stored.PlatformMessageID != "fixture-receipt-from-local-adapter" {
+			t.Fatalf("fixed retry changed the original provider receipt: %v", err)
+		}
+	})
 	public = check(http.MethodPut, item, update, ownerToken, http.StatusOK)
 	if err := json.Unmarshal(public, &bot); err != nil || bot.Target == nil || bot.Target.VerifiedAt == nil {
 		t.Fatalf("verified target was not selected: %v", err)

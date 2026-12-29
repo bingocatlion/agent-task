@@ -494,6 +494,8 @@ git_checkout_tests = {
 }
 if suite == "http":
     http_required.update({
+        "TestMongoNotificationHTTPSetupWorkflowAndPermissions/unreadable_catalog_preserves_configuration",
+        "TestMongoNotificationHTTPSetupWorkflowAndPermissions/unreadable_catalog_preserves_fixed_delivery_receipt",
         "TestMongoHTTPFixtureCleanupChecksAmbiguousDrop/drop_did_not_apply",
         "TestMongoHTTPFixtureCleanupChecksAmbiguousDrop/drop_applied_before_timeout",
         "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing/issue_calendar",

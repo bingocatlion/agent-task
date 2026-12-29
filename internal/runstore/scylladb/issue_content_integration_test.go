@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -194,6 +195,20 @@ func TestScyllaExecutionIssueContentPublishesImageSetAtomically(t *testing.T) {
 	if err != nil || len(meta) != 2 || meta[0].ID != imageID || meta[1].ID != otherImageID ||
 		len(meta[0].Data) != 0 || len(meta[1].Data) != 0 || len(comments) != 0 {
 		t.Fatalf("atomic manifest metadata differs from the staged image set: %v, %v", meta, err)
+	}
+	legacyMeta, err := second.IssueImages(issue.ID)
+	if err != nil || !reflect.DeepEqual(legacyMeta, meta) {
+		t.Fatalf("legacy Issue image metadata differed from the selected snapshot: %v", err)
+	}
+	updateManifest := "UPDATE " + first.authority + " SET images=? WHERE issue_id=? AND kind=0 AND entry_id=''"
+	if err := first.query(ctx, updateManifest, []byte("{"), issue.ID).DefaultTimestamp(false).Exec(); err != nil {
+		t.Fatal(err)
+	}
+	if invalid, err := second.IssueImages(issue.ID); err == nil || invalid != nil {
+		t.Fatalf("legacy metadata returned a partial image list from an unreadable manifest: %v", err)
+	}
+	if err := first.query(ctx, updateManifest, manifest, issue.ID).DefaultTimestamp(false).Exec(); err != nil {
+		t.Fatal(err)
 	}
 	if image, err := second.IssueImageForScope(ctx, issue.ID, issue.ProjectID, otherImageID); err != nil || !bytes.Equal(image.Data, images[1].Data) {
 		t.Fatalf("published image bytes differed: %v", err)

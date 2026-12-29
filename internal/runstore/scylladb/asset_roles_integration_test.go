@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"agentflow/internal/apperr"
 	"agentflow/internal/assetstore"
 	"agentflow/internal/domain"
 )
@@ -95,6 +96,36 @@ func TestScyllaExecutionAssetRoleSharesOwnedDependenciesAndKeepsHistoryScoped(t 
 	}
 	if restored, err := first.RestoreAgentRevisionForSnapshot(current, history[0].ID); err != nil || restored.Prompt != role.Prompt || restored.Version != 3 {
 		t.Fatalf("restore did not preserve original prompt at a fresh version: %+v, %v", restored, err)
+	}
+	for _, entry := range []domain.AgentDefinition{
+		{ID: "catalog-a", Name: "Original", ProjectID: project},
+		{ID: "catalog-z", Name: "Zulu", ProjectID: foreign},
+	} {
+		if err := peer.PutAgent(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed := first.Agents()
+	if len(listed) != 3 || listed[0].ID != "catalog-a" || listed[1].ID != role.ID || listed[2].ID != "catalog-z" {
+		t.Fatalf("fresh role list did not use stable name and ID ordering: %+v", listed)
+	}
+	if listed[1].Version != 3 || listed[1].Prompt != role.Prompt || listed[2].ProjectID != foreign {
+		t.Fatal("role list returned a stale revision or lost ownership")
+	}
+	const disposableRule = "unattached-rule"
+	if err := first.PutRule(domain.RuleDefinition{ID: disposableRule, Name: "Unattached", ProjectID: project}); err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.DeleteRule(disposableRule); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := first.Rule(disposableRule); ok || len(first.Rules()) != 3 {
+		t.Fatal("deleting one unattached rule changed the rest of the catalog")
+	}
+	if err := first.DeleteRule(disposableRule); err == nil {
+		t.Fatal("deleting an already removed rule reported success")
+	} else if failure, ok := apperr.As(err); !ok || failure.Kind != apperr.NotFound {
+		t.Fatalf("repeat rule deletion returned %v", err)
 	}
 	if err := first.DeleteAgent(role.ID); err != nil {
 		t.Fatal(err)

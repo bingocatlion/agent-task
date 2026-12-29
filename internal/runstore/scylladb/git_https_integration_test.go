@@ -101,6 +101,23 @@ func TestScyllaExecutionGitHTTPSAuthorityAndEncryptedOwnerScope(t *testing.T) {
 		checkout.Credentials != nil {
 		t.Fatalf("ciphertext copied across owners decrypted or returned a partial grant: %v", err)
 	}
+	if err := store.DeleteGitHTTPCredential(ctx, other.ID, domain.ManagedGitHTTPCredentialID); !errors.Is(err, gitcredentialstore.ErrCredentialManaged) {
+		t.Fatalf("ordinary credential deletion accepted the managed identity: %v", err)
+	}
+	if err := store.DeleteGitHTTPCredential(ctx, other.ID, "unknown-personal-credential"); err != nil {
+		t.Fatalf("deleting an unknown personal credential should be idempotent: %v", err)
+	}
+	for range 2 {
+		if err := store.DeleteGitHTTPCredential(ctx, other.ID, id); err != nil {
+			t.Fatalf("owner credential deletion or repeat failed: %v", err)
+		}
+	}
+	if after, err := store.ResolveGitHTTPSCheckout(ctx, other.ID, []string{host}); err != nil || len(after.Credentials) != 0 {
+		t.Fatalf("a deleted personal credential still affected Runner checkout: %v", err)
+	}
+	if after, err := store.ResolveGitHTTPSCheckout(ctx, owner.ID, []string{host}); err != nil || after.Credentials[host].Token != token {
+		t.Fatalf("deleting one account's credential removed another account's authorized credential: %v", err)
+	}
 	oldRevision := policy.Revision
 	policy.Addresses = []netip.Addr{netip.MustParseAddr("192.0.2.11")}
 	if err := store.UpdatePlatformGitHTTPSHost(ctx, &policy, oldRevision); err != nil {

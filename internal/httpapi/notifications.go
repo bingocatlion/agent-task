@@ -112,10 +112,26 @@ func canManageNotificationBot(project domain.Project, bot domain.NotificationBot
 	return false
 }
 
+func respondNotificationCatalogUnavailable(c *gin.Context) {
+	c.JSON(http.StatusServiceUnavailable, gin.H{"error": "通知配置暂不可用，请稍后重试", "code": "notification_catalog_unavailable"})
+}
+
+func (h *notificationHandlers) readNotificationBot(c *gin.Context, id, missingMessage string) (domain.NotificationBot, bool) {
+	bot, err := h.notificationCatalog().NotificationBot(id)
+	switch {
+	case errors.Is(err, notificationstore.ErrBotNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": missingMessage})
+	case err != nil:
+		respondNotificationCatalogUnavailable(c)
+	default:
+		return bot, true
+	}
+	return domain.NotificationBot{}, false
+}
+
 func (h *notificationHandlers) find(c *gin.Context, write bool) (domain.NotificationBot, bool) {
-	bot, err := h.notificationCatalog().NotificationBot(c.Param("id"))
-	if err != nil {
-		c.JSON(404, gin.H{"error": "机器人不存在"})
+	bot, ok := h.readNotificationBot(c, c.Param("id"), "机器人不存在")
+	if !ok {
 		return bot, false
 	}
 	if write {
@@ -132,7 +148,7 @@ func (h *notificationHandlers) bots(c *gin.Context) {
 		}
 		bots, err := h.notificationCatalog().NotificationBots(projectID)
 		if err != nil {
-			respond(c, err)
+			respondNotificationCatalogUnavailable(c)
 			return
 		}
 		c.JSON(200, bots)
@@ -874,12 +890,8 @@ func (h *notificationHandlers) deliveryAction(c *gin.Context, confirm bool) {
 		respond(c, err)
 		return
 	}
-	bot, err := h.repo.NotificationBot(item.BotID)
-	if err != nil {
-		c.JSON(404, gin.H{"error": "机器人已删除"})
-		return
-	}
-	if !h.managed(c, bot) {
+	bot, ok := h.readNotificationBot(c, item.BotID, "机器人已删除")
+	if !ok || !h.managed(c, bot) {
 		return
 	}
 	actor := int64(0)

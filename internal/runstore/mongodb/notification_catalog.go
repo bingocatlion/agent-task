@@ -102,6 +102,9 @@ func (r *NotificationsRepo) publicBot(ctx context.Context, doc notificationBotDo
 func (r *NotificationsRepo) NotificationBot(id string) (domain.NotificationBot, error) {
 	return transaction(context.Background(), r.db.Client(), func(ctx context.Context) (domain.NotificationBot, error) {
 		doc, err := r.readBot(ctx, id, false)
+		if errors.Is(err, mongo.ErrNoDocuments) || err == nil && doc.Deleted {
+			return domain.NotificationBot{}, errors.Join(notificationstore.ErrBotNotFound, mongo.ErrNoDocuments)
+		}
 		if err != nil {
 			return domain.NotificationBot{}, err
 		}

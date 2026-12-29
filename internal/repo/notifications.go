@@ -112,6 +112,9 @@ func (r *NotificationsRepo) NotificationBots(projectID string) ([]domain.Notific
 func (r *NotificationsRepo) NotificationBot(id string) (domain.NotificationBot, error) {
 	var row notificationBotRow
 	if err := r.DB.Where("id = ?", id).First(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			err = errors.Join(notificationstore.ErrBotNotFound, err)
+		}
 		return domain.NotificationBot{}, err
 	}
 	bots, err := r.decodeBots([]notificationBotRow{row})

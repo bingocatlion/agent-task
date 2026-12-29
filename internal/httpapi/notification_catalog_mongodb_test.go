@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	executionmongo "agentflow/internal/runstore/mongodb"
 
 	"github.com/gin-gonic/gin"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestMongoNotificationHTTPSetupWorkflowAndPermissions(t *testing.T) {
@@ -126,6 +128,38 @@ func TestMongoNotificationHTTPSetupWorkflowAndPermissions(t *testing.T) {
 		t.Fatalf("project viewer could not inspect stored notifications: %v", err)
 	}
 	check(http.MethodGet, list, nil, outsiderToken, http.StatusForbidden)
+	item := botPath + "/" + bot.ID
+	check(http.MethodPut, botPath+"/missing", map[string]any{}, ownerToken, http.StatusNotFound)
+	t.Run("unreadable_catalog_preserves_configuration", func(t *testing.T) {
+		collection := db.Collection("execution_notification_bots")
+		key := bson.M{"_id": bot.ID}
+		var original struct {
+			Payload []byte `bson:"payload"`
+		}
+		if err := collection.FindOne(ctx, key).Decode(&original); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := collection.UpdateOne(ctx, key, bson.M{"$set": bson.M{"payload": []byte("{")}}); err != nil {
+			t.Fatal(err)
+		}
+		for _, req := range []struct{ method, path string }{
+			{http.MethodGet, list},
+			{http.MethodPut, item},
+			{http.MethodDelete, item},
+		} {
+			body := check(req.method, req.path, map[string]any{}, ownerToken, http.StatusServiceUnavailable)
+			if !bytes.Contains(body, []byte("notification_catalog_unavailable")) || strings.Contains(string(body), "MongoDB") {
+				t.Fatalf("leaked storage details for %s: %s", req.method, body)
+			}
+		}
+		if result, err := collection.UpdateOne(ctx, key, bson.M{"$set": bson.M{"payload": original.Payload}}); err != nil || result.MatchedCount != 1 {
+			t.Fatalf("restore the original MongoDB bot payload: %v", err)
+		}
+		stored, err := notices.NotificationBot(bot.ID)
+		if err != nil || stored.ConfigVersion != bot.ConfigVersion || stored.CredentialVersion != bot.CredentialVersion {
+			t.Fatalf("read errors changed the selected bot configuration: %v", err)
+		}
+	})
 	wf := domain.WorkflowDefinition{
 		ID: "http-notification-workflow", Name: "Notification workflow", ProjectID: projectID, AutoSelectSandbox: true,
 		Notifications: []domain.NotificationBinding{{BotID: bot.ID, Events: []string{"succeeded"}, Scope: "run"}},
@@ -140,7 +174,6 @@ func TestMongoNotificationHTTPSetupWorkflowAndPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	item := botPath + "/" + bot.ID
 	now := time.Now().UTC()
 	binding := domain.BotUserBinding{
 		ID: "fixture-binding", ConfigID: bot.ID, BotID: bot.IdentityScope(), Channel: bot.ChannelKind(),
@@ -182,4 +215,5 @@ func TestMongoNotificationHTTPSetupWorkflowAndPermissions(t *testing.T) {
 	check(http.MethodPut, workflowPath, revised, memberToken, http.StatusBadRequest)
 	check(http.MethodDelete, item, nil, viewerToken, http.StatusForbidden)
 	check(http.MethodDelete, item, nil, ownerToken, http.StatusOK)
+	check(http.MethodPut, item, update, ownerToken, http.StatusNotFound)
 }

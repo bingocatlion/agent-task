@@ -68,9 +68,13 @@ func (h *notificationHandlers) fixedDeliveryAction(c *gin.Context, confirm bool)
 		respond(c, err)
 		return
 	}
-	bot, err := h.catalog.NotificationBot(item.BotID)
-	if err != nil || bot.ProjectID != projectID {
-		c.JSON(http.StatusNotFound, gin.H{"error": "机器人已删除或不属于当前项目"})
+	const missingBot = "机器人已删除或不属于当前项目"
+	bot, ok := h.readNotificationBot(c, item.BotID, missingBot)
+	if !ok {
+		return
+	}
+	if bot.ProjectID != projectID {
+		c.JSON(http.StatusNotFound, gin.H{"error": missingBot})
 		return
 	}
 	if !h.managed(c, bot) {

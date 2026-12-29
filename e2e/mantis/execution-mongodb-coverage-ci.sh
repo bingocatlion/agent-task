@@ -34,6 +34,7 @@ http_package=agentflow/internal/httpapi
 engine_package=agentflow/internal/engine
 http_tests=(
   TestMongoHTTPFixtureCleanupChecksAmbiguousDrop
+  TestMongoNotificationHTTPSetupWorkflowAndPermissions
   TestMongoFixedExecutionTAPDIssues
   TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing
   TestMongoFixedExecutionGateRejection

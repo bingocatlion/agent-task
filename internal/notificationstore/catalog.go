@@ -25,6 +25,7 @@ type Catalog interface {
 }
 
 var (
+	ErrBotNotFound                 = errors.New("notification bot not found")
 	ErrBotConfigChanged            = errors.New("config_changed")
 	ErrBotImmutableField           = errors.New("机器人渠道、项目和应用标识创建后不可修改，请新建配置")
 	ErrBotTenantCandidate          = errors.New("tenant_candidate_mismatch")

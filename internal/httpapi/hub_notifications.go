@@ -35,10 +35,18 @@ func (h *notificationHandlers) hubEvent(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "notification receipt unavailable"})
 		return
 	}
+	const missingBot = "notification bot not found in project"
 	project, ok := h.hubProjects.Project(projectID)
-	bot, err := h.notificationCatalog().NotificationBot(c.Param("id"))
-	if !ok || err != nil || bot.ProjectID != projectID || bot.ID != c.Param("id") {
-		c.JSON(http.StatusNotFound, gin.H{"error": "notification bot not found in project"})
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": missingBot})
+		return
+	}
+	bot, ok := h.readNotificationBot(c, c.Param("id"), missingBot)
+	if !ok {
+		return
+	}
+	if bot.ProjectID != projectID || bot.ID != c.Param("id") {
+		c.JSON(http.StatusNotFound, gin.H{"error": missingBot})
 		return
 	}
 	if !h.isPlatformAdmin(c.Request) && (!project.HasWritableMember(user.ID) || !canManageNotificationBot(project, bot, user.ID)) {

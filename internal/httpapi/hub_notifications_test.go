@@ -140,6 +140,60 @@ func TestHubEventNotice_RequiresAuthorizedBotManager_WhenAuthenticationIsOptiona
 	}
 }
 
+func TestNotificationCatalogReadFailureKeepsHubEventRetryable(t *testing.T) {
+	store, platform, project := hubEventTestPlatform(t)
+	h := platform("hub-catalog-read-failure")
+	const botID = "hub-event-bot"
+	const event = `{"source":"test-hub","project":"agent-work","cursor":7201,"kind":"task_handoff","status":"review"}`
+	headers := map[string]string{"Authorization": "Bearer bridge-token-maintainer"}
+	const botPath = "/api/notification-bots/"
+	eventPath := botPath + botID + "/hub-events?projectId=" + project.ID
+	if missing := doJSON(t, h, http.MethodPut, botPath+"missing", `{}`, headers); missing.Code != http.StatusNotFound {
+		t.Fatalf("missing Bot should return 404, got %d: %s", missing.Code, missing.Body.String())
+	}
+	var original []byte
+	if err := store.DB.Raw("SELECT payload FROM notification_bots WHERE id = ?", botID).Row().Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB.Exec("UPDATE notification_bots SET payload = ? WHERE id = ?", []byte("{"), botID).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, req := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/notification-bots?projectId=" + project.ID, ""},
+		{http.MethodPut, botPath + botID, `{}`},
+		{http.MethodPost, eventPath, event},
+	} {
+		rec := doJSON(t, h, req.method, req.path, req.body, headers)
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "notification_catalog_unavailable") || strings.Contains(rec.Body.String(), "JSON") {
+			t.Fatalf("%s %s did not return an opaque, retryable catalog failure: %d %s", req.method, req.path, rec.Code, rec.Body.String())
+		}
+	}
+	if deliveries, err := store.NotificationDeliveries(project.ID); err != nil || len(deliveries) != 0 {
+		t.Fatalf("catalog failure caused a delivery: count=%d err=%v", len(deliveries), err)
+	}
+	if err := store.DB.Exec("UPDATE notification_bots SET payload = ? WHERE id = ?", original, botID).Error; err != nil {
+		t.Fatal(err)
+	}
+	var firstReceipt string
+	for attempt := range 2 {
+		rec := doJSON(t, h, http.MethodPost, eventPath, event, headers)
+		var receipt struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &receipt); err != nil || rec.Code != http.StatusOK || receipt.ID == "" {
+			t.Fatalf("Hub retry %d failed after restoring the catalog: %d %s", attempt, rec.Code, rec.Body.String())
+		}
+		if attempt == 0 {
+			firstReceipt = receipt.ID
+		} else if receipt.ID != firstReceipt {
+			t.Fatalf("retry created another delivery: %q instead of %q", receipt.ID, firstReceipt)
+		}
+	}
+	if deliveries, err := store.NotificationDeliveries(project.ID); err != nil || len(deliveries) != 1 || deliveries[0].ID != firstReceipt {
+		t.Fatalf("original event did not converge on one delivery: count=%d err=%v", len(deliveries), err)
+	}
+}
+
 type hubNoticeProbe struct {
 	queued, read int
 	err          error

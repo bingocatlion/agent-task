@@ -1,0 +1,54 @@
+name: Mantis selected Runner admin authority
+on:
+  push:
+    branches: [codex/mantis-runner-admin-authority-b4e66677-qa]
+permissions:
+  contents: read
+jobs:
+  chat-authority:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CANDIDATE: b4e66677d555b47c6aae51d3e84a7c1f0b1c4978
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Prepare embedded assets
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify selected Runner writes and preview
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/runner-admin"
+          mkdir -p "$out"
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$CANDIDATE" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$out/provenance.txt"
+          go test -mod=readonly -p=2 -count=2 -timeout=6m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$out/http.cover" ./internal/httpapi \
+            -run '^Test(PersonalRunnerSandboxUsesSelectedRegistry|PlatformRunnerUsesSelectedAdmissionStorage|ExecutionMachinePrivilegedSandboxSettings|PlatformGitSSHHost)' > "$out/http.jsonl" || {
+              jq -rc 'select(.Action=="fail" or (.Action=="output" and (.Output|test("(runner_admission_storage|runner_privileged_sandbox|ssh_host_trust)_test.go:[0-9]+:")))) | {Test,Action,Output}' "$out/http.jsonl" >&2
+              exit 1
+            }
+          jq -es '([.[]|select(.Action=="pass" and .Test=="TestPersonalRunnerSandboxUsesSelectedRegistry")]|length)==2 and
+            ([.[]|select(.Action=="pass" and .Test=="TestPlatformGitSSHHostProbeWithRunner")]|length)==2 and
+            all(.[]; .Action!="fail" and .Action!="skip")' "$out/http.jsonl" >/dev/null
+          (cd "$out"; sha256sum provenance.txt http.cover http.jsonl > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-runner-admin-authority
+          path: ${{ runner.temp }}/runner-admin
+          if-no-files-found: error
+          retention-days: 14

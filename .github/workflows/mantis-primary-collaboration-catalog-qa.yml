@@ -41,17 +41,9 @@ jobs:
           out="$RUNNER_TEMP/collaboration-proof"
           mkdir -p "$out"
           printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$out/provenance.txt"
-          if [[ "$QA_MODE" == focused ]]; then
-            go test -mod=readonly -p=2 -count=1 -json -timeout=5m \
-              -run '^(TestCollaborationUsesSelectedStorage|TestPreparedWorkspaceRequestScopesTerminalGitCredentials|TestExecutionCredentialsRespectSelectedAccountAuthority|TestSpaceRegistrationRoutesLegacyAndRollback|TestSpaceFeatures.*|TestConversationLifecycle|TestAssistantAttachment.*|TestRoom.*|TestRouteInventoryExport)$' \
-              -covermode=set -coverpkg=./internal/httpapi,./internal/engine,./internal/repo \
-              -coverprofile="$out/coverage.out" ./internal/httpapi ./internal/engine > "$out/tests.jsonl"
-            (cd "$out"; sha256sum coverage.out tests.jsonl > SHA256SUMS)
-          else
-            bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$out/relational" "$QA_MODE"
-  grep -Fxq "mode=$QA_MODE-contract" "$out/relational/provenance.txt"
-  jq -e '.verified and (.passed | contains(["TestCollaborationUsesSelectedStorage", "TestCollaborationUsesSelectedMySQL", "TestCollaborationUsesSelectedPostgres"]))' "$out/relational/test-summary.json" >/dev/null
-          fi
+          bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$out/relational" "$QA_MODE"
+          grep -Fxq "mode=$QA_MODE-contract" "$out/relational/provenance.txt"
+          jq -e '.verified and (.passed | contains(["TestCollaborationUsesSelectedStorage", "TestCollaborationUsesSelectedMySQL", "TestCollaborationUsesSelectedPostgres"]))' "$out/relational/test-summary.json" >/dev/null
       - uses: actions/upload-artifact@v7
         if: always()
         with:

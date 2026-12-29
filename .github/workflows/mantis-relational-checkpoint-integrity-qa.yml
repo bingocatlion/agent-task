@@ -1,0 +1,117 @@
+name: Mantis relational checkpoint integrity
+on:
+  push:
+    branches: [codex/mantis-sql-checkpoint-tail-a5e507be-qa]
+permissions:
+  contents: read
+jobs:
+  checkpoint-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CANDIDATE: a5e507bed8a0f03fd656b37f71f58433815a68df
+      PREDECESSOR: 4e7960821914abcdc7ef8221adf2db0733e06d8c
+    services:
+      mysql:
+        image: mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+        env:
+          MYSQL_ROOT_PASSWORD: fixture-root-only
+          MYSQL_DATABASE: mantis_test_checkpoint
+          MYSQL_USER: fixture
+          MYSQL_PASSWORD: fixture-only
+        ports: ['3306/tcp']
+        options: --health-cmd="mysqladmin ping" --health-interval=2s --health-timeout=3s --health-retries=40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: a5e507bed8a0f03fd656b37f71f58433815a68df
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify SQL checkpoint restore on the candidate and predecessor
+        env:
+          MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/checkpoint"
+          work=$(mktemp -d)
+          mkdir -m 700 "$evidence"
+          pg_bin=$(pg_config --bindir)
+          if [[ ! -x "$pg_bin/initdb" ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y postgresql
+            pg_bin=$(pg_config --bindir)
+          fi
+          cleanup() {
+            result=$?
+            if "$pg_bin/pg_ctl" -D "$work/db" status >/dev/null 2>&1; then
+              "$pg_bin/pg_ctl" -D "$work/db" -m fast -w stop >/dev/null || result=1
+            fi
+            if "$pg_bin/pg_ctl" -D "$work/db" status >/dev/null 2>&1; then
+              result=1
+            else
+              rm -rf "$work"
+              printf 'postgres_fixture_stopped=true\n' >"$evidence/cleanup.txt"
+            fi
+            (cd "$evidence"; sha256sum ./*.jsonl ./*.txt ./*.cover >SHA256SUMS) || result=1
+            exit "$result"
+          }
+          trap cleanup EXIT
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = "$PREDECESSOR"
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 -subj /CN=localhost \
+            -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' -keyout "$work/server.key" -out "$work/server.crt" >/dev/null 2>&1
+          chmod 600 "$work/server.key"
+          "$pg_bin/initdb" -D "$work/db" -U fixture --encoding=UTF8 --no-locale --auth=trust >"$work/init.log"
+          port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+          "$pg_bin/pg_ctl" -D "$work/db" -l "$work/postgres.log" -o "-h 127.0.0.1 -p $port -k $work -c ssl=on -c ssl_cert_file=$work/server.crt -c ssl_key_file=$work/server.key" -w start >/dev/null
+          "$pg_bin/createdb" -h "$work" -p "$port" -U fixture mantis_test_checkpoint
+          export MANTIS_EXECUTION_TEST_POSTGRES_WORKSPACE_DSN="postgresql://fixture@127.0.0.1:$port/mantis_test_checkpoint?sslmode=verify-full&sslrootcert=$work/server.crt"
+          export AGENTFLOW_TEST_MYSQL_DSN="fixture:fixture-only@tcp(127.0.0.1:$MYSQL_PORT)/mantis_test_checkpoint?parseTime=true"
+          printf '%s\n%s\n' "$CANDIDATE" "$PREDECESSOR" >"$evidence/provenance.txt"
+          go version >>"$evidence/provenance.txt"
+          test_pattern='^(TestWorkspaceCheckpointChunksAtomicRoundTrip|TestMySQLWorkspaceCheckpointChunks|TestPostgresWorkspaceCheckpointChunks|TestConversationWorkspaceChunkedWorkerTransportRoundTrip|TestConversationWorkspaceSurvivingDirectoryRequiresSavedChecksum)$'
+          if ! go test -mod=readonly -p=2 -count=1 -timeout=6m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$evidence/candidate.cover" ./internal/repo ./internal/engine -run "$test_pattern" >"$evidence/candidate.jsonl"; then
+            jq -rc 'select(.Action=="output" and (.Output|test("test.go:|build failed")))|.Output' "$evidence/candidate.jsonl"
+            exit 1
+          fi
+          file=internal/repo/workspace_checkpoint_chunks.go
+          git show "$PREDECESSOR:$file" >"$file"
+          if go test -mod=readonly -p=2 -count=1 -timeout=6m -json ./internal/repo ./internal/engine \
+            -run '^(TestWorkspaceCheckpointChunksAtomicRoundTrip|TestConversationWorkspaceChunkedWorkerTransportRoundTrip)$' >"$evidence/predecessor.jsonl"; then
+            exit 1
+          fi
+          git restore -- "$file"
+          python3 - "$evidence" <<'PY'
+          import collections, json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          def events(arm):
+              return [json.loads(line) for line in (root / (arm + ".jsonl")).read_text().splitlines()]
+          candidate = events("candidate")
+          required = {
+              "TestWorkspaceCheckpointChunksAtomicRoundTrip", "TestMySQLWorkspaceCheckpointChunks",
+              "TestPostgresWorkspaceCheckpointChunks", "TestConversationWorkspaceChunkedWorkerTransportRoundTrip",
+              "TestConversationWorkspaceSurvivingDirectoryRequiresSavedChecksum",
+          }
+          assert collections.Counter(e["Test"] for e in candidate if e["Action"] == "pass" and e.get("Test")) == {name: 1 for name in required}
+          assert not any(e["Action"] in {"fail", "skip"} for e in candidate)
+          predecessor = events("predecessor")
+          expect = {
+              "TestWorkspaceCheckpointChunksAtomicRoundTrip": "exact final chunk read exposed corrupt archive",
+              "TestConversationWorkspaceChunkedWorkerTransportRoundTrip": "remote restore did not surface the source archive failure",
+          }
+          assert {e["Test"] for e in predecessor if e["Action"] == "fail" and e.get("Test")} == expect.keys()
+          for test, marker in expect.items():
+              assert any(e.get("Test") == test and marker in e.get("Output", "") for e in predecessor), test
+          print(json.dumps({"candidate_pass": sorted(required), "predecessor_failure_reproduced": sorted(expect)}))
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-relational-checkpoint-integrity
+          path: ${{ runner.temp }}/checkpoint/
+          if-no-files-found: error
+          retention-days: 14

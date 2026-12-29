@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 
 if [[ $# -lt 3 || $# -gt 4 || $2 != /* || $3 != /* || ! -f $2 || ! -x $2 || ! -f $3 || ! -x $3 ]]; then
-  printf 'usage: %s evidence-directory /absolute/mantis-execution /absolute/mantis-runner [relay|rework|worker-recovery|git-checkout|git-checkout-chain|insight-boundary|issue-dispatch|issue-calendar|issue-deletion|script-chain|gate-rework|cleanup-recovery|hub-approval|project-auto]\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory /absolute/mantis-execution /absolute/mantis-runner [relay|rework|worker-recovery|git-checkout|git-checkout-chain|insight-boundary|issue-dispatch|issue-calendar|issue-deletion|script-chain|agent-chain|gate-rework|cleanup-recovery|hub-approval|project-auto]\n' "${0##*/}" >&2
   exit 2
 fi
 
@@ -21,6 +21,10 @@ case "$mode" in
   issue-calendar) selector=TestScyllaExecutionBinaryCalendarResumesOriginalScheduledIssue ;;
   issue-deletion) selector=TestScyllaExecutionBinaryDeletesOnlyVerifiedOriginalIssueHistory ;;
   script-chain) selector=TestScyllaNativeChainThroughHTTPAndProductionRunner ;;
+  agent-chain)
+    selector=TestScyllaNativeAgentChainThroughHTTPAndProductionRunner
+    unset MANTIS_EXECUTION_TEST_REAL_CODEX_BIN
+    ;;
   gate-rework) selector=TestScyllaNativeGateReworkThroughHTTPAndProductionRunner ;;
   cleanup-recovery) selector=TestScyllaExecutionBinaryRunnerRecoversCleanupBeforeRelease ;;
   project-auto)
@@ -78,7 +82,7 @@ trap 'exit 143' TERM
 source_sha=$(git rev-parse HEAD)
 { printf '%s\n' "$source_sha"; go version; printf '%s\n' "$SCYLLA_IMAGE"; } >"$evidence/provenance.txt"
 http_coverage=()
-if [[ $mode == script-chain || $mode == gate-rework || $mode == cleanup-recovery || $mode == git-checkout-chain || $mode == hub-approval || $mode == project-auto ]]; then
+if [[ $mode == script-chain || $mode == agent-chain || $mode == gate-rework || $mode == cleanup-recovery || $mode == git-checkout-chain || $mode == hub-approval || $mode == project-auto ]]; then
   http_coverage=(-covermode=set -coverpkg=agentflow/internal/... -coverprofile="$scratch/http.out")
 fi
 if [[ $mode == git-checkout || $mode == insight-boundary || $mode == issue-* || ${#http_coverage[@]} -gt 0 ]]; then
@@ -177,7 +181,7 @@ worker_read_errors = set()
 http_status_mismatches = set()
 run_detail_failures = set()
 http_status = re.compile(r"\breturned (?:HTTP )?([1-5][0-9]{2}), want ([1-5][0-9]{2}):")
-pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_(?:worker|chain|gate_rework|cleanup_recovery)_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test|scylladb_git_checkout_binary_test|scylladb_insights_binary_test|scylladb_execution_(?:approval|family)_binary_test|scylladb_issue_(?:dispatch|calendar|deletion)_binary_test)\.go:(\d+):")
+pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_(?:worker|chain|agent_chain|gate_rework|cleanup_recovery)_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test|scylladb_git_checkout_binary_test|scylladb_insights_binary_test|scylladb_execution_(?:approval|family)_binary_test|scylladb_issue_(?:dispatch|calendar|deletion)_binary_test)\.go:(\d+):")
 checkout_proof = re.compile(r": verified private HTTPS checkout commit=[0-9a-f]+ branch=\S+ authorized_uploads=[1-9][0-9]*\s*$")
 checkout_continuation = re.compile(
     r": protected checkout continued after origin revocation, generation (\d+) to (\d+), "
@@ -334,6 +338,11 @@ files = {
     "script-chain": {
         "agentflow/internal/runstore/scylladb/fixed_native_script.go",
         "agentflow/internal/scyllaworker/service.go",
+    },
+    "agent-chain": {
+        "agentflow/internal/httpapi/fixed_execution_native.go",
+        "agentflow/internal/runstore/scylladb/fixed_native_agent.go",
+        "agentflow/internal/runner/daemon.go",
     },
     "gate-rework": {
         "agentflow/internal/httpapi/fixed_execution_native.go",

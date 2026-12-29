@@ -44,6 +44,14 @@ SCYLLA_CASES = {
             "agentflow/internal/runstore/scylladb/fixed_native_chain.go",
         },
     ),
+    "agent-chain": (
+        "TestScyllaNativeAgentChainThroughHTTPAndProductionRunner",
+        {
+            "agentflow/internal/httpapi/fixed_execution_native.go",
+            "agentflow/internal/runstore/scylladb/fixed_native_agent.go",
+            "agentflow/internal/runner/daemon.go",
+        },
+    ),
     "gate-rework": (
         "TestScyllaNativeGateReworkThroughHTTPAndProductionRunner",
         {"agentflow/internal/httpapi/fixed_execution_native.go", "agentflow/internal/runstore/scylladb/fixed_native_rework.go"},
@@ -143,7 +151,7 @@ def verify_scylla(root, source, version, scenario_names=None):
                        "phase=complete\nfixture_exit=0\ncleanup_exit=0\n")
         summary = json.loads((report / "test-summary.json").read_text(encoding="utf-8"))
         native = json.loads((report / "coverage-summary.json").read_text(encoding="utf-8"))
-        minimum_counter_files = 3 if scenario == "git-checkout-chain" else 4
+        minimum_counter_files = {"agent-chain": 2, "git-checkout-chain": 3}.get(scenario, 4)
         require(summary["scenario"] == scenario and summary["passed"] is True and summary["go_test_exit"] == 0
                 and summary["package_events"] == {"pass": 1} and summary["unexpected_test_count"] == 0
                 and native["scenario"] == scenario and native["native_commands"] == ["agentflow", "agentflow-runner"]

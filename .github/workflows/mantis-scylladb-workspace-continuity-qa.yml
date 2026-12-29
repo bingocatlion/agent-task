@@ -51,7 +51,7 @@ jobs:
           evidence="$RUNNER_TEMP/workspace-continuity"
           mkdir "$evidence"
           result=0
-          scenarios=(script-chain git-checkout-chain gate-rework cleanup-recovery hub-approval project-auto)
+          scenarios=(script-chain agent-chain git-checkout-chain gate-rework cleanup-recovery hub-approval project-auto)
           verify_args=()
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" == codex/mantis-scylla-project-auto-coverage ]]; then
             scenarios=(project-auto)

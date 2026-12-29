@@ -54,9 +54,7 @@ jobs:
           node-version: '22'
       - name: Install the execution SDK WASM toolchain
         run: |
-          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
-          rustup override set 1.98.1
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/install-ci-wasm-toolchain.sh
       - name: Build the embedded chatbot frontend
         run: bash scripts/build-chatbot.sh
       - name: Install PostgreSQL 16 server and client tools

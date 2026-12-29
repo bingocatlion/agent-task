@@ -66,10 +66,14 @@ jobs:
         TestAssistantMessageSendPreference
         TestBusinessDeliveryMetrics
         TestBusinessDomainDeliveryBatchesAndGormColumns
+        TestBotCharsetMySQLMigration
         TestConversationWorkspaceRunsInAnalytics
         TestDeleteIssue
         TestIssueDeletionStatesHistory
         TestMRMergeAnalytics
+        TestMySQLConcurrentAssistantSessionCreation
+        TestMySQLSandboxMigrationAllocatesUnusedIDs
+        TestMySQLSkillBodyMigrationPreflight
         TestProjectCredentialStorageAndRotation
         TestProjectTriggerConfigSingleton
         TestProviderUserCredentials
@@ -110,9 +114,8 @@ jobs:
           node-version: '22'
       - name: Build the embedded web assets for the Execution test binary
         run: |
-          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
-          rustup override set 1.98.1
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
           make mantis-execution-web
@@ -221,6 +224,19 @@ jobs:
           create_fixture_schema mantis_test_execution_application
           initialize_fixture_schema mantis_test_execution_application
           export AGENTFLOW_BUSINESS_REVIEW_MYSQL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          # These contracts recreate historical tables or change a table's
+          # character set. Each gets a newly created database on the fixture.
+          while read -r schema variable; do
+            create_fixture_schema "$schema"
+            set_fixture_dsn "$schema"
+            export "$variable=$AGENTFLOW_TEST_MYSQL_DSN"
+          done <<'FIXTURES'
+          mantis_test_legacy_assistant_concurrency AGENTFLOW_ASSISTANT_CONCURRENCY_TEST_DSN
+          mantis_test_legacy_bot_charset AGENTFLOW_BOT_CHARSET_TEST_DSN
+          mantis_test_legacy_sandbox AGENTFLOW_SANDBOX_MIGRATION_TEST_DSN
+          mantis_test_legacy_skill_body AGENTFLOW_SKILL_MIGRATION_TEST_DSN
+          FIXTURES
+          set_fixture_dsn mantis_test_execution_application
           application_repo_pattern=$(printf '%s' "$APP_REPOSITORY_PLAN" | paste -sd '|')
           run_contracts application-repository "^($application_repo_pattern)$"
 
@@ -323,7 +339,11 @@ jobs:
 
           application = {}
           direct_mysql = {
+              "TestBotCharsetMySQLMigration",
               "TestBusinessDomainDeliveryBatchesAndGormColumns",
+              "TestMySQLConcurrentAssistantSessionCreation",
+              "TestMySQLSandboxMigrationAllocatesUnusedIDs",
+              "TestMySQLSkillBodyMigrationPreflight",
           }
           for name, log, pkg, plan in (
               ("repository", repo_events, "agentflow/internal/repo", "APP_REPOSITORY_PLAN"),

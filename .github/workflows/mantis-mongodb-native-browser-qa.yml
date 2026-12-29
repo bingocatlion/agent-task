@@ -34,9 +34,8 @@ jobs:
           npm --prefix e2e ci --no-audit --no-fund
       - name: Build packaged native Execution, Runner and Hub
         run: |
-          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
-          rustup override set 1.98.1
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
           bash scripts/build-chatbot.sh
           make mantis-execution-web
           go build -mod=readonly -trimpath -p=2 -cover -covermode=set \

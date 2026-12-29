@@ -1425,7 +1425,7 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 ### 4.3 MongoDB Linux 制品的物理 RF3 容量复验
 
-使用 `bb4ca27a` 的未插桩 Linux amd64 Execution 和 Runner。MongoDB 8.0.32 在三台物理机启用 TLS 与多数派写入。四轮使用同一 Runner 和原 Run ID 结算 400 个正式样本，另外结算 24 个预热样本。两轮候选的服务端新建派发 p95 为 67.756 和 66.006 ms，重放 p95 为 13.400 和 16.921 ms。客户端往返另行统计。SSH 连接中断时已保全原始容量样本，故障与恢复在原夹具继续。 [容量复验回执](mantis-mongodb-bb4ca27a-rf3-capacity-retry-receipt.json)
+使用 `bb4ca27a` 的未插桩 Linux amd64 Execution 和 Runner。MongoDB 8.0.32 在三台物理机启用 TLS 与多数派写入。四轮使用同一 Runner 和原 Run ID 结算 400 个正式样本，另外结算 24 个预热样本。两轮候选的服务端新建派发 p95 为 67.756 和 66.006 ms，重放 p95 为 13.400 和 16.921 ms。客户端往返另行统计。SSH 连接中断后恢复原夹具，保留原样本和同一 Writer。Server3 故障后由 Server2 当选。四类操作在少数派时返回结构化 503。恢复后同一 Writer 和真实 Runner 核对 400 个原 Run 并结算 1 个恢复探针。Runner 凭证已撤销，三机隔离夹具和防火墙条目均已复查清理。 [故障恢复回执](mantis-mongodb-bb4ca27a-rf3-recovery-receipt.json) [容量复验回执](mantis-mongodb-bb4ca27a-rf3-capacity-retry-receipt.json)
 
 ### 4.3 MongoDB 主节点切换与多数派恢复
 

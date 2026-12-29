@@ -1425,6 +1425,8 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 ### 4.3 整仓与专项 Go 覆盖复验
 
+`288af976` 的 103 项前置作业通过。整仓 Go 覆盖率独立复算为 84.5754%（145,594 / 172,147）。距 84.8% 门槛还差 387 条。对应 Linux 制品已核验，正式三机负载尚未启动。 [整仓覆盖回执](mantis-platform-go-coverage-52473157767-receipt.json) [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52473157767/job/162349163699)
+
 `5f251c93` 的扩展 Docker 工作区套件通过 27 项。已核对原生与 Docker 的只读 Git 助手凭据隔离、容器清理和主机设置恢复。原始覆盖归档符合 Platform 的当前准入规则。 [完整回执](mantis-expanded-docker-workspace-52478357376-receipt.json) [真实 Docker CI](https://github.com/bingocatlion/agent-task/actions/runs/52478357376)
 
 真实 Docker 专项验证了只读 Git 助手、无 Git 镜像首次使用凭据、旧容器空闲后修复。三项通过并清理容器。相对 Runner 专项去重后新增 24 条命中。已加入 Docker 工作区门禁，等待整套复测。 [专项回执](mantis-docker-git-coverage-52476833589-receipt.json) [CI](https://github.com/bingocatlion/agent-task/actions/runs/52476833589)

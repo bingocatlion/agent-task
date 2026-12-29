@@ -1,0 +1,28 @@
+{
+  "run_id": 52452516779,
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52452516779",
+  "workflow_commit": "0c9d8410b0b7e6c16eff85a973ca46508ac7f210",
+  "source_commit": "5cc1aa56676f2f5b6c1217dc40ee91f70a97c67d",
+  "source_tree": "15385379841f79ada1cbc21676ba42a7d3bb7cb9",
+  "conclusion": "success",
+  "rust": "1.98.1",
+  "wasm_bindgen": "0.2.130",
+  "scope": [
+    "build-chatbot",
+    "mantis-execution-web"
+  ],
+  "architectures": {
+    "x86_64": {
+      "job_id": 162261825328,
+      "artifact_id": 18116642183,
+      "artifact_sha256": "141127a64f172cdb01b53ab593b26c916a76ed418ff1beda42471c183afb78c9",
+      "verified_cli_sha256": "ca4df773020dae87d92b9eadb2b85412bea7a9cf6318ab9999dd119fd9f46931"
+    },
+    "aarch64": {
+      "job_id": 162261825622,
+      "artifact_id": 18116532448,
+      "artifact_sha256": "d695e1ce569358f6063c06f3c633b5f653ccf73d367f107da9c5bda0032b1e1a",
+      "verified_cli_sha256": "cb06762193f62126cf95b6ca811b8976ed2c5250ca2e06e45e33ccab9759de4b"
+    }
+  }
+}

@@ -1425,7 +1425,11 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 ### 4.3 整仓与专项 Go 覆盖复验
 
-`b7c3d215` 的 103 项上游作业均通过。独立复算整仓 Go 覆盖率为 84.4569%，命中 145,276 / 172,012 条，距固定门槛还差 591 条。`b71872ed` 的运行评分、问题归并和 ScyllaDB 启动配置专项通过。相同源码与上一整仓明细逐条对照，可确认新增 101 条命中。本候选的整仓结果待当前集成 CI。 [正式覆盖回执](mantis-platform-go-coverage-52443903414-receipt.json) [专项回执](mantis-sop-storage-focused-52450303050-receipt.json) [当前集成 CI](https://github.com/bingocatlion/agent-task/actions/runs/52451451962)
+`b7c3d215` 的 103 项上游作业均通过。独立复算整仓 Go 覆盖率为 84.4569%，命中 145,276 / 172,012 条，距固定门槛还差 591 条。`b71872ed` 的运行评分、问题归并和 ScyllaDB 启动配置专项通过。相同源码与上一整仓明细逐条对照，可确认新增 101 条命中。该轮核心 CI 的工作区测试夹具缺少账号记录。 [正式覆盖回执](mantis-platform-go-coverage-52443903414-receipt.json) [专项回执](mantis-sop-storage-focused-52450303050-receipt.json) [当前集成 CI](https://github.com/bingocatlion/agent-task/actions/runs/52451451962)
+
+`b71872ed` 的核心 CI 在工作区凭据测试失败。旧夹具只有凭据行，缺少对应账号。`e814ab8c` 补齐账号，复验正在运行。 [原失败作业](https://github.com/bingocatlion/agent-task/actions/runs/52451451962/job/162258302382) [整仓复验](https://github.com/bingocatlion/agent-task/actions/runs/52454784652)
+
+`5cc1aa56` 在 Linux AMD64 和 ARM64 均通过固定 WASM 工具链和内嵌前端构建。已核对两个归档及二进制哈希。 [双架构回执](mantis-pinned-wasm-52452516779-receipt.json) [构建记录](https://github.com/bingocatlion/agent-task/actions/runs/52452516779)
 
 ### 4.3 MongoDB Linux 制品的物理 RF3 容量复验
 
@@ -2083,6 +2087,12 @@ MongoDB 固定执行入口已接通同一报表。报表先按项目查询，在
 ### 2.1 原生需求回迁 Worker 复验
 
 `86613a51` 的真实 MySQL 和 MongoDB 回迁授权专项通过。独立验证读取原 Worker 心跳和此 Worker 身份提交的业务写入。受保护的交接日志拒绝修改，源仍处于停写围栏下。已核对六个阶段、Worker 正常退出和夹具清理。该回执绑定本次专项提交，集成提交仍需通过同一检查。 [回迁授权回执](mantis-mongodb-native-issue-authorize-52448815455-receipt.json)
+
+### 2.1 协作群和空间的关系库选型
+
+`9ac7219d` 将协作群和空间接到同一关系库。项目权限、成员资料、需求、运行投影、消息和产物使用选定数据库。混合账号、令牌或执行存储配置会返回 503。SQLite、MySQL 与 PostgreSQL 的同 ID 隔离回归已安排到专项 CI。 [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52456233689)
+
+`86613a51` 的 ScyllaDB 原生回迁三项专项通过。已核对真实运行进程、旧版和历史报表、回滚及夹具清理。 [专项回执](mantis-scylla-native-return-52448815693-receipt.json) [回迁 CI](https://github.com/bingocatlion/agent-task/actions/runs/52448815693)
 
 ### 2.1 Git SSH 密钥、Runner 凭据和后台澄清
 

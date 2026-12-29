@@ -1,0 +1,151 @@
+{
+  "source_commit": "86613a51d8691f975213bb9183110813667b4122",
+  "run_id": 52448815693,
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52448815693",
+  "conclusion": "success",
+  "platform": "linux/arm64",
+  "profiles": {
+    "legacy-and-report-history": {
+      "artifact_id": 18115789885,
+      "artifact_sha256": "bead71a06cc9bb1238ccdcb11c88b6b06e7e60bf1c32511b642b84eb02e868b7",
+      "job_id": 162249596991,
+      "verdicts": [
+        {
+          "test": "TestMySQLScyllaReverseNativeIssueDispatch",
+          "checks": {
+            "runner_http": true,
+            "cutover_authority": true,
+            "cutover_overgrant": true,
+            "cutover_restart": true
+          },
+          "cleanup_receipts": [
+            "owned_mysql_containers_remaining=0",
+            "owned_mysql_networks_remaining=0",
+            "scylla_cleanup=0",
+            "test_exit=0 harness_exit=0 cleanup_exit=0"
+          ],
+          "cleanup_files": [],
+          "runtime_phases": []
+        },
+        {
+          "test": "TestMySQLScyllaIssueDispatchReportHistory",
+          "checks": {
+            "historical_insight": true,
+            "same_runner": true,
+            "ordinary_runtime": true,
+            "report_directory": true,
+            "report_scope": true,
+            "insight": true,
+            "family_plan": true,
+            "family_runtime": true,
+            "family_return_plan": true,
+            "family_return_archive": true,
+            "family_mysql_projection": true,
+            "native_report": true,
+            "scoped_run_census": true,
+            "original_runs": true,
+            "mixed_insight": true,
+            "business_report": true
+          },
+          "cleanup_receipts": [
+            "owned_mysql_containers_remaining=0",
+            "owned_mysql_networks_remaining=0",
+            "scylla_cleanup=0",
+            "test_exit=0 harness_exit=0 cleanup_exit=0"
+          ],
+          "cleanup_files": [
+            "cancelled-unclaimed-cleanup.log",
+            "report-history-cleanup.log",
+            "report-history-v2-cleanup.log",
+            "reverse-rows-changed-prior-task-cleanup.log",
+            "reverse-rows-settled-cleanup.log",
+            "reverse-rows-shell-chain-cleanup.log",
+            "reverse-rows-unsettled-cleanup.log",
+            "reverse-rows-wrong-index-cleanup.log"
+          ],
+          "runtime_phases": []
+        }
+      ]
+    },
+    "live-processes": {
+      "artifact_id": 18114683623,
+      "artifact_sha256": "16c77a53d470f05f64502e157c6253760a4ea1eae9ff4069afa153a35b856d30",
+      "job_id": 162249596630,
+      "verdicts": [
+        {
+          "test": "TestMySQLScyllaIssueDispatchReportHistory",
+          "checks": {
+            "native_family": true,
+            "native_deletion": true,
+            "source_fence": true,
+            "combined_authority": true,
+            "ordinary_runner_history": true,
+            "family_readback": true,
+            "retained_history": true,
+            "runtime_authority": true,
+            "runtime_processes": true
+          },
+          "cleanup_receipts": [
+            "owned_mysql_containers_remaining=0",
+            "owned_mysql_networks_remaining=0",
+            "scylla_cleanup=0",
+            "test_exit=0 harness_exit=0 cleanup_exit=0"
+          ],
+          "cleanup_files": [],
+          "runtime_phases": [
+            "wrong-role-refused",
+            "api-start",
+            "api-listening",
+            "worker-start",
+            "worker-listening",
+            "historical-parent-readable",
+            "historical-family-readable",
+            "runner-code-issued",
+            "runner-enrolled",
+            "dispatch-created",
+            "approval-committed",
+            "checkpoint-and-cleanup-verified",
+            "api-start",
+            "api-listening",
+            "worker-start",
+            "worker-listening",
+            "historical-parent-readable",
+            "dispatch-created",
+            "approval-committed",
+            "checkpoint-and-cleanup-verified",
+            "historical-parent-readable"
+          ]
+        }
+      ]
+    },
+    "rollback": {
+      "artifact_id": 18114344135,
+      "artifact_sha256": "a647a8bbeddc9e615fc499b82330fcf0e10dd764f59e8760c2f4c212d09f745d",
+      "job_id": 162249597066,
+      "verdicts": [
+        {
+          "test": "TestMySQLScyllaIssueDispatchReportHistory",
+          "checks": {
+            "native_family": true,
+            "native_deletion": true,
+            "source_fence": true,
+            "combined_authority": true,
+            "ordinary_runner_history": true,
+            "family_readback": true,
+            "retained_history": true,
+            "protected_rollback": true,
+            "archive_abort": true
+          },
+          "cleanup_receipts": [
+            "owned_mysql_containers_remaining=0",
+            "owned_mysql_networks_remaining=0",
+            "scylla_cleanup=0",
+            "test_exit=0 harness_exit=0 cleanup_exit=0"
+          ],
+          "cleanup_files": [],
+          "runtime_phases": []
+        }
+      ]
+    }
+  }
+}

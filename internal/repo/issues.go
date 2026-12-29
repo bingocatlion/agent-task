@@ -504,13 +504,9 @@ func (r *IssuesRepo) prepareIssueForSaveFrom(v, old domain.Issue, exists, fromSy
 		return v, err
 	}
 	if !exists && v.Number == 0 {
-		var maxNumber sql.NullInt64
-		if err := r.DB.Raw(`SELECT MAX(number) FROM issues WHERE project_id=?`, v.ProjectID).Scan(&maxNumber).Error; err != nil {
+		v.Number, err = nextIssueNumber(r.DB, v.ProjectID)
+		if err != nil {
 			return v, err
-		}
-		v.Number = 1
-		if maxNumber.Valid {
-			v.Number = int(maxNumber.Int64) + 1
 		}
 	}
 	if v.AssigneeUserID == 0 {
@@ -522,6 +518,14 @@ func (r *IssuesRepo) prepareIssueForSaveFrom(v, old domain.Issue, exists, fromSy
 		issuestore.BindDefaultWorkflow(&v, r.projectWorkflowID(v.ProjectID), r.projectIssueWorkflowID(v.ProjectID))
 	}
 	return v, nil
+}
+
+func nextIssueNumber(db *gorm.DB, projectID string) (int, error) {
+	var maxNumber sql.NullInt64
+	if err := db.Raw(`SELECT MAX(number) FROM issues WHERE project_id=?`, projectID).Scan(&maxNumber).Error; err != nil {
+		return 0, err
+	}
+	return int(maxNumber.Int64) + 1, nil
 }
 
 func issueValues(v domain.Issue) map[string]any {
@@ -579,11 +583,15 @@ func (r *IssuesRepo) projectWorkflowID(projectID string) string {
 }
 
 func (r *IssuesRepo) projectIssueWorkflowID(projectID string) string {
+	return projectIssueWorkflowIDIn(r.DB, projectID)
+}
+
+func projectIssueWorkflowIDIn(db *gorm.DB, projectID string) string {
 	id := ProjectIssueWorkflowID(projectID)
 	if id == "" {
 		return ""
 	}
-	if _, ok := payloadOne[domain.WorkflowDefinition](r.DB, "workflows", id); ok {
+	if _, ok := payloadOne[domain.WorkflowDefinition](db, "workflows", id); ok {
 		return id
 	}
 	return ""

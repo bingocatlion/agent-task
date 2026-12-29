@@ -76,11 +76,28 @@ func TestSpaceRegistrationRoutesLegacyAndRollback(t *testing.T) {
 	create := map[string]any{"projectId": project.ID, "title": "Registered", "issueId": issue.ID}
 	execSQL(`CREATE TRIGGER registration_note_failure BEFORE INSERT ON chat_messages
 		BEGIN SELECT RAISE(FAIL, 'forced registration milestone failure'); END`)
+	createRequirement := map[string]any{"title": "Atomic requirement", "priority": "high"}
+	issueCount := len(f.s.Issues())
+	request(http.MethodPost, base+"/requirement", createRequirement, http.StatusInternalServerError)
+	if view := read(); view.Requirement != nil || len(f.s.Issues()) != issueCount || len(f.s.Messages(legacy.ID, 20)) != 0 {
+		t.Fatalf("failed requirement left persisted changes: %+v", view)
+	}
 	request(http.MethodPost, "/api/spaces", create, http.StatusInternalServerError)
 	if rooms := f.s.Rooms(project.ID); len(rooms) != 1 {
 		t.Fatalf("registration failure orphaned a room: %+v", rooms)
 	}
 	execSQL("DROP TRIGGER registration_note_failure")
+	var linked spaceView
+	if err := json.Unmarshal(request(http.MethodPost, base+"/requirement", createRequirement, http.StatusCreated), &linked); err != nil {
+		t.Fatal(err)
+	}
+	if linked.Requirement == nil || linked.Requirement.Title != "Atomic requirement" || len(f.s.Issues()) != issueCount+1 {
+		t.Fatalf("requirement retry failed to commit exactly one issue: %+v", linked)
+	}
+	if notes := f.s.Messages(legacy.ID, 20); len(notes) != 1 || notes[0].IssueID != linked.Requirement.ID || notes[0].IssueNumber != linked.Requirement.Number {
+		t.Fatalf("requirement retry did not commit one matching milestone: %+v", notes)
+	}
+	request(http.MethodPost, base+"/requirement", createRequirement, http.StatusConflict)
 	var registered, reused spaceView
 	if err := json.Unmarshal(request(http.MethodPost, "/api/spaces", create, http.StatusCreated), &registered); err != nil {
 		t.Fatal(err)

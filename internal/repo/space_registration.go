@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
+	"agentflow/internal/projectstore"
 	"agentflow/internal/spacestore"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -281,13 +283,7 @@ func (r *SpacesRepo) ChangeSpace(ctx context.Context, projectID, roomID string, 
 			}
 		}
 		now := time.Now().UTC()
-		space.UpdatedAt, room.UpdatedAt = now, now
-		if err := upsert(tx, "requirement_spaces", map[string]any{"id": space.ID, "project_id": space.ProjectID,
-			"issue_id": space.IssueID, "payload": mustJSON(space), "created_at": timePtr(space.CreatedAt), "updated_at": timePtr(now)}); err != nil {
-			return err
-		}
-		if err := tx.Model(&chatRoomRow{}).Where("id = ?", room.ID).
-			Updates(map[string]any{"name": room.Name, "payload": mustJSON(room), "updated_at": timePtr(now)}).Error; err != nil {
+		if err := saveSpaceMetadata(tx, &room, &space, now); err != nil {
 			return err
 		}
 		if change.Milestone != nil {
@@ -295,6 +291,87 @@ func (r *SpacesRepo) ChangeSpace(ctx context.Context, projectID, roomID string, 
 		}
 		return nil
 	})
+	if err != nil {
+		return domain.ChatRoom{}, domain.RequirementSpace{}, spaceRegistrationError(err)
+	}
+	return room, space, nil
+}
+
+func saveSpaceMetadata(tx *gorm.DB, room *domain.ChatRoom, space *domain.RequirementSpace, now time.Time) error {
+	space.UpdatedAt, room.UpdatedAt = now, now
+	if err := upsert(tx, "requirement_spaces", map[string]any{"id": space.ID, "project_id": space.ProjectID,
+		"issue_id": space.IssueID, "payload": mustJSON(space), "created_at": timePtr(space.CreatedAt), "updated_at": timePtr(now)}); err != nil {
+		return err
+	}
+	return tx.Model(&chatRoomRow{}).Where("id = ?", room.ID).
+		Updates(map[string]any{"name": room.Name, "payload": mustJSON(room), "updated_at": timePtr(now)}).Error
+}
+
+func (r *SpacesRepo) CreateSpaceRequirement(ctx context.Context, projectID, roomID string, input spacestore.RequirementCreation) (domain.ChatRoom, domain.RequirementSpace, error) {
+	var room domain.ChatRoom
+	var space domain.RequirementSpace
+	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Project first, then room, matching the registration lock order.
+		project, err := r.registrationProject(r.locking(tx), projectID)
+		if err != nil {
+			return err
+		}
+		if project.ArchivedAt != nil {
+			return projectstore.ErrProjectArchived
+		}
+		if !input.Unrestricted && (project.OwnerID > 0 || len(project.Members) > 0) && !project.HasWritableMember(input.ActorID) {
+			return spacestore.ErrWriteAccess
+		}
+		room, err = projectCollaborationRoom(r.locking(tx), roomID, projectID)
+		if err != nil {
+			return err
+		}
+		space, err = spaceForRoom(tx, room)
+		if err != nil {
+			return err
+		}
+		if space.IssueID != input.ExpectedIssueID {
+			return spacestore.ErrIssueChanged
+		}
+		if space.IssueID != "" {
+			_, err := registeredIssue(r.locking(tx), projectID, space.IssueID)
+			if err == nil {
+				return spacestore.ErrIssueChanged
+			}
+			if !errors.Is(err, spacestore.ErrIssue) {
+				return err
+			}
+		}
+
+		now := time.Now().UTC()
+		issue := domain.Issue{ID: input.ID, ProjectID: projectID, Title: input.Title, Description: input.Description,
+			Status: "todo", Priority: input.Priority, Kind: "issue", Source: "local", AssigneeUserID: input.ActorID}
+		if issue.AssigneeUserID <= 0 {
+			issue.AssigneeUserID = project.OwnerID
+		}
+		issue.AppendOperation(domain.IssueOperation{Actor: input.ActorName, ActorUserID: input.ActorID,
+			Action: "create", Detail: "从会话「" + room.Name + "」建需求"})
+		issue, err = issuestore.PrepareIssueForSave(issue, domain.Issue{}, false, false, now)
+		if err != nil {
+			return err
+		}
+		issue.Number, err = nextIssueNumber(tx, projectID)
+		if err != nil {
+			return err
+		}
+		issuestore.BindDefaultWorkflow(&issue, project.WorkflowID, projectIssueWorkflowIDIn(tx, projectID))
+		if err := tx.Table("issues").Create(issueValues(issue)).Error; err != nil {
+			return err
+		}
+		space.IssueID = issue.ID
+		if err := saveSpaceMetadata(tx, &room, &space, now); err != nil {
+			return err
+		}
+		note := domain.ChatMessage{ID: input.MilestoneID, UserID: input.ActorID, Author: input.ActorName,
+			Kind: domain.ChatKindMilestone, IssueID: issue.ID, IssueTitle: issue.Title, IssueNumber: issue.Number,
+			Body: fmt.Sprintf("建了需求 #%d「%s」", issue.Number, issue.Title)}
+		return insertSpaceNote(tx, room.ID, note, now)
+	}, r.admissionTxOptions()...)
 	if err != nil {
 		return domain.ChatRoom{}, domain.RequirementSpace{}, spaceRegistrationError(err)
 	}

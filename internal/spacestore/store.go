@@ -15,6 +15,7 @@ var (
 	ErrIssue        = errors.New("需求不存在或不属于这个项目")
 	ErrMember       = errors.New("只能邀请项目成员，请先把 TA 加入项目")
 	ErrIssueChanged = errors.New("会话关联的需求已变更，请刷新后重试")
+	ErrWriteAccess  = errors.New("当前账号没有该项目的会话写入权限")
 )
 
 type Registration struct {
@@ -41,6 +42,14 @@ type Change struct {
 	LinkIfEmpty     bool
 	LaneInputs      map[string][]domain.ArtifactRef
 	Milestone       *domain.ChatMessage
+}
+
+type RequirementCreation struct {
+	ID, Title, Description, Priority string
+	ExpectedIssueID, MilestoneID     string
+	ActorID                          int64
+	ActorName                        string
+	Unrestricted                     bool
 }
 
 // RoomSignal summarizes the work in a room's timeline.
@@ -71,6 +80,9 @@ type Store interface {
 	SpaceForRoom(ctx context.Context, room domain.ChatRoom) (domain.RequirementSpace, error)
 	RegisterSpace(ctx context.Context, registration Registration) (RegisteredSpace, error)
 	ChangeSpace(ctx context.Context, projectID, roomID string, change Change) (domain.ChatRoom, domain.RequirementSpace, error)
+	// CreateSpaceRequirement commits the new issue, room link and milestone
+	// together, and rechecks the expected link and project write access.
+	CreateSpaceRequirement(ctx context.Context, projectID, roomID string, input RequirementCreation) (domain.ChatRoom, domain.RequirementSpace, error)
 	ListSpaceMembers(ctx context.Context, roomID string) ([]domain.SpaceMember, error)
 	SetSpaceMember(ctx context.Context, projectID string, member domain.SpaceMember, invite *domain.ChatMessage) error
 	RemoveSpaceMember(ctx context.Context, projectID, roomID string, userID int64) error

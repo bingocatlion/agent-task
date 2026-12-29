@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/projectstore"
 	"agentflow/internal/spacestore"
 	"agentflow/internal/spacetimelinestore"
 
@@ -94,6 +95,10 @@ func respondSpaceRegistrationError(c *gin.Context, err error, missing string) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 	case errors.Is(err, spacestore.ErrIssueChanged):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, spacestore.ErrWriteAccess):
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+	case errors.Is(err, projectstore.ErrProjectArchived):
+		respond(c, err)
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": spaceRegistrationFailure})
 	}
@@ -423,37 +428,16 @@ func (h *spacesHandlers) requirement(c *gin.Context) {
 		return
 	}
 	userID, author := h.rooms.roomActor(c)
-	issue, err := h.createIssue(room, req.Title, req.Description, req.Priority, userID, author)
-	if err != nil {
-		respond(c, err)
-		return
-	}
-	note := domain.ChatMessage{ID: newChatID("msg"), UserID: userID, Author: author, Kind: domain.ChatKindMilestone,
-		IssueID: issue.ID, IssueNumber: issue.Number, IssueTitle: issue.Title,
-		Body: fmt.Sprintf("建了需求 #%d「%s」", issue.Number, issue.Title)}
-	room, space, err = h.spaceStorage().ChangeSpace(c.Request.Context(), room.ProjectID, room.ID,
-		spacestore.Change{IssueID: issue.ID, ExpectedIssueID: &space.IssueID, Milestone: &note})
+	_, authenticated := h.requestUser(c.Request, true)
+	room, space, err := h.spaceStorage().CreateSpaceRequirement(c.Request.Context(), room.ProjectID, room.ID,
+		spacestore.RequirementCreation{ID: newChatID("iss"), Title: req.Title, Description: req.Description, Priority: req.Priority,
+			ExpectedIssueID: space.IssueID, MilestoneID: newChatID("msg"), ActorID: userID, ActorName: author,
+			Unrestricted: h.isPlatformAdmin(c.Request) || (!authenticated && !authRequired())})
 	if err != nil {
 		respondSpaceRegistrationError(c, err, "会话不存在")
 		return
 	}
 	h.respondSpaceView(c, room, space, http.StatusCreated, view)
-}
-
-func (h *spacesHandlers) createIssue(room domain.ChatRoom, title, description, priority string, userID int64, author string) (domain.Issue, error) {
-	issue := domain.Issue{
-		ID: newChatID("iss"), ProjectID: room.ProjectID, Title: title, Description: description,
-		Status: "todo", Priority: priority, Kind: "issue", Source: "local",
-	}
-	if userID > 0 {
-		issue.AssigneeUserID = userID
-	}
-	issue.AppendOperation(domain.IssueOperation{Actor: author, ActorUserID: userID, Action: "create", Detail: "从会话「" + room.Name + "」建需求"})
-	if err := h.issueStorage().PutIssue(issue); err != nil {
-		return issue, err
-	}
-	stored, _ := h.issueStorage().Issue(issue.ID)
-	return stored, nil
 }
 
 func (h *spacesHandlers) members(c *gin.Context) {

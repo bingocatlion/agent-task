@@ -375,8 +375,9 @@ func TestSpaceFeaturesArtifactsRawAndPublishing(t *testing.T) {
 	if _, err := closedSpaces.post(t.Context(), room, domain.ChatMessage{Kind: domain.ChatKindText, Body: "x"}); err == nil {
 		t.Error("post on closed store succeeded")
 	}
-	if _, err := closedSpaces.createIssue(room, "title", "description", "medium", 0, "actor"); err == nil {
-		t.Error("createIssue on closed store succeeded")
+	if _, _, err := closedSpaces.spaceStorage().CreateSpaceRequirement(t.Context(), room.ProjectID, room.ID,
+		spacestore.RequirementCreation{ID: "closed-requirement", MilestoneID: "closed-milestone", Title: "title", ActorName: "actor"}); err == nil {
+		t.Error("CreateSpaceRequirement on closed store succeeded")
 	}
 	c, rec := cvBMiscContext(http.MethodPost, "/direct")
 	closedSpaces.writeArtifact(c, room, domain.SpaceArtifact{ID: "closed-art", SpaceID: room.ID},

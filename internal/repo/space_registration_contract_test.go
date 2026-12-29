@@ -206,4 +206,75 @@ func testSpaceRegistrationContract(t *testing.T, open func() (*Store, error)) {
 	if _, err := observer.SpaceAttachmentMessage(ctx, legacy.ID, attachmentID); !errors.Is(err, spacestore.ErrNotFound) {
 		t.Fatalf("cross-room attachment error = %v", err)
 	}
+
+	t.Run("atomic requirement creation", func(t *testing.T) {
+		input := spacestore.RequirementCreation{ID: "registration-create-requirement", Title: "From a legacy room",
+			Priority: "high", ActorID: owner, ActorName: "Owner", MilestoneID: existing.ID}
+		readUnlinked := func() {
+			t.Helper()
+			stored, err := observer.SpaceForRoom(ctx, renamed)
+			if err != nil || stored.IssueID != "" || !stored.UpdatedAt.Equal(materialized.UpdatedAt) {
+				t.Fatalf("rejected creation changed space state: %+v, %v", stored, err)
+			}
+			if _, found := peer.Issue(input.ID); found {
+				t.Fatal("rejected creation left an issue")
+			}
+		}
+		viewer := input
+		viewer.ActorID = invitedMember
+		if _, _, err := primary.CreateSpaceRequirement(ctx, projectID, legacy.ID, viewer); !errors.Is(err, spacestore.ErrWriteAccess) {
+			t.Fatalf("viewer write error = %v", err)
+		}
+		if _, _, err := primary.CreateSpaceRequirement(ctx, projectID, "registration-missing-room", input); !errors.Is(err, spacestore.ErrNotFound) {
+			t.Fatalf("missing room error = %v", err)
+		}
+		if _, _, err := primary.CreateSpaceRequirement(ctx, projectID, legacy.ID, input); err == nil {
+			t.Fatal("creation with an occupied milestone key succeeded")
+		}
+		readUnlinked()
+
+		input.MilestoneID = "registration-first-requirement-note"
+		competitor := input
+		competitor.ID, competitor.MilestoneID = "registration-competing-requirement", "registration-second-requirement-note"
+		type creation struct {
+			id  string
+			err error
+		}
+		ready, result := make(chan struct{}), make(chan creation, 2)
+		for _, work := range []struct {
+			store spacestore.Store
+			input spacestore.RequirementCreation
+		}{{primary, input}, {observer, competitor}} {
+			go func() {
+				<-ready
+				_, _, err := work.store.CreateSpaceRequirement(ctx, projectID, legacy.ID, work.input)
+				result <- creation{id: work.input.ID, err: err}
+			}()
+		}
+		close(ready)
+		one, two := <-result, <-result
+		if one.err != nil {
+			one, two = two, one
+		}
+		if one.err != nil || !errors.Is(two.err, spacestore.ErrIssueChanged) {
+			t.Fatalf("concurrent creation outcomes: %+v and %+v", one, two)
+		}
+		if _, found := first.Issue(two.id); found {
+			t.Fatal("losing creation left an issue")
+		}
+		createdIssue, found := peer.Issue(one.id)
+		linked, err := observer.SpaceForRoom(ctx, renamed)
+		if !found || err != nil || linked.IssueID != one.id || createdIssue.Number <= 0 || createdIssue.AssigneeUserID != owner ||
+			len(createdIssue.Operations) != 1 || createdIssue.Operations[0].ActorUserID != owner {
+			t.Fatalf("issue, audit and link did not commit together: %+v / %+v / %v", createdIssue, linked, err)
+		}
+		if notes := first.Messages(legacy.ID, 10); len(notes) != 2 || notes[1].IssueID != one.id ||
+			notes[1].IssueNumber != createdIssue.Number || notes[1].Kind != domain.ChatKindMilestone {
+			t.Fatalf("unexpected requirement milestone: %+v", notes)
+		}
+		input.ID, input.ExpectedIssueID = "registration-would-replace-current", one.id
+		if _, _, err := primary.CreateSpaceRequirement(ctx, projectID, legacy.ID, input); !errors.Is(err, spacestore.ErrIssueChanged) {
+			t.Fatalf("existing requirement replacement error = %v", err)
+		}
+	})
 }

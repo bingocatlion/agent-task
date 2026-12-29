@@ -69,6 +69,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 	cfg.Username, cfg.Password = auditorRole, auditorPassword
 	openReader := func(phase string) *gocql.Session {
 		t.Helper()
+		t.Logf("SCYLLA_CUTOVER_OBSERVER phase=%s state=connecting", phase)
 		reader, err := scylladb.OpenConnection(ctx, cfg)
 		if err != nil {
 			reason := "connection"
@@ -77,6 +78,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			}
 			t.Fatalf("cutover observer failed phase=%s reason=%s", phase, reason)
 		}
+		t.Logf("SCYLLA_CUTOVER_OBSERVER phase=%s state=connected", phase)
 		return reader
 	}
 	reader := openReader("initial")

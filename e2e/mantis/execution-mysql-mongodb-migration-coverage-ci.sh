@@ -554,6 +554,12 @@ reverse_seal_refusal = re.compile(
     r"(majority|primary|drain|runtime|account|catalog|mysql_fence|source_proof|handoff|snapshot|database|deadline|interrupted|output|other)\s*"
 )
 worker_witnesses = family_witnesses = family_stage_witnesses = family_return_witnesses = 0
+reverse_worker_phases = []
+reverse_worker_phase = re.compile(
+    r"\s*execution_migration_mongodb_reverse_(?:stage|handoff)_test\.go:\d+: REVERSE_WORKER_PHASE "
+    r"(process-started|heartbeat-persisted|exited-before-heartbeat|heartbeat-context-ended|"
+    r"runtime-account-verified|committed-write-read-back|journal-and-source-fences-verified|process-stopped)\s*"
+)
 family_handoff_preflight_witnesses = 0
 native_family_return_witnesses = 0
 native_family_mysql_readbacks = 0
@@ -668,6 +674,8 @@ with (directory / "test.jsonl").open() as stream:
                 reverse_seal_refusals.append(match[1])
             if re.fullmatch(r"\s*execution_migration_mongodb_reverse_(?:stage|handoff)_test\.go:\d+: mongo_reverse_guarded_worker_handoff=verified\s*", output):
                 worker_witnesses += 1
+            if reverse_handoff and (match := reverse_worker_phase.fullmatch(output)):
+                reverse_worker_phases.append(match[1])
             if re.fullmatch(r"\s*execution_migration_mysql_mongodb_test\.go:\d+: mongo_forward_settled_family=refused_without_writes\s*", output):
                 family_witnesses += 1
             if re.fullmatch(r"\s*execution_migration_mysql_mongodb(?:_settled_family)?_test\.go:\d+: mongo_forward_settled_family=staged_verified_replayed\s*", output):
@@ -1097,7 +1105,8 @@ if reverse_stage in {"native-issue-dispatch", "mr-original-delivery"}:
 if reverse_stage == "mr-original-delivery":
     summary["cli_functions"] = cli_functions
 if reverse_handoff:
-    summary.update(handoff_mode=reverse_handoff, guarded_worker_witnesses=worker_witnesses)
+    summary.update(handoff_mode=reverse_handoff, guarded_worker_witnesses=worker_witnesses,
+                   reverse_worker_phases=reverse_worker_phases)
 if family_return:
     summary["offline_settled_family_return_verified_and_replayed"] = family_return_witnesses == 1
     summary["settled_family_handoff_preflight_without_authorization"] = family_handoff_preflight_witnesses == 1

@@ -474,6 +474,7 @@ func runMySQLReverseCandidateWorker(t *testing.T, ctx context.Context, worker *e
 	if err := worker.Start(); err != nil {
 		t.Fatalf("start native mantis-execution Worker: %v", err)
 	}
+	t.Log("REVERSE_WORKER_PHASE process-started")
 	done := make(chan error, 1)
 	go func() { done <- worker.Wait() }()
 	finished := false
@@ -495,13 +496,16 @@ func runMySQLReverseCandidateWorker(t *testing.T, ctx context.Context, worker *e
 			t.Fatalf("inspect candidate Worker heartbeat: %v", err)
 		}
 		if ready {
+			t.Log("REVERSE_WORKER_PHASE heartbeat-persisted")
 			break
 		}
 		select {
 		case err := <-done:
 			finished = true
+			t.Log("REVERSE_WORKER_PHASE exited-before-heartbeat")
 			t.Fatalf("native mantis-execution Worker exited before persisting its heartbeat: %v %s", err, sanitizeOutput(output.Bytes()))
 		case <-ctx.Done():
+			t.Log("REVERSE_WORKER_PHASE heartbeat-context-ended")
 			t.Fatal("native mantis-execution Worker did not persist its heartbeat in time")
 		case <-timer.C:
 		}
@@ -514,6 +518,7 @@ func runMySQLReverseCandidateWorker(t *testing.T, ctx context.Context, worker *e
 		user != handoffFixtureRuntime || uuid != fixture.binding.ServerUUID || database != fixture.binding.Database {
 		t.Fatal("candidate business write login does not match the authorized runtime and server identity")
 	}
+	t.Log("REVERSE_WORKER_PHASE runtime-account-verified")
 	const written = "MySQL candidate runtime write after authorized handoff"
 	result, err := runtime.ExecContext(ctx, "UPDATE projects SET name = ? WHERE id = ?", written, projectID)
 	if err != nil {
@@ -526,6 +531,7 @@ func runMySQLReverseCandidateWorker(t *testing.T, ctx context.Context, worker *e
 	if err := fixture.admin.QueryRowContext(ctx, "SELECT name FROM projects WHERE id = ?", projectID).Scan(&observed); err != nil || observed != written {
 		t.Fatalf("independent MySQL connection did not observe the authorized runtime write: %v", err)
 	}
+	t.Log("REVERSE_WORKER_PHASE committed-write-read-back")
 	if _, err := runtime.ExecContext(ctx, "UPDATE "+quoteReverseCandidateFixtureName(journal)+" SET receipt = receipt WHERE slot = 1"); err == nil {
 		t.Fatal("candidate runtime could edit the immutable handoff journal")
 	} else {
@@ -535,6 +541,7 @@ func runMySQLReverseCandidateWorker(t *testing.T, ctx context.Context, worker *e
 		}
 	}
 	assertSourcesFenced()
+	t.Log("REVERSE_WORKER_PHASE journal-and-source-fences-verified")
 	if err := worker.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("stop native candidate Worker: %v", err)
 	}
@@ -543,4 +550,5 @@ func runMySQLReverseCandidateWorker(t *testing.T, ctx context.Context, worker *e
 	if err != nil {
 		t.Fatalf("native candidate Worker did not shut down cleanly: %v %s", err, sanitizeOutput(output.Bytes()))
 	}
+	t.Log("REVERSE_WORKER_PHASE process-stopped")
 }

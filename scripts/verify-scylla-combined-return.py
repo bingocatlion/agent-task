@@ -43,6 +43,12 @@ PROGRESS = {
     "retained_rows": COMMON["retained_history"],
 }
 FIXTURE_LOCATIONS = re.compile(r"^\s*(execution_[a-z_]+_test\.go:[1-9][0-9]*):", re.M)
+OBSERVER_PHASES = re.compile(
+    r"^[ \t]*execution_[a-z_]+_test\.go:[1-9][0-9]*: SCYLLA_CUTOVER_OBSERVER phase="
+    r"(initial|cutover-(?:report|scope|insight|native-report|run-family)-(?:install|verify|reopen)|"
+    r"cutover-run-family-(?:freeze|return-seal|return-verify)) state=(connecting|connected)[ \t]*$",
+    re.M,
+)
 FAILURE_CATEGORIES = re.compile(
     r"(?:MySQL predecessor and projection disagree on [a-z_]+\.[a-z_]+|"
     r"MySQL target does not match the retained predecessor and materialized execution history|"
@@ -100,6 +106,7 @@ def verdict(proof, status, fixture):
                                      r"historical-parent-readable|historical-family-readable|runner-code-issued|"
                                      r"runner-enrolled|dispatch-created|approval-committed|checkpoint-and-cleanup-verified)\b", test_log),
         "fixture_progress": [name for name, marker in PROGRESS.items() if marker in test_log],
+        "observer_phases": [{"phase": phase, "state": state} for phase, state in OBSERVER_PHASES.findall(test_log)],
         "fixture_locations": [] if passed else list(dict.fromkeys(FIXTURE_LOCATIONS.findall(test_log))),
         "failure_categories": [] if passed else sorted(set(FAILURE_CATEGORIES.findall(test_log))),
         "passed": passed,

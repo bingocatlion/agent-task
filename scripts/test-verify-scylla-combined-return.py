@@ -65,6 +65,10 @@ class CombinedReturnVerdictTests(unittest.TestCase):
                 "SQL067_PHASE api-start",
                 "    execution_scylla_cutover_combined_process_test.go:141: combined SQL 067 api startup exited: source-fence placeholder-secret",
                 "    execution_scylla_cutover_combined_process_test.go:179: SQL067_FAILURE historical-child status-503-expected-200 placeholder-secret",
+                "    execution_scylla_cutover_combined_process_test.go:180: SCYLLA_CUTOVER_OBSERVER phase=initial state=connecting",
+                "    execution_scylla_cutover_combined_process_test.go:181: SCYLLA_CUTOVER_OBSERVER phase=initial state=connected",
+                "    execution_scylla_cutover_combined_process_test.go:182: SCYLLA_CUTOVER_OBSERVER phase=cutover-report-reopen state=connecting",
+                "    execution_scylla_cutover_combined_process_test.go:182: SCYLLA_CUTOVER_OBSERVER phase=placeholder-secret state=connecting",
                 "SQL067_FAILURE runner-share decode placeholder-secret",
                 "SQL067_FAILURE runner-share mysql-1142 placeholder-secret",
                 "SQL067_FAILURE runner-code-from-fixture transport placeholder-secret",
@@ -78,6 +82,14 @@ class CombinedReturnVerdictTests(unittest.TestCase):
         self.assertEqual(result["fixture_locations"], [
             "execution_scylla_cutover_combined_process_test.go:141",
             "execution_scylla_cutover_combined_process_test.go:179",
+            "execution_scylla_cutover_combined_process_test.go:180",
+            "execution_scylla_cutover_combined_process_test.go:181",
+            "execution_scylla_cutover_combined_process_test.go:182",
+        ])
+        self.assertEqual(result["observer_phases"], [
+            {"phase": "initial", "state": "connecting"},
+            {"phase": "initial", "state": "connected"},
+            {"phase": "cutover-report-reopen", "state": "connecting"},
         ])
         self.assertIn("combined SQL 067 api startup exited: source-fence", result["failure_categories"])
         self.assertIn("SQL067_FAILURE historical-child status-503-expected-200", result["failure_categories"])

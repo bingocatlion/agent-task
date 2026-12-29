@@ -7,7 +7,8 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
-  - `9ac7219d` 将协作群和空间接到同一关系库。项目权限、成员资料、需求、运行投影、消息和产物使用选定数据库。混合账号、令牌或执行存储配置会返回 503。SQLite、MySQL 与 PostgreSQL 的同 ID 隔离回归已安排到专项 CI。 [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52456233689)
+  - `9ac7219d` 将协作群和空间接到同一关系库。项目权限、成员资料、需求、运行投影、消息和产物使用选定数据库。混合账号、令牌或执行存储配置会返回 503。SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 专项通过 15 项。已核对同 ID 隔离、五种 PostgreSQL 角色的证书验证和夹具清理。 [隔离回执](mantis-collaboration-52456233689-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52456233689)
+  - `c0be45a0` 将空间建需求、会话关联和里程碑放在同一事务。三个关系库均核对两连接并发建单、只读成员拒绝和失败后重试。里程碑写入冲突时，需求与会话改动一起回滚。独立 HTTP 夹具复现末笔写入失败，成功重试只留下一个需求和一条里程碑。 [事务回执](mantis-collaboration-52458349576-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52458349576)
   - `86613a51` 的 ScyllaDB 原生回迁三项专项通过。已核对真实运行进程、旧版和历史报表、回滚及夹具清理。 [专项回执](mantis-scylla-native-return-52448815693-receipt.json) [回迁 CI](https://github.com/bingocatlion/agent-task/actions/runs/52448815693)
   - `b71872ed` 将 Git SSH 密钥、普通 Runner 和工作区凭据接入选定执行账号。后台澄清重新核对发起者登录名，项目 Owner 和需求负责人从选定账号仓储读取模型凭据。MySQL 8.4.13 通过原 48 项仓储、14 项 HTTP 合同和四项引擎契约。PostgreSQL 16.15 通过 33 项仓储、9 项事务、24 项连续性测试和 47 个连续性子场景。已核对归档、五种 PostgreSQL 角色的证书验证和夹具清理。 [MySQL 回执](mantis-mysql-application-52450253816-receipt.json) [PostgreSQL 回执](mantis-relational-continuity-52450254424-receipt.json)
   - `86613a51` 的 MongoDB 原生需求回迁授权专项通过。真实 MySQL Worker 写入心跳，授权账号完成业务写入，独立连接读回。日志和源端围栏均通过，Worker 正常退出并清理夹具。六个阶段及归档摘要已核对。前一次集成运行失败时未保留阶段证据，具体触发原因仍待确认。 [回迁授权回执](mantis-mongodb-native-issue-authorize-52448815455-receipt.json)
@@ -269,6 +270,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - `7d353f5a` 补齐回放读取最高尝试号产物和确定性规则的回归。本地 evolution 整包通过 49 项。以 `b7c3d215` 的正式覆盖明细对照不变源码，断言模块新增 33 条语句命中。整仓覆盖率以同提交 Platform 汇总为准。
   - `b71872ed` 的核心 CI 在工作区凭据测试失败。旧夹具只有凭据行，缺少对应账号。`e814ab8c` 补齐账号，核心作业的普通 Go 测试与真实浏览器测试均通过。 [原失败作业](https://github.com/bingocatlion/agent-task/actions/runs/52451451962/job/162258302382) [核心作业](https://github.com/bingocatlion/agent-task/actions/runs/52454784652/job/162269229672) [整仓复验](https://github.com/bingocatlion/agent-task/actions/runs/52454784652)
   - `5cc1aa56` 在 Linux AMD64 和 ARM64 均通过固定 WASM 工具链和内嵌前端构建。已核对两个归档及二进制哈希。 [双架构回执](mantis-pinned-wasm-52452516779-receipt.json) [构建记录](https://github.com/bingocatlion/agent-task/actions/runs/52452516779)
   - `b7c3d215` 的 103 项 Platform 前置作业通过。整仓覆盖率已按同提交归档独立复算为 84.4569%（145,276 / 172,012 条），距 84.8% 还差 591 条。当次发布未过覆盖门槛。 [正式覆盖回执](mantis-platform-go-coverage-52443903414-receipt.json) [当前集成 CI](https://github.com/bingocatlion/agent-task/actions/runs/52451451962)

@@ -2090,7 +2090,11 @@ MongoDB 固定执行入口已接通同一报表。报表先按项目查询，在
 
 ### 2.1 协作群和空间的关系库选型
 
-`9ac7219d` 将协作群和空间接到同一关系库。项目权限、成员资料、需求、运行投影、消息和产物使用选定数据库。混合账号、令牌或执行存储配置会返回 503。SQLite、MySQL 与 PostgreSQL 的同 ID 隔离回归已安排到专项 CI。 [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52456233689)
+`7d353f5a` 补齐回放读取最高尝试号产物和确定性规则的回归。本地 evolution 整包通过 49 项。以 `b7c3d215` 的正式覆盖明细对照不变源码，断言模块新增 33 条语句命中。整仓覆盖率以同提交 Platform 汇总为准。
+
+`9ac7219d` 将协作群和空间接到同一关系库。项目权限、成员资料、需求、运行投影、消息和产物使用选定数据库。混合账号、令牌或执行存储配置会返回 503。SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 专项通过 15 项。已核对同 ID 隔离、五种 PostgreSQL 角色的证书验证和夹具清理。 [隔离回执](mantis-collaboration-52456233689-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52456233689)
+
+`c0be45a0` 将空间建需求、会话关联和里程碑放在同一事务。三个关系库均核对两连接并发建单、只读成员拒绝和失败后重试。里程碑写入冲突时，需求与会话改动一起回滚。独立 HTTP 夹具复现末笔写入失败，成功重试只留下一个需求和一条里程碑。 [事务回执](mantis-collaboration-52458349576-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52458349576)
 
 `86613a51` 的 ScyllaDB 原生回迁三项专项通过。已核对真实运行进程、旧版和历史报表、回滚及夹具清理。 [专项回执](mantis-scylla-native-return-52448815693-receipt.json) [回迁 CI](https://github.com/bingocatlion/agent-task/actions/runs/52448815693)
 

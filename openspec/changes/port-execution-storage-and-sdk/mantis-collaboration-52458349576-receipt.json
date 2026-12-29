@@ -1,0 +1,51 @@
+{
+  "run_id": 52458349576,
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52458349576",
+  "conclusion": "success",
+  "source_commit": "c0be45a05e3412beac1832ccaa882d1a800abe74",
+  "source_tree": "f71164679a9ecc0d061c35250d9bb27381821ef9",
+  "workflow_commit": "768298db8b0a4716870ba87db1d717f53e04b0c5",
+  "relational": {
+    "job_id": 162280947572,
+    "artifact_id": 18117654462,
+    "artifact_sha256": "f9d9c0f8f34a2c41837847a31e4a904df7511aeb49786c423f6a7d0b2b4553ed",
+    "tests": [
+      "TestCollaborationUsesSelectedMySQL",
+      "TestCollaborationUsesSelectedPostgres",
+      "TestCollaborationUsesSelectedStorage",
+      "TestConversationLifecycle",
+      "TestConversationMessageAttachments",
+      "TestConversationRequirementIsExplicit",
+      "TestMySQLSpaceRegistrationContract",
+      "TestPostgresSpaceRegistrationContract",
+      "TestSQLiteSpaceRegistrationContract",
+      "TestSpaceAIPromptAndPureHelpers",
+      "TestSpaceFeaturesLanesCatalogFlowAndUsage",
+      "TestSpaceFeaturesLifecycleAndAuthorization",
+      "TestSpaceFeaturesThreadsMessagesAndDefaults",
+      "TestSpaceRegistrationRoutesLegacyAndRollback",
+      "TestSpaceValidationAndArtifactBranches"
+    ],
+    "cleanup_exit": 0,
+    "postgres_verify_full_roles": 5,
+    "postgres_plaintext_bad_password_denied": true,
+    "coverage_sha256": "f9bea0958368617b539ed3cb5eb6d787793f8946c6daa1e0a30dc6ba2008bdbd"
+  },
+  "atomic_requirement": {
+    "checks": [
+      "viewer denied before write",
+      "two database connections race on one room",
+      "losing issue absent",
+      "duplicate milestone prevents all writes",
+      "retry creates exactly one issue and one matching milestone",
+      "HTTP rollback and replay"
+    ],
+    "relational_engines": [
+      "SQLite",
+      "MySQL 8.4.13",
+      "PostgreSQL 16.15 verify-full"
+    ],
+    "covered_repository_statements": 66,
+    "coverage_mode": "set"
+  }
+}

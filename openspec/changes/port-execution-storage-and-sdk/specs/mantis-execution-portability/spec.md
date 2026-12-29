@@ -4,6 +4,21 @@
 
 Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and ScyllaDB. Execution and Hub SHALL select and migrate their storage independently.
 
+#### Scenario: Open the same collaboration room through either relational route
+
+- **WHEN** a client uses the rooms or spaces API with an explicitly selected relational execution database
+- **THEN** project permissions, room metadata, linked issues, timeline, artifacts and execution projections use that database
+- **AND** matching identifiers in the primary database cannot supply data or grant access to the room
+- **AND** when the selected accounts, API tokens, project catalog and run lifecycle do not have a common authority, the API returns 503 before reaching a room handler
+
+#### Scenario: Create a requirement from a collaboration space
+
+- **WHEN** a project writer creates a requirement from a collaboration space with no current issue
+- **THEN** the selected relational adapter rechecks current project write access and the room's expected link before assigning an issue number
+- **AND** the issue, room link and timeline milestone commit together
+- **AND** a competing creation that loses the link check returns a conflict without leaving an issue or a milestone
+- **AND** a failure inserting the milestone rolls back the issue and room changes so a retry can create the requirement
+
 #### Scenario: Link an assistant conversation delivery through the selected store
 
 - **WHEN** a project chat turn identifies a pull or merge request for an authorized issue

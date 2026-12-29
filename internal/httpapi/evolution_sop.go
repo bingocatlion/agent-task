@@ -584,22 +584,17 @@ func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID,
 			return domain.EvoProposal{}, nil, false, evoConflict(budget.Reason)
 		}
 	}
+	var sleepSnapshot *domain.EvoSOPPolicy
+	if !isAuto && evolution.IsSOPPolicySleeping(policy, now) {
+		snapshot := policy
+		sleepSnapshot = &snapshot
+	}
 	policy.BatchSize = evolution.NormalizeSOPBatchSize(policy.BatchSize)
 	sopRuns := filterRunsByWorkflow(runs, workflowID)
 	batchRuns := sopRuns[:min(len(sopRuns), policy.BatchSize)]
 	evals, _, err := h.loadSOPRunEvals(batchRuns)
 	if err != nil {
 		return domain.EvoProposal{}, nil, false, err
-	}
-	if !isAuto && evolution.IsSOPPolicySleeping(policy, now) {
-		// Explicit manual optimization wakes a sleeping SOP and resets backoff
-		// without overwriting an already-assigned policy owner.
-		policy = evolution.WakeSOPPolicy(policy)
-		if policy.UpdatedBy <= 0 {
-			policy.UpdatedBy = user.ID
-		}
-		policy.UpdatedAt = now
-		_ = h.repo.PutEvoSOPPolicy(policy)
 	}
 	policy.Preferences = evolution.NormalizeSOPPreferences(policy.Preferences)
 
@@ -807,7 +802,14 @@ func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID,
 		Model:       resolvedModel,
 		CreatedBy:   user.ID,
 	}
-	p, queued, created, err := h.repo.SubmitEvoProposal(p, "evq-"+randomID(), "")
+	var queued *domain.EvoQueueItem
+	var created bool
+	queueID := "evq-" + randomID()
+	if sleepSnapshot != nil {
+		p, queued, created, err = h.repo.SubmitEvoProposalWakingSOP(p, queueID, *sleepSnapshot)
+	} else {
+		p, queued, created, err = h.repo.SubmitEvoProposal(p, queueID, "")
+	}
 	if err != nil {
 		return domain.EvoProposal{}, nil, false, err
 	}

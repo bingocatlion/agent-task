@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/evolution"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -165,9 +167,24 @@ func (r *EvolutionRepo) RejectEvoQueue(id string) (domain.EvoQueueItem, error) {
 // SubmitEvoProposal admits one current improvement, or persists a later intent.
 // startID is only set by the explicit, re-authorized queue-start endpoint.
 func (r *EvolutionRepo) SubmitEvoProposal(p domain.EvoProposal, queueID, startID string) (domain.EvoProposal, *domain.EvoQueueItem, bool, error) {
+	return r.submitEvoProposal(p, queueID, startID, nil)
+}
+
+// SubmitEvoProposalWakingSOP clears the observed backoff only when the same
+// transaction admits the explicitly requested proposal or queue entry.
+func (r *EvolutionRepo) SubmitEvoProposalWakingSOP(p domain.EvoProposal, queueID string, sleeping domain.EvoSOPPolicy) (domain.EvoProposal, *domain.EvoQueueItem, bool, error) {
+	return r.submitEvoProposal(p, queueID, "", &sleeping)
+}
+
+func (r *EvolutionRepo) submitEvoProposal(p domain.EvoProposal, queueID, startID string, sleeping *domain.EvoSOPPolicy) (domain.EvoProposal, *domain.EvoQueueItem, bool, error) {
 	var queued *domain.EvoQueueItem
 	created := false
 	err := r.assetTx(p.AssetKind, p.AssetID, func(tr *EvolutionRepo) error {
+		if sleeping != nil {
+			if err := tr.wakeSOPForProposal(*sleeping, p); err != nil {
+				return err
+			}
+		}
 		current, busy, err := tr.currentAssetProposal(p.AssetKind, p.AssetID)
 		if err != nil {
 			return err
@@ -1329,16 +1346,48 @@ func (r *EvolutionRepo) EvoSOPPolicyStored(projectID, workflowID string) (domain
 	if r.DB.Where("project_id = ? AND workflow_id = ?", projectID, workflowID).Take(&row).Error != nil {
 		return domain.EvoSOPPolicy{}, false
 	}
+	p, err := row.policy()
+	return p, err == nil
+}
+
+func (row evoSOPPolicyRow) policy() (domain.EvoSOPPolicy, error) {
 	var p domain.EvoSOPPolicy
-	if json.Unmarshal(row.Payload, &p) != nil {
-		return domain.EvoSOPPolicy{}, false
+	if err := json.Unmarshal(row.Payload, &p); err != nil {
+		return domain.EvoSOPPolicy{}, err
 	}
 	p.ProjectID = row.ProjectID
 	p.WorkflowID = row.WorkflowID
 	if p.BatchSize <= 0 {
 		p.BatchSize = 10
 	}
-	return p, true
+	return p, nil
+}
+
+func (r *EvolutionRepo) wakeSOPForProposal(expected domain.EvoSOPPolicy, p domain.EvoProposal) error {
+	if !expected.Enabled || p.ProjectID != expected.ProjectID || p.WorkflowID != expected.WorkflowID {
+		return ErrEvoStale
+	}
+	var row evoSOPPolicyRow
+	err := r.locking(r.DB.Where("project_id = ? AND workflow_id = ?", p.ProjectID, p.WorkflowID)).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrEvoStale
+	}
+	if err != nil {
+		return err
+	}
+	current, err := row.policy()
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(current, expected) {
+		return ErrEvoStale
+	}
+	woken := evolution.WakeSOPPolicy(current)
+	if woken.UpdatedBy <= 0 {
+		woken.UpdatedBy = p.CreatedBy
+	}
+	woken.UpdatedAt = time.Now().UTC()
+	return r.PutEvoSOPPolicy(woken)
 }
 
 func (r *EvolutionRepo) EvoSOPPolicy(projectID, workflowID string) domain.EvoSOPPolicy {

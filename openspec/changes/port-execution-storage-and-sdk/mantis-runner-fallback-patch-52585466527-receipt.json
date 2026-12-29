@@ -1,0 +1,19 @@
+{
+  "run": 52585466527,
+  "job": 162713077397,
+  "artifact": 18171098505,
+  "artifact_digest": "sha256:b8a15fda115b6dcb956b6494d57dc6ed7f45e6c1eae9232328783eef7688245f",
+  "source_commit": "576f6d8131e070ff5a76327b86e141807541a073",
+  "source_tree": "3a3d86754d9fd5bb6d0652de1670840930c16c66",
+  "wrapper_commit": "ab8a64b7a5faae7a8099e2c14a836a9082842636",
+  "runner_cases_run_twice": [
+    "verified_checkout",
+    "wrong_branch",
+    "wrong_origin",
+    "fallback_disabled"
+  ],
+  "previous_handler_omitted_patch_inventory": true,
+  "linux_userns_restored": true,
+  "scope": "Native Linux Runner process and real Git checkout, with a localhost HTTP completion receiver and a deterministic CLI fixture.",
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52585466527/job/162713077397"
+}

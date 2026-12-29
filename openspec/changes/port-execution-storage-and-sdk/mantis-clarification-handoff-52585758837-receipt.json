@@ -1,0 +1,28 @@
+{
+  "run": 52585758837,
+  "job": 162714104015,
+  "artifact": 18170943568,
+  "artifact_digest": "sha256:61a92bba22a470344c2c47ccdce411270d6c05ea566af1e85ca59a9ab75a2200",
+  "source_commit": "ca7a09a1c65cb63406e9cd521dad835287db6ebf",
+  "source_tree": "6b90e2639410adde8d313f4cfcc8f67f15ccdc83",
+  "wrapper_commit": "8ed2298fc89f17e48f3670aa40e63bbf68593099",
+  "handoff_cases_passed_twice": [
+    "startup_after_predecessor_commits",
+    "attach_after_predecessor_commits",
+    "attach_after_newer_round_replaces_snapshot"
+  ],
+  "previous_handler_reopened_or_replaced_round": [
+    "startup_after_predecessor_commits",
+    "attach_after_predecessor_commits",
+    "attach_after_newer_round_replaces_snapshot"
+  ],
+  "active_predecessor_sse_verified": true,
+  "scope": "Real selected SQLite issue storage, separate control storage, HTTP startup and SSE handoff, and a deterministic model fixture.",
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52585758837/job/162714104015",
+  "first_fixture": {
+    "run": 52584483206,
+    "artifact": 18171711630,
+    "artifact_digest": "sha256:ced9f0e6b5941dba780be27f90267db5c7544f0e1be1832296a79d063f2ae74e",
+    "finding": "The wrapper only implemented the content interface. The test now uses the real issue lifecycle for HTTP attachment."
+  }
+}

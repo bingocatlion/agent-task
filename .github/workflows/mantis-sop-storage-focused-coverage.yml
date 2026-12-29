@@ -1,0 +1,39 @@
+name: Mantis recovered Run and storage startup coverage QA
+on:
+  push:
+    branches: [codex/mantis-sop-storage-coverage-395aaa6f]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 395aaa6f99d50076615a41e6ac3f9a7eab4c6b0c
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify immutable source and run regression contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 395aaa6f99d50076615a41e6ac3f9a7eab4c6b0c
+          out="$RUNNER_TEMP/mantis-sop-storage-proof"
+          mkdir -p "$out"
+          printf 'source_commit=%s\nsource_tree=%s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" > "$out/provenance.txt"
+          go test -mod=readonly -p 2 -count=1 -timeout=4m -json \
+            -run '^(TestRecoveredRunScoreRetainsFailureAndDeliveryEvidence|TestSOPProblemsPrioritizeProjectPreferencesAndDeduplicateRunCounts|TestSOPProblemsFallbackAndLimit|TestExecutionConnectionRefusesInvalidConfigurationAndCancelledStartup)$' \
+            -covermode=set -coverpkg=./internal/evolution,./internal/runstore/scylladb \
+            -coverprofile="$out/coverage.out" ./internal/evolution ./internal/runstore/scylladb > "$out/tests.jsonl"
+          cd "$out"
+          sha256sum coverage.out tests.jsonl > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-sop-storage-focused-395aaa6f
+          path: ${{ runner.temp }}/mantis-sop-storage-proof
+          if-no-files-found: error
+          retention-days: 14

@@ -544,32 +544,74 @@ func (r *EvolutionRepo) evoFindingForAsset(projectID, kind, id string, statuses 
 
 func (r *EvolutionRepo) PutEvoProposal(p domain.EvoProposal) error {
 	return r.assetTx(p.AssetKind, p.AssetID, func(tr *EvolutionRepo) error {
-		current, busy, err := tr.currentAssetProposal(p.AssetKind, p.AssetID)
-		if errors.Is(err, ErrEvoParallel) && p.Status == domain.EvoProposalRejected {
-			return tr.writeProposal(p)
-		}
+		return tr.putEvoProposal(p)
+	})
+}
+
+func (r *EvolutionRepo) putEvoProposal(p domain.EvoProposal) error {
+	current, busy, err := r.currentAssetProposal(p.AssetKind, p.AssetID)
+	if errors.Is(err, ErrEvoParallel) && p.Status == domain.EvoProposalRejected {
+		return r.writeProposal(p)
+	}
+	if err != nil {
+		return err
+	}
+	if p.OccupiesAsset() && busy && current.ID != p.ID {
+		return ErrEvoBusy
+	}
+	if busy && current.ID == p.ID && current.Status != p.Status && (p.Status == domain.EvoProposalValidating || p.Status == domain.EvoProposalCanary) {
+		content, raw, err := r.catalog.evolutionAsset(r.DB, p.AssetKind, p.AssetID)
 		if err != nil {
 			return err
 		}
-		if p.OccupiesAsset() && busy && current.ID != p.ID {
-			return ErrEvoBusy
+		if domain.ContentHash(content) != p.BaseHash || (p.BaseCatalogHash != "" && domain.ContentHash(string(raw)) != p.BaseCatalogHash) {
+			return ErrEvoStale
 		}
-		if busy && current.ID == p.ID && current.Status != p.Status && (p.Status == domain.EvoProposalValidating || p.Status == domain.EvoProposalCanary) {
-			content, raw, err := tr.catalog.evolutionAsset(tr.DB, p.AssetKind, p.AssetID)
-			if err != nil {
-				return err
-			}
-			if domain.ContentHash(content) != p.BaseHash || (p.BaseCatalogHash != "" && domain.ContentHash(string(raw)) != p.BaseCatalogHash) {
+		if p.BaseVersion > 0 {
+			latest, ok := r.LatestAssetVersion(p.AssetKind, p.AssetID)
+			if !ok || latest.Version != p.BaseVersion {
 				return ErrEvoStale
 			}
-			if p.BaseVersion > 0 {
-				latest, ok := tr.LatestAssetVersion(p.AssetKind, p.AssetID)
-				if !ok || latest.Version != p.BaseVersion {
-					return ErrEvoStale
-				}
+		}
+	}
+	return r.writeProposal(p)
+}
+
+// BeginEvoRefinementValidation replaces the previous replay set only if the
+// proposal revision and the evidence used by the refinement still match.
+// A failed transition leaves the proposal and its previous replay set intact.
+func (r *EvolutionRepo) BeginEvoRefinementValidation(p domain.EvoProposal, previous []domain.EvoReplay) error {
+	if p.Status != domain.EvoProposalValidating || p.ExpectedReplays == 0 || p.ExpectedReplays != len(previous) {
+		return ErrEvoStale
+	}
+	return r.assetTx(p.AssetKind, p.AssetID, func(tr *EvolutionRepo) error {
+		current, found, err := tr.currentAssetProposal(p.AssetKind, p.AssetID)
+		if err != nil {
+			return err
+		}
+		if !found || current.ID != p.ID || current.Status != domain.EvoProposalDrafting || current.Revision != p.Revision || current.RefineRound != p.RefineRound {
+			return ErrEvoStale
+		}
+		stored, err := tr.ReadEvoReplays(p.ID)
+		if err != nil {
+			return err
+		}
+		if len(stored) != len(previous) {
+			return ErrEvoStale
+		}
+		// The caller passes the original ledger in repository order. The same
+		// row must still describe the same run, sample group and final verdict.
+		for i, replay := range stored {
+			prior := previous[i]
+			if replay.ID != prior.ID || replay.RunID != prior.RunID || replay.SourceRunID != prior.SourceRunID ||
+				replay.Group != prior.Group || replay.Outcome != prior.Outcome || replay.Outcome == "" {
+				return ErrEvoStale
 			}
 		}
-		return tr.writeProposal(p)
+		if err := tr.putEvoProposal(p); err != nil {
+			return err
+		}
+		return tr.DeleteEvoReplays(p.ID)
 	})
 }
 

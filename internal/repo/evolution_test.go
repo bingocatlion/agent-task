@@ -212,6 +212,108 @@ func TestEvolutionQueueMySQLConcurrentAdmission(t *testing.T) {
 	testEvolutionConcurrentAdmission(t, stores, ps)
 }
 
+func TestEvolutionRefinementReplayResetIsAtomic(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	exerciseEvolutionRefinementReplayReset(t, store, store, "sqlite-refine-atomic")
+}
+
+func TestMySQLEvolutionRefinementReplayResetIsAtomic(t *testing.T) {
+	stores, id := admissionMySQLStores(t)
+	exerciseEvolutionRefinementReplayReset(t, stores[0], stores[1], id)
+}
+
+func exerciseEvolutionRefinementReplayReset(t *testing.T, writer, reader *Store, id string) {
+	t.Helper()
+	const initialRule = "write a report and verify every claim"
+	if err := writer.PutRule(domain.RuleDefinition{ID: id, Name: "Refinement rule", Content: initialRule}); err != nil {
+		t.Fatal(err)
+	}
+	proposal := domain.EvoProposal{ID: id + "-proposal", ProjectID: "refinement-test-project", AssetKind: domain.EvoAssetRule, AssetID: id,
+		BaseHash: domain.ContentHash(initialRule), BaseContent: initialRule, CandidateContent: initialRule + " before refinement",
+		Status: domain.EvoProposalDrafting, RefineRound: 1, ExpectedReplays: 2}
+	t.Cleanup(func() {
+		for _, item := range []struct{ table, key, value string }{
+			{"evo_replays", "proposal_id", proposal.ID}, {"evo_proposals", "id", proposal.ID},
+			{"evo_asset_gates", "asset_id", id}, {"rules", "id", id},
+		} {
+			if err := writer.DB.Table(item.table).Where(item.key+" = ?", item.value).Delete(map[string]any{}).Error; err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if err := writer.PutEvoProposal(proposal); err != nil {
+		t.Fatal(err)
+	}
+	for _, replay := range []domain.EvoReplay{
+		{ID: id + "-diag", ProposalID: proposal.ID, ProjectID: proposal.ProjectID, SourceRunID: "diag-source", RunID: "diag-replay", Group: domain.EvoGroupDiagnosis, Status: "succeeded", Outcome: domain.EvoOutcomeFixed},
+		{ID: id + "-hold", ProposalID: proposal.ID, ProjectID: proposal.ProjectID, SourceRunID: "holdout-source", RunID: "holdout-replay", Group: domain.EvoGroupHoldout, Status: "failed", Outcome: domain.EvoOutcomeRegressed},
+	} {
+		if err := writer.PutEvoReplay(replay); err != nil {
+			t.Fatal(err)
+		}
+	}
+	original, ok := reader.EvoProposal(proposal.ID)
+	if !ok || len(original.Replays) != 2 {
+		t.Fatalf("previous complete replay set missing: %+v", original)
+	}
+	candidate := original
+	candidate.Status, candidate.CandidateContent = domain.EvoProposalValidating, initialRule+" refined"
+	assertOriginal := func() {
+		t.Helper()
+		current, found := reader.EvoProposal(proposal.ID)
+		if !found || current.Revision != original.Revision || current.Status != original.Status || current.CandidateContent != original.CandidateContent ||
+			len(current.Replays) != 2 || current.Replays[1].ID != original.Replays[1].ID || current.Replays[1].Outcome != domain.EvoOutcomeRegressed {
+			t.Fatalf("failed refinement mutated the original candidate or replay evidence: %+v", current)
+		}
+	}
+	if err := writer.BeginEvoRefinementValidation(candidate, original.Replays[:1]); !errors.Is(err, ErrEvoStale) {
+		t.Fatalf("replacement accepted an incomplete replay set: %v", err)
+	}
+	moved := append([]domain.EvoReplay(nil), original.Replays...)
+	moved[1].Group = domain.EvoGroupDiagnosis
+	if err := writer.BeginEvoRefinementValidation(candidate, moved); !errors.Is(err, ErrEvoStale) {
+		t.Fatalf("replacement accepted a changed replay group: %v", err)
+	}
+	assertOriginal()
+
+	const trigger = "fail_evolution_refine_replay_delete"
+	triggerSQL := fmt.Sprintf(`CREATE TRIGGER %s BEFORE DELETE ON evo_replays
+		WHEN OLD.proposal_id = '%s' BEGIN SELECT RAISE(ABORT, 'fixture replay deletion failed'); END`, trigger, proposal.ID)
+	if writer.DB.Dialector.Name() == "mysql" {
+		triggerSQL = fmt.Sprintf(`CREATE TRIGGER %s BEFORE DELETE ON evo_replays FOR EACH ROW
+			BEGIN IF OLD.proposal_id = '%s' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture replay deletion failed'; END IF; END`, trigger, proposal.ID)
+	}
+	if err := writer.DB.Exec(triggerSQL).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := writer.DB.Exec("DROP TRIGGER IF EXISTS " + trigger).Error; err != nil {
+			t.Error(err)
+		}
+	})
+	if err := writer.BeginEvoRefinementValidation(candidate, original.Replays); err == nil {
+		t.Fatal("trigger failure committed the new candidate")
+	}
+	assertOriginal()
+	if err := writer.DB.Exec("DROP TRIGGER " + trigger).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.BeginEvoRefinementValidation(candidate, original.Replays); err != nil {
+		t.Fatal(err)
+	}
+	current, ok := reader.EvoProposal(proposal.ID)
+	if !ok || current.Revision != original.Revision+1 || current.Status != domain.EvoProposalValidating || current.CandidateContent != candidate.CandidateContent || len(current.Replays) != 0 {
+		t.Fatalf("valid replacement did not commit state and old ledger removal together: %+v", current)
+	}
+	if err := writer.BeginEvoRefinementValidation(candidate, original.Replays); !errors.Is(err, ErrEvoStale) {
+		t.Fatalf("old worker repeated the transition: %v", err)
+	}
+}
+
 func TestEvolutionProposalCASAndWatchOccupancy(t *testing.T) {
 	st, err := OpenTest()
 	if err != nil {

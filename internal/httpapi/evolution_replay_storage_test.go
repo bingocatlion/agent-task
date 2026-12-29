@@ -182,6 +182,103 @@ func selectedReplayFailureClass(message, fallback string) string {
 	}
 }
 
+func TestEvolutionRefinementPreservesOriginalSampleSet(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		change   func(domain.Run) domain.Run
+		readFail bool
+	}{
+		{name: "missing from selected store"},
+		{name: "moved to another project", change: func(run domain.Run) domain.Run {
+			run.ExecutionContext.ProjectID = "other-project"
+			return run
+		}},
+		{name: "now a replay", change: func(run domain.Run) domain.Run {
+			run.ExecutionContext.Purpose = domain.RunPurposeEvolutionReplay
+			return run
+		}},
+		{name: "no longer settled", change: func(run domain.Run) domain.Run {
+			run.Status = "running"
+			return run
+		}},
+		{name: "workflow no longer replayable", change: func(run domain.Run) domain.Run {
+			run.WorkflowID = "retired-workflow"
+			return run
+		}},
+		{name: "selected snapshot unavailable", readFail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newEvoTestEnv(t)
+			selected := cvAStore(t)
+			const projectID, proposalID = "evo-p", "refine-full-original-set"
+			const visibleID, hiddenID = "refine-original-diagnosis", "refine-original-holdout"
+			project, _ := env.store.Project(projectID)
+			project.OwnerID = env.user.ID
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			must(env.store.PutProject(project))
+			must(selected.PutProject(project))
+			must(selected.PutWorkflow(env.wf))
+			visible := env.seedRun(t, visibleID, "succeeded", "succeeded", "")
+			hidden := env.seedRun(t, hiddenID, "succeeded", "succeeded", "")
+			must(selected.PutRun(visible))
+			if tc.change != nil {
+				must(selected.PutRun(tc.change(hidden)))
+			} else if tc.readFail {
+				must(selected.PutRun(hidden))
+			}
+			reads := &replaySnapshotFixture{RunsRepo: selected.RunsRepo}
+			if tc.readFail {
+				reads.unavailableID = hidden.ID
+			}
+			ExecutionHTTPStorage{Projects: selected.ProjectsRepo, Runs: reads, Workflows: selected.CatalogRepo}.configure(env.h.deps)
+			finding := domain.EvoFinding{ID: "refine-finding", ProjectID: projectID, AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID, Status: domain.EvoFindingOpen}
+			must(env.store.PutEvoFinding(finding))
+			p := domain.EvoProposal{ID: proposalID, ProjectID: projectID, FindingID: finding.ID, WorkflowID: env.wf.ID,
+				AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID, BaseContent: env.agent.Prompt, BaseHash: domain.ContentHash(env.agent.Prompt),
+				CandidateContent: env.agent.Prompt + "\n上一轮候选。", CreatedBy: env.user.ID, Status: domain.EvoProposalDrafting,
+				RefineRound: 1, ExpectedReplays: 2}
+			must(env.store.PutEvoProposal(p))
+			must(env.store.PutEvoReplay(domain.EvoReplay{ID: "refine-ledger-diagnosis", ProposalID: p.ID, ProjectID: p.ProjectID,
+				Group: domain.EvoGroupDiagnosis, SourceRunID: visible.ID, Status: "succeeded", Outcome: domain.EvoOutcomeFixed}))
+			must(env.store.PutEvoReplay(domain.EvoReplay{ID: "refine-ledger-holdout", ProposalID: p.ID, ProjectID: p.ProjectID,
+				Group: domain.EvoGroupHoldout, SourceRunID: hidden.ID, Status: "failed", Outcome: domain.EvoOutcomeRegressed}))
+			durable, ok := env.store.EvoProposal(p.ID)
+			if !ok || len(durable.Replays) != 2 {
+				t.Fatal("incomplete fixture replay ledger")
+			}
+			if actor, ok := env.h.resolveProposalActor(t.Context(), durable, evoAutoAllowSharedKey()); !ok || actor.ID != env.user.ID {
+				t.Fatal("fixture could not authorize the original refinement actor")
+			}
+			calls := 0
+			setEvoImproveForTest(func(_ context.Context, _ domain.EvoProposal, _, _ string, _ domain.User) (string, error) {
+				calls++
+				return "", errors.New("the original replay cohort was weakened")
+			})
+			t.Cleanup(func() { setEvoImproveForTest(nil) })
+			env.h.refineProposalJob(durable, durable.Replays)
+			current, ok := env.store.EvoProposal(p.ID)
+			if calls != 0 || !ok || current.Status != domain.EvoProposalFailed || current.ExpectedReplays != 2 ||
+				current.CandidateContent != p.CandidateContent || len(current.Replays) != 2 || current.Replays[1].ID != "refine-ledger-holdout" {
+				t.Fatalf("refinement used or replaced an incomplete sample set: calls=%d state=%+v", calls, current)
+			}
+			want := "反思修正缺少可用的原始回放样本"
+			if tc.name == "workflow no longer replayable" {
+				want = "反思修正原样本不可回放"
+			} else if tc.readFail {
+				want = errEvolutionRunStorageUnavailable.Error()
+			}
+			if !strings.Contains(current.Error, want) {
+				t.Fatalf("unexpected reason for stopping refinement: %s", current.Error)
+			}
+		})
+	}
+}
+
 func TestEvolutionWaitingReplayKeepsItsGateDuringSourceStorageFailure(t *testing.T) {
 	env := newEvoTestEnv(t)
 	const projectID, proposalID = "evo-p", "evp-waiting-on-source"

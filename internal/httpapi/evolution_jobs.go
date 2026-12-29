@@ -132,7 +132,10 @@ func (h *evolutionHandlers) failProposal(p domain.EvoProposal, msg string) {
 	if !ok || (current.Status != domain.EvoProposalDrafting && current.Status != domain.EvoProposalValidating) {
 		return
 	}
-	p = current
+	h.persistFailedProposal(current, msg)
+}
+
+func (h *evolutionHandlers) persistFailedProposal(p domain.EvoProposal, msg string) {
 	p.Status = domain.EvoProposalFailed
 	p.Error = msg
 	if strings.HasPrefix(p.Title, "正在生成") {
@@ -444,14 +447,14 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("evolution proposal %s refine panic: %v", p.ID, r)
-			h.failProposal(p, fmt.Sprintf("反思修正任务异常：%v", r))
+			h.persistFailedProposal(p, fmt.Sprintf("反思修正任务异常：%v", r))
 		}
 	}()
 	select {
 	case h.jobs <- struct{}{}:
 		defer func() { <-h.jobs }()
 	case <-ctx.Done():
-		h.failProposal(p, "反思修正排队超时")
+		h.persistFailedProposal(p, "反思修正排队超时")
 		return
 	}
 	current, exists := h.repo.EvoProposal(p.ID)
@@ -461,21 +464,21 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 	p = current
 	user, authorized := h.resolveProposalActor(ctx, p, evoAutoAllowSharedKey())
 	if !authorized {
-		h.failProposal(p, "无法确认反思修正所需的 LOOP、项目权限或模型凭据")
+		h.persistFailedProposal(p, "无法确认反思修正所需的 LOOP、项目权限或模型凭据")
 		return
 	}
 	asset, ok := h.loadAsset(p.AssetKind, p.AssetID)
 	if !ok {
-		h.failProposal(p, "资产已删除")
+		h.persistFailedProposal(p, "资产已删除")
 		return
 	}
 	if domain.ContentHash(asset.Content) != p.BaseHash {
-		h.failProposal(p, "反思修正期间资产被修改过，请重新生成")
+		h.persistFailedProposal(p, "反思修正期间资产被修改过，请重新生成")
 		return
 	}
 	finding, ok := h.repo.EvoFinding(p.FindingID)
 	if !ok {
-		h.failProposal(p, "原始诊断问题不存在，无法继续反思修正")
+		h.persistFailedProposal(p, "原始诊断问题不存在，无法继续反思修正")
 		return
 	}
 
@@ -489,14 +492,18 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 	for _, r := range prevReplays {
 		src, status := h.readEvolutionRun(r.SourceRunID, p.ProjectID)
 		if status == http.StatusServiceUnavailable {
-			h.failProposal(p, errEvolutionRunStorageUnavailable.Error())
+			h.persistFailedProposal(p, errEvolutionRunStorageUnavailable.Error())
 			return
 		}
-		if status == http.StatusOK {
-			if err := h.engine.ValidateEvolutionReplay(src); err == nil {
-				plans = append(plans, evolution.SamplePlan{Group: r.Group, Run: src})
-			}
+		if status != http.StatusOK || src.ExecutionContext.IsEvolutionReplay() || evolution.RunScore(src) < 0 {
+			h.persistFailedProposal(p, "反思修正缺少可用的原始回放样本，请恢复原样本后重新生成")
+			return
 		}
+		if err := h.engine.ValidateEvolutionReplay(src); err != nil {
+			h.persistFailedProposal(p, "反思修正原样本不可回放："+err.Error())
+			return
+		}
+		plans = append(plans, evolution.SamplePlan{Group: r.Group, Run: src})
 		if r.Group != domain.EvoGroupDiagnosis {
 			if r.Outcome != domain.EvoOutcomeBlocked {
 				hiddenTotal++
@@ -554,7 +561,12 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 					break
 				}
 			}
-			if replayRun, status := h.readEvolutionRun(r.RunID, p.ProjectID); status == http.StatusOK && replayRun.ExecutionContext.IsEvolutionReplay() {
+			replayRun, status := h.readEvolutionRun(r.RunID, p.ProjectID)
+			if status == http.StatusServiceUnavailable {
+				h.persistFailedProposal(p, errEvolutionRunStorageUnavailable.Error())
+				return
+			}
+			if exec := replayRun.ExecutionContext; status == http.StatusOK && exec.IsEvolutionReplay() && (exec.EvolutionReplayID == "" || exec.EvolutionReplayID == r.ID) {
 				tools, _ := h.timelineStorage().SOPDetectionTools(r.RunID, 120)
 				if len(tools) == 0 {
 					tools = replayRun.Telemetry
@@ -568,7 +580,7 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 		critiques = append(critiques, c)
 	}
 	if len(plans) == 0 {
-		h.failProposal(p, "反思修正缺少可回放样本")
+		h.persistFailedProposal(p, "反思修正缺少可回放样本")
 		return
 	}
 
@@ -594,43 +606,41 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 	)
 	raw, err := currentEvoImprove()(ctx, p, system, prompt, user)
 	if err != nil {
-		h.failProposal(p, "反思修正调用失败："+err.Error())
+		h.persistFailedProposal(p, "反思修正调用失败："+err.Error())
 		return
 	}
 	candidate, err := evolution.ParseCandidate(raw)
 	if err != nil {
-		h.failProposal(p, "反思修正输出无效："+err.Error())
+		h.persistFailedProposal(p, "反思修正输出无效："+err.Error())
 		return
 	}
 	if err := evolution.StaticCheck(asset.Content, candidate.Content); err != nil {
-		h.failProposal(p, "反思修正静态检查未通过："+err.Error())
+		h.persistFailedProposal(p, "反思修正静态检查未通过："+err.Error())
 		return
 	}
 	if strings.TrimSpace(candidate.Content) == strings.TrimSpace(prevCandidate) {
-		h.failProposal(p, "反思修正未能产出与上轮不同的候选正文："+prevVerdict)
+		h.persistFailedProposal(p, "反思修正未能产出与上轮不同的候选正文："+prevVerdict)
 		return
 	}
 	if latest, ok := h.loadAsset(p.AssetKind, p.AssetID); !ok || domain.ContentHash(latest.Content) != p.BaseHash {
-		h.failProposal(p, "反思修正期间资产被修改过，请重新生成")
+		h.persistFailedProposal(p, "反思修正期间资产被修改过，请重新生成")
 		return
 	}
-	if current, ok := h.repo.EvoProposal(p.ID); ok {
-		if current.Status != domain.EvoProposalDrafting {
-			return
-		}
-		p = current
-	}
-	if err := h.repo.DeleteEvoReplays(p.ID); err != nil {
-		h.failProposal(p, "清理上轮回放记录失败："+err.Error())
+	user, authorized = h.resolveProposalActor(ctx, p, evoAutoAllowSharedKey())
+	if !authorized {
+		h.persistFailedProposal(p, "反思修正期间 LOOP、项目权限或模型凭据已变化")
 		return
 	}
+	drafting := p
 	p.Title, p.Rationale, p.CandidateContent = candidate.Title, candidate.Rationale, candidate.Content
 	p.Review = evolution.CandidateReview(candidate, p.BaseContent, diagEvidence)
 	p.Summary = domain.EvoReplaySummary{}
 	p.ExpectedReplays = len(plans)
 	p.Status = domain.EvoProposalValidating
-	if err := h.repo.PutEvoProposal(p); err != nil {
-		h.failProposal(p, err.Error())
+	if err := h.repo.BeginEvoRefinementValidation(p, prevReplays); err != nil {
+		if !errors.Is(err, repo.ErrEvoStale) {
+			h.persistFailedProposal(drafting, "启动反思回放失败："+err.Error())
+		}
 		return
 	}
 	overrides := domain.EvoAssetOverride{}

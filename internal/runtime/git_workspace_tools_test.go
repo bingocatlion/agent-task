@@ -23,6 +23,105 @@ import (
 
 const gitHelperDockerTestImage = "golang:1.26.12-bookworm"
 
+func TestNativeGitDistributionPreservesOlderWorkspaceSnapshot(t *testing.T) {
+	root := t.TempDir()
+	installed := filepath.Join(root, "installed")
+	if err := os.Mkdir(installed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(path, want string) {
+		t.Helper()
+		body, err := os.ReadFile(path)
+		if err != nil || string(body) != want {
+			t.Fatalf("%s = %q, %v; want %q", path, body, err, want)
+		}
+	}
+	launcher := filepath.Join(root, "git-launcher")
+	write(launcher, "#!/bin/sh\ntest \"$1\" = --exec-path || exit 1\nprintf '%s\\n' \"$MANTIS_TEST_GIT_EXEC_PATH\"\n")
+	t.Setenv("MANTIS_TEST_GIT_EXEC_PATH", installed)
+	executable := filepath.Join(installed, "git")
+	write(executable, "first distribution")
+	write(filepath.Join(installed, "git-remote-http"), "first HTTP transport")
+	cache := filepath.Join(root, "cache")
+	if err := os.Mkdir(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	first, err := prepareNativeGitDistribution(t.Context(), cache, launcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	distribution := filepath.Join(first, workspaceGitDistribution)
+	read(filepath.Join(distribution, "git"), "first distribution")
+	read(filepath.Join(distribution, "git-remote-http"), "first HTTP transport")
+	read(filepath.Join(distribution, "exec", "git-remote-http"), "#!/bin/sh\nexec "+shellSingleQuote(
+		filepath.Join(first, "bin", "agentflow-helper"))+" git-remote-http \"$@\"\n")
+	if reused, err := prepareNativeGitDistribution(t.Context(), cache, launcher); err != nil || reused != first {
+		t.Fatalf("unchanged distribution = %q, %v; want %q", reused, err, first)
+	}
+
+	write(executable, "second distribution")
+	stamp := time.Date(2010, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(installed, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	second, err := prepareNativeGitDistribution(t.Context(), cache, launcher)
+	if err != nil || second == first {
+		t.Fatalf("changed distribution = %q, %v; prior snapshot %q", second, err, first)
+	}
+	read(filepath.Join(second, workspaceGitDistribution, "git"), "second distribution")
+	read(filepath.Join(distribution, "git"), "first distribution")
+
+	t.Setenv("MANTIS_TEST_GIT_EXEC_PATH", filepath.Join(root, "not-installed"))
+	if snapshot, err := prepareNativeGitDistribution(t.Context(), cache, launcher); err == nil || snapshot != "" {
+		t.Fatalf("missing installed helper directory yielded snapshot %q, err=%v", snapshot, err)
+	}
+}
+
+func TestGitDistributionRetriesWithoutPublishingIncompleteHelpers(t *testing.T) {
+	root := t.TempDir()
+	published := filepath.Join(root, "distribution")
+	failed := errors.New("Git installation stopped")
+	if err := publishGitDistribution(published, func(stage string) error {
+		if err := os.WriteFile(filepath.Join(stage, "partial"), []byte("incomplete"), 0o600); err != nil {
+			return err
+		}
+		return failed
+	}); !errors.Is(err, failed) {
+		t.Fatalf("failed installation: %v", err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("failed installation left files: %v, %v", entries, err)
+	}
+	if err := os.Symlink(root, published); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishGitDistribution(published, func(string) error {
+		t.Error("installation tried to follow an existing symlink")
+		return nil
+	}); err == nil {
+		t.Fatal("symlink was accepted as a published distribution")
+	}
+	if err := os.Remove(published); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishGitDistribution(published, func(stage string) error {
+		return os.WriteFile(filepath.Join(stage, "git"), []byte("complete"), 0o755)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(published, "git"))
+	if err != nil || string(body) != "complete" {
+		t.Fatalf("retry did not publish the new distribution: %q, %v", body, err)
+	}
+}
+
 func gitHelperDockerTestRoot(t *testing.T) string {
 	t.Helper()
 	if os.Getenv("AGENTFLOW_TEST_GIT_HELPERS_DOCKER") != "1" {

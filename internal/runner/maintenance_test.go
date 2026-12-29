@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,6 +18,111 @@ import (
 
 	"github.com/gorilla/websocket"
 )
+
+func TestCLIMaintenanceKeepsAcceptedUpdateAcrossStatusRequests(t *testing.T) {
+	d := &Daemon{runtimes: []domain.RunnerRuntime{
+		{Provider: "codex", Version: "1.0", Capabilities: []string{domain.RuntimeCapabilityManagedUpdate}},
+	}}
+	ctx := t.Context()
+	get := func(request *domain.RunnerMaintenanceRequest) (domain.RunnerWorkspaceResponse, func()) {
+		return d.maintenanceResponse(ctx, ctx, request)
+	}
+	result := func(response domain.RunnerWorkspaceResponse, want string) domain.RunnerMaintenanceResult {
+		t.Helper()
+		var body domain.RunnerMaintenanceResult
+		if err := json.Unmarshal(response.Payload, &body); err != nil || response.Status != http.StatusOK || body.Status != want {
+			t.Fatalf("maintenance response: HTTP %d, %+v, %v; want status %q", response.Status, body, err, want)
+		}
+		return body
+	}
+	if response, start := get(nil); response.Status != http.StatusBadRequest || start != nil {
+		t.Fatalf("empty maintenance request returned HTTP %d", response.Status)
+	}
+	if response, _ := get(&domain.RunnerMaintenanceRequest{Provider: "missing"}); result(response, "manual").CanUpdate {
+		t.Fatal("missing provider advertised automatic updates")
+	}
+	if response, start := get(&domain.RunnerMaintenanceRequest{Provider: "missing", Apply: true}); response.Status != http.StatusConflict || start != nil {
+		t.Fatalf("missing provider accepted an update: HTTP %d", response.Status)
+	}
+	if response, _ := get(&domain.RunnerMaintenanceRequest{Provider: "codex"}); !result(response, "ready").CanUpdate {
+		t.Fatal("installed provider did not advertise maintenance")
+	}
+
+	apply := &domain.RunnerMaintenanceRequest{Provider: "codex", Apply: true}
+	response, start := get(apply)
+	if result(response, "updating").Current != "1.0" || start == nil {
+		t.Fatal("first maintenance request did not reserve the update")
+	}
+	if response, retry := get(apply); result(response, "updating").Current != "1.0" || retry != nil {
+		t.Fatal("duplicate maintenance request tried to start a second update")
+	}
+	if response, next := get(&domain.RunnerMaintenanceRequest{Apply: true}); response.Status != http.StatusConflict || next != nil {
+		t.Fatalf("Runner upgrade overlapped a CLI update: HTTP %d", response.Status)
+	}
+	start()
+	d.maintenance.jobs.Wait()
+	response, _ = get(&domain.RunnerMaintenanceRequest{Provider: "codex", StatusOnly: true})
+	if body := result(response, "manual"); body.Current != "1.0" || body.CanUpdate {
+		t.Fatalf("provider without a managed installation returned %+v", body)
+	}
+}
+
+func TestRunnerUpdateInspectionDoesNotDownloadOrOverrideLocalPolicy(t *testing.T) {
+	binary, err := currentRunnerExecutable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := hashFile(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := strings.Repeat("0", 64)
+	if other == local {
+		other = strings.Repeat("1", 64)
+	}
+	for _, test := range []struct {
+		name, remoteHash, status string
+		disabled, canUpdate      bool
+	}{
+		{name: "current", remoteHash: local, status: "current"},
+		{name: "available", remoteHash: other, status: "available", canUpdate: true},
+		{name: "locally_disabled", remoteHash: other, status: "available", disabled: true},
+		{name: "unavailable", status: "failed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var downloads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("metadata") != "1" {
+					downloads.Add(1)
+					http.NotFound(w, r)
+					return
+				}
+				if test.remoteHash == "" {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				fmt.Fprintf(w, `{"sha256":%q}`, test.remoteHash)
+			}))
+			t.Cleanup(server.Close)
+			d := &Daemon{client: NewClient(server.URL), cfg: Config{DisableAutoUpdate: test.disabled}}
+			response, start := d.maintenanceResponse(t.Context(), t.Context(), &domain.RunnerMaintenanceRequest{})
+			var result domain.RunnerMaintenanceResult
+			if err := json.Unmarshal(response.Payload, &result); err != nil || response.Status != http.StatusOK || start != nil ||
+				result.Status != test.status || result.Current != runnerVersion || result.CanUpdate != test.canUpdate {
+				t.Fatalf("inspection returned HTTP %d, %+v, %v", response.Status, result, err)
+			}
+			if test.disabled {
+				response, start = d.maintenanceResponse(t.Context(), t.Context(), &domain.RunnerMaintenanceRequest{Apply: true})
+				if response.Status != http.StatusConflict || start != nil {
+					t.Fatalf("manual request bypassed local update policy: HTTP %d", response.Status)
+				}
+			}
+			if downloads.Load() != 0 {
+				t.Fatal("checking for update downloaded a binary")
+			}
+		})
+	}
+}
 
 func TestRunnerMaintenanceRetriesAcrossControlReconnectAndStopsOnShutdown(t *testing.T) {
 	const wait = 10 * time.Second

@@ -80,11 +80,11 @@ func TestMongoFixedRunnerRuntimeWithoutSQLScriptApprovalAndCleanup(t *testing.T)
 	if err := assets.PutSandbox(domain.SandboxProfile{ID: sandboxID, Name: "Fixture native", ProjectID: projectID, Driver: domain.SandboxDriverNative}); err != nil {
 		t.Fatal(err)
 	}
-	node := domain.WorkflowNode{ID: "step", Name: "Step", Type: "command", Command: "printf '%s' '" + marker + "'"}
+	node := domain.WorkflowNode{ID: "step", Name: "Step", Type: "command", MaxAttempts: 1, Command: "printf '%s' '" + marker + "'"}
 	approval := domain.WorkflowNode{ID: "approve", Name: "Approve", Type: "approval"}
 	wf, err := workflows.SaveWorkflow(domain.WorkflowDefinition{ID: workflowID, Name: "Fixed terminal", ProjectID: projectID,
 		SandboxProfileID: sandboxID, Nodes: []domain.WorkflowNode{node, approval},
-		Edges: []domain.WorkflowEdge{{Source: node.ID, Target: approval.ID}}})
+		Edges: []domain.WorkflowEdge{{Source: node.ID, Target: approval.ID, When: "success"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,6 +232,44 @@ func TestMongoFixedRunnerRuntimeWithoutSQLScriptApprovalAndCleanup(t *testing.T)
 	}
 	worker.OnRunnerTaskCompleted(domain.RunnerTask{ID: cleanup.ID, RunID: run.ID, Action: cleanup.Action, Status: domain.RunnerTaskSuccess})
 	wait("remote cleanup did not release cancelled run admission", func() bool {
+		current, ok := runs.RunState(run.ID)
+		return ok && current.AdmissionState == "released"
+	})
+	// A Runner error can quote its process output. Its text cannot authorize
+	// the success edge of the command, even if it resembles CLI telemetry.
+	dispatch.DispatchKey = "script-failed-with-missing-result-text"
+	run, err = worker.StartDispatchedRun(ctx, workflowID, "failed command fixture", nil, ec, dispatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command = claim("terminal", "")
+	if err := runners.StartRunnerTask(command.ID, runnerID, command.Attempt, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	const missingResult = "command aborted without a terminal result"
+	exitCode := 23
+	if err := runners.CompleteRunnerTask(command.ID, runnerID, command.Attempt, domain.RunnerTaskFailed,
+		&exitCode, "", missingResult, nil, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	worker.NotifyRunnerTaskChanged(command.ID)
+	wait("failed Runner result did not settle", func() bool {
+		current, ok := runs.RunState(run.ID)
+		return ok && (domain.TerminalRunStatus(current.Status) || current.Status == "waiting") && current.OwnerInstanceID == ""
+	})
+	failed, ok := runs.RunState(run.ID)
+	if !ok || failed.Status != "failed" || failed.Nodes[node.ID].Status != "failed" ||
+		failed.Nodes[node.ID].Attempt != 1 || failed.Nodes[node.ID].Error != missingResult ||
+		failed.Nodes[approval.ID].Status == "waiting_approval" || failed.Nodes[approval.ID].Attempt != 0 {
+		t.Fatalf("failed Runner result reached the success edge or lost its diagnostic: status=%q graph=%+v", failed.Status, failed.Nodes)
+	}
+	cleanup = claim("terminal", domain.RunnerTaskActionCleanupRun)
+	if err := runners.CompleteRunnerTask(cleanup.ID, runnerID, cleanup.Attempt, domain.RunnerTaskSuccess,
+		&zero, "", "", nil, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	worker.OnRunnerTaskCompleted(domain.RunnerTask{ID: cleanup.ID, RunID: run.ID, Action: cleanup.Action, Status: domain.RunnerTaskSuccess})
+	wait("remote cleanup did not release failed run admission", func() bool {
 		current, ok := runs.RunState(run.ID)
 		return ok && current.AdmissionState == "released"
 	})

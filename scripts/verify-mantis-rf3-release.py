@@ -22,6 +22,7 @@ HOSTS = ("Server2", "Server3", "Server4")
 OPERATIONS = {"dispatch_create": 201, "dispatch_replay": 201, "read_run": 200, "read_dispatch_key": 200}
 QUORUM_FAILURES = {"prior_lookup", "probe_lookup", "prior_replay", "probe_dispatch"}
 QUORUM_REFUSALS = {"credential_lookup_unavailable", "dispatch_association_unavailable"}
+QUORUM_TIMEOUT_MS = {"mongodb": 45_000, "scylladb": 8_000}
 RELEASE_BINARY_ROLES = {"agentflow": "agentflow/cmd/agentflow", "agentflow-runner": "agentflow/cmd/agentflow-runner"}
 RELEASE_METADATA = {"agentflow.buildinfo", "agentflow-runner.buildinfo", "provenance.txt", "SHA256SUMS"}
 RELEASE_MEMBERS = RELEASE_BINARY_ROLES.keys() | RELEASE_METADATA
@@ -201,7 +202,20 @@ def check_quorum_refusals(samples):
                 for item in samples), "Quorum loss lacks a structured storage refusal")
 
 
-def check_recovery(folder, receipt, workloads):
+def quorum_refusal_timing(result, backend):
+    deadline = QUORUM_TIMEOUT_MS[backend]
+    require(result.get("request_timeout_ms") == deadline, f"Incorrect {backend} majority-loss deadline")
+    timing = {"request_timeout_ms": deadline}
+    for field in ("service_ms", "client_round_trip_ms"):
+        values = [sample.get(field) for sample in result["samples"]]
+        require(len(values) == len(QUORUM_FAILURES) and
+                all(type(value) in (int, float) and math.isfinite(value) and 0 <= value < deadline for value in values),
+                f"Missing or out-of-bounds majority-loss {field}")
+        timing[f"max_{field}"] = max(values)
+    return timing
+
+
+def check_recovery(folder, receipt, workloads, backend):
     originals = set().union(*workloads.values())
     count = len(originals)
     expected_counts = {
@@ -211,11 +225,12 @@ def check_recovery(folder, receipt, workloads):
                       "probe_dispatch": 1, "probe_replay": 1, "probe_read_run": 1, "probe_read_dispatch_key": 1,
                       "native_settlement": count + 1},
     }
-    prior, probe_request = None, None
+    prior, probe_request, refusal_timing = None, None, None
     for phase, counts in expected_counts.items():
         record = receipt[phase]
         result = read_json(folder / f"{phase}.json", record["receipt_sha256"])
         require(result["phase"] == phase and result["status"] == "passed" and not result["errors"], f"{phase} did not pass")
+        require(result["target"]["backend"] == backend, f"{phase} used a different database backend")
         require(Counter(item["operation"] for item in result["samples"]) == counts and record["verified"] == counts,
                 f"{phase} does not cover the full expected scenario")
         groups = {name: [item for item in result["samples"] if item["operation"] == name] for name in counts}
@@ -234,6 +249,7 @@ def check_recovery(folder, receipt, workloads):
         require(declared_prior == prior and request == probe_request, f"{phase} changed the original Run or probe request")
         if phase == "quorum-lost":
             check_quorum_refusals(result["samples"])
+            refusal_timing = quorum_refusal_timing(result, backend)
             for name in ("prior_lookup", "prior_replay"):
                 item = groups[name][0]
                 require(item["dispatch_key"] == prior["dispatch_key"] and item["expected_run_id"] == prior["run_id"],
@@ -263,6 +279,7 @@ def check_recovery(folder, receipt, workloads):
             require(all(item["dispatch_settled"] is True for item in groups["native_settlement"])
                     and identities(groups["native_settlement"], count + 1) == originals | probe,
                     "Recovered Runner did not settle the expected original Runs and probe exactly")
+    return refusal_timing
 
 
 
@@ -328,14 +345,14 @@ def verify_backend(root, receipt, backend):
         all_rounds[workload_digest] = created
         if arm == "candidate":
             candidate_runs += len(created)
-    check_recovery(folder, receipt["recovery"], all_rounds)
+    refusal_timing = check_recovery(folder, receipt["recovery"], all_rounds, backend)
     cleanup = read_json(evidence / "fixture" / "cleanup.json")
     require(cleanup == receipt["cleanup"] and cleanup["credentialRevoked"] is True and cleanup["runnerExit"] == "exited (0)",
             f"{backend} Runner shutdown or credential revocation is missing")
     return {"settled_round_runs": len(all_runs),
             "recovered_candidate_runs_and_probe": candidate_runs + 1,
             "recovered_original_runs_and_probe": len(all_runs) + 1,
-            "recovery_scope": "all_rounds"}
+            "recovery_scope": "all_rounds", "quorum_refusal_timing": refusal_timing}
 
 
 def main():

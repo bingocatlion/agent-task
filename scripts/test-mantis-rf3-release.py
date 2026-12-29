@@ -180,7 +180,8 @@ class PhysicalCapacityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected Go command path"):
             rf3.go_release_metadata(info, "agentflow-runner", commit)
 
-    def configure_recovery(self, workloads, *, wrong_refusal_key=False, wrong_parent_digest=False, wrong_workload=False):
+    def configure_recovery(self, workloads, *, backend="mongodb", wrong_refusal_key=False,
+                           wrong_parent_digest=False, wrong_workload=False):
         originals = set().union(*workloads.values())
         first_workload = next(iter(workloads))
         k, run = sorted(workloads[first_workload])[0]
@@ -193,7 +194,8 @@ class PhysicalCapacityTests(unittest.TestCase):
 
         reads = [sample(name, key, run_id) for name in ("read_run", "read_dispatch_key") for key, run_id in sorted(originals)]
         absence = sample("probe_absence", "probe", status=404)
-        refusal = {"response_kind": "credential_lookup_unavailable", "api_error": {"code": "credential_lookup_unavailable"}}
+        refusal = {"response_kind": "credential_lookup_unavailable", "api_error": {"code": "credential_lookup_unavailable"},
+                   "service_ms": 10, "client_round_trip_ms": 20}
         losses = [sample(name, "different-key" if wrong_refusal_key else k, status=503, expected_run_id=run, **refusal)
                   for name in ("prior_lookup", "prior_replay")]
         losses.extend(sample(name, "probe", status=503, **refusal) for name in ("probe_lookup", "probe_dispatch"))
@@ -205,6 +207,7 @@ class PhysicalCapacityTests(unittest.TestCase):
         receipt = {}
         for phase, samples in (("degraded", reads + [absence]), ("quorum-lost", losses), ("recovered", recovered)):
             result = {"phase": phase, "status": "passed", "errors": [], "samples": samples, "selected_prior": selected,
+                      "target": {"backend": backend}, "request_timeout_ms": rf3.QUORUM_TIMEOUT_MS[backend],
                       "probe": probe, "prior_workloads": [{"sha256": sha} for sha in workloads]}
             if phase == "recovered":
                 result.update(probe={**probe, "run_id": "new"},
@@ -217,13 +220,32 @@ class PhysicalCapacityTests(unittest.TestCase):
     def test_recovery_cannot_mix_keys_or_failure_evidence_between_rounds(self):
         workloads = {f"{number:064x}": {(f"dispatch-{i}", f"run-{i}") for i in range(number * 100, (number + 1) * 100)}
                      for number in range(4)}
-        rf3.check_recovery(self.root, self.configure_recovery(workloads), workloads)
+        rf3.check_recovery(self.root, self.configure_recovery(workloads), workloads, "mongodb")
         with self.assertRaisesRegex(ValueError, "did not exercise the selected original Run"):
-            rf3.check_recovery(self.root, self.configure_recovery(workloads, wrong_refusal_key=True), workloads)
+            rf3.check_recovery(self.root, self.configure_recovery(workloads, wrong_refusal_key=True), workloads, "mongodb")
         with self.assertRaisesRegex(ValueError, "not linked to the verified degraded"):
-            rf3.check_recovery(self.root, self.configure_recovery(workloads, wrong_parent_digest=True), workloads)
+            rf3.check_recovery(self.root, self.configure_recovery(workloads, wrong_parent_digest=True), workloads, "mongodb")
         with self.assertRaisesRegex(ValueError, "original Run from its measured workload"):
-            rf3.check_recovery(self.root, self.configure_recovery(workloads, wrong_workload=True), workloads)
+            rf3.check_recovery(self.root, self.configure_recovery(workloads, wrong_workload=True), workloads, "mongodb")
+
+    def test_majority_loss_requires_real_timings_within_backend_deadline(self):
+        measured = {"request_timeout_ms": 45_000,
+                    "samples": [{"service_ms": 10_000.83, "client_round_trip_ms": 10_028.79} for _ in range(4)]}
+        self.assertEqual(rf3.quorum_refusal_timing(measured, "mongodb")["max_client_round_trip_ms"], 10_028.79)
+        for field, invalid in (("service_ms", 45_000), ("client_round_trip_ms", None), ("service_ms", -1),
+                               ("client_round_trip_ms", float("inf"))):
+            with self.subTest(field=field, invalid=invalid):
+                altered = {**measured, "samples": [{**sample, field: invalid} for sample in measured["samples"]]}
+                with self.assertRaisesRegex(ValueError, "out-of-bounds majority-loss"):
+                    rf3.quorum_refusal_timing(altered, "mongodb")
+        with self.assertRaisesRegex(ValueError, "Incorrect scylladb majority-loss deadline"):
+            rf3.quorum_refusal_timing(measured, "scylladb")
+
+    def test_recovery_cannot_use_samples_from_another_backend(self):
+        workloads = {"1" * 64: {("dispatch", "original")}}
+        receipt = self.configure_recovery(workloads, backend="scylladb")
+        with self.assertRaisesRegex(ValueError, "used a different database backend"):
+            rf3.check_recovery(self.root, receipt, workloads, "mongodb")
 
     def test_release_requires_recovery_for_all_four_rounds(self):
         root = self.root
@@ -246,14 +268,14 @@ class PhysicalCapacityTests(unittest.TestCase):
                 receipt = {"topology": {"physical_hosts": rf3.HOSTS}, "all_candidate_capacity_rounds_passed": True,
                            "p95_strictly_below_ms": p95, "p99_strictly_below_ms": p99,
                            "owned_fixture_directories_removed_on": rf3.HOSTS, "owned_fixture_firewall_removed": True,
-                           "rounds": rounds, "cleanup": cleanup, "recovery": self.configure_recovery(candidates)}
+                           "rounds": rounds, "cleanup": cleanup, "recovery": self.configure_recovery(candidates, backend=backend)}
                 for scope in ({}, {"recovery_scope": "candidate_rounds"}):
                     with self.assertRaisesRegex(ValueError, "must cover all four measured rounds"):
                         rf3.verify_backend(root, {**receipt, **scope}, backend)
                 receipt["recovery_scope"] = "all_rounds"
                 with self.assertRaisesRegex(ValueError, "does not cover the full expected scenario"):
                     rf3.verify_backend(root, receipt, backend)
-                receipt["recovery"] = self.configure_recovery(workloads)
+                receipt["recovery"] = self.configure_recovery(workloads, backend=backend)
                 verified = rf3.verify_backend(root, receipt, backend)
                 self.assertEqual(verified["recovered_original_runs_and_probe"], 401)
 

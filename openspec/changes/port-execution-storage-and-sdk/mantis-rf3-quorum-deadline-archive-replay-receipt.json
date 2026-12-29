@@ -1,0 +1,32 @@
+{
+  "verified": true,
+  "release_commit": "bb4ca27aabfb3dcb190493b0ceab0958354a48dd",
+  "release_archive_sha256": "d4fc94b3890d0aac0c5baf2babe031226ef5bab711854ba749a942754c20bdc7",
+  "backends": {
+    "mongodb": {
+      "settled_round_runs": 400,
+      "recovered_candidate_runs_and_probe": 201,
+      "recovered_original_runs_and_probe": 401,
+      "recovery_scope": "all_rounds",
+      "quorum_refusal_timing": {
+        "request_timeout_ms": 45000,
+        "max_service_ms": 10000.83,
+        "max_client_round_trip_ms": 10028.787111
+      }
+    },
+    "scylladb": {
+      "settled_round_runs": 400,
+      "recovered_candidate_runs_and_probe": 201,
+      "recovered_original_runs_and_probe": 401,
+      "recovery_scope": "all_rounds",
+      "quorum_refusal_timing": {
+        "request_timeout_ms": 8000,
+        "max_service_ms": 0.038,
+        "max_client_round_trip_ms": 26.337237000000002
+      }
+    }
+  },
+  "evidence_scope": "historical_artifact_and_physical_receipts_reverified_offline",
+  "release_verifier_sha256": "bf261f128830d63437db068d4ec624a39a51a092b086df91de2d27668a51068d",
+  "verifier_unit_tests_passed": 14
+}

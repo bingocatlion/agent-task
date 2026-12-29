@@ -554,6 +554,36 @@ jobs:
       # their union without rerunning the suite or counting a statement twice.
       - name: Non-browser Go tests
         run: go test -p=2 ./... -count=1 -timeout=600s -skip "$REAL_BROWSER_TESTS" -covermode=set -coverpkg=agentflow/internal/... -coverprofile="${{ runner.temp }}/go.cover"
+      - name: Verify SQLite Hub dispatch and recovery with a real Runner
+        env:
+          MANTIS_HUB_BIN: ${{ runner.temp }}/mantis-hub
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          go version -m "$MANTIS_HUB_BIN" | grep -F "vcs.revision=$GITHUB_SHA" >/dev/null
+          if ! go test -mod=readonly -p=2 -count=1 -timeout=8m -json -covermode=set \
+            -coverpkg=agentflow/internal/... -coverprofile="$RUNNER_TEMP/go-hub-runner.cover" \
+            -run '^TestMantisHub(DispatchThroughRunner|DispatchSendsReviewNotice|DispatchRecoversRunnerAfterLostReceipt|DispatchRecoversRunnerInSameRequestAfterGatewayError|DispatchRecordsLateRunnerResultAfterLeaseExpiry|DispatchBlocksAfterRunnerFailure|DispatchBlocksAfterRunnerConfirmsCancellation|AutomaticDispatchRecoversAfterRestart)$' \
+            ./internal/runner > "$RUNNER_TEMP/go-hub-runner.jsonl"; then
+            jq -c 'select(.Action == "fail") | {Package, Test}' "$RUNNER_TEMP/go-hub-runner.jsonl" >&2
+            exit 1
+          fi
+          jq -s -e '
+            ([.[] | select(.Action == "pass" and .Test != null) | .Test] | sort) == [
+              "TestMantisHubAutomaticDispatchRecoversAfterRestart",
+              "TestMantisHubDispatchBlocksAfterRunnerConfirmsCancellation",
+              "TestMantisHubDispatchBlocksAfterRunnerFailure",
+              "TestMantisHubDispatchRecordsLateRunnerResultAfterLeaseExpiry",
+              "TestMantisHubDispatchRecoversRunnerAfterLostReceipt",
+              "TestMantisHubDispatchRecoversRunnerInSameRequestAfterGatewayError",
+              "TestMantisHubDispatchRecoversRunnerInSameRequestAfterGatewayError/empty-receipt",
+              "TestMantisHubDispatchRecoversRunnerInSameRequestAfterGatewayError/gateway-receipt",
+              "TestMantisHubDispatchRecoversRunnerInSameRequestAfterGatewayError/timeout-receipt",
+              "TestMantisHubDispatchSendsReviewNotice",
+              "TestMantisHubDispatchThroughRunner"
+            ] and all(.[]; .Action != "skip" and .Action != "fail")
+          ' "$RUNNER_TEMP/go-hub-runner.jsonl" >/dev/null
+          profile=$(sha256sum "$RUNNER_TEMP/go-hub-runner.cover" | cut -d ' ' -f 1)
+          printf '%s\n%s\n%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$profile" > "$RUNNER_TEMP/go-hub-runner-proof.txt"
       - name: Real-browser Go tests
         run: go test -p=1 ./internal/httpapi ./internal/runner ./internal/runtime -count=1 -timeout=300s -run "$REAL_BROWSER_TESTS" -v -covermode=set -coverpkg=agentflow/internal/... -coverprofile="${{ runner.temp }}/go-browser.cover"
       - name: Coverage gate regression tests
@@ -585,6 +615,8 @@ jobs:
             ${{ runner.temp }}/go-binary.cover
             ${{ runner.temp }}/go-native-cli.cover
             ${{ runner.temp }}/go-native-cli-proof.json
+            ${{ runner.temp }}/go-hub-runner.cover
+            ${{ runner.temp }}/go-hub-runner-proof.txt
           if-no-files-found: error
           overwrite: true
       - run: go vet ./...
@@ -942,8 +974,11 @@ jobs:
               "TestManagedLoginRuntimePaths/codex/docker/conversation", "TestManagedLoginRuntimePaths/codex/docker/sop",
               "TestManagedLoginRuntimePaths/codex/native/conversation", "TestManagedLoginRuntimePaths/codex/native/sop"]
           ' "$docker_workspace/docker-workspace-proof.json"
+          hub_runner_sha=$(sha256sum "$RUNNER_TEMP/go-hub-runner.cover" | cut -d ' ' -f 1)
+          cmp -s "$RUNNER_TEMP/go-hub-runner-proof.txt" <(printf '%s\n%s\n%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$hub_runner_sha")
           profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover"
             --profile "$RUNNER_TEMP/go-binary.cover" --profile "$RUNNER_TEMP/go-native-cli.cover"
+            --profile "$RUNNER_TEMP/go-hub-runner.cover"
             --profile "$mysql_adapter/mysql-adapter.cover" --profile "$docker_workspace/docker-workspace.cover")
           for backend in relational mongodb scylladb; do
             relay="$RUNNER_TEMP/notification-relay-coverage/mantis-notification-relay-coverage-$backend"
@@ -1911,6 +1946,8 @@ jobs:
             ${{ runner.temp }}/go.cover
             ${{ runner.temp }}/go-browser.cover
             ${{ runner.temp }}/go-binary.cover
+            ${{ runner.temp }}/go-hub-runner.cover
+            ${{ runner.temp }}/go-hub-runner-proof.txt
             ${{ runner.temp }}/platform-browser-go-coverage/browser-process.cover
             ${{ runner.temp }}/go.cover.filtered.out
             ${{ runner.temp }}/execution-storage-coverage/*/coverage.out

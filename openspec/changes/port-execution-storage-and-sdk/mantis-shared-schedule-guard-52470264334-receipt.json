@@ -1,0 +1,29 @@
+{
+  "source_commit": "8d969cf2f551ddcb0fc95a76198b11fb5983b86a",
+  "source_tree": "2134de6f6f06ed324e3c82c685b53067a1929463",
+  "workflow_commit": "a8e601e69052c7bfa71e880bedfb8142844792ee",
+  "run": 52470264334,
+  "job": 162319965455,
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52470264334",
+  "artifact": 18122174443,
+  "outer_sha256": "3f732e39a1c43f9f9a7fa1716b2b21e9d00998b0a9aa1981fcbb0cbec75f59c7",
+  "evidence_sha256": {
+    "provenance.txt": "95cc41aace91149ce75b9456bb847f5355e4a725e27ba8a8c98f4881b6e1ddbf",
+    "tests.jsonl": "edff6a6c7ebec2e374360ce35a622928f861e65f541e1bda0fc0b2f23ec15f0a",
+    "original.jsonl": "a1373ff06da4a716d66f71e5f0eea34ddbeef2b5448a6cbc3fd5240db59dfa70"
+  },
+  "engine": "SQLite with distinct primary and selected stores",
+  "tests_passed": [
+    "TestSharedScheduleDirectReferenceGuardsUseSelectedStore",
+    "TestSharedScheduleDirectReferenceUnshareAndRestoreGuards",
+    "TestSharedScheduleReferences"
+  ],
+  "original_catalog_overlay_commit": "4c0ea65dc36e8486c603cfae9d593fa1e637ddc4",
+  "reproduced_original": "HTTP 200 accepted unsharing a role referenced by the selected schedule store",
+  "checks": [
+    "selected published references block unsharing of roles, skills and workflows",
+    "selected published references block restoration of private role and workflow revisions",
+    "an independent primary reference with the same asset ID does not block the selected store",
+    "the independent primary record remains shared"
+  ]
+}

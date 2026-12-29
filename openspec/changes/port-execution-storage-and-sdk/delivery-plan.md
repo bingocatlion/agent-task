@@ -2096,6 +2096,8 @@ MongoDB 固定执行入口已接通同一报表。报表先按项目查询，在
 
 ### 2.1 协作群和空间的关系库选型
 
+`8d969cf2` 将取消共享和版本恢复时的任务引用核对接到选定调度库。双 SQLite 的三项 HTTP 回归通过。旧实现允许解除仍被引用的角色。修复后选定库的引用返回 409，主库同 ID 的引用也不会误拦截。 [专项回执](mantis-shared-schedule-guard-52470264334-receipt.json) [CI](https://github.com/bingocatlion/agent-task/actions/runs/52470264334)
+
 `fde28caa` 补齐主库项目的协作目录隔离。资产、LOOP 或沙箱来自另一库时，群与空间接口返回 503 并保留原消息。SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 的 15 项专项全部通过。已核对 PostgreSQL 五种角色的证书验证及夹具清理。 [三库回执](mantis-primary-collaboration-52469584373-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52469584373)
 
 `ea2c7fab` 将旧群消息接口的写入与最后活动时间放在选定库的同一事务。SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 的专项共五项通过。实际 HTTP 回归核对时间写入失败后整笔回滚，成功重试只留一条消息，空间时间线可读回。[三库回执](mantis-room-timeline-52465170505-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52465170505)

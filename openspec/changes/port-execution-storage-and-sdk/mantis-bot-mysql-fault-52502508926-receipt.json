@@ -1,0 +1,39 @@
+{
+  "source_commit": "a98579347514f07d31ca8ff166d4f6e9dd407b57",
+  "source_tree": "fb16461a566137285eee1c8eb3c0b36a33cff415",
+  "wrapper_commit": "bde913b39b699705cd55a525d8ab0841f50c3940",
+  "run": 52502508926,
+  "job": 162427731729,
+  "artifact_id": 18136807351,
+  "artifact_digest": "sha256:60f6d2eef3208faf792791ec82d378cc2b59aecf7cc01b37e7ecc62096c27a07",
+  "mysql_version": "8.4.13",
+  "fixture_removed": true,
+  "channels": {
+    "DingTalk": {
+      "test": "TestDingTalkFaultMySQL",
+      "scenarios": [
+        "D1",
+        "D2",
+        "D3",
+        "D4",
+        "D5"
+      ],
+      "coverage_sha256": "ee91800d8f80970a36cd2e6bb755f72992c55c8761e603d585a7caa0e993dbb0"
+    },
+    "Feishu": {
+      "test": "TestFeishuFaultMySQL",
+      "scenarios": [
+        "F1",
+        "F2",
+        "F3",
+        "F4",
+        "F5",
+        "F6"
+      ],
+      "coverage_sha256": "f64562d394e0fa44651458551446e512b7f244c52f3062b0e1a86d36c5cc8dfa"
+    }
+  },
+  "baseline_source": "b5f77860d84b29efefe48cf015acdc6ad8746f3d",
+  "additional_matching_baseline_statements": 0,
+  "additional_statements_by_file": {}
+}

@@ -1,0 +1,20 @@
+{
+  "source_commit": "b4e66677d555b47c6aae51d3e84a7c1f0b1c4978",
+  "source_tree": "8517c6db04deb2ea7e33cb3ea861142d72feecb4",
+  "run": 52504615565,
+  "job": 162434937749,
+  "artifact_id": 18136529424,
+  "artifact_digest": "sha256:fe252d8cfd4693792f44ed6e1432cf19c785e31d160f5180eadd9e219ff0032c",
+  "coverage_sha256": "6e729b4ae6d4b4560b57a66fc641d2d2d703c3924be86598865ea16e06d7bae1",
+  "additional_matching_baseline_statements": 0,
+  "test_pass_events": 12,
+  "passed_cases": [
+    "TestExecutionMachinePrivilegedSandboxSettings",
+    "TestPersonalRunnerSandboxUsesSelectedRegistry",
+    "TestPlatformGitSSHHostProbe",
+    "TestPlatformGitSSHHostProbeWithRunner",
+    "TestPlatformGitSSHHostTrustAPI",
+    "TestPlatformRunnerUsesSelectedAdmissionStorage"
+  ],
+  "wrapper_commit": "5b65ed5ffc0fb891066a3796effd36bd4f0da852"
+}

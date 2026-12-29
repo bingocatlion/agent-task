@@ -284,6 +284,8 @@ SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 各用两个连接池同时提出 8 �
 
 ### 2.1 Git 主机信任存储接口
 
+`b4e66677` 将个人 Runner 沙箱权限和 Git SSH 主机公钥预览接入选定 Runner 仓储。双 SQLite 通过 12 个测试事件，核对同 ID 异归属、写后会话读回、重新绑定和旧连接拒绝。 [Runner 管理回执](mantis-runner-admin-authority-52504615565-receipt.json)
+
 `b5fd4b21` 修正工作流解析 Git 提交身份时的 HTTPS 主机授权来源。双 SQLite、PostgreSQL 和 MySQL 8.4.13 均通过同一主机配置不同授权地址的回归。两项真库专项分别验证实际选库、项目范围和旧库隔离。 [SQLite 与 PostgreSQL 回执](mantis-workflow-git-authority-52488843687-receipt.json) [MySQL 回执](mantis-workflow-git-authority-mysql-52491084044-receipt.json)
 
 `b9f2fe0c` 将已有通知卡片、答复和审批的运行状态读取接到选定执行库。双 SQLite 复验答复、审批、已关闭需求、跨项目请求和运行引擎选库不一致。HTTP 66 个通过事件，通知服务和机器人交互 242 个通过事件，其中四项独立故障夹具条件跳过。本次验证范围为已有通知回执和运行控制。 [专项回执](mantis-bot-run-authority-52493574574-receipt.json)
@@ -1436,6 +1438,10 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 相同三副本和 Runner 的并发 20 复测中，四类请求各核对 100 项。新派发服务端 p95 为 759.739 ms，重放为 27.462 ms。100 次新派发中有 90 次记录到事务重试。最慢的十次请求中，重试耗时均超过对应请求服务端耗时的一半。最慢请求共耗时 956.552 ms，其中事务重试为 906.756 ms。后续对同一个 Runner 的固定派发在进入事务前有界排队，授权、名额、幂等和多数派写入仍由原事务裁决。见 [MongoDB 派发事务重试诊断回执](mongodb-execution-rf3-dispatch-retry-receipt.json)。
 
 ### 4.3 整仓与专项 Go 覆盖复验
+
+`c490c954` 的 Docker 扩展验收通过 29 项与 65 个测试事件，含 16 条 Docker 和原生沙箱的 CLI 凭据路径。已核对 cgroup v2、容器清理和主机配置恢复。对照上一整仓明细，未确认新增覆盖语句。 [扩展 Docker 回执](mantis-expanded-docker-workspace-52503246139-receipt.json)
+
+MySQL 8.4.13 的钉钉和飞书故障复验通过 11 个场景。受控提供方与真实接收进程验证重复投递、数据库阻塞、断线、进程退出、接力和发送结果不确定。首轮夹具权限不足，复验仅为临时 MySQL 账号补齐 `FLUSH_TABLES`，夹具已清理。 [MySQL 机器人回执](mantis-bot-mysql-fault-52502508926-receipt.json)
 
 `a9857934` 在真实 Docker 中用受控 CLI 夹具验证 Codex、Claude Code、Cursor 与 Antigravity 的对话和 LOOP 凭据，8 条路径全部通过，容器和主机设置已恢复。对照 `b5f77860` 未确认新增覆盖语句。Platform 将在同提交验证 Docker 和原生沙箱的 16 条路径。 [Runner 凭据回执](mantis-runner-docker-cli-52501141446-receipt.json)
 

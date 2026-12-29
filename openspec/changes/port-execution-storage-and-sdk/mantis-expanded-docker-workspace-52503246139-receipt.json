@@ -1,0 +1,32 @@
+{
+  "source_commit": "c490c954072f659e8dc1c235f84254fdcb25e5e4",
+  "source_tree": "f686ff4bd69939d0d2411501527b23eabb16b57e",
+  "run": 52503246139,
+  "job": 162430231060,
+  "artifact_id": 18136219453,
+  "artifact_digest": "sha256:5029b94a78d6d0505b12d2774ef0e58ac2f8b3fc07e3b4b8be15285b078a3b11",
+  "coverage_sha256": "b289ca6f98f0d1cab4ca79f10182d09b49eeb47c21ae70cb6b54af9102a441f4",
+  "additional_matching_baseline_statements": 0,
+  "top_level_tests_passed": 29,
+  "runner_cli_paths": [
+    "TestRunnerConversationWorkspaceCLIAuthentication/docker/agy",
+    "TestRunnerConversationWorkspaceCLIAuthentication/docker/claude-code",
+    "TestRunnerConversationWorkspaceCLIAuthentication/docker/codex",
+    "TestRunnerConversationWorkspaceCLIAuthentication/docker/cursor",
+    "TestRunnerConversationWorkspaceCLIAuthentication/native/agy",
+    "TestRunnerConversationWorkspaceCLIAuthentication/native/claude-code",
+    "TestRunnerConversationWorkspaceCLIAuthentication/native/codex",
+    "TestRunnerConversationWorkspaceCLIAuthentication/native/cursor",
+    "TestRunnerSOPCLIAuthentication/docker/agy",
+    "TestRunnerSOPCLIAuthentication/docker/claude-code",
+    "TestRunnerSOPCLIAuthentication/docker/codex",
+    "TestRunnerSOPCLIAuthentication/docker/cursor",
+    "TestRunnerSOPCLIAuthentication/native/agy",
+    "TestRunnerSOPCLIAuthentication/native/claude-code",
+    "TestRunnerSOPCLIAuthentication/native/codex",
+    "TestRunnerSOPCLIAuthentication/native/cursor"
+  ],
+  "fixture_removed": true,
+  "native_userns_restored": true,
+  "test_pass_events": 65
+}

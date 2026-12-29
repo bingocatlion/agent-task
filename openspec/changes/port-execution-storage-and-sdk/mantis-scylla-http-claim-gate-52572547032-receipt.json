@@ -1,0 +1,24 @@
+{
+  "run": 52572547032,
+  "job": 162668145528,
+  "source_commit": "5fcba4ca400931c0a7b38ea997526fe3a8597f11",
+  "wrapper_commit": "9ef1cbf26c46442f06b4a583c92ed55ec774536e",
+  "artifact": 18168035030,
+  "artifact_digest": "sha256:43bd431a33c3b2ff5155e6cb6cb86d69488a87b113885d0d5f2e72655b0fae09",
+  "required_cases": [
+    "TestScyllaExecutionRunnerHTTPReclaimsAndRejectsOldSession",
+    "TestScyllaExecutionRunnerLongPollRechecksRotatedSession",
+    "TestScyllaExecutionRunnerReleasesUnissuedClaimAfterSessionRotation"
+  ],
+  "selected": 15,
+  "passed": 15,
+  "fixture_cleanup_verified": true,
+  "checks": [
+    "exact checked-out source",
+    "GitHub artifact digest and internal file checksums",
+    "all 15 eligible HTTP cases passed with zero skips",
+    "fixture and cleanup both exited zero"
+  ],
+  "scope": "Dedicated Platform ScyllaDB HTTP coverage shard. This is scoped CI evidence only.",
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52572547032/job/162668145528"
+}

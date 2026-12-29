@@ -1,0 +1,42 @@
+{
+  "run": 52588035512,
+  "job": 162721943176,
+  "artifact": 18174306487,
+  "artifact_digest": "sha256:114e82a7cc361df9e2f67ef2fa00b022e183d21c8bd5e65778acfd984eced82d",
+  "source_commit": "5864c83fb2a8ffc7de37bf4c40149cda7fdd7f66",
+  "wrapper_commit": "627529771857d0969a31255fe54a9db7c91c5e75",
+  "case": "TestScyllaNativeAgentChainThroughHTTPAndProductionRunner",
+  "fixture_cleanup_verified": true,
+  "native_processes": {
+    "scenario": "agent-chain",
+    "builds_with_counters": 2,
+    "counter_files": 4,
+    "files": {
+      "agentflow/internal/httpapi/fixed_execution_native.go": {
+        "covered": 118,
+        "statements": 267
+      },
+      "agentflow/internal/runner/daemon.go": {
+        "covered": 398,
+        "statements": 892
+      },
+      "agentflow/internal/runstore/scylladb/fixed_native_agent.go": {
+        "covered": 69,
+        "statements": 93
+      }
+    },
+    "native_commands": [
+      "agentflow",
+      "agentflow-runner"
+    ]
+  },
+  "linux_userns_restored": true,
+  "scope": "Same-source Linux Execution and Runner processes, a real isolated ScyllaDB fixture, and a deterministic Codex CLI protocol fixture.",
+  "checks": [
+    "The first script persists its original Runner workspace before human approval.",
+    "The Agent cannot start before approval and retains the frozen role and local credential source.",
+    "The approved Agent uses the same workspace identity and writes the expected artifact bytes.",
+    "The original admission ticket releases only after workspace cleanup."
+  ],
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52588035512/job/162721943176"
+}

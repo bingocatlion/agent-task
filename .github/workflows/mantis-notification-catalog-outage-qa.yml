@@ -1,0 +1,54 @@
+name: Mantis notification catalog recovery
+on:
+  push:
+    branches: [codex/mantis-notification-catalog-outage-46c55b50-qa]
+permissions:
+  contents: read
+jobs:
+  notification-catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_SHA: 46c55b50edfc223ab0a6b1b92dc2ec7d5574462f
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded assets
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Test notification catalog recovery in SQLite and MongoDB
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/notification-catalog-outage"
+          mkdir -p "$proof"
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$SOURCE_SHA" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$proof/provenance.txt"
+          go test -mod=readonly -p=2 -count=1 -timeout=5m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$proof/sqlite.cover" -run '^Test(HubEventNotice|NotificationCatalogReadFailureKeepsHubEventRetryable)' \
+            ./internal/httpapi | tee "$proof/sqlite.jsonl"
+          jq -es 'any(.[]; .Action=="pass" and .Test=="TestNotificationCatalogReadFailureKeepsHubEventRetryable") and
+            all(.[]; .Action != "fail" and .Action != "skip")' "$proof/sqlite.jsonl" >/dev/null
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$proof/mongodb" http
+          cmp "$proof/mongodb/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          jq -es 'any(.[]; .Action=="pass" and .Test=="TestMongoNotificationHTTPSetupWorkflowAndPermissions/unreadable_catalog_preserves_configuration")' \
+            "$proof/mongodb/tests.jsonl" >/dev/null
+          (cd "$proof"; sha256sum provenance.txt sqlite.cover sqlite.jsonl mongodb/{coverage.out,status.txt,test-summary.json,tests.jsonl} > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-notification-catalog-outage
+          path: ${{ runner.temp }}/notification-catalog-outage/
+          if-no-files-found: error
+          retention-days: 14

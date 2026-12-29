@@ -172,6 +172,10 @@ func (d deps) requireRunProjectAccess(c *gin.Context, projectID string, write bo
 		return !d.fixedExecution
 	}
 	project, found, err := d.projectAccessStore().ProjectMembership(projectID)
+	if err != nil && d.fixedExecution {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "运行详情暂不可用", "code": "run_access_unavailable"})
+		return false
+	}
 	member := project.HasMember(user.ID)
 	if write {
 		member = project.HasWritableMember(user.ID)

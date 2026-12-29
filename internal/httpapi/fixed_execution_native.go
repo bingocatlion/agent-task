@@ -13,6 +13,7 @@ import (
 	"agentflow/internal/repo"
 	"agentflow/internal/runstore"
 	"agentflow/internal/runstore/scylladb"
+	"agentflow/internal/workflowstore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -196,14 +197,21 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 	stageStart = timing.markTime()
 	var project domain.Project
 	var found bool
-	if snapshot != nil {
-		project, err = snapshot.Settings(ctx)
-		found = err == nil
-	} else {
+	var projectErr error
+	reader, scopedRead := h.projectSettings.(interface {
+		ReadProject(context.Context, string) (domain.Project, bool, error)
+	})
+	switch {
+	case snapshot != nil:
+		project, projectErr = snapshot.Settings(ctx)
+		found = projectErr == nil
+	case scopedRead:
+		project, found, projectErr = reader.ReadProject(ctx, projectID)
+	default:
 		project, found = h.executionProject(projectID)
 	}
 	timing.recordElapsed("execution_dispatch_project", stageStart)
-	if snapshot != nil && err != nil {
+	if projectErr != nil {
 		respondDispatchUnavailable(c)
 		return
 	}
@@ -212,8 +220,19 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 		return
 	}
 	stageStart = timing.markTime()
-	workflow, found := h.workflowCatalog().Workflow(workflowID)
+	catalog := h.workflowCatalog()
+	var workflow domain.WorkflowDefinition
+	var workflowErr error
+	if catalogReader, ok := catalog.(workflowstore.ContextReader); ok {
+		workflow, found, workflowErr = catalogReader.WorkflowContext(ctx, workflowID)
+	} else {
+		workflow, found = catalog.Workflow(workflowID)
+	}
 	timing.recordElapsed("execution_dispatch_workflow", stageStart)
+	if workflowErr != nil {
+		respondDispatchUnavailable(c)
+		return
+	}
 	if !found || !workflow.Shared && workflow.ProjectID != projectID {
 		c.JSON(http.StatusNotFound, gin.H{"error": "workflow not found"})
 		return

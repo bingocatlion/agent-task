@@ -36,6 +36,7 @@ type nativeDispatchSnapshotProjects struct {
 	afterSnapshot       atomic.Pointer[func() error]
 	membershipReads     atomic.Int64
 	membershipReadFails atomic.Bool
+	settingsReadFails   atomic.Bool
 }
 
 func (p *nativeDispatchSnapshotProjects) ReadDispatchProject(ctx context.Context, id string) (*scylladb.DispatchProjectSnapshot, error) {
@@ -57,6 +58,25 @@ func (p *nativeDispatchSnapshotProjects) ProjectMembership(id string) (domain.Pr
 		return domain.Project{}, false, context.DeadlineExceeded
 	}
 	return p.ProjectsRepo.ProjectMembership(id)
+}
+
+func (p *nativeDispatchSnapshotProjects) ReadProject(ctx context.Context, id string) (domain.Project, bool, error) {
+	if p.settingsReadFails.Swap(false) {
+		return domain.Project{}, false, context.DeadlineExceeded
+	}
+	return p.ProjectsRepo.ReadProject(ctx, id)
+}
+
+type nativeDispatchWorkflowCatalog struct {
+	*scylladb.WorkflowsRepo
+	readFails atomic.Bool
+}
+
+func (catalog *nativeDispatchWorkflowCatalog) WorkflowContext(ctx context.Context, id string) (domain.WorkflowDefinition, bool, error) {
+	if catalog.readFails.Swap(false) {
+		return domain.WorkflowDefinition{}, false, context.DeadlineExceeded
+	}
+	return catalog.WorkflowsRepo.WorkflowContext(ctx, id)
 }
 
 func requireNativeHTTPStore[T any](t *testing.T, open func() (T, error)) T {
@@ -118,8 +138,9 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 		return NewScyllaFixedRunCommands(runs, blobs, admission, tasks, nil)
 	})
 	dispatchProjects := &nativeDispatchSnapshotProjects{ProjectsRepo: projects}
+	dispatchWorkflows := &nativeDispatchWorkflowCatalog{WorkflowsRepo: workflows}
 	router, background, err := NewScyllaExecutionServer(ctx, ExecutionHTTPStorage{
-		Runs: httpRuns, Projects: dispatchProjects, Accounts: accounts, Tokens: tokens, Workflows: workflows, Issues: issues, IssueClosure: issueClosure,
+		Runs: httpRuns, Projects: dispatchProjects, Accounts: accounts, Tokens: tokens, Workflows: dispatchWorkflows, Issues: issues, IssueClosure: issueClosure,
 		Repositories: repositories, ProjectCredentials: credentials, Assets: assets, Sandboxes: sandboxes,
 	}, nativeHTTPRunnerStore{runners, tasks}, actions)
 	if err != nil {
@@ -254,6 +275,19 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 			payload["assignment"] = "auto"
 		} else {
 			payload["runnerId"] = machine.RunnerID
+		}
+		if tc.key == "auto-unassigned" || tc.key == "fixed-queued" {
+			fault := &dispatchWorkflows.readFails
+			if tc.auto {
+				fault = &dispatchProjects.settingsReadFails
+			}
+			fault.Store(true)
+			var response struct{ Code string }
+			request(http.MethodPost, dispatchPath, payload, hub, http.StatusServiceUnavailable, &response)
+			if response.Code != "dispatch_association_unavailable" || fault.Load() {
+				t.Fatalf("%s did not report its dependency read failure: %+v", key, response)
+			}
+			request(http.MethodGet, "/api/runs/by-dispatch-key/"+key+"?projectId="+projectID, nil, member, http.StatusNotFound, nil)
 		}
 		var queued domain.Run
 		request(http.MethodPost, dispatchPath, payload, hub, http.StatusCreated, &queued)
@@ -422,6 +456,12 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 	sealPath := "/api/runs/dispatch/" + key + "/seal?projectId=" + projectID
 	request(http.MethodPost, sealPath, nil, viewer, http.StatusForbidden, nil)
 	runPath := "/api/runs/" + run.ID
+	dispatchProjects.membershipReadFails.Store(true)
+	var runUnavailable struct{ Code string }
+	request(http.MethodGet, runPath, nil, viewer, http.StatusServiceUnavailable, &runUnavailable)
+	if runUnavailable.Code != "run_access_unavailable" || dispatchProjects.membershipReadFails.Load() {
+		t.Fatalf("run read did not report the membership dependency failure: %+v", runUnavailable)
+	}
 	request(http.MethodGet, runPath, nil, viewer, http.StatusOK, nil)
 	request(http.MethodGet, runPath, nil, outsider, http.StatusForbidden, nil)
 	unsupported := stored

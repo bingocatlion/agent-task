@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -137,6 +138,113 @@ func testIssueClarifySelectedStorage(t *testing.T, selected *repo.Store) {
 	if original, ok := control.Issue(shadow.ID); !ok || original.Title != shadow.Title ||
 		!original.Clarification.StartedAt.IsZero() || len(original.Clarification.History) != 0 {
 		t.Fatalf("control requirement was written: %+v", original)
+	}
+}
+
+func TestIssueClarifyRecoveryPreservesPendingUserTurn(t *testing.T) {
+	const projectID, issueID = "resume-clarification", "pending-clarification"
+	const followup = "Cover only Linux Runner deployments."
+	for _, tc := range []struct {
+		name       string
+		startup    bool
+		newHistory bool
+	}{
+		{name: "startup_followup", startup: true, newHistory: true},
+		{name: "sse_followup", newHistory: true},
+		{name: "legacy_startup_without_history", startup: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			control, selected := cvAStore(t), cvAStore(t)
+			for _, storage := range []*repo.Store{control, selected} {
+				if err := storage.PutProject(domain.Project{ID: projectID, Name: "Clarification recovery"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			shadow := domain.Issue{ID: issueID, ProjectID: projectID, Title: "Control shadow", Status: "backlog"}
+			if err := control.PutIssue(shadow); err != nil {
+				t.Fatal(err)
+			}
+			issue := shadow
+			issue.Title = "Selected requirement"
+			started := time.Now().Add(-time.Minute).UTC().Truncate(time.Millisecond)
+			issue.Clarification = domain.ClarificationAssessment{Status: domain.ClarificationAnalyzing, StartedAt: started}
+			var earlier []domain.ClarificationMessage
+			wantMessage := domain.ClarificationKickoff
+			if tc.newHistory {
+				earlier = []domain.ClarificationMessage{{Role: "user", Content: "Review deployment."}, {Role: "assistant", Content: "Which target?"}}
+				wantMessage = followup
+				issue.Clarification.History = append(slices.Clone(earlier), domain.ClarificationMessage{Role: "user", Content: wantMessage})
+			}
+			type recoveredTurn struct {
+				issue   domain.Issue
+				request chatClarifyRequest
+			}
+			observed := make(chan recoveredTurn, 2)
+			setClarifyExecForTest(func(_ context.Context, input domain.Issue, request chatClarifyRequest, _ func(string, any)) (any, string, map[string]any, error) {
+				observed <- recoveredTurn{input, request}
+				return nil, `{"ready":false,"summary":"Recovered question","questions":[{"id":"runner","question":"Which Linux Runner version?","options":["Current stable","Previous stable"]}]}`, nil, nil
+			})
+			t.Cleanup(func() { setClarifyExecForTest(nil) })
+
+			if tc.startup {
+				if err := selected.PutIssue(issue); err != nil {
+					t.Fatal(err)
+				}
+			}
+			execution := engine.New(control, runtime.NewManager(t.TempDir()))
+			stores := ExecutionHTTPStorage{Issues: selected.IssuesRepo, Projects: selected.ProjectsRepo}
+			handler, background := NewWithNotificationsAndBackground(t.Context(), control, execution, tracker.NewService(),
+				"", "", notification.New(control), BackgroundOptions{ExecutionStorage: stores})
+			defer background.Stop()
+			if !tc.startup {
+				if err := selected.PutIssue(issue); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				attach := httptest.NewRequest(http.MethodGet, "/api/issues/"+issueID+"/chat-clarify", nil).WithContext(ctx)
+				attach.Header.Set("Accept", "text/event-stream")
+				recorder := newFlushRecorder()
+				handler.ServeHTTP(recorder, attach)
+				if recorder.Code != http.StatusOK || strings.Count(recorder.Body.String(), "event: done\n") != 1 {
+					t.Fatalf("recovered clarification did not deliver one SSE result: %d %s", recorder.Code, recorder.Body)
+				}
+			}
+			var turn recoveredTurn
+			select {
+			case turn = <-observed:
+			case <-time.After(5 * time.Second):
+				t.Fatal("pending clarification was not recovered")
+			}
+			if turn.request.Message != wantMessage || !slices.Equal(turn.request.History, historyToClarify(earlier)) {
+				t.Fatalf("recovered pending user turn = %q with %d previous messages, want %q with %d",
+					turn.request.Message, len(turn.request.History), wantMessage, len(earlier))
+			}
+			if turn.issue.Title != issue.Title || !turn.issue.Clarification.StartedAt.Equal(started) {
+				t.Fatalf("recovered different requirement or round: %+v", turn.issue)
+			}
+			wantHistory := append(slices.Clone(earlier), domain.ClarificationMessage{Role: "user", Content: wantMessage})
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				saved, _ := selected.Issue(issueID)
+				if saved.Clarification.Status == domain.ClarificationInProgress {
+					history := saved.Clarification.History
+					if len(history) != len(wantHistory)+1 || !slices.Equal(history[:len(history)-1], wantHistory) ||
+						history[len(history)-1].Role != "assistant" || len(saved.Clarification.Questions) != 1 {
+						t.Fatalf("duplicate or missing messages in selected store: %+v", saved.Clarification)
+					}
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("selected store did not persist the recovered result: %+v", saved.Clarification)
+				}
+				time.Sleep(15 * time.Millisecond)
+			}
+			unmodified, _ := control.Issue(issueID)
+			if unmodified.Title != shadow.Title || unmodified.Clarification.Status != "" || len(unmodified.Clarification.History) != 0 {
+				t.Fatalf("recovery wrote to the control store: %+v", unmodified.Clarification)
+			}
+		})
 	}
 }
 

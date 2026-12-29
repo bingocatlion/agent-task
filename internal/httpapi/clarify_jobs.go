@@ -145,7 +145,7 @@ func (h *streamHandlers) resumeClarifyIssue(issueID string) {
 	if h.jobRunning(issueID) {
 		return
 	}
-	req := chatClarifyRequest{Message: domain.ClarificationKickoff, History: historyToClarify(issue.Clarification.History)}
+	req := clarificationResumeRequest(issue.Clarification.History)
 	if _, err := h.ensureClarifyJob(issue, req); err != nil {
 		log.Printf("resume clarify %s: %v", issueID, err)
 	}
@@ -160,6 +160,21 @@ func (h *streamHandlers) recoverClarifyJobs() {
 			h.resumeClarifyIssue(issue.ID)
 		}
 	}
+}
+
+// Resume the persisted in-flight user message and pass only earlier turns as
+// context, so a replacement process does not add another kickoff.
+func clarificationResumeRequest(history []domain.ClarificationMessage) chatClarifyRequest {
+	request := chatClarifyRequest{Message: domain.ClarificationKickoff}
+	if len(history) > 0 {
+		last := history[len(history)-1]
+		if strings.EqualFold(last.Role, "user") && strings.TrimSpace(last.Content) != "" {
+			request.Message = last.Content
+			history = history[:len(history)-1]
+		}
+	}
+	request.History = historyToClarify(history)
+	return request
 }
 
 func historyToClarify(history []domain.ClarificationMessage) []struct {
@@ -998,7 +1013,7 @@ func (h *streamHandlers) attachIssueClarify(c *gin.Context, issue domain.Issue) 
 			return
 		}
 		if issue.Clarification.Status == domain.ClarificationAnalyzing {
-			req := chatClarifyRequest{Message: domain.ClarificationKickoff, History: historyToClarify(issue.Clarification.History)}
+			req := clarificationResumeRequest(issue.Clarification.History)
 			var err error
 			job, err = h.ensureClarifyJob(issue, req)
 			if err != nil {

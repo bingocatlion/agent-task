@@ -77,6 +77,8 @@ if [[ $suite == http-native-recovery ]]; then
     TestMongoExecutionBinaryProjectAutoAssignsAndRecoversQueue
     TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt
     TestMongoExecutionBinaryRestoresRunnerCheckpointThroughPeerAPI
+    TestMongoExecutionBinaryCalendarWithTwoWorkers
+    TestMongoExecutionBinaryProjectScheduleWithTwoWorkers
   )
 elif [[ $suite == http-native-browser ]]; then
   browser_module=${MANTIS_EXECUTION_PLAYWRIGHT:-}
@@ -539,6 +541,10 @@ if suite == "http-notifications":
 elif suite == "http-native-recovery":
     http_files = (
         http_package + "/fixed_execution_server.go",
+        http_package + "/fixed_issue_calendar.go",
+        http_package + "/fixed_project_schedule.go",
+        package + "/issue_calendar.go",
+        package + "/project_schedules.go",
         package + "/run_children.go",
         package + "/project_auto_queue.go",
         package + "/run_workspaces.go",

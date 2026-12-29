@@ -83,6 +83,13 @@ jobs:
         TestSharedScheduleImmutableVersions
       APP_HTTP_PLAN: |
         TestAssistantEffortMySQLRoundTrip
+        TestAssistantCancelledGenerationDoesNotWaitForCheckpoint
+        TestAssistantWorkspaceTurnCheckpointsOnlyOnSwitchAndEnd
+        TestAssistantWorkspaceTurnClosedRefusesSwitch
+        TestAssistantWorkspaceTurnGenerationAlwaysCheckpoints
+        TestAssistantWorkspaceTurnGenerationDoesNotWaitForCheckpoint
+        TestAssistantWorkspaceTurnRestoresIdleWorkspaceBeforeNativeExecution
+        TestAssistantWorkspaceTurnSwitchesDespiteFailedCheckpoint
         TestBusinessDomainsPermissionsAndCurrentAttribution
         TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount
         TestMySQLAssistantPreferencesUseSelectedAccountStorage
@@ -120,6 +127,8 @@ jobs:
           npm --prefix chatbot run build
           make mantis-execution-web
           test -s web/native-chat/index.html
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap
       - name: Verify live MySQL execution contracts and instrument adapter coverage
         run: |
           set -euo pipefail
@@ -128,8 +137,14 @@ jobs:
           mkdir -m 700 "$output"
           fixture="mantis-execution-mysql-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           family_fixture="$fixture-family"
+          native_userns=kernel.apparmor_restrict_unprivileged_userns
+          native_userns_before=$(sysctl -n "$native_userns")
+          printf '%s\n' "$native_userns_before" > "$output/native-userns-before.txt"
           cleanup() {
             result=$?
+            sudo sysctl -qw "$native_userns=$native_userns_before" || result=1
+            sysctl -n "$native_userns" > "$output/native-userns-after.txt" || result=1
+            cmp -s "$output/native-userns-before.txt" "$output/native-userns-after.txt" || result=1
             for container in "$fixture" "$family_fixture"; do
               if docker container inspect "$container" >/dev/null 2>&1; then
                 docker container rm -f -v "$container" >/dev/null || exit 1
@@ -258,6 +273,10 @@ jobs:
           create_fixture_schema mantis_test_execution_clarification_writeback
           initialize_fixture_schema mantis_test_execution_clarification_writeback
           export MANTIS_TEST_MYSQL_CLARIFICATION_WRITEBACK_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          create_fixture_schema agentflow_workspace_turn_test_ci
+          set_fixture_dsn agentflow_workspace_turn_test_ci
+          export AGENTFLOW_WORKSPACE_TURN_TEST_MYSQL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          sudo sysctl -qw "$native_userns=0"
           create_fixture_schema agentflow_chat_test_execution_http
           initialize_fixture_schema agentflow_chat_test_execution_http
           export AGENTFLOW_CHAT_REVIEW_TEST_MYSQL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
@@ -266,6 +285,7 @@ jobs:
           go test -mod=readonly -p=2 ./internal/httpapi -count=1 -timeout=5m -json -parallel=1 \
             -run "^($application_http_pattern)$" -covermode=set -coverpkg=agentflow/internal/... \
             -coverprofile="$output/application-http.cover" >"$output/application-http.jsonl" || status=$?
+          sudo sysctl -qw "$native_userns=$native_userns_before"
 
           create_fixture_schema mantis_test_execution_model_accounts
           initialize_fixture_schema mantis_test_execution_model_accounts

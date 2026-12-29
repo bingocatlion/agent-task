@@ -896,6 +896,8 @@ jobs:
           mysql_migration_sha=$(sha256sum migrations/001_run_obs_generated_columns.sql | cut -d ' ' -f 1)
           grep -Fxq 'isolated MySQL fixture removed' "$mysql_adapter/fixture-cleanup.txt"
           grep -Fxq 'isolated MySQL family authority fixture removed' "$mysql_adapter/fixture-cleanup.txt"
+          test -s "$mysql_adapter/native-userns-before.txt"
+          cmp -s "$mysql_adapter/native-userns-before.txt" "$mysql_adapter/native-userns-after.txt"
           jq -e --arg source "$GITHUB_SHA" --arg profile "$mysql_profile_sha" --arg migration "$mysql_migration_sha" '
             .status == "passed" and .source_commit == $source and .coverage_sha256 == $profile and
             .schema_migration_sha256 == $migration and .mysql_version == "8.4.13" and
@@ -916,7 +918,11 @@ jobs:
                 "TestSharedScheduleImmutableVersions"
               ],
               http: [
-                "TestAssistantEffortMySQLRoundTrip", "TestBusinessDomainsPermissionsAndCurrentAttribution",
+                "TestAssistantCancelledGenerationDoesNotWaitForCheckpoint", "TestAssistantEffortMySQLRoundTrip",
+                "TestAssistantWorkspaceTurnCheckpointsOnlyOnSwitchAndEnd", "TestAssistantWorkspaceTurnClosedRefusesSwitch",
+                "TestAssistantWorkspaceTurnGenerationAlwaysCheckpoints", "TestAssistantWorkspaceTurnGenerationDoesNotWaitForCheckpoint",
+                "TestAssistantWorkspaceTurnRestoresIdleWorkspaceBeforeNativeExecution", "TestAssistantWorkspaceTurnSwitchesDespiteFailedCheckpoint",
+                "TestBusinessDomainsPermissionsAndCurrentAttribution",
                 "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount", "TestMySQLAssistantPreferencesUseSelectedAccountStorage",
                 "TestMySQLAssistantWorkbenchUsesSelectedAccountStorage", "TestMySQLBotDraftUsesSelectedExecutionCatalog",
                 "TestMySQLClarificationWriteBackUsesSelectedAuthority",

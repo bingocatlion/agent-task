@@ -1,0 +1,48 @@
+name: Mantis pinned Platform WASM builds QA
+on:
+  push:
+    branches: [codex/mantis-pinned-platform-wasm-5cc1aa56]
+permissions:
+  contents: read
+jobs:
+  verified-toolchain:
+    name: Embedded assets (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, arch: x86_64}
+          - {runner: ubuntu-24.04-arm, arch: aarch64}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 5cc1aa56676f2f5b6c1217dc40ee91f70a97c67d
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Install the verified CI WASM toolchain
+        run: bash scripts/install-ci-wasm-toolchain.sh
+      - name: Confirm toolchain and build the embedded execution web assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 5cc1aa56676f2f5b6c1217dc40ee91f70a97c67d
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          test "$(command -v wasm-bindgen)" = "$RUNNER_TEMP/mantis-wasm-bin/wasm-bindgen"
+          test "$(wasm-bindgen --version)" = 'wasm-bindgen 0.2.130'
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+          out="$RUNNER_TEMP/pinned-wasm-proof"
+          mkdir -p "$out"
+          printf 'source_commit=%s\nsource_tree=%s\narchitecture=%s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" "$(uname -m)" > "$out/provenance.txt"
+          { rustc --version; wasm-bindgen --version; } >> "$out/provenance.txt"
+          sha256sum "$(command -v wasm-bindgen)" > "$out/wasm-bindgen.sha256"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mantis-pinned-wasm-${{ matrix.arch }}
+          path: ${{ runner.temp }}/pinned-wasm-proof
+          if-no-files-found: error
+          retention-days: 14

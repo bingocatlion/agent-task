@@ -1,0 +1,89 @@
+name: Mantis ScyllaDB catalog compatibility
+on:
+  push:
+    branches: [codex/mantis-scylla-catalog-contract-11ce4b41-qa-assets]
+permissions:
+  contents: read
+jobs:
+  scylla-catalog-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE_SHA: 11ce4b41180928726f08ba2e4e16691f95d1a6d0
+      SCYLLA_IMAGE: scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
+      CONTRACTS: |
+        TestScyllaExecutionAssetRoleSharesOwnedDependenciesAndKeepsHistoryScoped
+        TestScyllaExecutionIssueContentPublishesImageSetAtomically
+        TestScyllaExecutionGitHTTPSAuthorityAndEncryptedOwnerScope
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets required by the repository test binary
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify real ScyllaDB portable catalog operations and owner scoping
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          proof="$RUNNER_TEMP/scylla-catalog-contract"
+          mkdir -m 700 "$proof"
+          fixture="mantis-scylla-catalog-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            if docker container inspect "$fixture" >/dev/null 2>&1; then
+              docker rm -f -v "$fixture" >/dev/null || rc=1
+            fi
+            if docker container inspect "$fixture" >/dev/null 2>&1; then
+              rc=1
+            else
+              printf '%s\n' 'isolated ScyllaDB catalog fixture removed' > "$proof/cleanup.txt"
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          docker run --detach --name "$fixture" --platform linux/amd64 --publish 127.0.0.1::9042 "$SCYLLA_IMAGE" \
+            --rpc-address 0.0.0.0 --broadcast-rpc-address 127.0.0.1 --smp 2 --memory 1536M --overprovisioned 1 --developer-mode 1 >/dev/null
+          docker inspect --format '{{.Image}}' "$fixture" > "$proof/image-id.txt"
+          mapping=$(docker port "$fixture" 9042/tcp)
+          [[ $mapping =~ ^127\.0\.0\.1:([0-9]+)$ ]]
+          export MANTIS_EXECUTION_TEST_SCYLLADB_HOST=127.0.0.1
+          export MANTIS_EXECUTION_TEST_SCYLLADB_PORT="${BASH_REMATCH[1]}"
+          export MANTIS_EXECUTION_TEST_SCYLLADB_DATACENTER=datacenter1
+          for _ in $(seq 1 30); do
+            if timeout 5s docker exec "$fixture" cqlsh -e 'SELECT data_center,rpc_address FROM system.local' > "$proof/data-center.txt" 2>&1 &&
+              grep -Eq 'datacenter1[[:space:]]*\|[[:space:]]*127\.0\.0\.1[[:space:]]*$' "$proof/data-center.txt"; then
+              break
+            fi
+            sleep 2
+          done
+          grep -Eq 'datacenter1[[:space:]]*\|[[:space:]]*127\.0\.0\.1[[:space:]]*$' "$proof/data-center.txt"
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\nscylla_image=%s\n' \
+            "$SOURCE_SHA" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" "$SCYLLA_IMAGE" > "$proof/provenance.txt"
+          pattern=$(printf '%s' "$CONTRACTS" | paste -sd '|')
+          go test -mod=readonly -p=2 -count=1 -timeout=6m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$proof/scylla.cover" -run "^($pattern)$" ./internal/runstore/scylladb | tee "$proof/tests.jsonl"
+          jq -en --argjson expected "$(printf '%s' "$CONTRACTS" | jq -Rs '[split("\n")[] | select(length > 0)] | sort')" \
+            --slurpfile events "$proof/tests.jsonl" \
+            '([ $events[] | select(.Action=="pass" and .Test != null and (.Test | contains("/") | not)) | .Test ] | sort) == $expected and
+             all($events[]; .Action != "skip" and .Action != "fail")' >/dev/null
+          (cd "$proof"; sha256sum provenance.txt scylla.cover tests.jsonl image-id.txt data-center.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-scylla-catalog-contract
+          path: ${{ runner.temp }}/scylla-catalog-contract/
+          if-no-files-found: error
+          retention-days: 14

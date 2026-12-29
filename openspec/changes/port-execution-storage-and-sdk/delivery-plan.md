@@ -1459,6 +1459,8 @@ ScyllaDB 的角色列表、规则删除、附件目录及个人 Git HTTPS 凭据
 
 完整 ScyllaDB HTTP 分片已用正式 Platform 脚本复验。15 项全部通过，无跳过。已核对源码提交、制品摘要和夹具清理，三个 Runner 会话接力用例均在同一分片通过。 [ScyllaDB HTTP 分片回执](mantis-scylla-http-claim-gate-52572547032-receipt.json)
 
+`9dde0d24` 保留 CLI 在终态前异常退出的错误。Linux 原生沙箱和真实门禁 MCP 的五个场景各通过两轮。旧版在退出码 23 时仍通过并执行下游。修复后阻止下游，零退出且门禁已提交时仍可完成。 [CLI 进程终态回执](mantis-native-cli-partial-output-52577037960-receipt.json)
+
 `32307f28` 的完整 MySQL 8.4.13 适配器复验通过。核对 48 项既有合同、21 项应用仓储、21 项应用 HTTP 和 4 项引擎测试。已独立重算 12 份覆盖配置并确认两套隔离夹具已清理与主机设置已恢复。 [MySQL 适配器回执](mantis-mysql-adapter-52568446851-receipt.json)
 
 共享计划在工作区准备之后、脚本或命令执行之前复核选定执行库的授权。原生 Linux 沙箱与双 SQLite 专项通过，核对合法脚本执行、共享授权撤销后停止、目录故障后停止，旧实现已复现撤权后执行。两批专项与 `4386c6ed` 对照新增命中 4 条未改动语句。正式整仓上次结果为 84.6183%。 [共享计划执行回执](mantis-shared-schedule-script-52549635833-receipt.json)

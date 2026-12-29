@@ -1,0 +1,30 @@
+{
+  "run": 52577037960,
+  "job": 162683855040,
+  "artifact": 18167368733,
+  "artifact_digest": "sha256:a9b81b16a483ed1fada8cccaa12a4abfc9030070a79e7237d5a0ca6a823d1429",
+  "source_commit": "9dde0d2437985b0ababdd009c9203e55765ef039",
+  "source_tree": "dfc3bfa5a6da61e19bc7cff5e0dbd09359d76fb7",
+  "wrapper_commit": "16af1a9741abf12b5b8741a028e555d0774b92af",
+  "native_cases_run_twice": [
+    "successful_text",
+    "recovery",
+    "partial_output_crash",
+    "partial_output_clean_exit",
+    "missing_gate_without_session"
+  ],
+  "previous_handler_incorrectly_passed_after_exit_23": true,
+  "linux_userns_restored": true,
+  "runtime_checks_passed": true,
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52577037960/job/162683855040",
+  "diagnostic_coverage": {
+    "baseline_source": "017ce65f5f0840dfcccac36821c71cad853484ac",
+    "artifact_source": "9dde0d2437985b0ababdd009c9203e55765ef039",
+    "additional_matched_unchanged_statements": 3,
+    "statements_by_file": {
+      "agentflow/internal/engine/node_execute.go": 2,
+      "agentflow/internal/engine/run_events.go": 1
+    }
+  },
+  "scope": "Real Linux CLI fixture, native sandbox, SQLite, and gate MCP. The CLI protocol is deterministic and requires no provider account."
+}

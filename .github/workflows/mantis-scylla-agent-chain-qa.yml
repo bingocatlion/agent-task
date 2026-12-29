@@ -1,0 +1,69 @@
+name: Mantis ScyllaDB native Agent continuation
+on:
+  push:
+    branches: [codex/mantis-scylla-agent-chain-5864c83f-qa]
+permissions:
+  contents: read
+jobs:
+  scylla-agent-chain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CANDIDATE: 5864c83fb2a8ffc7de37bf4c40149cda7fdd7f66
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            mantis/go.sum
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the same native acceptance binaries as Platform
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+          go build -mod=readonly -trimpath -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \
+            -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+          go build -mod=readonly -trimpath -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner \
+            -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+      - name: Verify an approved Agent continues on the original Runner workspace
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          evidence="$RUNNER_TEMP/scylla-agent-chain"
+          mkdir -p "$evidence"
+          report="$evidence/agent-chain"
+          knob=kernel.apparmor_restrict_unprivileged_userns
+          before=$(sysctl -n "$knob")
+          restore() {
+            result=$?
+            sudo sysctl -w "$knob=$before" >/dev/null || exit 1
+            test "$(sysctl -n "$knob")" = "$before" || exit 1
+            printf '%s\n' "$before" > "$report/userns-restored.txt"
+            exit "$result"
+          }
+          trap restore EXIT
+          sudo sysctl -w "$knob=0" >/dev/null
+          bash e2e/mantis/execution-scylladb-workspace-coverage-ci.sh "$report" \
+            "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/mantis-runner" agent-chain
+          sha256sum "$report/coverage.out" | cut -d' ' -f1 > "$report/coverage.sha256"
+          version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+          python3 -B scripts/verify-native-workflow-coverage.py scylladb "$evidence" "$CANDIDATE" "$version" --scylla-scenario agent-chain
+          (cd "$report"; sha256sum coverage.out coverage.sha256 provenance.txt status.txt test-summary.json coverage-summary.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-scylla-agent-chains
+          path: ${{ runner.temp }}/scylla-agent-chain/agent-chain/
+          if-no-files-found: ignore
+          retention-days: 14

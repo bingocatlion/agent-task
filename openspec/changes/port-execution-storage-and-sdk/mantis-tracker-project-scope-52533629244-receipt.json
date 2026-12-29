@@ -1,0 +1,25 @@
+{
+  "source_commit": "9b1f424a28a854eb50d4d020810271965fa32013",
+  "source_tree": "a6d78b3164a71d61f84b883f83087ae16ba58915",
+  "wrapper_commit": "838918c861c9f685da10358a774206129a6ff02a",
+  "run": 52533629244,
+  "job": 162533170308,
+  "artifact_id": 18149861973,
+  "artifact_digest": "sha256:ad128b47b18a12c417300b42abf8a36b6a7eb525c2e0b4af1483bb509e8aa0d4",
+  "coverage_sha256": "c970811d685eac12650be0a54dd95be405eb626fbe4082bfba5a4b57884e24f1",
+  "compared_platform_source": "b5f77860d84b29efefe48cf015acdc6ad8746f3d",
+  "additional_matched_unchanged_source_statements": 0,
+  "test_events_passed": 524,
+  "skipped_external_integration_tests": [
+    "TestGitHubLiveImportAndDelivery",
+    "TestLiveTAPDTaskImportReadOnly"
+  ],
+  "skipped_test_events": 4,
+  "old_source_regression_reproduced": true,
+  "checks": [
+    "automatic refresh remains scoped to the original project",
+    "only same-project duplicates are pruned",
+    "same remote identity in another project remains intact",
+    "the original project can still refresh its own issue"
+  ]
+}

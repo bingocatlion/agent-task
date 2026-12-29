@@ -1,0 +1,12 @@
+{
+  "source_commit": "4386c6eddca9e32f42083df1d1e8ba41b8f2280a",
+  "source_tree": "7a49b53db2df0c23057e923fdc9e6b69d2472797",
+  "wrapper_commit": "57a2d73067d97f5da8cb076b3de3b7ac42aede36",
+  "inner_archive_sha256": "ff5c01d2be9173c1ca0cecea23bb0c782c5b88ac9be148624cfaa3e6befda027",
+  "execution_sha256": "cca8854c721b4313e84c93f8cf55930790bd5fe9bad1dada39659e26bb133320",
+  "runner_sha256": "4ae52c39c7a1d8ebb0c28e0ae6d20e9a9393bd1d9ea805d5faa008bbaca103a5",
+  "run": 52531110117,
+  "job": 162524529287,
+  "artifact": 18150225928,
+  "outer_sha256": "60ede4325a2fc4438b1aa500d67a9cff5928bd77508805eb3dc504b9c179be91"
+}

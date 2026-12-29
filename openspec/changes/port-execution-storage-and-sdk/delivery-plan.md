@@ -1439,6 +1439,12 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 ### 4.3 整仓与专项 Go 覆盖复验
 
+`4386c6ed` 的 Linux amd64 Execution 和 Runner 已通过独立校验。已核对源码树、归档与实际 ELF 文件，确认使用未插桩的发布构建。新三机夹具的六张 TLS 节点证书已在本机验证。执行脚本拒绝缺失或过期的覆盖回执。三机复验等待同一提交通过 84.8% 的整仓门槛。 [Linux 制品回执](mantis-linux-amd64-build-52531110117-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52531008581) [Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52531110117)
+
+`0514fcf1` 的真实 ScyllaDB 回归通过 14 项和 23 个测试事件。项目设置、已固定的 LOOP 或项目访问权限读取失败时返回相应的 503。恢复后原派发键可用，查看权限恢复。测试无跳过，夹具与主机设置已复查。 [ScyllaDB 派发回执](mantis-native-dispatch-dependency-52532877130-receipt.json)
+
+`9b1f424a` 限定 TAPD 自动刷新和重复项清理的项目范围。SQLite 回归确认原项目仍可刷新，另一个项目的历史同源记录保留。旧实现复现了越界刷新。整包两轮共 524 个通过事件，另外两项外部服务用例在两轮中均按配置跳过。 [TAPD 项目隔离回执](mantis-tracker-project-scope-52533629244-receipt.json)
+
 `993094c0` 修复原生 CLI 成功输出中引用会话错误时重复执行节点的问题。变更前复现同一次 Run 尝试启动节点两次。修复后成功输出只执行一次。CLI 返回结构化会话丢失时，仍在原 Run 与原尝试继续，并核对实际 Gate MCP 回执、产物与下游只执行一次。两轮取得 16 个通过事件。 [原生会话回执](mantis-native-cli-session-outcome-52527771661-receipt.json)
 
 `c490c954` 的 Docker 扩展验收通过 29 项与 65 个测试事件，含 16 条 Docker 和原生沙箱的 CLI 凭据路径。已核对 cgroup v2、容器清理和主机配置恢复。对照上一整仓明细，未确认新增覆盖语句。 [扩展 Docker 回执](mantis-expanded-docker-workspace-52503246139-receipt.json)

@@ -1,0 +1,23 @@
+{
+  "source_commit": "0514fcf1241384275e4777fc21eedb2db1c19c0b",
+  "source_tree": "fb1b5c817e745a6c909e2f5c5aa147b6bac4ea16",
+  "wrapper_commit": "24064fc6a51751cfcf86ab38d7fe8a7347e00838",
+  "run": 52532877130,
+  "job": 162530596308,
+  "artifact_id": 18150381423,
+  "artifact_digest": "sha256:9975960028ef848711f52df88790791435331b2dd67d69336ddc933a00994e57",
+  "coverage_sha256": "75e0ed4dc9790e91a6e8301c9b547a5de3191b29de2e13f60cbc2a8e678774b9",
+  "compared_platform_source": "b5f77860d84b29efefe48cf015acdc6ad8746f3d",
+  "additional_matched_unchanged_source_statements": 0,
+  "top_level_tests_passed": 14,
+  "test_events_passed": 23,
+  "skipped_test_events": 0,
+  "fixture_removed": true,
+  "native_userns_restored": true,
+  "checks": [
+    "failed automatic project settings read returns dispatch_association_unavailable",
+    "failed pinned workflow read returns dispatch_association_unavailable",
+    "same original request keys settle once after recovery",
+    "failed project access read returns run_access_unavailable and viewer can read after recovery"
+  ]
+}

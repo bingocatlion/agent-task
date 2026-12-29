@@ -9,6 +9,7 @@
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
   - MySQL 8.4.13 的完整适配器复验通过。已核对 48 项既有仓储合同、19 项应用仓储、21 项应用 HTTP 和 4 项引擎测试。新纳入的 7 项工作区用例均在完整适配器中通过。独立核对了应用测试清单、合并覆盖摘要、两个夹具清理和主机配置恢复。 [MySQL 适配器回执](mantis-mysql-adapter-52543239750-receipt.json)
   - SQLite 与 MongoDB 8.0.32 的通知目录恢复用例分别通过 4 和 21 个测试事件，无跳过。目录读取失败返回可重试的 503，Bot 确认缺失时返回 404。恢复后，同一个 Hub 事件只生成一份投递回执。MongoDB 固定执行保留原已发送回执及代次。首轮专项因新增子用例未登记被门禁拒绝，后续补齐清单及固定执行夹具。 [通知恢复回执](mantis-notification-catalog-outage-52544027767-receipt.json)
+  - `38ab7f82` 在渠道校验后、保存 Bot 配置前复核选定项目的成员和管理权限。MongoDB 真库验证成员降为只读后无法新建 Bot，维护者降为成员后无法轮换他人的凭据。两次拒绝均保留原配置、凭据和版本。旧实现的同一夹具分别返回了 200。SQLite 通知回归和 MongoDB HTTP 夹具均通过，夹具已清理。 [通知写入权限回执](mantis-notification-save-authority-52557447619-receipt.json)
   - ScyllaDB 的角色列表、规则删除、附件目录及个人 Git HTTPS 凭据删除通过三项真库兼容性用例，无跳过。已核对角色顺序、附件清单损坏时拒绝部分结果、凭据删除后其他账户授权有效。三批专项与 `4386c6ed` 逐块比对，在未改动的源码上共新增 44 条命中，其中 ScyllaDB 专项新增 43 条。正式整仓结果仍为 84.6183%。 [ScyllaDB 兼容性回执](mantis-scylla-catalog-contract-52545165589-receipt.json)
   - 进化复评保持原样本清单。原样本缺失或权限变化时停止复评并保留原回放。候选写入与旧回放清理在同一事务中提交。SQLite、MySQL 8.4.13 真库回滚和 HTTP 专项均通过，无跳过。首轮 MySQL 夹具的触发器需要额外权限，复验改用仓储回调注入清理失败，并由独立数据库连接核对原回放。 [复评原子性回执](mantis-evolution-refinement-52549324900-receipt.json)
   - 共享计划在工作区准备之后、脚本或命令执行之前复核选定执行库的授权。原生 Linux 沙箱与双 SQLite 专项通过，核对合法脚本执行、共享授权撤销后停止、目录故障后停止，旧实现已复现撤权后执行。两批专项与 `4386c6ed` 对照新增命中 4 条未改动语句。正式整仓上次结果为 84.6183%。 [共享计划执行回执](mantis-shared-schedule-script-52549635833-receipt.json)

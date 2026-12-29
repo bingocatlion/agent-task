@@ -1,0 +1,36 @@
+{
+  "run": 52557447619,
+  "source_commit": "38ab7f826c11d588bfc088a34b150dc3abc29e81",
+  "wrapper_commit": "5893dccc4c8ff132a13ec978998af2be8df00850",
+  "checks_by_arm": {
+    "candidate": {
+      "artifact": 18160247134,
+      "artifact_digest": "sha256:1a0c2ebb2e112f96c7cc4921d67f37f8454d8dd2fd084798fbf50cb5d696a0b1",
+      "job": 162615546056,
+      "fixture_cleanup_verified": true,
+      "handler_source": "38ab7f826c11d588bfc088a34b150dc3abc29e81",
+      "cases": [
+        "TestMongoNotificationHTTPSetupWorkflowAndPermissions/credential_create_rechecks_membership",
+        "TestMongoNotificationHTTPSetupWorkflowAndPermissions/credential_rotation_rechecks_management"
+      ]
+    },
+    "previous": {
+      "artifact": 18160144012,
+      "artifact_digest": "sha256:f8013b56a1427ee62a6dd50bb4ec061093cd002d3f4b71b65577360bcff65750",
+      "job": 162615546657,
+      "fixture_cleanup_verified": true,
+      "handler_source": "017ce65f5f0840dfcccac36821c71cad853484ac",
+      "cases": [
+        "TestMongoNotificationHTTPSetupWorkflowAndPermissions/credential_create_rechecks_membership",
+        "TestMongoNotificationHTTPSetupWorkflowAndPermissions/credential_rotation_rechecks_management"
+      ]
+    }
+  },
+  "unchanged_source_coverage_comparison": {
+    "baseline_source": "4386c6eddca9e32f42083df1d1e8ba41b8f2280a",
+    "additional_matched_unchanged_statements": 1,
+    "statements_by_file": {
+      "agentflow/internal/runstore/mongodb/issue_tapd.go": 1
+    }
+  }
+}

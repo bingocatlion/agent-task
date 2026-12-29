@@ -194,7 +194,17 @@ func TestGongfengRepeatedSyncPreservesLocalStatus(t *testing.T) {
 				t.Fatal(err)
 			}
 			svc := NewService()
-			svc.Configure(domain.SyncConfig{GongfengMCPURL: gateway.URL, TAPDMCPURL: gateway.URL})
+			svc.Configure(domain.SyncConfig{GongfengMCPURL: gateway.URL})
+			project, ok := store.Project("platform")
+			if !ok {
+				t.Fatal("platform fixture is missing")
+			}
+			// This gateway serves Gongfeng records only. Do not query the
+			// default test project's TAPD pool against another provider.
+			project.TAPDWorkspaceID, project.TAPDIterationID = "", ""
+			if err := store.PutProject(project); err != nil {
+				t.Fatal(err)
+			}
 			if err := store.PutRepository(domain.Repository{ID: "repo-sync", ProjectID: "platform", Provider: "gongfeng", GongfengProjectID: "test/repo"}); err != nil {
 				t.Fatal(err)
 			}

@@ -126,14 +126,14 @@ func TestTAPDIncompletePullPreservesExistingHistoryAndReportsFailure(t *testing.
 				t.Fatal(err)
 			}
 			var recovered atomic.Bool
-			var pages atomic.Int32
+			var pages atomic.Uint64
 			gateway := mockTAPDTaskGateway(t, func(tool string, args map[string]any) string {
 				if !recovered.Load() && tool == tc.badTool {
 					if !tc.exhaustPages {
 						return tc.badPayload
 					}
 					page := int(args["page"].(float64))
-					pages.Add(1)
+					pages.Or(uint64(1) << (page - 1))
 					rows := make([]map[string]string, 50)
 					for index := range rows {
 						rows[index] = map[string]string{"id": fmt.Sprint(10000 + 50*page + index), "name": "Current upstream record"}
@@ -157,8 +157,8 @@ func TestTAPDIncompletePullPreservesExistingHistoryAndReportsFailure(t *testing.
 				t.Fatalf("incomplete TAPD sync reconciled local history: error=%v status=%q kept=%t title=%q",
 					err, config.LastSyncStatus, kept, stored.Title)
 			}
-			if tc.exhaustPages && pages.Load() != 40 {
-				t.Fatalf("did not exhaust all requested pages: %d", pages.Load())
+			if tc.exhaustPages && pages.Load() != (1<<40)-1 {
+				t.Fatalf("did not exhaust all requested pages: %040b", pages.Load())
 			}
 			recovered.Store(true)
 			if err := svc.PullAll(base); err != nil {

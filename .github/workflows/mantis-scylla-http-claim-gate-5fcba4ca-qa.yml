@@ -1,0 +1,51 @@
+name: Mantis ScyllaDB HTTP coverage gate
+on:
+  push:
+    branches: [codex/mantis-scylla-http-claim-gate-5fcba4ca-qa]
+permissions:
+  contents: read
+jobs:
+  scylla-http-claim-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    env:
+      SOURCE_SHA: 5fcba4ca400931c0a7b38ea997526fe3a8597f11
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded web assets
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Run the Platform ScyllaDB HTTP shard
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/scylla-http-claim-gate"
+          bash e2e/mantis/execution-scylladb-coverage-ci.sh "$proof" http
+          grep -Fxq 'fixture_exit=0' "$proof/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$proof/status.txt"
+          jq -e '.shard=="http" and .required_test_passed and .required_http_tests_not_passed == [] and .failed_tests == []' \
+            "$proof/test-summary.json" >/dev/null
+          jq -e '.selected_tests==.eligible_tests and
+            (.selected_tests | index("TestScyllaExecutionRunnerReleasesUnissuedClaimAfterSessionRotation")) != null' \
+            "$proof/test-plan.json" >/dev/null
+          (cd "$proof"; sha256sum provenance.txt status.txt coverage.out test-summary.json test-plan.json tests.jsonl > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-scylladb-http-claim-gate
+          path: ${{ runner.temp }}/scylla-http-claim-gate/
+          if-no-files-found: error
+          retention-days: 14

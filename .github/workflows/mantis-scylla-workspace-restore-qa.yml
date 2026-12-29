@@ -1,0 +1,67 @@
+name: Mantis ScyllaDB Workspace restore
+on:
+  push:
+    branches: [codex/mantis-scylla-workspace-restore-9ba70caf-qa]
+permissions:
+  contents: read
+jobs:
+  scylla-workspace-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_SHA: 9ba70caf85a0e5c660a60353bd37135febacff00
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded assets and the actual Execution and Runner binaries
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+          go build -mod=readonly -buildvcs=true -p=2 -cover -covermode=set \
+            -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+          go build -mod=readonly -buildvcs=true -p=2 -cover -covermode=set \
+            -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+      - name: Verify both workspace restore modes in a real ScyllaDB
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          mkdir -p "$RUNNER_TEMP/workspace-restore-proof"
+          out="$RUNNER_TEMP/workspace-restore-proof"
+          key=kernel.apparmor_restrict_unprivileged_userns
+          sysctl -n "$key" > "$out/native-userns-before.txt"
+          cleanup() {
+            original=$?
+            sudo sysctl -w "$key=$(<"$out/native-userns-before.txt")" >/dev/null || exit 1
+            sysctl -n "$key" > "$out/native-userns-after.txt" || exit 1
+            cmp -s "$out/native-userns-before.txt" "$out/native-userns-after.txt" || exit 1
+            exit "$original"
+          }
+          trap cleanup EXIT
+          sudo sysctl -w "$key=0" >/dev/null
+          for mode in relay rework; do
+            bash e2e/mantis/execution-scylladb-workspace-coverage-ci.sh "$out/$mode" \
+              "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/mantis-runner" "$mode"
+            cmp -s "$out/$mode/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+            jq -e --arg mode "$mode" '.passed and .scenario == $mode' "$out/$mode/test-summary.json"
+          done
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$SOURCE_SHA" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$out/provenance.txt"
+          (cd "$out"; sha256sum provenance.txt {relay,rework}/{coverage.out,coverage-summary.json,provenance.txt,status.txt,test-summary.json} > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-scylla-workspace-restore
+          path: ${{ runner.temp }}/workspace-restore-proof
+          if-no-files-found: error
+          retention-days: 14

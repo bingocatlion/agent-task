@@ -161,16 +161,18 @@ func (r *workspaceCheckpointReader) Read(data []byte) (int, error) {
 		if int64(len(chunk.Data)) != expected {
 			return 0, fmt.Errorf("invalid checkpoint chunk size")
 		}
+		r.hash.Write(chunk.Data)
+		// Verify before returning any of the last chunk. io.ReadFull can drop
+		// an error returned with enough bytes to satisfy its caller.
+		if r.read+expected == r.manifest.ArchiveBytes && hex.EncodeToString(r.hash.Sum(nil)) != r.manifest.SHA256 {
+			r.err = fmt.Errorf("工作区快照校验失败")
+			return 0, r.err
+		}
 		r.buffer = chunk.Data
 		r.next++
 	}
 	n := copy(data, r.buffer)
-	r.hash.Write(data[:n])
 	r.buffer = r.buffer[n:]
 	r.read += int64(n)
-	if r.read == r.manifest.ArchiveBytes && hex.EncodeToString(r.hash.Sum(nil)) != r.manifest.SHA256 {
-		r.err = fmt.Errorf("工作区快照校验失败")
-		return n, r.err
-	}
 	return n, nil
 }

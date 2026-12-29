@@ -71,6 +71,23 @@ func checkpointChunkTest(t *testing.T, s *Store) {
 	if _, err = read(); err == nil {
 		t.Fatal("corrupt chunk accepted")
 	}
+	// The restore stream uses exact-sized reads. A repository reader must
+	// surface the checksum failure before supplying the entire final chunk.
+	corrupt, err := workspaces.OpenWorkspaceCheckpointArchive(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastChunkOffset := int64(meta.ArchiveChunks-1) * workspaceCheckpointChunkBytes
+	if _, err = io.CopyN(io.Discard, corrupt, lastChunkOffset); err != nil {
+		corrupt.Close()
+		t.Fatal(err)
+	}
+	lastChunk := make([]byte, meta.ArchiveBytes-lastChunkOffset)
+	n, err := io.ReadFull(corrupt, lastChunk)
+	corrupt.Close()
+	if n != 0 || err == nil || err.Error() != "工作区快照校验失败" {
+		t.Fatalf("exact final chunk read exposed corrupt archive: bytes=%d, error=%v", n, err)
+	}
 	if err = workspaces.SaveWorkspaceCheckpointStream(run.ID, token, now, bytes.NewReader(data)); err != nil {
 		t.Fatal(err)
 	}

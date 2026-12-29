@@ -130,6 +130,23 @@ func TestConversationWorkspaceChunkedWorkerTransportRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkpoint := worker.repo.DB.Model(&repo.WorkspaceCheckpoint{}).Where("run_id = ?", id)
+	if err := checkpoint.Update("sha256", strings.Repeat("0", 64)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.EnsureConversationWorkspace(t.Context(), id, token); err == nil || !strings.Contains(err.Error(), "工作区快照校验失败") {
+		t.Fatalf("remote restore did not surface the source archive failure: %v", err)
+	}
+	if _, err := os.Stat(worker.RunWorkspace(id)); !os.IsNotExist(err) {
+		t.Fatal("corrupt checkpoint created a workspace", err)
+	}
+	afterFailure, _ := worker.repo.RunState(id)
+	if !afterFailure.WorkspaceCleanedAt.Equal(run.WorkspaceCleanedAt) {
+		t.Fatalf("failed restore changed the workspace cleanup receipt: %v", afterFailure.WorkspaceCleanedAt)
+	}
+	if err := checkpoint.Update("sha256", meta.SHA256).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err = controller.EnsureConversationWorkspace(context.Background(), id, token); err != nil {
 		t.Fatal(err)
 	}

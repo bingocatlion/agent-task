@@ -1,0 +1,68 @@
+name: Mantis native CLI session outcome
+on:
+  push:
+    branches: [codex/mantis-native-cli-session-outcome-993094c0-qa]
+permissions:
+  contents: read
+jobs:
+  native-session:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CANDIDATE: 993094c0f33340e94e3e5b1c1e40cb997db8e860
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify restored session and successful text with the real gate process
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          out="$RUNNER_TEMP/native-session-proof"
+          mkdir -p "$out"
+          knob=kernel.apparmor_restrict_unprivileged_userns
+          sysctl -n "$knob" > "$out/userns-before.txt"
+          cleanup() {
+            result=$?
+            git restore -- internal/engine/node_execute.go || exit 1
+            sudo sysctl -w "$knob=$(<"$out/userns-before.txt")" >/dev/null || exit 1
+            sysctl -n "$knob" > "$out/userns-after.txt" || exit 1
+            cmp -s "$out/userns-before.txt" "$out/userns-after.txt" || exit 1
+            exit "$result"
+          }
+          trap cleanup EXIT
+          sudo sysctl -w "$knob=0" >/dev/null
+          go build -mod=readonly -p=2 -o "$RUNNER_TEMP/gate-mcp" ./cmd/agentflow-gate-mcp
+          export AGENTFLOW_GATE_MCP_BINARY="$RUNNER_TEMP/gate-mcp"
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$CANDIDATE" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$out/provenance.txt"
+          current=0
+          go test -mod=readonly -p=2 -count=2 -timeout=5m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$out/engine.cover" ./internal/engine \
+            -run '^Test(NativeCLISessionRecoveryUsesProcessOutcome|NativeTurnLimitWaitsForOperatorDecision|LostCLISessionRestartsInsteadOfWaiting|SafeGitRefAndNodeFormattingHelpers)$' > "$out/engine.jsonl" || current=$?
+          if ((current)); then
+            jq -rc 'select(.Action=="fail" or (.Action=="output" and (.Output|test("(node_execute_outcomes|engine)_test.go:[0-9]+:")))) | {Test,Action,Output}' "$out/engine.jsonl" >&2
+            exit "$current"
+          fi
+          jq -es '([.[] | select(.Action=="pass" and (.Test // ""|startswith("TestNativeCLISessionRecoveryUsesProcessOutcome/")))]|length)==4 and all(.[]; .Action!="fail" and .Action!="skip")' "$out/engine.jsonl" >/dev/null
+          git show HEAD^:internal/engine/node_execute.go > internal/engine/node_execute.go
+          baseline=0
+          go test -mod=readonly -p=2 -count=1 -timeout=3m -json ./internal/engine \
+            -run '^TestNativeCLISessionRecoveryUsesProcessOutcome$/^successful_text$' > "$out/baseline.jsonl" || baseline=$?
+          test "$baseline" -eq 1
+          jq -es 'any(.[]; .Action=="fail" and .Test=="TestNativeCLISessionRecoveryUsesProcessOutcome/successful_text") and
+            any(.[]; .Action=="output" and (.Output|contains("CLI recovery attempts: drops=1")))' "$out/baseline.jsonl" >/dev/null
+          (cd "$out"; sha256sum provenance.txt engine.cover engine.jsonl baseline.jsonl > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-native-cli-session-outcome
+          path: ${{ runner.temp }}/native-session-proof
+          if-no-files-found: error
+          retention-days: 14

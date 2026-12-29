@@ -1,0 +1,77 @@
+name: Mantis MongoDB native scheduling and recovery
+on:
+  push:
+    branches: [codex/mantis-mongo-native-schedules-785be110-qa]
+permissions:
+  contents: read
+jobs:
+  mongodb-native-schedule:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CANDIDATE: 785be110f141fc57e8aa89ed444b24fe479e159d
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            mantis/go.sum
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the same native acceptance binaries as Platform
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+          go build -mod=readonly -trimpath -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \
+            -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+          go build -mod=readonly -trimpath -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner \
+            -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+          go -C mantis build -mod=readonly -trimpath -p=2 -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
+      - name: Verify real calendar and schedule dispatch with two Workers
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          evidence="$RUNNER_TEMP/mongo-native-schedule"
+          knob=kernel.apparmor_restrict_unprivileged_userns
+          before=$(sysctl -n "$knob")
+          restore() {
+            result=$?
+            sudo sysctl -w "$knob=$before" >/dev/null || exit 1
+            test "$(sysctl -n "$knob")" = "$before" || exit 1
+            printf '%s\n' "$before" > "$evidence/userns-restored.txt"
+            exit "$result"
+          }
+          trap restore EXIT
+          sudo sysctl -w "$knob=0" >/dev/null
+          MANTIS_EXECUTION_BIN="$RUNNER_TEMP/mantis-execution" MANTIS_RUNNER_BIN="$RUNNER_TEMP/mantis-runner" \
+            MANTIS_HUB_BIN="$RUNNER_TEMP/mantis-hub" bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" http-native-recovery
+          cmp -s "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.fixed_http.passed and .fixed_http.files_without_hits == [] and
+            (.native_processes.builds_with_counters >= 2) and
+            .fixed_http.test_results.TestMongoExecutionBinaryCalendarWithTwoWorkers == "pass" and
+            .fixed_http.test_results.TestMongoExecutionBinaryProjectScheduleWithTwoWorkers == "pass"' "$evidence/test-summary.json" >/dev/null
+          (cd "$evidence"; sha256sum coverage.out provenance.txt status.txt test-summary.json fixture-resources.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-mongodb-native-schedules
+          path: |
+            ${{ runner.temp }}/mongo-native-schedule/coverage.out
+            ${{ runner.temp }}/mongo-native-schedule/provenance.txt
+            ${{ runner.temp }}/mongo-native-schedule/status.txt
+            ${{ runner.temp }}/mongo-native-schedule/test-summary.json
+            ${{ runner.temp }}/mongo-native-schedule/fixture-resources.txt
+            ${{ runner.temp }}/mongo-native-schedule/userns-restored.txt
+            ${{ runner.temp }}/mongo-native-schedule/SHA256SUMS
+          if-no-files-found: ignore
+          retention-days: 14

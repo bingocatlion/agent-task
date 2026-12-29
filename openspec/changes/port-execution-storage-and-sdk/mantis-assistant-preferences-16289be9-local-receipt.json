@@ -1,0 +1,46 @@
+{
+  "source_commit": "16289be9ec4a88dd94a496b59ef3f8f26735feb7",
+  "source_tree": "d69671a2390eba0f29ee8c4eab596f6b2e320c39",
+  "scope": "selected account assistant preferences, model probe and unavailable preference adapter",
+  "baseline_incorrect_provider_calls": {
+    "primary": 1,
+    "selected": 0
+  },
+  "selected_account_provider_calls_after_fix": {
+    "primary": 0,
+    "selected": 1
+  },
+  "local_test_pass_events": 28,
+  "local_package_results": {
+    "agentflow/internal/repo": "pass",
+    "agentflow/internal/httpapi": "pass"
+  },
+  "postgres": {
+    "version": "16.15",
+    "tls": "TLSv1.3",
+    "sslmode": "verify-full",
+    "plaintext_rejected": true,
+    "fixture_cleanup": true,
+    "test_log_sha256": "3cb248f7a29a0a346221a26dfd5699ed1372c6305f5c0aa2af6746999debfe70"
+  },
+  "local_regression_log_sha256": "68c4314bf438c638e13507bc93fb2dea4ce711ed4d6d2b48e12b3a2bd567b4b8",
+  "baseline_log_sha256": "ba5a9b4d51a94a6f7598128e101868a2b90b70490c48b47262e72d0db07234f0",
+  "hosted_mysql_run": 52426849859,
+  "hosted_postgres_run": 52426849807,
+  "recorded_utc": "2026-12-29T01:41:44.752948+00:00",
+  "full_local_packages": {
+    "agentflow/internal/repo": {
+      "pass_events": 761,
+      "fixture_skips": 132,
+      "failed_events": 0,
+      "state": "pass"
+    },
+    "agentflow/internal/httpapi": {
+      "pass_events": 2458,
+      "fixture_skips": 149,
+      "failed_events": 0,
+      "state": "pass"
+    }
+  },
+  "full_local_log_sha256": "00fe840eea29353ceedd3e182da7af47fc0f0c5095cf7c633561e1f18956624d"
+}

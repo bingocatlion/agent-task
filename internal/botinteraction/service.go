@@ -21,7 +21,10 @@ type Service struct {
 	Store    *repo.Store
 	Generate Generate
 	Action   Action
-	URL      string
+	// ReadRun selects the execution database for notification state. Bot
+	// identities, conversations and delivery receipts remain in Store.
+	ReadRun func(string) (domain.Run, bool)
+	URL     string
 	// ChannelKind overrides adapter selection in tests; by default the
 	// persisted channel of the Bot decides.
 	ChannelKind func(domain.NotificationBot) string
@@ -448,7 +451,7 @@ func (s *Service) runTurn(ctx context.Context, bot domain.NotificationBot, item 
 // machine, or expires it when the node no longer waits.
 func (s *Service) processCard(ctx context.Context, bot domain.NotificationBot, item *domain.BotInteraction, lease repo.BotLease, conn Conn, conv domain.BotConversation, policy repo.BotSendPolicy) error {
 	delivery, lookupErr := s.Store.NotificationDelivery(item.DeliveryID)
-	if lookupErr != nil || len(ActionsForDelivery(s.Store, delivery)) == 0 {
+	if lookupErr != nil || len(s.notificationActions(delivery)) == 0 {
 		return s.Store.ExpireBotCard(item.ID)
 	}
 	var card map[string]any

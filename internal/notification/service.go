@@ -31,6 +31,13 @@ type Service struct {
 	PublicURL string
 }
 
+func (s *Service) notificationRun(item domain.NotificationDelivery) (domain.Run, bool) {
+	if s.Interactions != nil {
+		return s.Interactions.NotificationRun(item)
+	}
+	return s.Store.RunState(item.RunID)
+}
+
 // PublicAddress is the platform's external address: what a platform
 // administrator saved on the management page, else AGENTFLOW_PUBLIC_URL, else
 // empty. It is read on every use (a single primary-key row) so a change on the
@@ -308,7 +315,7 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 		return stop("cancelled", "AI 助手任务已删除或项目已变更")
 	}
 	if item.RunID != "" {
-		run, ok := s.Store.RunState(item.RunID)
+		run, ok := s.notificationRun(*item)
 		if !ok {
 			return stop("expired", "运行已删除")
 		}
@@ -317,7 +324,7 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 		}
 	}
 	if item.EventType == "waiting" && item.WaitingPolicy == "event" {
-		run, _ := s.Store.RunState(item.RunID)
+		run, _ := s.notificationRun(*item)
 		if waitingNodeStale(run, *item) {
 			item.Content += "\n\n此消息记录进入等待的状态；当前该次等待已结束，无需按旧提醒操作。"
 		}
@@ -350,7 +357,7 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 		if item.EventType != "waiting" || item.WaitingPolicy == "event" {
 			return nil
 		}
-		run, ok := s.Store.RunState(item.RunID)
+		run, ok := s.notificationRun(*item)
 		if !ok {
 			return errNotificationExpired
 		}

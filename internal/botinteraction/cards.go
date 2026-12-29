@@ -22,6 +22,32 @@ func ActionsForDelivery(store *repo.Store, item domain.NotificationDelivery) []m
 	if !ok {
 		return nil
 	}
+	return actionsForRun(run, item)
+}
+
+// NotificationRun reads live execution state independently of the outbox.
+func (s *Service) NotificationRun(item domain.NotificationDelivery) (domain.Run, bool) {
+	read := s.ReadRun
+	if read == nil {
+		read = s.Store.RunState
+	}
+	run, ok := read(item.RunID)
+	if !ok || run.ID != item.RunID ||
+		(item.ProjectID != "" && run.ExecutionContext.ProjectID != "" && run.ExecutionContext.ProjectID != item.ProjectID) {
+		return domain.Run{}, false
+	}
+	return run, true
+}
+
+func (s *Service) notificationActions(item domain.NotificationDelivery) []map[string]any {
+	run, ok := s.NotificationRun(item)
+	if !ok {
+		return nil
+	}
+	return actionsForRun(run, item)
+}
+
+func actionsForRun(run domain.Run, item domain.NotificationDelivery) []map[string]any {
 	node := run.Nodes[item.NodeID]
 	if node == nil || node.Attempt != item.Attempt || node.ReworkCount != item.ReworkCount || (item.EventType == "waiting" && node.Status != "waiting_approval") || (item.EventType == "failed" && node.Status != "failed") {
 		return nil
@@ -76,7 +102,7 @@ func (s *Service) NodeQuestion(item domain.NotificationDelivery) string {
 	if item.EventType != "waiting" || item.NodeID == "" {
 		return ""
 	}
-	run, ok := s.Store.RunState(item.RunID)
+	run, ok := s.NotificationRun(item)
 	if !ok {
 		return ""
 	}
@@ -103,12 +129,12 @@ func WithNodeQuestion(content, question string, delivery domain.NotificationDeli
 }
 
 func (s *Service) QueueNotificationCard(ctx context.Context, bot domain.NotificationBot, item domain.NotificationDelivery, content string, detailsURL ...string) error {
-	actions := ActionsForDelivery(s.Store, item)
-	if len(actions) == 0 {
+	run, ok := s.NotificationRun(item)
+	if !ok {
 		return ErrCardExpired
 	}
-	run, ok := s.Store.RunState(item.RunID)
-	if !ok {
+	actions := actionsForRun(run, item)
+	if len(actions) == 0 {
 		return ErrCardExpired
 	}
 	card := notificationCard(run, item, actions, content)
@@ -183,7 +209,7 @@ func (s *Service) NotificationCardTask(bot domain.NotificationBot, item domain.B
 	if delivery.Status != "sent" && delivery.Status != "sending" && delivery.Status != "pending" {
 		return delivery, ErrCardExpired
 	}
-	allowed := ActionsForDelivery(s.Store, delivery)
+	allowed := s.notificationActions(delivery)
 	for _, a := range allowed {
 		if a["key"] == item.Action {
 			return delivery, nil

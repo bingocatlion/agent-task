@@ -87,7 +87,7 @@ func (h *assistantHandlers) botOpenNodeQuestions(bot domain.NotificationBot, con
 			continue
 		}
 		seen[key] = true
-		run, ok := h.repo.RunState(d.RunID)
+		run, ok := h.botExecutionRunState(d.RunID)
 		if !ok || run.ExecutionContext.ProjectID != bot.ProjectID {
 			continue
 		}
@@ -200,7 +200,7 @@ func (h *assistantHandlers) submitBotNodeAnswer(ctx context.Context, bot domain.
 	if err != nil {
 		return "答案未提交：" + err.Error() + "。"
 	}
-	run, ok := h.repo.RunState(d.RunID)
+	run, ok := h.botExecutionRunState(d.RunID)
 	if !ok || run.ExecutionContext.ProjectID != bot.ProjectID {
 		return "运行已不存在，答案未提交。"
 	}
@@ -211,13 +211,13 @@ func (h *assistantHandlers) submitBotNodeAnswer(ctx context.Context, bot domain.
 	if nr.Question() == "" {
 		return "「" + d.SourceName + "」在等待人工确认，没有需要回答的问题。请用卡片按钮或到平台处理。"
 	}
-	if issue, found := h.repo.Issue(run.ExecutionContext.IssueID); found && issue.ExecutionBlockedReason() != "" {
-		return issue.ExecutionBlockedReason()
+	if reason := h.botIssueExecutionBlocked(run); reason != "" {
+		return reason
 	}
 	reason := botChannelName(bot) + "回答节点问题，平台账号：" + user.LoginName + "，发送者：" + h.botSenderNote(bot, item)
 	expected := engine.NodeExpectation{NodeID: d.NodeID, Status: "waiting_approval", Attempt: d.Attempt, ReworkCount: d.ReworkCount}
 	if err := h.engine.RetryContext(ctx, d.RunID, d.NodeID, reason, answer, expected); err != nil {
-		if current, ok := h.repo.RunState(d.RunID); ok {
+		if current, ok := h.botExecutionRunState(d.RunID); ok && current.ExecutionContext.ProjectID == bot.ProjectID {
 			if stale := botNodeQuestionStale(current, d); stale != "" {
 				return stale
 			}

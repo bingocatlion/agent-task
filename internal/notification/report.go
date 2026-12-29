@@ -76,7 +76,7 @@ func (s *Service) generateReport(ctx context.Context, item *domain.NotificationD
 	var request domain.NotificationReportRequest
 	err := json.Unmarshal([]byte(item.ReportRequest), &request)
 	if err == nil {
-		run, ok := s.Store.RunState(item.RunID)
+		run, ok := s.notificationRun(*item)
 		if !ok {
 			return errors.New("汇报对应的运行已删除")
 		}

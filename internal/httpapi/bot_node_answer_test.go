@@ -9,6 +9,7 @@ import (
 	"agentflow/internal/botinteraction"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/notification"
 	"agentflow/internal/repo"
 )
 
@@ -214,6 +215,116 @@ func TestNodeAnswerChecksProjectPermission(t *testing.T) {
 	}
 	if node := f.node("run-q"); node.Status != "waiting_approval" || node.Feedback != "" {
 		t.Fatalf("node = %+v", node)
+	}
+}
+
+func TestBotActionsUseSelectedRunState(t *testing.T) {
+	for _, scenario := range []string{"answer", "approval", "closed_issue", "foreign_project", "split_lifecycle"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newNodeQuestionFixture(t, domain.BotChannelFeishu)
+			selected := cvAStore(t)
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, id := range []int64{42, 43} {
+				user, found := f.s.User(id)
+				if !found {
+					t.Fatalf("missing fixture account %d", id)
+				}
+				must(selected.PutUser(user))
+			}
+			project, _ := f.s.Project("p")
+			must(selected.PutProject(project))
+			issue, _ := f.s.Issue("iss-q")
+			if scenario == "closed_issue" {
+				issue.Status, issue.CloseSource = "closed", "manual"
+			}
+			must(selected.PutIssue(issue))
+
+			const runID = "run-selected-bot"
+			f.ask(runID, nodeQuestionText)
+			delivery := f.question(runID)
+			original, _ := f.s.RunState(runID)
+			if scenario == "approval" {
+				original.Nodes["define"].GateResult = nil
+			}
+			if scenario == "foreign_project" {
+				must(selected.PutProject(domain.Project{ID: "other", Name: "Other", OwnerID: 42}))
+				original.ExecutionContext.ProjectID, original.ExecutionContext.IssueID = "other", ""
+			}
+			must(selected.PutRun(original))
+			shadow, _ := f.s.RunState(runID)
+			if scenario == "answer" || scenario == "approval" {
+				shadow.Status = "cancelled"
+				must(f.s.PutRun(shadow))
+			}
+
+			lifecycle := selected.RunsRepo
+			if scenario == "split_lifecycle" {
+				lifecycle = f.s.RunsRepo
+			}
+			execution := engine.NewWithExecutionRuntime(f.s, nil, selected.CatalogRepo, selected.CatalogRepo,
+				engine.ExecutionConfiguration{Issues: selected.IssuesRepo, Projects: selected.ProjectsRepo, Accounts: selected.UsersRepo},
+				engine.ExecutionRuntimeStores{Lifecycle: lifecycle, Admission: lifecycle})
+			execution.ConfigureExecution("selected-bot-api", "fixture-host", time.Minute, false)
+			notices := notification.New(f.s)
+			_, bg := NewWithNotificationsAndBackground(t.Context(), f.s, execution, nil, "", "", notices,
+				BackgroundOptions{ExecutionStorage: ExecutionHTTPStorage{Runs: selected.RunsRepo, Issues: selected.IssuesRepo,
+					Projects: selected.ProjectsRepo, Accounts: selected.UsersRepo}})
+			t.Cleanup(bg.Stop)
+
+			card := notices.Interactions.PushCardFor(delivery, delivery.Content, "")
+			if (card != nil) != (scenario != "split_lifecycle" && scenario != "foreign_project") {
+				t.Fatalf("card availability followed the wrong run store: %+v", card)
+			}
+			item := domain.BotInteraction{ID: "fixture-node-reply", BotID: f.bot.ID, ConversationID: f.conv.ID,
+				SenderID: "ou-member", DeliveryID: delivery.ID, Content: "回答：同时支持邮箱"}
+			var reply string
+			var err error
+			if scenario == "approval" {
+				item.Action = "approve"
+				reply, err = notices.Interactions.Action(t.Context(), f.bot, item, f.conv)
+			} else {
+				reply, err = notices.Interactions.Generate(t.Context(), f.bot, f.conv, nil, item)
+			}
+			must(err)
+			run, _ := selected.RunState(runID)
+			node := run.Nodes["define"]
+			switch scenario {
+			case "answer":
+				if !strings.Contains(reply, "已把答案提交") || node.Status != "pending" || !strings.Contains(run.HumanContext, "同时支持邮箱") {
+					t.Fatalf("selected response %q, run %s, node %s, context %q", reply, run.Status, node.Status, run.HumanContext)
+				}
+				item.ReplyTo, item.Content = delivery.PlatformMessageID, "只支持手机号"
+				second, err := notices.Interactions.Generate(t.Context(), f.bot, f.conv, nil, item)
+				must(err)
+				if !strings.Contains(second, "已经回答过") {
+					t.Fatalf("unexpected replay response %q", second)
+				}
+				afterReplay, _ := selected.RunState(runID)
+				if afterReplay.HumanContext != run.HumanContext || afterReplay.Revision != run.Revision {
+					t.Fatal("replay changed the selected run")
+				}
+			case "approval":
+				if !strings.Contains(reply, "操作已完成") || node.Status != "succeeded" {
+					t.Fatalf("selected approval %q, run %s, node %s", reply, run.Status, node.Status)
+				}
+			default:
+				if strings.Contains(reply, "已把答案提交") || node.Status != "waiting_approval" || node.Feedback != "" {
+					t.Fatalf("unexpected response %q, node %+v", reply, node)
+				}
+				if scenario == "closed_issue" && !strings.Contains(reply, "工作项已关闭") {
+					t.Fatalf("selected issue closure did not block the answer: %q", reply)
+				}
+			}
+			after, _ := f.s.RunState(runID)
+			if after.Status != shadow.Status || after.HumanContext != shadow.HumanContext || after.Nodes["define"].Feedback != "" {
+				t.Fatal("bot interaction mutated the primary run with the same ID")
+			}
+		})
 	}
 }
 

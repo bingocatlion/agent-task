@@ -45,6 +45,31 @@ func (h *assistantHandlers) botExecutionUser(bot domain.NotificationBot, senderI
 	return user, errors.New("你的平台账号没有该项目的执行权限")
 }
 
+// A card must never authorize a write using the state of a different Run
+// with the same ID in the platform database.
+func (d *deps) botExecutionRunState(id string) (domain.Run, bool) {
+	_, runs := d.selectedSQLTaskStores()
+	if !d.engine.UsesRelationalRunLifecycle(runs) {
+		return domain.Run{}, false
+	}
+	run, found := runs.RunState(id)
+	return run, found && run.ID == id
+}
+
+func (h *assistantHandlers) botIssueExecutionBlocked(run domain.Run) string {
+	if run.ExecutionContext.IssueID == "" {
+		return ""
+	}
+	issue, found := h.issueStorage().Issue(run.ExecutionContext.IssueID)
+	if !found {
+		return ""
+	}
+	if issue.ProjectID != run.ExecutionContext.ProjectID {
+		return "当前项目需求不存在，无法执行此操作。"
+	}
+	return issue.ExecutionBlockedReason()
+}
+
 // botChannelName is the user-facing IM product name of a channel.
 func botChannelName(bot domain.NotificationBot) string {
 	switch bot.ChannelKind() {
@@ -257,13 +282,13 @@ func (h *assistantHandlers) handleBotCardAction(ctx context.Context, bot domain.
 	if item.Action == "answer" {
 		return h.submitBotNodeAnswer(ctx, bot, conv, item, delivery, strings.TrimSpace(item.Content)), nil
 	}
-	run, ok := h.repo.RunState(delivery.RunID)
+	run, ok := h.botExecutionRunState(delivery.RunID)
 	if !ok || run.ExecutionContext.ProjectID != bot.ProjectID {
 		return "运行已不存在，无法执行此操作。", nil
 	}
 	if item.Action != "decline" {
-		if issue, found := h.repo.Issue(run.ExecutionContext.IssueID); found && issue.ExecutionBlockedReason() != "" {
-			return issue.ExecutionBlockedReason(), nil
+		if reason := h.botIssueExecutionBlocked(run); reason != "" {
+			return reason, nil
 		}
 	}
 	node := run.Nodes[delivery.NodeID]

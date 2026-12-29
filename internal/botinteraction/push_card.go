@@ -111,12 +111,12 @@ func DraftSelectAction(key string) bool {
 // PushCardFor builds the action card of a waiting or failed node delivery,
 // or nil when the node no longer offers an action.
 func (s *Service) PushCardFor(item domain.NotificationDelivery, content, detailsURL string) *PushCard {
-	actions := ActionsForDelivery(s.Store, item)
-	if len(actions) == 0 {
+	run, ok := s.NotificationRun(item)
+	if !ok {
 		return nil
 	}
-	run, ok := s.Store.RunState(item.RunID)
-	if !ok {
+	actions := actionsForRun(run, item)
+	if len(actions) == 0 {
 		return nil
 	}
 	reason, required := cardReason(run, item, content)

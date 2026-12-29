@@ -82,7 +82,7 @@ func (s *Service) notificationSendRejection(bot domain.NotificationBot, item dom
 	if err := s.CheckWeComOriginTarget(bot, delivery); err != nil {
 		return &SendResult{Outcome: Rejected, Code: domain.BotTerminalTargetUnavailable, SafeDetail: err.Error()}
 	}
-	if item.Action == "notification_details" && len(ActionsForDelivery(s.Store, delivery)) == 0 {
+	if item.Action == "notification_details" && len(s.notificationActions(delivery)) == 0 {
 		return &SendResult{Outcome: Rejected, Code: domain.BotTerminalNotificationExpired, SafeDetail: ErrCardExpired.Error()}
 	}
 	return nil

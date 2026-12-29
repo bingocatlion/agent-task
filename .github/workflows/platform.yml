@@ -963,11 +963,17 @@ jobs:
               "TestDockerWorkspaceRecreatesLegacyMaskedContainer", "TestDockerWorkspaceScriptPreservesNonRootUser",
               "TestDockerWorkspaceScriptsAndAgentsShareEnvironment", "TestManagedLoginRuntimePaths", "TestPersonalWorkspaceDockerWritesAndPublishes",
               "TestPrepareRepositoryRetainsCreatedWorkBranch", "TestRoleDeliverablesAreCollectedWhenTheDispatchEnds",
-              "TestRunnerDockerWorkspaceControlsPreviewService", "TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount",
+              "TestRunnerConversationWorkspaceCLIAuthentication", "TestRunnerDockerWorkspaceControlsPreviewService", "TestRunnerSOPCLIAuthentication",
+              "TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount",
               "TestRunnerWorkspacePreviewRequiresReusableFrozenSandbox", "TestSOPReusesConversationCheckoutInDocker",
               "TestSOPReusesRunnerConversationCheckoutInDocker", "TestSharedWorkspaceGitHelpersReadOnly", "TestWorkspacePreparationRefreshesIdleLegacyDocker",
               "TestWorkspaceTerminalDockerBashPromptAndTabCompletion", "TestWorkspaceTerminalDockerRealPTY"] and
             .git_helper_paths == ["TestSharedWorkspaceGitHelpersReadOnly/docker", "TestSharedWorkspaceGitHelpersReadOnly/native"] and
+            .runner_cli_paths == ([
+              ("TestRunnerConversationWorkspaceCLIAuthentication", "TestRunnerSOPCLIAuthentication") as $case |
+              ("docker", "native") as $driver | ("agy", "claude-code", "codex", "cursor") as $provider |
+              "\($case)/\($driver)/\($provider)"
+            ] | sort) and
             .managed_login_paths == [
               "TestManagedLoginRuntimePaths/claude-code/docker/conversation", "TestManagedLoginRuntimePaths/claude-code/docker/sop",
               "TestManagedLoginRuntimePaths/claude-code/native/conversation", "TestManagedLoginRuntimePaths/claude-code/native/sop",

@@ -1,0 +1,24 @@
+{
+  "source_commit": "a98579347514f07d31ca8ff166d4f6e9dd407b57",
+  "source_tree": "fb16461a566137285eee1c8eb3c0b36a33cff415",
+  "wrapper_commit": "4b8a9c6ff80261c76963d7259522f8a81e6b0927",
+  "run": 52501141446,
+  "job": 162423098299,
+  "artifact_id": 18136760762,
+  "artifact_digest": "sha256:bf364d1772ff3c6b43a5a5a15cbc3b70907b9f4d536104f819eb4347b4a3465e",
+  "coverage_sha256": "3e20158852b6f2616fc5f7b3a26e78c21b0dfbd1219ef04122d55bee4b9fb030",
+  "docker_paths": [
+    "TestRunnerConversationWorkspaceCLIAuthentication/docker/agy",
+    "TestRunnerConversationWorkspaceCLIAuthentication/docker/claude-code",
+    "TestRunnerConversationWorkspaceCLIAuthentication/docker/codex",
+    "TestRunnerConversationWorkspaceCLIAuthentication/docker/cursor",
+    "TestRunnerSOPCLIAuthentication/docker/agy",
+    "TestRunnerSOPCLIAuthentication/docker/claude-code",
+    "TestRunnerSOPCLIAuthentication/docker/codex",
+    "TestRunnerSOPCLIAuthentication/docker/cursor"
+  ],
+  "container_inventory_restored": true,
+  "native_userns_restored": true,
+  "additional_matching_baseline_statements": 0,
+  "files": {}
+}

@@ -1437,6 +1437,8 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 ### 4.3 整仓与专项 Go 覆盖复验
 
+`a9857934` 在真实 Docker 中用受控 CLI 夹具验证 Codex、Claude Code、Cursor 与 Antigravity 的对话和 LOOP 凭据，8 条路径全部通过，容器和主机设置已恢复。对照 `b5f77860` 未确认新增覆盖语句。Platform 将在同提交验证 Docker 和原生沙箱的 16 条路径。 [Runner 凭据回执](mantis-runner-docker-cli-52501141446-receipt.json)
+
 `288af976` 的 103 项前置作业通过。整仓 Go 覆盖率独立复算为 84.5754%（145,594 / 172,147）。距 84.8% 门槛还差 387 条。对应 Linux 制品已核验，正式三机负载尚未启动。 [整仓覆盖回执](mantis-platform-go-coverage-52473157767-receipt.json) [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52473157767/job/162349163699)
 
 `5f251c93` 的 SQLite Hub 与真实 Runner 联调通过 8 项和 3 个子场景。验证派发、待审通知、回执丢失、失败、取消、迟到结果与重启恢复。与 `288af976` 的逐块明细比对，Runner 维护和 Docker 专项在未改动源码上去重新增 58 条。此次 Hub 联调覆盖的语句已存在于整仓基线。`b5f77860` 将 Hub 联调纳入整仓门槛。 [联调回执](mantis-hub-runner-lifecycle-52481443332-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52483744189) [同提交 Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52483858519)

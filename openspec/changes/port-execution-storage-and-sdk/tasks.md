@@ -277,6 +277,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - `a9857934` 在真实 Docker 中用受控 CLI 夹具验证 Codex、Claude Code、Cursor 与 Antigravity 的对话和 LOOP 凭据，8 条路径全部通过，容器和主机设置已恢复。对照 `b5f77860` 未确认新增覆盖语句。Platform 将在同提交验证 Docker 和原生沙箱的 16 条路径。 [Runner 凭据回执](mantis-runner-docker-cli-52501141446-receipt.json)
   - `29e6f22f` 在原生派发读取项目快照超时时返回 503 和 `dispatch_association_unavailable`。ScyllaDB 单节点专项通过 14 项测试。注入读超时后未留下运行或派发键，恢复后原请求成功创建预期 Run。专项也复验归档项目只能重放原运行。 [验收回执](mantis-native-dispatch-storage-refusal-52496955933-receipt.json)
   - `e58093ff` 让按派发键查询与封存复用一次项目成员读取。ScyllaDB 专项通过 14 项，核对读取超时、原键恢复和只读用户封存拒绝。普通派发回归通过 26 个测试事件。已校验制品、夹具清理与主机设置恢复。 [查询与封存回执](mantis-dispatch-lookup-authority-52498528878-receipt.json)
   - `b5f77860` 的 103 项前置作业通过。以原始覆盖归档逐块复算，整仓覆盖率为 84.5921%（145,632 / 172,158），距 84.8% 门槛还差 358 条语句。正式三机容量复验尚未启动。 [整仓回执](mantis-platform-go-coverage-52483744189-receipt.json) [覆盖率 CI](https://github.com/bingocatlion/agent-task/actions/runs/52483744189/job/162384081467)

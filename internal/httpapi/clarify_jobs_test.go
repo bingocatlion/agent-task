@@ -16,7 +16,6 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
-	"agentflow/internal/issuestore"
 	"agentflow/internal/notification"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
@@ -252,7 +251,7 @@ func TestIssueClarifyRecoveryPreservesPendingUserTurn(t *testing.T) {
 }
 
 type clarificationHandoffStore struct {
-	issuestore.ContentStore
+	*repo.IssuesRepo
 	once        sync.Once
 	issueID     string
 	predecessor domain.ClarificationAssessment
@@ -261,13 +260,13 @@ type clarificationHandoffStore struct {
 
 func (store *clarificationHandoffStore) PatchIssue(id string, patch func(*domain.Issue) error) (domain.Issue, error) {
 	if id != store.issueID {
-		return store.ContentStore.PatchIssue(id, patch)
+		return store.IssuesRepo.PatchIssue(id, patch)
 	}
 	var beforeErr error
 	first := false
 	store.once.Do(func() {
 		first = true
-		_, beforeErr = store.ContentStore.PatchIssue(id, func(issue *domain.Issue) error {
+		_, beforeErr = store.IssuesRepo.PatchIssue(id, func(issue *domain.Issue) error {
 			issue.Clarification = store.predecessor
 			return nil
 		})
@@ -278,7 +277,7 @@ func (store *clarificationHandoffStore) PatchIssue(id string, patch func(*domain
 	if beforeErr != nil {
 		return domain.Issue{}, beforeErr
 	}
-	return store.ContentStore.PatchIssue(id, patch)
+	return store.IssuesRepo.PatchIssue(id, patch)
 }
 
 func TestIssueClarifyRecoveryDoesNotRestartAChangedRound(t *testing.T) {
@@ -318,7 +317,7 @@ func TestIssueClarifyRecoveryDoesNotRestartAChangedRound(t *testing.T) {
 				latest.Status = domain.ClarificationAnalyzing
 				latest.History = append(latest.History, domain.ClarificationMessage{Role: "user", Content: "Use only Linux."})
 			}
-			storage := &clarificationHandoffStore{ContentStore: selected.IssuesRepo, issueID: issueID,
+			storage := &clarificationHandoffStore{IssuesRepo: selected.IssuesRepo, issueID: issueID,
 				predecessor: latest, settled: make(chan struct{})}
 			var calls atomic.Int32
 			setClarifyExecForTest(func(context.Context, domain.Issue, chatClarifyRequest, func(string, any)) (any, string, map[string]any, error) {

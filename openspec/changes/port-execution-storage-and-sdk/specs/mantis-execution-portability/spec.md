@@ -11,6 +11,14 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** a competing claim cannot redirect an already linked request, and a failed issue write rolls back the delivery registration
 - **AND** synchronous shared generation preserves the authorized current issue binding, and the repository rejects a concurrently changed binding
 
+#### Scenario: Update Git repositories and their defaults through the selected SQL store
+
+- **WHEN** a project owner or platform administrator creates, edits, moves, or deletes a Git repository
+- **THEN** the selected catalog rechecks current project ownership and archive state and compares the repository revision before writing
+- **AND** a move or deletion clears the corresponding project default in the same transaction
+- **AND** saving project settings rechecks under the same lock that the selected default still belongs to the project
+- **AND** a selected read-only catalog rejects mutations and the primary catalog remains intact
+
 #### Scenario: Aggregate workflow metrics within the selected project scope
 
 - **WHEN** a reader opens metrics for a shared workflow with runs in multiple projects

@@ -1,0 +1,27 @@
+{
+  "source_commit": "4d5a03ca6166bf6198610a3b774b16ba8cbe527f",
+  "passed": true,
+  "test_exit": 0,
+  "tls_cases": [
+    "approval",
+    "dispatch",
+    "lease"
+  ],
+  "fixture_cleaned": true,
+  "passed_cases": [
+    "TestPostgresConcurrentPlatformDispatch",
+    "TestPostgresRunnerRejectsExpiredAndPriorLeaseWrites",
+    "TestPostgresWorkbenchDecisionRejectsStaleAttempt"
+  ],
+  "coverage_sha256": "3d1982e7adc822c0bd0adf4800256819664dfe310fae87bd04850044cc27686b",
+  "artifact_id": 18109237305,
+  "artifact_digest": "sha256:69adbbb9b0f8fa5ddbc8bf4fbe15a2acdea75c90eef6f476a55caab1e3060e33",
+  "run_id": 52435185365,
+  "job_id": 162204374368,
+  "postgres_version": "postgres (PostgreSQL) 16.16 (Ubuntu 16.16-1.pgdg24.04+1)",
+  "frontend_build_seconds": 131,
+  "historical_cold_frontend_build_seconds": 1228,
+  "tool_version": "0.2.130",
+  "wasm_bindgen_asset_sha256": "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f",
+  "artifact_independently_verified": true
+}

@@ -258,10 +258,22 @@ func TestMongoFixedRunnerRuntimeWithoutSQLScriptApprovalAndCleanup(t *testing.T)
 		return ok && (domain.TerminalRunStatus(current.Status) || current.Status == "waiting") && current.OwnerInstanceID == ""
 	})
 	failed, ok := runs.RunState(run.ID)
-	if !ok || failed.Status != "failed" || failed.Nodes[node.ID].Status != "failed" ||
-		failed.Nodes[node.ID].Attempt != 1 || failed.Nodes[node.ID].Error != missingResult ||
-		failed.Nodes[approval.ID].Status == "waiting_approval" || failed.Nodes[approval.ID].Attempt != 0 {
-		t.Fatalf("failed Runner result reached the success edge or lost its diagnostic: status=%q graph=%+v", failed.Status, failed.Nodes)
+	if !ok || failed.Status != "failed" {
+		t.Fatalf("failed Runner task settled the Run as %q, want failed", failed.Status)
+	}
+	failedStep, skippedApproval := failed.Nodes[node.ID], failed.Nodes[approval.ID]
+	if failedStep == nil || failedStep.Status != "failed" || failedStep.Attempt != 1 {
+		t.Fatalf("Runner failure did not settle the original attempt: %+v", failedStep)
+	}
+	if !strings.HasSuffix(failedStep.Error, ": "+missingResult) {
+		t.Fatalf("command failure lost its scoped diagnostic: %q", failedStep.Error)
+	}
+	if skippedApproval == nil || skippedApproval.Status == "waiting_approval" || skippedApproval.Attempt != 0 {
+		t.Fatalf("failed command reached downstream approval: %+v", skippedApproval)
+	}
+	storedTask, found := runners.RunnerTask(command.ID)
+	if !found || storedTask.Status != domain.RunnerTaskFailed || storedTask.ExitCode == nil || *storedTask.ExitCode != exitCode {
+		t.Fatalf("Runner failure receipt was not preserved for attempt %d", command.Attempt)
 	}
 	cleanup = claim("terminal", domain.RunnerTaskActionCleanupRun)
 	if err := runners.CompleteRunnerTask(cleanup.ID, runnerID, cleanup.Attempt, domain.RunnerTaskSuccess,

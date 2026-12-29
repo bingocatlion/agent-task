@@ -71,6 +71,11 @@ func testPersonalGitCredentialsUseSelectedStorage(t *testing.T, selected *repo.S
 	if err := primary.SaveGitHTTPCredential(user.ID, "", primaryCredential); err != nil {
 		t.Fatal(err)
 	}
+	primaryCredential.Host = "primary-only.example.test"
+	primaryCredential.Platform = domain.GitPlatformGitLab
+	if err := primary.SaveGitHTTPCredential(user.ID, "", primaryCredential); err != nil {
+		t.Fatal(err)
+	}
 	router, background := NewWithNotificationsAndBackground(t.Context(), primary,
 		engine.New(primary, runtime.NewManager(t.TempDir())), tracker.NewService(), "", "", notification.New(primary),
 		BackgroundOptions{ExecutionStorage: ExecutionHTTPStorage{Accounts: selected.UsersRepo}})
@@ -92,9 +97,25 @@ func testPersonalGitCredentialsUseSelectedStorage(t *testing.T, selected *repo.S
 		if !ok || workspace.Token != manualToken || d.assistantGitHubMCPToken(t.Context(), user.ID) != manualToken {
 			t.Fatal("the workspace or MCP read from a different credential source")
 		}
+		if hosts := d.workspaceGitHTTPHosts(t.Context(), user.ID); len(hosts) != 1 || hosts[host] != domain.GitPlatformGitHub {
+			t.Fatal("the workspace advertised a host outside the selected account")
+		}
+		gateway := &agentToolGateway{deps: &d}
+		session := &AgentToolSession{UserID: user.ID, User: user, RuntimeMode: domain.AssistantModeWorkspace}
+		payload := json.RawMessage(`{"protocol":"https","host":"github.com","caller":"git"}`)
+		if current := gateway.gitCredential(t.Context(), session, payload); current.Password != manualToken {
+			t.Fatal("the selected session could not fetch its credential from the relay")
+		}
+		session.User.LoginName = "primary-git-user"
+		if stale := gateway.gitCredential(t.Context(), session, payload); stale != (gitCredentialResult{}) {
+			t.Fatal("the relay accepted a session belonging to another account")
+		}
 		requestJSONAuthed[[]domain.GitHTTPCredential](t, router, user, http.MethodDelete, route+"/"+saved[0].ID, nil, http.StatusOK)
 		if _, ok := d.workspaceGitHTTPCredential(t.Context(), user.ID, host); ok {
 			t.Fatal("the revoked selected credential resolved from a fallback")
+		}
+		if hosts := d.workspaceGitHTTPHosts(t.Context(), user.ID); len(hosts) != 0 {
+			t.Fatal("the workspace kept an advertised host after its credential was removed")
 		}
 		if credential, ok := primary.GitHTTPCredentialForHost(t.Context(), user.ID, host); !ok || credential.Token != primaryToken {
 			t.Fatal("personal credential commands modified the primary database")
@@ -203,6 +224,9 @@ func testPersonalGitCredentialsUseSelectedStorage(t *testing.T, selected *repo.S
 		}
 		if _, found := d.personalGitHTTPCredentialForHost(context.Background(), user.ID, host); found {
 			t.Fatal("an account-only adapter returned the primary credential")
+		}
+		if len(d.workspaceGitHTTPHosts(t.Context(), user.ID)) != 0 {
+			t.Fatal("an account-only adapter advertised primary credential hosts")
 		}
 	})
 }

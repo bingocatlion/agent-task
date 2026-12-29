@@ -70,7 +70,7 @@ func (h *agentToolGateway) gitCredential(ctx context.Context, s *AgentToolSessio
 		outcome = "refused (HTTP credentials are for Git)"
 		return gitCredentialResult{}
 	}
-	if h.gitHTTPS != nil && s.User.LoginName != "" {
+	if s.User.LoginName != "" {
 		if _, current := h.workspaceGitAccount(s.UserID, s.User.LoginName); !current {
 			outcome = "refused (workspace account changed)"
 			return gitCredentialResult{}
@@ -121,10 +121,12 @@ func (d deps) workspaceGitHTTPCredential(ctx context.Context, userID int64, host
 
 func (d deps) workspaceGitHTTPHosts(ctx context.Context, userID int64) map[string]string {
 	if d.gitHTTPS == nil {
-		if d.repo == nil {
-			return nil
+		if accounts, ok := d.accountStorage().(interface {
+			GitHTTPWorkspaceHosts(int64) map[string]string
+		}); ok {
+			return accounts.GitHTTPWorkspaceHosts(userID)
 		}
-		return d.repo.GitHTTPWorkspaceHosts(userID)
+		return nil
 	}
 	metadata, err := d.gitHTTPS.GitHTTPCredentials(ctx, userID)
 	if err != nil {

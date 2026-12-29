@@ -73,7 +73,7 @@ func TestTAPDReconciliationKeepsProjectAndWorkspaceBoundaries(t *testing.T) {
 	}
 	t.Cleanup(store.Close)
 	const active, second, unconfigured = "tapd-active", "tapd-second", "tapd-unconfigured"
-	const activeWorkspace, secondWorkspace, previousWorkspace = "10000000", "20000000", "30000000"
+	const activeWorkspace, secondWorkspace, previousWorkspace = "41000000", "42000000", "43000000"
 	for _, project := range []domain.Project{
 		{ID: active, Name: active, TAPDWorkspaceID: activeWorkspace, TAPDIterationID: "active-iteration"},
 		{ID: second, Name: second, TAPDWorkspaceID: secondWorkspace, TAPDIterationID: "second-iteration"},

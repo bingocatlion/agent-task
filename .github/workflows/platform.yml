@@ -874,10 +874,11 @@ jobs:
             ] and .isolated_family_authority.markers == ["isolated_authority", "typed_apply_readback_and_rollback"] and
             .application_contracts == {
               repository: [
-                "TestAnalyticsMultiRepositoryMRCounts", "TestAssistantMessageSendPreference",
+                "TestAnalyticsMultiRepositoryMRCounts", "TestAssistantMessageSendPreference", "TestBotCharsetMySQLMigration",
                 "TestBusinessDeliveryMetrics", "TestBusinessDomainDeliveryBatchesAndGormColumns",
                 "TestConversationWorkspaceRunsInAnalytics", "TestDeleteIssue", "TestIssueDeletionStatesHistory",
-                "TestMRMergeAnalytics", "TestProjectCredentialStorageAndRotation", "TestProjectTriggerConfigSingleton",
+                "TestMRMergeAnalytics", "TestMySQLConcurrentAssistantSessionCreation", "TestMySQLSandboxMigrationAllocatesUnusedIDs",
+                "TestMySQLSkillBodyMigrationPreflight", "TestProjectCredentialStorageAndRotation", "TestProjectTriggerConfigSingleton",
                 "TestProviderUserCredentials", "TestPutSyncedIssuePreservesCurrentLifecycle",
                 "TestScheduleJobDispatchLimitPersistence", "TestScheduleJobExecutionsPruneAndFollowJobDelete",
                 "TestSharedScheduleImmutableVersions"
@@ -1233,8 +1234,6 @@ jobs:
             if [[ "$contract" == workbench ]]; then
               mode=space-artifact-contract
               test_count=7
-            elif [[ "$contract" == space-registration ]]; then
-              test_count=12
             fi
             test "$(<"$workbench/candidate-sha.txt")" = "$GITHUB_SHA"
             grep -Fxq "commit=$GITHUB_SHA" "$workbench/provenance.txt"
@@ -1242,8 +1241,24 @@ jobs:
             grep -Fxq "mode=$mode" "$workbench/provenance.txt"
             grep -Fxq "go version go$go_version linux/amd64" "$workbench/provenance.txt"
             cmp -s "$workbench/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
-            jq -e --argjson count "$test_count" '.verified and (.passed | length == $count) and .failed == [] and .skipped == []' \
-              "$workbench/test-summary.json"
+            printf 'Verify relational coverage: %s\n' "$contract"
+            if [[ "$contract" == space-registration ]]; then
+              jq -e '
+                .verified == true and .failed == [] and .skipped == [] and (.expected | sort) == .passed and
+                .passed == [
+                  "TestCollaborationUsesSelectedMySQL", "TestCollaborationUsesSelectedPostgres", "TestCollaborationUsesSelectedStorage",
+                  "TestConversationLifecycle", "TestConversationMessageAttachments", "TestConversationRequirementIsExplicit",
+                  "TestMySQLSpaceRegistrationContract", "TestPostgresSpaceRegistrationContract", "TestSQLiteSpaceRegistrationContract",
+                  "TestSpaceAIPromptAndPureHelpers", "TestSpaceFeaturesLanesCatalogFlowAndUsage",
+                  "TestSpaceFeaturesLifecycleAndAuthorization", "TestSpaceFeaturesThreadsMessagesAndDefaults",
+                  "TestSpaceRegistrationRoutesLegacyAndRollback", "TestSpaceValidationAndArtifactBranches"
+                ]
+              ' "$workbench/test-summary.json"
+            else
+              jq -e --argjson count "$test_count" '
+                .verified == true and (.expected | sort) == .passed and (.passed | length == $count) and .failed == [] and .skipped == []
+              ' "$workbench/test-summary.json"
+            fi
             profiles+=(--profile "$workbench/coverage.out")
           done
           for scenario in rework worker-recovery git-checkout issue-dispatch issue-calendar issue-deletion; do

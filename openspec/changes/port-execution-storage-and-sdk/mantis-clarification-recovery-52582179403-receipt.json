@@ -1,0 +1,20 @@
+{
+  "run": 52582179403,
+  "job": 162701661746,
+  "artifact": 18171531405,
+  "artifact_digest": "sha256:8e92a9827a04a15d3cfdf64ebd3115c6a139cbff0778be33e02eb417c26f31d4",
+  "source_commit": "942b05c5dc90b9c8bc7ac20bd6e30e6b78ce4dbc",
+  "source_tree": "8ffb7268e64be1538cced43b021963d3005cb31e",
+  "wrapper_commit": "9d230ab582108d16607bfa549d6a25c82ddb89a8",
+  "recovery_cases_passed_twice": [
+    "startup_followup",
+    "sse_followup",
+    "legacy_startup_without_history"
+  ],
+  "previous_handler_reset_followup_to_kickoff": [
+    "startup_followup",
+    "sse_followup"
+  ],
+  "scope": "Selected SQLite issue repository and separate control database. HTTP startup and SSE recovery with deterministic model response.",
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52582179403/job/162701661746"
+}

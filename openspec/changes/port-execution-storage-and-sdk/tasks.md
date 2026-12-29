@@ -19,6 +19,7 @@
   - `9dde0d24` 保留 CLI 在终态前异常退出的错误。Linux 原生沙箱和真实门禁 MCP 的五个场景各通过两轮。旧版在退出码 23 时仍通过并执行下游。修复后阻止下游，零退出且门禁已提交时仍可完成。 [CLI 进程终态回执](mantis-native-cli-partial-output-52577037960-receipt.json)
   - 真实 MongoDB 引擎复验的八项测试全部通过，无跳过。Runner 失败后，原任务保留退出码 23，工作流终止且下游审批未启动。首轮有一项断言遗漏了执行范围前缀。修正后复验通过，夹具已清理。 [MongoDB Runner 失败回执](mantis-mongodb-runner-failure-52579496674-receipt.json)
   - `ab2a6f43` 在仓库恢复后校验实际检出的源、分支和已准备的本地快照。原生 Linux 沙箱中，五个 Git 场景各通过两轮。已核对下游产物保留原分支文件、新草稿和本地快照。旧版在两个缺本地快照的场景中仍启动了下游。 [Git 恢复回执](mantis-native-git-fallback-52581482453-receipt.json)
+  - `942b05c5` 在服务启动恢复和 SSE 重连时，重放原来等待处理的用户消息。双 SQLite 专项的三个场景各通过两轮。已核对原问题、原开始时间和历史保留，并只写入选定的业务库。旧版两条恢复路径均重复发送开场消息。 [澄清恢复回执](mantis-clarification-recovery-52582179403-receipt.json)
   - `32307f28` 的完整 MySQL 8.4.13 适配器复验通过。核对 48 项既有合同、21 项应用仓储、21 项应用 HTTP 和 4 项引擎测试。已独立重算 12 份覆盖配置并确认两套隔离夹具已清理与主机设置已恢复。 [MySQL 适配器回执](mantis-mysql-adapter-52568446851-receipt.json)
   - 共享计划在工作区准备之后、脚本或命令执行之前复核选定执行库的授权。原生 Linux 沙箱与双 SQLite 专项通过，核对合法脚本执行、共享授权撤销后停止、目录故障后停止，旧实现已复现撤权后执行。两批专项与 `4386c6ed` 对照新增命中 4 条未改动语句。正式整仓上次结果为 84.6183%。 [共享计划执行回执](mantis-shared-schedule-script-52549635833-receipt.json)
   - MySQL 8.4.13 的工作区恢复专项通过 7 项顶层用例和 11 个测试事件，无跳过。已验证切换工作区保存检查点、保存失败后的切换、取消不等待后台保存和空闲工作区回收后的原文件恢复。已核对夹具清理和主机设置恢复。对照 `4386c6ed`，本专项在未改动源码上未确认新增覆盖语句。 `b697b32a` 将这些用例接入 MySQL 的 Platform 作业，完整适配器复验已通过。 [MySQL 专项回执](mantis-mysql-workspace-recovery-52541816698-receipt.json) [适配器复验](https://github.com/bingocatlion/agent-task/actions/runs/52543239750)

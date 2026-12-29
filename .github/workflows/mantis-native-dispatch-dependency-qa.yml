@@ -1,0 +1,60 @@
+name: Mantis native dispatch dependency reads
+on:
+  push:
+    branches: [codex/mantis-native-dispatch-dependency-0514fcf1-qa]
+permissions:
+  contents: read
+jobs:
+  scylla-dispatch-unavailable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_SHA: 0514fcf1241384275e4777fc21eedb2db1c19c0b
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Prepare embedded assets and verify refusal parsing
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          node --test e2e/mantis/execution-quorum.test.mjs
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify refusal and replay with actual ScyllaDB
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          out="$RUNNER_TEMP/dispatch-unavailable"
+          mkdir -p "$out"
+          key=kernel.apparmor_restrict_unprivileged_userns
+          sysctl -n "$key" > "$out/userns-before.txt"
+          cleanup() {
+            original=$?
+            sudo sysctl -w "$key=$(<"$out/userns-before.txt")" >/dev/null || exit 1
+            sysctl -n "$key" > "$out/userns-after.txt" || exit 1
+            cmp -s "$out/userns-before.txt" "$out/userns-after.txt" || exit 1
+            exit "$original"
+          }
+          trap cleanup EXIT
+          sudo sysctl -w "$key=0" >/dev/null
+          bash e2e/mantis/execution-scylladb-coverage-ci.sh "$out/http" http
+          cmp -s "$out/http/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$SOURCE_SHA" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$out/provenance.txt"
+          (cd "$out"; sha256sum provenance.txt http/{coverage.out,provenance.txt,status.txt,test-summary.json} > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-native-dispatch-dependency
+          path: ${{ runner.temp }}/dispatch-unavailable
+          if-no-files-found: error
+          retention-days: 14

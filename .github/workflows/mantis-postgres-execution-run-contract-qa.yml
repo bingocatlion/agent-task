@@ -3,7 +3,7 @@ name: Mantis PostgreSQL execution HTTP contract QA
 on:
   workflow_call:
   push:
-    branches: [codex/mantis-postgres-execution-run-contract]
+    branches: [codex/mantis-postgres-execution-run-contract, codex/mantis-postgres-execution-run-pinned-wasm]
 
 permissions:
   contents: read
@@ -32,7 +32,14 @@ jobs:
         run: |
           rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
           rustup override set 1.98.1
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          tool_dir="$(mktemp -d "$RUNNER_TEMP/mantis-postgres-wasm.XXXXXXXX")"
+          archive=wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$archive" -o "$tool_dir/$archive"
+          printf '%s  %s\n' 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f "$tool_dir/$archive" | sha256sum -c -
+          tar -xzf "$tool_dir/$archive" -C "$tool_dir" --strip-components=1 "${archive%.tar.gz}/wasm-bindgen"
+          export PATH="$tool_dir:$PATH"
+          test "$(wasm-bindgen --version)" = "wasm-bindgen 0.2.130"
           bash scripts/build-chatbot.sh
           make mantis-execution-web
       - name: Verify two-API dispatch, stale approval and prior attempt Runner fencing

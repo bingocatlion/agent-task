@@ -1,0 +1,53 @@
+name: Mantis TAPD reconciliation scope
+on:
+  push:
+    branches: [codex/mantis-tapd-project-reconcile-af2a35a7-qa]
+permissions:
+  contents: read
+jobs:
+  tapd-project-reconcile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      CANDIDATE: af2a35a7d476ee2ee38da43cd4290721660feb96
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify project and workspace reconciliation in SQLite
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          out="$RUNNER_TEMP/tracker-project-proof"
+          mkdir -p "$out"
+          trap 'git restore -- internal/tracker/service.go internal/tracker/service_test.go internal/tracker/tapd_task_import_test.go' EXIT
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$CANDIDATE" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$out/provenance.txt"
+          rc=0
+          go test -mod=readonly -p=2 -count=2 -timeout=5m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$out/tracker.cover" ./internal/tracker > "$out/tests.jsonl" || rc=$?
+          if ((rc)); then
+            jq -rc 'select(.Action=="fail" or (.Action=="output" and (.Output|test("sync_status_test.go:[0-9]+:")))) | {Test,Action,Output}' "$out/tests.jsonl" >&2
+            exit "$rc"
+          fi
+          jq -es '([.[]|select(.Action=="pass" and .Test=="TestTAPDReconciliationKeepsProjectAndWorkspaceBoundaries")]|length) == 2 and
+            all(.[]; .Action != "fail")' "$out/tests.jsonl" >/dev/null
+          git restore --source=HEAD^ -- internal/tracker/service.go internal/tracker/service_test.go internal/tracker/tapd_task_import_test.go
+          baseline=0
+          go test -mod=readonly -p=2 -count=1 -timeout=2m -json ./internal/tracker \
+            -run '^TestTAPDReconciliationKeepsProjectAndWorkspaceBoundaries$' > "$out/baseline.jsonl" || baseline=$?
+          test "$baseline" -eq 1
+          jq -es 'any(.[]; .Action=="fail" and .Test=="TestTAPDReconciliationKeepsProjectAndWorkspaceBoundaries") and
+            any(.[]; .Action=="output" and (.Output|contains("reconciliation removed unqueried record")))' "$out/baseline.jsonl" >/dev/null
+          (cd "$out"; sha256sum provenance.txt tracker.cover tests.jsonl baseline.jsonl > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-tapd-project-reconcile
+          path: ${{ runner.temp }}/tracker-project-proof
+          if-no-files-found: error
+          retention-days: 14

@@ -3,6 +3,7 @@ package tracker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -873,10 +874,17 @@ func (s *Service) tapdPools(store IssueStoreAdapter) []tapdPool {
 	return pools
 }
 
+type tapdPoolRecord struct {
+	kind string
+	id   string
+}
+
 type tapdPoolSnapshot struct {
 	workspaceID string
-	remoteIDs   map[string]bool
+	remoteIDs   map[tapdPoolRecord]bool
 }
+
+const tapdPoolMaxPages = 40
 
 func (s *Service) pullTAPDStories(store IssueStoreAdapter) (int, error) {
 	started := time.Now().UTC()
@@ -901,7 +909,7 @@ func (s *Service) pullTAPDStories(store IssueStoreAdapter) (int, error) {
 			})
 			continue
 		}
-		seen := map[string]bool{}
+		seen := map[tapdPoolRecord]bool{}
 		n, err := s.pullTAPDPool(client, store, pool, seen)
 		snapshots[pool.ProjectID] = tapdPoolSnapshot{workspaceID: pool.WorkspaceID, remoteIDs: seen}
 		total += n
@@ -951,7 +959,7 @@ func (s *Service) pullScheduledTAPDPool(store IssueStoreAdapter, job domain.Sche
 		projectID = "platform"
 	}
 	pool := tapdPool{ProjectID: projectID, WorkspaceID: strings.TrimSpace(job.TAPDWorkspaceID), IterationID: strings.TrimSpace(job.TAPDIterationID)}
-	seen := map[string]bool{}
+	seen := map[tapdPoolRecord]bool{}
 	client, _, err := s.trackerClientForProject("tapd", projectID)
 	if err != nil {
 		return 0, []string{}, err
@@ -962,13 +970,13 @@ func (s *Service) pullScheduledTAPDPool(store IssueStoreAdapter, job domain.Sche
 		status, message = "failed", actionableAuthError("TAPD", err)
 	}
 	s.addLog(domain.SyncLog{ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "pull", Source: "tapd", Action: "sync_stories", Status: status, Count: count, Message: message, ProjectID: projectID, StartedAt: started, FinishedAt: time.Now().UTC()})
-	return count, scheduledTAPDIssueIDs(store, projectID, seen), err
+	return count, scheduledTAPDIssueIDs(store, pool, seen), err
 }
 
-func scheduledTAPDIssueIDs(store IssueStoreAdapter, projectID string, seen map[string]bool) []string {
+func scheduledTAPDIssueIDs(store IssueStoreAdapter, pool tapdPool, seen map[tapdPoolRecord]bool) []string {
 	issueIDs := make([]string, 0, len(seen))
-	for storyID := range seen {
-		if issue, ok := findTAPDIssue(store, storyID); ok && issue.ProjectID == projectID {
+	for record := range seen {
+		if issue, ok := findTAPDRecord(store, record.id, record.kind, pool.WorkspaceID); ok && issue.ProjectID == pool.ProjectID {
 			issueIDs = append(issueIDs, issue.ID)
 		}
 	}
@@ -979,10 +987,10 @@ func scheduledTAPDIssueIDs(store IssueStoreAdapter, projectID string, seen map[s
 // pullTAPDPool pulls stories and bugs from a single pool, writing them into
 // the store under pool.ProjectID, and records their TAPD IDs in the pool's
 // seen map.
-func (s *Service) pullTAPDPool(client *MCPClient, store IssueStoreAdapter, pool tapdPool, seen map[string]bool) (int, error) {
+func (s *Service) pullTAPDPool(client *MCPClient, store IssueStoreAdapter, pool tapdPool, seen map[tapdPoolRecord]bool) (int, error) {
 	const pageSize = 50
 	var stories []tapdStory
-	for page := 1; page <= 40; page++ {
+	for page := 1; page <= tapdPoolMaxPages; page++ {
 		args := map[string]any{
 			"tool_name": "stories_get",
 			"tool_args": map[string]any{
@@ -1005,34 +1013,38 @@ func (s *Service) pullTAPDPool(client *MCPClient, store IssueStoreAdapter, pool 
 		if len(pageStories) < pageSize {
 			break
 		}
+		if page == tapdPoolMaxPages {
+			return 0, fmt.Errorf("TAPD 需求列表达到 %d 页上限，无法确认迭代快照完整", tapdPoolMaxPages)
+		}
 	}
 
 	count := 0
+	var firstWriteErr error
 	for _, st := range stories {
 		st.ID = strings.TrimSpace(st.ID)
-		if st.ID == "" || seen[st.ID] {
+		key := tapdPoolRecord{kind: "story", id: st.ID}
+		if st.ID == "" || seen[key] {
 			continue
 		}
-		seen[st.ID] = true
 		if _, err := s.upsertTAPDStory(store, pool.ProjectID, pool.WorkspaceID, st, 0, false); err != nil {
-			log.Printf("sync tapd story %s: %v", st.ID, err)
+			if firstWriteErr == nil {
+				firstWriteErr = fmt.Errorf("同步 TAPD 需求 %s：%w", st.ID, err)
+			}
 			continue
 		}
+		seen[key] = true
 		count++
 	}
 
 	bugCount, err := s.pullTAPDBugs(client, store, pool, seen, pageSize)
-	if err != nil {
-		return count, err
-	}
-	return count + bugCount, nil
+	return count + bugCount, errors.Join(firstWriteErr, err)
 }
 
 // pullTAPDBugs pulls bug tickets for a pool's workspace+iteration and upserts
 // them as kind=bug issues, mirroring the story pull path.
-func (s *Service) pullTAPDBugs(client *MCPClient, store IssueStoreAdapter, pool tapdPool, seen map[string]bool, pageSize int) (int, error) {
+func (s *Service) pullTAPDBugs(client *MCPClient, store IssueStoreAdapter, pool tapdPool, seen map[tapdPoolRecord]bool, pageSize int) (int, error) {
 	var bugs []tapdStory
-	for page := 1; page <= 40; page++ {
+	for page := 1; page <= tapdPoolMaxPages; page++ {
 		args := map[string]any{
 			"tool_name": "bugs_get",
 			"tool_args": map[string]any{
@@ -1060,22 +1072,29 @@ func (s *Service) pullTAPDBugs(client *MCPClient, store IssueStoreAdapter, pool 
 		if len(pageBugs) < pageSize {
 			break
 		}
+		if page == tapdPoolMaxPages {
+			return 0, fmt.Errorf("TAPD 缺陷列表达到 %d 页上限，无法确认迭代快照完整", tapdPoolMaxPages)
+		}
 	}
 
 	count := 0
+	var firstWriteErr error
 	for _, bg := range bugs {
 		bg.ID = strings.TrimSpace(bg.ID)
-		if bg.ID == "" || seen[bg.ID] {
+		key := tapdPoolRecord{kind: "bug", id: bg.ID}
+		if bg.ID == "" || seen[key] {
 			continue
 		}
-		seen[bg.ID] = true
 		if _, err := s.upsertTAPDBug(store, pool.ProjectID, pool.WorkspaceID, bg, 0, false); err != nil {
-			log.Printf("sync tapd bug %s: %v", bg.ID, err)
+			if firstWriteErr == nil {
+				firstWriteErr = fmt.Errorf("同步 TAPD 缺陷 %s：%w", bg.ID, err)
+			}
 			continue
 		}
+		seen[key] = true
 		count++
 	}
-	return count, nil
+	return count, firstWriteErr
 }
 
 // ImportTAPDStory fetches one TAPD story, bug or task by pasted web URL and upserts it into
@@ -1570,18 +1589,24 @@ func parseTAPDBugs(raw string) ([]tapdStory, error) {
 
 func parseTAPDRecords(raw, kind string) ([]tapdStory, error) {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || isTAPDEmptyResult(trimmed) {
+	if trimmed == "" {
 		return []tapdStory{}, nil
 	}
 	var value any
 	if err := json.Unmarshal([]byte(trimmed), &value); err != nil {
+		if isTAPDEmptyResult(trimmed) && !strings.HasPrefix(trimmed, "{") && !strings.HasPrefix(trimmed, "[") {
+			return []tapdStory{}, nil
+		}
 		return nil, fmt.Errorf("%s", compactTAPDMessage(trimmed))
 	}
-	records := uniqueTAPDStories(collectTAPDStories(value))
+	if message, ok := value.(string); ok && isTAPDEmptyResult(message) {
+		return []tapdStory{}, nil
+	}
+	records := collectTAPDStories(value)
 	if records == nil {
 		return nil, fmt.Errorf("could not parse TAPD %s response", kind)
 	}
-	return records, nil
+	return uniqueTAPDStories(records), nil
 }
 
 func isTAPDEmptyResult(raw string) bool {
@@ -1659,7 +1684,7 @@ func reconcileTAPDIssues(store IssueStoreAdapter, snapshots map[string]tapdPoolS
 				continue
 			}
 		}
-		if snapshot.remoteIDs[tapdExternalID(issue)] {
+		if snapshot.remoteIDs[tapdPoolRecord{kind: tapdExternalType(issue), id: tapdExternalID(issue)}] {
 			continue
 		}
 		if err := store.DeleteIssue(issue.ID); err != nil {
@@ -1691,6 +1716,9 @@ func collectTAPDStories(value any) []tapdStory {
 	walk = func(current any) {
 		switch item := current.(type) {
 		case []any:
+			if len(item) == 0 && out == nil {
+				out = []tapdStory{}
+			}
 			for _, child := range item {
 				walk(child)
 			}
@@ -1983,10 +2011,6 @@ func tapdExternalType(issue domain.Issue) string {
 
 func tapdIssueIsTask(issue domain.Issue) bool {
 	return tapdExternalType(issue) == "task"
-}
-
-func findTAPDIssue(store IssueStoreAdapter, storyID string) (domain.Issue, bool) {
-	return findTAPDRecord(store, storyID, "", "")
 }
 
 func findTAPDRecord(store TAPDIssueStore, recordID, kind, workspaceID string) (domain.Issue, bool) {

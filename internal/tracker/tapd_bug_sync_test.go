@@ -175,7 +175,7 @@ func TestPullTAPDPoolPullsStoriesAndBugs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[string]bool{}
+	seen := map[tapdPoolRecord]bool{}
 	count, err := svc.pullTAPDPool(client, store, tapdPool{ProjectID: "dp", WorkspaceID: "10000000", IterationID: "it1"}, seen)
 	if err != nil {
 		t.Fatal(err)
@@ -183,7 +183,7 @@ func TestPullTAPDPoolPullsStoriesAndBugs(t *testing.T) {
 	if count != 2 {
 		t.Fatalf("count=%d want 2 (1 story + 1 bug)", count)
 	}
-	if !seen["1001"] || !seen["2001"] {
+	if !seen[tapdPoolRecord{kind: "story", id: "1001"}] || !seen[tapdPoolRecord{kind: "bug", id: "2001"}] {
 		t.Fatalf("seen=%v", seen)
 	}
 	// Both stories_get and bugs_get must request description explicitly,

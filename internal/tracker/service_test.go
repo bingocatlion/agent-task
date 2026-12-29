@@ -255,7 +255,7 @@ func TestReconcileTAPDRemovesStoriesMissingFromIteration(t *testing.T) {
 		"gf-1":      {ID: "gf-1", Source: "gongfeng"},
 		"other-1":   {ID: "other-1", Source: "gongfeng"},
 	}}
-	removed := reconcileTAPDIssues(store, map[string]tapdPoolSnapshot{"": {remoteIDs: map[string]bool{"keep": true}}})
+	removed := reconcileTAPDIssues(store, map[string]tapdPoolSnapshot{"": {remoteIDs: map[tapdPoolRecord]bool{{kind: "story", id: "keep"}: true}}})
 	if removed != 1 {
 		t.Fatalf("removed=%d", removed)
 	}
@@ -289,7 +289,7 @@ func TestReconcileTAPDKeepsImportedStoryOutsideIteration(t *testing.T) {
 			Clarification: domain.ClarificationAssessment{Gated: true},
 		},
 	}}
-	removed := reconcileTAPDIssues(store, map[string]tapdPoolSnapshot{"": {remoteIDs: map[string]bool{"keep": true}}})
+	removed := reconcileTAPDIssues(store, map[string]tapdPoolSnapshot{"": {remoteIDs: map[tapdPoolRecord]bool{{kind: "story", id: "keep"}: true}}})
 	if removed != 0 {
 		t.Fatalf("removed=%d", removed)
 	}
@@ -321,7 +321,7 @@ func TestScheduledTAPDIssueIDsOnlyReturnsPulledStoriesInProject(t *testing.T) {
 		"tapd-old":     {ID: "tapd-old", ProjectID: "platform", Source: "tapd", ExternalRef: &domain.ExternalRef{ExternalID: "old"}},
 		"tapd-other":   {ID: "tapd-other", ProjectID: "other", Source: "tapd", ExternalRef: &domain.ExternalRef{ExternalID: "other"}},
 	}}
-	got := scheduledTAPDIssueIDs(store, "platform", map[string]bool{"current": true, "other": true, "missing": true})
+	got := scheduledTAPDIssueIDs(store, tapdPool{ProjectID: "platform"}, map[tapdPoolRecord]bool{{kind: "story", id: "current"}: true, {kind: "story", id: "other"}: true, {kind: "story", id: "missing"}: true})
 	if len(got) != 1 || got[0] != "tapd-current" {
 		t.Fatalf("issue ids=%v", got)
 	}

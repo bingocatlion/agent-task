@@ -1439,6 +1439,8 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 ### 4.3 整仓与专项 Go 覆盖复验
 
+`993094c0` 修复原生 CLI 成功输出中引用会话错误时重复执行节点的问题。变更前复现同一次 Run 尝试启动节点两次。修复后成功输出只执行一次。CLI 返回结构化会话丢失时，仍在原 Run 与原尝试继续，并核对实际 Gate MCP 回执、产物与下游只执行一次。两轮取得 16 个通过事件。 [原生会话回执](mantis-native-cli-session-outcome-52527771661-receipt.json)
+
 `c490c954` 的 Docker 扩展验收通过 29 项与 65 个测试事件，含 16 条 Docker 和原生沙箱的 CLI 凭据路径。已核对 cgroup v2、容器清理和主机配置恢复。对照上一整仓明细，未确认新增覆盖语句。 [扩展 Docker 回执](mantis-expanded-docker-workspace-52503246139-receipt.json)
 
 MySQL 8.4.13 的钉钉和飞书故障复验通过 11 个场景。受控提供方与真实接收进程验证重复投递、数据库阻塞、断线、进程退出、接力和发送结果不确定。首轮夹具权限不足，复验仅为临时 MySQL 账号补齐 `FLUSH_TABLES`，夹具已清理。 [MySQL 机器人回执](mantis-bot-mysql-fault-52502508926-receipt.json)

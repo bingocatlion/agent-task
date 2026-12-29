@@ -1,0 +1,26 @@
+{
+  "source_commit": "993094c0f33340e94e3e5b1c1e40cb997db8e860",
+  "source_tree": "c21f70064152f755070d6ef165e9e0c64f4e1807",
+  "wrapper_commit": "42882300d9a6b9080de1fe1aeed4767b428b043e",
+  "run": 52527771661,
+  "job": 162513119124,
+  "artifact_id": 18146503692,
+  "artifact_digest": "sha256:d033466d491351c7c21d35d626343e8a8cfe86d8501f93edc29445fcb7d0eaab",
+  "coverage_sha256": "944fdc99722f8008ebfa3ad9a2fcd40d1739c93d9b0a7b92cdee86827924f274",
+  "test_pass_events": 16,
+  "passed_cases": {
+    "TestNativeTurnLimitWaitsForOperatorDecision/retry": 2,
+    "TestNativeTurnLimitWaitsForOperatorDecision/decline": 2,
+    "TestNativeTurnLimitWaitsForOperatorDecision": 2,
+    "TestNativeCLISessionRecoveryUsesProcessOutcome/successful_text": 2,
+    "TestNativeCLISessionRecoveryUsesProcessOutcome/recovery": 2,
+    "TestNativeCLISessionRecoveryUsesProcessOutcome": 2,
+    "TestSafeGitRefAndNodeFormattingHelpers": 2,
+    "TestLostCLISessionRestartsInsteadOfWaiting": 2
+  },
+  "baseline_reproduced_duplicate_success": true,
+  "native_userns_restored": true,
+  "coverage_baseline": "b5f77860d84b29efefe48cf015acdc6ad8746f3d",
+  "additional_matching_baseline_statements": 0,
+  "additional_statements_by_file": {}
+}

@@ -278,6 +278,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - `993094c0` 修复原生 CLI 成功输出中引用会话错误时重复执行节点的问题。变更前复现同一次 Run 尝试启动节点两次。修复后成功输出只执行一次。CLI 返回结构化会话丢失时，仍在原 Run 与原尝试继续，并核对实际 Gate MCP 回执、产物与下游只执行一次。两轮取得 16 个通过事件。 [原生会话回执](mantis-native-cli-session-outcome-52527771661-receipt.json)
   - `c490c954` 的 Docker 扩展验收通过 29 项与 65 个测试事件，含 16 条 Docker 和原生沙箱的 CLI 凭据路径。已核对 cgroup v2、容器清理和主机配置恢复。对照上一整仓明细，未确认新增覆盖语句。 [扩展 Docker 回执](mantis-expanded-docker-workspace-52503246139-receipt.json)
   - MySQL 8.4.13 的钉钉和飞书故障复验通过 11 个场景。受控提供方与真实接收进程验证重复投递、数据库阻塞、断线、进程退出、接力和发送结果不确定。首轮夹具权限不足，复验仅为临时 MySQL 账号补齐 `FLUSH_TABLES`，夹具已清理。 [MySQL 机器人回执](mantis-bot-mysql-fault-52502508926-receipt.json)
   - `a9857934` 在真实 Docker 中用受控 CLI 夹具验证 Codex、Claude Code、Cursor 与 Antigravity 的对话和 LOOP 凭据，8 条路径全部通过，容器和主机设置已恢复。对照 `b5f77860` 未确认新增覆盖语句。Platform 将在同提交验证 Docker 和原生沙箱的 16 条路径。 [Runner 凭据回执](mantis-runner-docker-cli-52501141446-receipt.json)

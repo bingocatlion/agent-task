@@ -1,0 +1,82 @@
+name: Mantis TAPD iteration snapshot integrity
+on:
+  push:
+    branches: [codex/mantis-tapd-pool-integrity-b07556b8-qa]
+permissions:
+  contents: read
+jobs:
+  tracker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      CANDIDATE: b07556b826b2c71f23aea06c7c7e7ffd6c226ba1
+      PREDECESSOR: e52b98c7d851357bafc700e33dd2c822552be6df
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: b07556b826b2c71f23aea06c7c7e7ffd6c226ba1
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Exercise Tracker on SQLite with the TAPD protocol fixture
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/tapd"
+          mkdir -m 700 "$evidence"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          git merge-base --is-ancestor "$PREDECESSOR" "$CANDIDATE"
+          {
+            printf '%s\n%s\n' "$CANDIDATE" "$PREDECESSOR"
+            go version
+          } >"$evidence/provenance.txt"
+          finalize() {
+            status=$?
+            (cd "$evidence"; sha256sum ./*.jsonl ./*.txt ./*.cover >SHA256SUMS) || true
+            exit "$status"
+          }
+          trap finalize EXIT
+          if ! go test -mod=readonly -p=2 ./internal/tracker -count=1 -timeout=6m -json \
+             -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$evidence/candidate.cover" >"$evidence/candidate.jsonl"; then
+            jq -rc 'select(.Action=="output" and (.Output|test("test.go:|build failed")))|.Output' "$evidence/candidate.jsonl"
+            exit 1
+          fi
+          git restore --source "$PREDECESSOR" -- internal/tracker/{service.go,service_test.go,tapd_bug_sync_test.go}
+          focus='^TestTAPD(ScheduledPoolKeepsSameNumberStoryAndBug|CompletePayloadPreservesRecordWithEmptyResultPhrase|IncompletePullPreservesExistingHistoryAndReportsFailure)$'
+          if go test -mod=readonly -p=2 ./internal/tracker -count=1 -timeout=6m -json -run "$focus" >"$evidence/predecessor.jsonl"; then
+            exit 1
+          fi
+          git restore -- internal/tracker/{service.go,service_test.go,tapd_bug_sync_test.go}
+          python3 - "$evidence" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          def events(arm):
+              return [json.loads(line) for line in (root / (arm + ".jsonl")).read_text().splitlines()]
+          sweep = "TestTAPDIncompletePullPreservesExistingHistoryAndReportsFailure"
+          cases = {
+              "TestTAPDScheduledPoolKeepsSameNumberStoryAndBug": "scheduled sync did not return both types",
+              "TestTAPDCompletePayloadPreservesRecordWithEmptyResultPhrase": "TAPD work item text was interpreted as an empty result",
+              **{sweep + "/" + name: "incomplete TAPD sync reconciled local history" for name in (
+                  "story_page_limit", "bug_page_limit", "malformed_story_response", "malformed_bug_response",
+                  "story_persistence", "bug_persistence",
+              )},
+          }
+          candidate = events("candidate")
+          passed = {row["Test"] for row in candidate if row["Action"] == "pass" and row.get("Test")}
+          assert set(cases) <= passed
+          assert not any(row["Action"] == "fail" for row in candidate)
+          previous = events("predecessor")
+          failed = {row["Test"] for row in previous if row["Action"] == "fail" and row.get("Test")}
+          assert failed == set(cases) | {sweep}, failed
+          for case, cause in cases.items():
+              assert any(row.get("Test") == case and cause in row.get("Output", "") for row in previous), case
+          print(json.dumps({"tracker_pass_events": len(passed), "verified_regressions": sorted(cases)}))
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-tapd-pool-integrity
+          path: ${{ runner.temp }}/tapd/
+          if-no-files-found: error
+          retention-days: 14

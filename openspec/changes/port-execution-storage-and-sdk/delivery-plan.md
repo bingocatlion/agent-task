@@ -1471,6 +1471,8 @@ ScyllaDB 的角色列表、规则删除、附件目录及个人 Git HTTPS 凭据
 
 `576f6d81` 在 Runner 验证恢复的 Git 仓库并冻结基线后，才收集变更清单。完成回执同时保留声明的文件和新改动。旧版复现了成功回执遗漏变更清单。四个场景各通过两轮，已恢复主机沙箱设置。 [验收回执](mantis-runner-fallback-patch-52585466527-receipt.json)
 
+`785be110` 将需求日历和项目排程纳入 Platform 的 MongoDB 原生分片。真实 MongoDB 和同提交 Linux 制品的八项用例通过。双 Worker 保留原派发，第二个 API 区分旧审批和当前审批，并核对工作区清理、名额释放、跳过触发和停用。 [排程验收回执](mantis-mongodb-native-schedules-52586622860-receipt.json)
+
 `32307f28` 的完整 MySQL 8.4.13 适配器复验通过。核对 48 项既有合同、21 项应用仓储、21 项应用 HTTP 和 4 项引擎测试。已独立重算 12 份覆盖配置并确认两套隔离夹具已清理与主机设置已恢复。 [MySQL 适配器回执](mantis-mysql-adapter-52568446851-receipt.json)
 
 共享计划在工作区准备之后、脚本或命令执行之前复核选定执行库的授权。原生 Linux 沙箱与双 SQLite 专项通过，核对合法脚本执行、共享授权撤销后停止、目录故障后停止，旧实现已复现撤权后执行。两批专项与 `4386c6ed` 对照新增命中 4 条未改动语句。正式整仓上次结果为 84.6183%。 [共享计划执行回执](mantis-shared-schedule-script-52549635833-receipt.json)

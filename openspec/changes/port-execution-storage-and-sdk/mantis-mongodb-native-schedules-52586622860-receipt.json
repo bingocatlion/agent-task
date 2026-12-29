@@ -1,0 +1,33 @@
+{
+  "run": 52586622860,
+  "job": 162717056455,
+  "artifact": 18173810776,
+  "artifact_digest": "sha256:ab2422cbfd0369966998fbfe3ffeeedc7f73684f9c202dc258f451acbb1c3b23",
+  "source_commit": "785be110f141fc57e8aa89ed444b24fe479e159d",
+  "wrapper_commit": "b29ea696bf54ae70d384e1395bd4495ce4e212a5",
+  "selected_passes": [
+    "TestMongoExecutionBinaryCalendarWithTwoWorkers",
+    "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt",
+    "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt/automatic",
+    "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt/fixed",
+    "TestMongoExecutionBinaryProjectAutoAssignsAndRecoversQueue",
+    "TestMongoExecutionBinaryProjectScheduleWithTwoWorkers",
+    "TestMongoExecutionBinaryRestoresRunnerCheckpointThroughPeerAPI",
+    "TestMongoExecutionBinarySeparateAPIAndWorker"
+  ],
+  "fixture_cleanup_verified": true,
+  "native_processes": {
+    "builds_with_counters": 2,
+    "counter_files": 44
+  },
+  "linux_userns_restored": true,
+  "scope": "Same-source Linux Execution, Runner and Hub binaries, with a single isolated real MongoDB replica-set member and two Worker processes for schedule cases.",
+  "checks": [
+    "project writer can configure a schedule while the viewer cannot",
+    "competing Workers retain one original issue, task and run per occurrence",
+    "peer API accepts current approval and rejects a stale approval attempt for the project schedule",
+    "original workspace cleanup precedes slot release",
+    "the next ineligible occurrence remains skipped and disabling removes the next trigger"
+  ],
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52586622860/job/162717056455"
+}

@@ -1,0 +1,83 @@
+name: Mantis Hub and Runner lifecycle coverage
+on:
+  push:
+    branches: [codex/mantis-hub-runner-lifecycle-5f251c93-qa]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    name: Context bound tests (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [hub-runner-lifecycle]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 5f251c9308d374d62cfdaffab3ab31613c0bbcc8
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded execution web assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify the real Hub and Runner lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 5f251c9308d374d62cfdaffab3ab31613c0bbcc8
+          out="$RUNNER_TEMP/hub-runner-lifecycle"
+          mkdir -m 700 "$out"
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$(git rev-parse HEAD)" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$out/provenance.txt"
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          key=kernel.apparmor_restrict_unprivileged_userns
+          sysctl -n "$key" > "$out/native-userns-before.txt"
+          cleanup() {
+            original=$?
+            sudo sysctl -w "$key=$(<"$out/native-userns-before.txt")" >/dev/null || exit 1
+            sysctl -n "$key" > "$out/native-userns-after.txt" || exit 1
+            cmp -s "$out/native-userns-before.txt" "$out/native-userns-after.txt" || exit 1
+            printf '%s\n' 'native sandbox setting restored' > "$out/cleanup.txt"
+            exit "$original"
+          }
+          trap cleanup EXIT
+          sudo sysctl -w "$key=0" >/dev/null
+          go -C mantis build -mod=readonly -trimpath -p=2 -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
+          export MANTIS_HUB_BIN="$RUNNER_TEMP/mantis-hub"
+          go version -m "$MANTIS_HUB_BIN" > "$out/hub.buildinfo"
+          grep -F "vcs.revision=5f251c9308d374d62cfdaffab3ab31613c0bbcc8" "$out/hub.buildinfo" >/dev/null
+          go test -mod=readonly -p=2 -count=1 -timeout=8m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$out/coverage.out" \
+            -run '^TestMantisHub(DispatchThroughRunner|DispatchSendsReviewNotice|DispatchRecoversRunnerAfterLostReceipt|DispatchRecoversRunnerInSameRequestAfterGatewayError|DispatchRecordsLateRunnerResultAfterLeaseExpiry|DispatchBlocksAfterRunnerFailure|DispatchBlocksAfterRunnerConfirmsCancellation|AutomaticDispatchRecoversAfterRestart)$' \
+            ./internal/runner > "$out/tests.jsonl"
+          jq -s -e '
+            ([.[]|select(.Action=="pass" and .Test!=null and (.Test|contains("/")|not))|.Test] | sort) == [
+              "TestMantisHubAutomaticDispatchRecoversAfterRestart",
+              "TestMantisHubDispatchBlocksAfterRunnerConfirmsCancellation",
+              "TestMantisHubDispatchBlocksAfterRunnerFailure",
+              "TestMantisHubDispatchRecordsLateRunnerResultAfterLeaseExpiry",
+              "TestMantisHubDispatchRecoversRunnerAfterLostReceipt",
+              "TestMantisHubDispatchRecoversRunnerInSameRequestAfterGatewayError",
+              "TestMantisHubDispatchSendsReviewNotice",
+              "TestMantisHubDispatchThroughRunner"
+            ] and all(.[]; .Action!="skip" and .Action!="fail")
+          ' "$out/tests.jsonl" >/dev/null
+          (cd "$out"; sha256sum provenance.txt hub.buildinfo tests.jsonl coverage.out > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-hub-runner-lifecycle-coverage
+          path: ${{ runner.temp }}/hub-runner-lifecycle
+          if-no-files-found: error
+          retention-days: 14

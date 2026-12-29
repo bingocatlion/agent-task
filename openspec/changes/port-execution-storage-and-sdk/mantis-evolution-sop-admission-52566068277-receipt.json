@@ -1,0 +1,24 @@
+{
+  "run": 52566068277,
+  "job": 162645559974,
+  "source_commit": "4f6b7d52287e584000a8fd21efcdbd280fa4e7c4",
+  "source_tree": "fc5bf92fa4722ce93f65568c06c243eb427d9d5c",
+  "wrapper_commit": "f985ec3dfd8a274428c05beecbdb8cde894110dc",
+  "artifact": 18162269052,
+  "artifact_digest": "sha256:74d0b0c91c7a3b4726b67b4ea8c8445996dd0e2689c0475f3885c6846837f6fb",
+  "mysql_version": "8.4.13",
+  "verified_case_counts": {
+    "repo.jsonl": 3,
+    "http.jsonl": 34
+  },
+  "previous_handler_reproduced": true,
+  "fixture_cleanup_verified": true,
+  "unchanged_source_coverage_comparison": {
+    "baseline_source": "017ce65f5f0840dfcccac36821c71cad853484ac",
+    "additional_matched_unchanged_statements": 3,
+    "statements_by_file": {
+      "agentflow/internal/evolution/sop_metrics.go": 2,
+      "agentflow/internal/httpapi/evolution_jobs.go": 1
+    }
+  }
+}

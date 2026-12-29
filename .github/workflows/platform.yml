@@ -912,7 +912,7 @@ jobs:
                 "TestBusinessDeliveryMetrics", "TestBusinessDomainDeliveryBatchesAndGormColumns",
                 "TestConversationWorkspaceRunsInAnalytics", "TestDeleteIssue", "TestIssueDeletionStatesHistory",
                 "TestMRMergeAnalytics", "TestMySQLConcurrentAssistantSessionCreation", "TestMySQLEvolutionRefinementReplayResetIsAtomic",
-                "TestMySQLSandboxMigrationAllocatesUnusedIDs",
+                "TestMySQLSOPWakeCommitsWithProposalAdmission", "TestMySQLSandboxMigrationAllocatesUnusedIDs",
                 "TestMySQLSkillBodyMigrationPreflight", "TestProjectCredentialStorageAndRotation", "TestProjectTriggerConfigSingleton",
                 "TestProviderUserCredentials", "TestPutSyncedIssuePreservesCurrentLifecycle",
                 "TestScheduleJobDispatchLimitPersistence", "TestScheduleJobExecutionsPruneAndFollowJobDelete",

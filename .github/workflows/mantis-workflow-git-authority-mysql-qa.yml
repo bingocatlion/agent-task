@@ -1,0 +1,125 @@
+name: Mantis workflow Git identity on MySQL
+on:
+  push:
+    branches: [codex/mantis-workflow-git-authority-b5fd4b21-mysql-qa]
+permissions:
+  contents: read
+jobs:
+  git-identity-mysql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CANDIDATE: b5fd4b21147e99d2a49955965d4da7c175d1681e
+      MYSQL_IMAGE: mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets for the Execution test binary
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+          test -s web/native-chat/index.html
+      - name: Verify workflow identity with the selected MySQL host authority
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          output="$RUNNER_TEMP/mantis-mysql-adapter"
+          mkdir -m 700 "$output"
+          fixture="mantis-execution-mysql-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cleanup() {
+            result=$?
+            for container in "$fixture"; do
+              if docker container inspect "$container" >/dev/null 2>&1; then
+                docker container rm -f -v "$container" >/dev/null || exit 1
+              fi
+              if docker container inspect "$container" >/dev/null 2>&1; then
+                exit 1
+              fi
+            done
+            printf '%s\n' 'isolated MySQL fixture removed' > "$output/fixture-cleanup.txt"
+            exit "$result"
+          }
+          trap cleanup EXIT
+          docker run --detach --name "$fixture" -p 127.0.0.1::3306 \
+            -e MYSQL_ROOT_PASSWORD=fixture-root-only -e MYSQL_DATABASE=mantis_test_execution_adapter \
+            -e MYSQL_USER=mantis_fixture -e MYSQL_PASSWORD=fixture-password-only "$MYSQL_IMAGE" >/dev/null
+          for _ in $(seq 1 45); do
+            if docker exec -e MYSQL_PWD=fixture-password-only "$fixture" \
+                mysql --protocol=TCP -h 127.0.0.1 -u mantis_fixture -N -e 'SELECT VERSION()' mantis_test_execution_adapter \
+                >"$output/mysql-version.txt" 2>/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          grep -Fx '8.4.13' "$output/mysql-version.txt"
+          docker inspect --format '{{.Image}}' "$fixture" >"$output/mysql-content-id.txt"
+          port=$(docker port "$fixture" 3306/tcp | cut -d: -f2)
+          set_fixture_dsn() {
+            AGENTFLOW_TEST_MYSQL_DSN="mantis_fixture:fixture-password-only@tcp(127.0.0.1:$port)/$1?parseTime=true"
+            export AGENTFLOW_TEST_MYSQL_DSN
+            export AGENTFLOW_BOT_TEST_MYSQL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+            export AGENTFLOW_BOT_BINDING_TEST_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+            export AGENTFLOW_BUSINESS_DELIVERY_TEST_MYSQL_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          }
+          set_fixture_dsn mantis_test_execution_adapter
+          init_dir=$(mktemp -d .mantis-mysql-bootstrap.XXXXXXXX)
+          cat >"$init_dir/main.go" <<'GO'
+          package main
+
+          import (
+              "log"
+              "os"
+              "agentflow/internal/repo"
+          )
+
+          func main() {
+              storage, err := repo.Open(os.Getenv("AGENTFLOW_TEST_MYSQL_DSN"))
+              if err != nil {
+                  log.Fatal("failed to initialize disposable MySQL schema")
+              }
+              storage.Close()
+          }
+          GO
+          initialize_fixture_schema() {
+            local schema=$1
+            set_fixture_dsn "$schema"
+            go run -mod=readonly -p=2 "./$init_dir"
+            docker exec -i -e MYSQL_PWD=fixture-password-only "$fixture" \
+              mysql --protocol=TCP -h 127.0.0.1 -u mantis_fixture "$schema" \
+              < migrations/001_run_obs_generated_columns.sql
+          }
+          create_fixture_schema() {
+            local schema=$1
+            printf 'CREATE DATABASE `%s`; GRANT ALL ON `%s`.* TO mantis_fixture@\047%%\047;\n' "$schema" "$schema" |
+              docker exec -i -e MYSQL_PWD=fixture-root-only "$fixture" mysql -u root
+          }
+          initialize_fixture_schema mantis_test_execution_adapter
+          export MANTIS_TEST_MYSQL_PERSONAL_GIT_DSN="$AGENTFLOW_TEST_MYSQL_DSN"
+          go test -mod=readonly -p=2 -count=1 -timeout=5m -json \
+            -run '^TestMySQLPersonalGitCredentialsUseSelectedStorage$' -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$output/coverage.out" ./internal/httpapi > "$output/tests.jsonl"
+          jq -s -e '
+            ([.[]|select(.Action=="pass")|.Test] | contains([
+              "TestMySQLPersonalGitCredentialsUseSelectedStorage/workflow_commit_identity_uses_the_selected_HTTPS_host_authority"
+            ])) and all(.[]; .Action!="skip" and .Action!="fail")
+          ' "$output/tests.jsonl" >/dev/null
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$CANDIDATE" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$output/provenance.txt"
+          (cd "$output"; sha256sum provenance.txt coverage.out tests.jsonl mysql-version.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-workflow-git-authority-mysql
+          path: ${{ runner.temp }}/mantis-mysql-adapter
+          if-no-files-found: error
+          retention-days: 14

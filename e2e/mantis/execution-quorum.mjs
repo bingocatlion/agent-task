@@ -157,7 +157,8 @@ function storageErrorKind(payload) {
   if (exactError(payload, 'authentication service unavailable', 'credential_lookup_unavailable')) {
     return 'credential_lookup_unavailable';
   }
-  if (exactError(payload, 'dispatch association unavailable')) return 'dispatch_association_unavailable';
+  if (exactError(payload, 'dispatch association unavailable', 'dispatch_association_unavailable') ||
+      exactError(payload, 'dispatch association unavailable')) return 'dispatch_association_unavailable';
 }
 
 async function check(config, run, operation, route, expected, body) {

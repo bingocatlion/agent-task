@@ -363,10 +363,25 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 	request(http.MethodPost, dispatchPath, dispatch, nil, http.StatusUnauthorized, nil)
 	request(http.MethodPost, dispatchPath, dispatch, viewer, http.StatusForbidden, nil)
 	request(http.MethodPost, dispatchPath, dispatch, outsider, http.StatusForbidden, nil)
+	readUnavailable := func() error { return context.DeadlineExceeded }
+	dispatchProjects.afterSnapshot.Store(&readUnavailable)
+	var unavailable struct{ Error, Code string }
+	request(http.MethodPost, dispatchPath, dispatch, hub, http.StatusServiceUnavailable, &unavailable)
+	if unavailable.Code != "dispatch_association_unavailable" || unavailable.Error != "dispatch association unavailable" ||
+		dispatchProjects.afterSnapshot.Load() != nil {
+		t.Fatalf("project read failure did not return the storage refusal: %+v", unavailable)
+	}
+	expectedRunID, err := scylladb.RunIDForDispatch(projectID, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := runs.ReadFixedRunAdmission(ctx, expectedRunID); err != nil || found {
+		t.Fatalf("unavailable project read created a dispatch: found=%t err=%v", found, err)
+	}
 	request(http.MethodGet, byKey, nil, member, http.StatusNotFound, nil)
 	var run domain.Run
 	request(http.MethodPost, dispatchPath, dispatch, hub, http.StatusCreated, &run)
-	if run.ID == "" || run.ExecutionContext.ResponsibleUserID != memberID || run.Status != "queued" {
+	if run.ID != expectedRunID || run.ExecutionContext.ResponsibleUserID != memberID || run.Status != "queued" {
 		t.Fatalf("unexpected dispatch receipt: id=%s status=%s actor=%d", run.ID, run.Status, run.ExecutionContext.ResponsibleUserID)
 	}
 	archivedAt := time.Now().UTC()

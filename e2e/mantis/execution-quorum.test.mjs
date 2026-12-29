@@ -58,6 +58,13 @@ test('binds degraded and minority reports to the exact MongoDB workload and prob
   assert.throws(() => validateFailure(failure, config, probe, run, [...workloads, { sha256: 'late-extra-report' }]), /matching quorum-lost report/);
   assert.throws(() => validateFailure({ ...failure, samples: [{ ...failure.samples[0], http_status: 401 }, ...failure.samples.slice(1)] },
     config, probe, run, workloads), /structured API non-acknowledgments/);
+  const dependencyFailure = { ...failure.samples[0], response_kind: 'dispatch_association_unavailable',
+    api_error: { error: 'dispatch association unavailable', code: 'dispatch_association_unavailable' } };
+  const rest = failure.samples.slice(1);
+  assert.doesNotThrow(() => validateFailure({ ...failure, samples: [dependencyFailure, ...rest] }, config, probe, run, workloads));
+  assert.throws(() => validateFailure({ ...failure, samples: [{ ...dependencyFailure,
+    api_error: { ...dependencyFailure.api_error, code: 'dispatch_project_denied' } }, ...rest] }, config, probe, run, workloads),
+  /structured API non-acknowledgments/);
 });
 
 test('settlement requires the original run and the real Runner proof output', async t => {

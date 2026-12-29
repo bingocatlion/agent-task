@@ -101,6 +101,10 @@ func respondDispatchRun(c *gin.Context, err error) {
 	case errors.Is(err, runstore.ErrRunDispatchSealed):
 		c.JSON(http.StatusGone, gin.H{"error": err.Error(), "code": "dispatch_key_sealed"})
 	default:
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "dispatch association unavailable"})
+		respondDispatchUnavailable(c)
 	}
+}
+
+func respondDispatchUnavailable(c *gin.Context) {
+	c.JSON(http.StatusServiceUnavailable, gin.H{"error": "dispatch association unavailable", "code": "dispatch_association_unavailable"})
 }

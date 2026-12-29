@@ -163,8 +163,12 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 	ctx := c.Request.Context()
 	scyllaCommands, scylla := h.native.(*scyllaFixedRunCommands)
 	stageStart := timing.markTime()
-	snapshot, writer := h.nativeDispatchWriter(ctx, projectID, actor.LoginName, actor.ID, scylla && !auto)
+	snapshot, writer, err := h.nativeDispatchWriter(ctx, projectID, actor.LoginName, actor.ID, scylla && !auto)
 	timing.recordElapsed("execution_dispatch_writer", stageStart)
+	if err != nil {
+		respondDispatchUnavailable(c)
+		return
+	}
 	if !writer {
 		c.JSON(http.StatusForbidden, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以修改该项目的内容"})
 		return
@@ -199,6 +203,10 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 		project, found = h.executionProject(projectID)
 	}
 	timing.recordElapsed("execution_dispatch_project", stageStart)
+	if snapshot != nil && err != nil {
+		respondDispatchUnavailable(c)
+		return
+	}
 	if !found || project.ArchivedAt != nil {
 		respondDispatchRun(c, runstore.ErrRunDispatchForbidden)
 		return
@@ -290,9 +298,9 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 
 func (h *runsHandlers) nativeDispatchWriter(ctx context.Context, projectID, actorLogin string, actorID int64,
 	useSnapshot bool,
-) (*scylladb.DispatchProjectSnapshot, bool) {
+) (*scylladb.DispatchProjectSnapshot, bool, error) {
 	if !h.authRequired() {
-		return nil, true
+		return nil, true, nil
 	}
 	if useSnapshot {
 		reader, ok := h.projectAccessStore().(interface {
@@ -300,22 +308,28 @@ func (h *runsHandlers) nativeDispatchWriter(ctx context.Context, projectID, acto
 		})
 		if ok {
 			snapshot, err := reader.ReadDispatchProject(ctx, projectID)
-			if err == nil {
-				if snapshot != nil {
-					membership := snapshot.Membership()
-					if membership.HasWritableMember(actorID) {
-						if membership.ArchivedAt != nil {
-							// An archived project may replay. On a miss, read its current state.
-							return nil, true
-						}
-						return snapshot, true
-					}
-				}
-				return nil, h.currentPlatformAdmin(actorLogin, actorID)
+			if err != nil {
+				return nil, false, err
 			}
+			if snapshot != nil {
+				membership := snapshot.Membership()
+				if membership.HasWritableMember(actorID) {
+					if membership.ArchivedAt != nil {
+						// An archived project may replay. On a miss, read its current state.
+						return nil, true, nil
+					}
+					return snapshot, true, nil
+				}
+			}
+			return nil, h.currentPlatformAdmin(actorLogin, actorID), nil
 		}
 	}
-	return nil, h.projectMemberWrites(projectID, actorID) || h.currentPlatformAdmin(actorLogin, actorID)
+	project, found, err := h.projectAccessStore().ProjectMembership(projectID)
+	if err != nil {
+		return nil, false, err
+	}
+	member := !h.fixedExecution && (!found || projectOpen(project)) || found && project.HasWritableMember(actorID)
+	return nil, member || h.currentPlatformAdmin(actorLogin, actorID), nil
 }
 
 func (h *runsHandlers) nativeApprove(c *gin.Context) {

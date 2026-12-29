@@ -1,0 +1,79 @@
+name: Mantis chatbot crash recovery on MySQL
+on:
+  push:
+    branches: [codex/mantis-bot-mysql-fault-a9857934-qa]
+permissions:
+  contents: read
+jobs:
+  bot-fault-mysql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CANDIDATE: a98579347514f07d31ca8ff166d4f6e9dd407b57
+      MYSQL_IMAGE: mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify production chatbot receiver crash recovery
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          output="$RUNNER_TEMP/mantis-mysql-adapter"
+          mkdir -m 700 "$output"
+          fixture="mantis-execution-mysql-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cleanup() {
+            result=$?
+            for container in "$fixture"; do
+              if docker container inspect "$container" >/dev/null 2>&1; then
+                docker container rm -f -v "$container" >/dev/null || exit 1
+              fi
+              if docker container inspect "$container" >/dev/null 2>&1; then
+                exit 1
+              fi
+            done
+            printf '%s\n' 'isolated MySQL fixture removed' > "$output/fixture-cleanup.txt"
+            exit "$result"
+          }
+          trap cleanup EXIT
+          docker run --detach --name "$fixture" -p 127.0.0.1::3306 \
+            -e MYSQL_ROOT_PASSWORD=fixture-root-only -e MYSQL_DATABASE=mantis_test_execution_adapter \
+            -e MYSQL_USER=mantis_fixture -e MYSQL_PASSWORD=fixture-password-only "$MYSQL_IMAGE" >/dev/null
+          for _ in $(seq 1 45); do
+            if docker exec -e MYSQL_PWD=fixture-password-only "$fixture" \
+                mysql --protocol=TCP -h 127.0.0.1 -u mantis_fixture -N -e 'SELECT VERSION()' mantis_test_execution_adapter \
+                >"$output/mysql-version.txt" 2>/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          grep -Fx '8.4.13' "$output/mysql-version.txt"
+          docker inspect --format '{{.Image}}' "$fixture" >"$output/mysql-content-id.txt"
+          port=$(docker port "$fixture" 3306/tcp | cut -d: -f2)
+          for channel in DingTalk Feishu; do
+            schema="mantis_test_fault_${channel,,}"
+            printf 'CREATE DATABASE `%s`; GRANT ALL ON `%s`.* TO mantis_fixture@\047%%\047;\n' "$schema" "$schema" |
+              docker exec -i -e MYSQL_PWD=fixture-root-only "$fixture" mysql -u root
+            export AGENTFLOW_BOT_FAULT_TEST_MYSQL_DSN="mantis_fixture:fixture-password-only@tcp(127.0.0.1:$port)/$schema?parseTime=true"
+            got=0
+            go test -mod=readonly -p=2 -count=1 -timeout=5m -json -covermode=set -coverpkg=agentflow/internal/... \
+              -coverprofile="$output/${channel}.cover" ./internal/botinteraction -run "^Test${channel}FaultMySQL$" > "$output/${channel}.jsonl" || got=$?
+            if ((got != 0)); then
+              jq -rc 'select(.Action=="fail" or (.Action=="output" and (.Output|test("fault_mysql_test.go:[0-9]+:")))) | {Test,Action,Output}' "$output/${channel}.jsonl" >&2
+              exit "$got"
+            fi
+            jq -es --arg test "Test${channel}FaultMySQL" 'any(.[]; .Action=="pass" and .Test==$test) and all(.[]; .Action!="fail" and .Action!="skip")' "$output/${channel}.jsonl" >/dev/null
+          done
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$CANDIDATE" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$output/provenance.txt"
+          (cd "$output"; sha256sum provenance.txt mysql-version.txt {DingTalk,Feishu}.{cover,jsonl} > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-bot-mysql-fault-coverage
+          path: ${{ runner.temp }}/mantis-mysql-adapter
+          if-no-files-found: error
+          retention-days: 14

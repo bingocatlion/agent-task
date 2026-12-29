@@ -2,6 +2,7 @@ package evolution
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -34,7 +35,6 @@ type ToolTraceSummary struct {
 
 type collapsedToolCall struct {
 	index       int
-	callID      string
 	tool        string
 	target      string
 	sig         string
@@ -44,6 +44,16 @@ type collapsedToolCall struct {
 	outputBytes int
 	startAt     time.Time
 	endAt       time.Time
+}
+
+type toolCallScope struct {
+	runID, nodeID, callID string
+	attempt               int
+}
+
+type toolCallKey struct {
+	toolCallScope
+	sessionID string
 }
 
 const (
@@ -69,7 +79,7 @@ func BuildToolTraceSummary(events []domain.TelemetryEvent, nodeID string) *ToolT
 			continue
 		}
 		allTool = append(allTool, ev)
-		if nodeID != "" && ev.NodeID == nodeID {
+		if nodeID != "" && firstNonEmptyString(ev.NodeID, ev.Context.NodeID) == nodeID {
 			nodeTool = append(nodeTool, ev)
 		}
 	}
@@ -81,44 +91,46 @@ func BuildToolTraceSummary(events []domain.TelemetryEvent, nodeID string) *ToolT
 		return nil
 	}
 
-	// Normalize to chronological order regardless of query sort direction.
+	// Use the storage sequence when complete. A single timestamp fallback
+	// for mixed legacy records keeps the comparison transitive.
+	sequenced := !slices.ContainsFunc(selected, func(ev domain.TelemetryEvent) bool { return ev.Sequence <= 0 })
 	sort.SliceStable(selected, func(i, j int) bool {
-		if selected[i].Sequence != 0 && selected[j].Sequence != 0 && selected[i].Sequence != selected[j].Sequence {
+		if sequenced && selected[i].Sequence != selected[j].Sequence {
 			return selected[i].Sequence < selected[j].Sequence
 		}
 		if !selected[i].Timestamp.Equal(selected[j].Timestamp) {
 			return selected[i].Timestamp.Before(selected[j].Timestamp)
 		}
+		if selected[i].Sequence != selected[j].Sequence {
+			return selected[i].Sequence < selected[j].Sequence
+		}
 		return selected[i].ID < selected[j].ID
 	})
 
 	calls := make([]*collapsedToolCall, 0, len(selected))
-	byCallID := map[string]*collapsedToolCall{}
+	byCall := map[toolCallKey]*collapsedToolCall{}
+	keys := traceToolCallKeys(selected)
 
-	for _, ev := range selected {
+	for index, ev := range selected {
 		name := toolEventName(ev)
 		if name == "" {
 			continue
 		}
-		callID := strings.TrimSpace(ev.ToolCallID)
-		if callID == "" && ev.Tool != nil {
-			callID = strings.TrimSpace(ev.Tool.CallID)
-		}
+		key := keys[index]
 		var item *collapsedToolCall
-		if callID != "" {
-			item = byCallID[callID]
+		if key.callID != "" {
+			item = byCall[key]
 		}
 		if item == nil {
 			item = &collapsedToolCall{
 				index:   len(calls) + 1,
-				callID:  callID,
 				tool:    name,
 				startAt: ev.Timestamp,
 				endAt:   ev.Timestamp,
 			}
 			calls = append(calls, item)
-			if callID != "" {
-				byCallID[callID] = item
+			if key.callID != "" {
+				byCall[key] = item
 			}
 		} else {
 			if item.tool == "" || item.tool == "tool" {
@@ -276,6 +288,37 @@ func BuildToolTraceSummary(events []domain.TelemetryEvent, nodeID string) *ToolT
 
 	summary.Steps = buildTraceSteps(calls)
 	return summary
+}
+
+func traceToolCallKeys(events []domain.TelemetryEvent) []toolCallKey {
+	keys := make([]toolCallKey, len(events))
+	sessions := make(map[toolCallScope]string)
+	for i, ev := range events {
+		callID := strings.TrimSpace(ev.ToolCallID)
+		if callID == "" && ev.Tool != nil {
+			callID = strings.TrimSpace(ev.Tool.CallID)
+		}
+		key := toolCallKey{toolCallScope: toolCallScope{
+			runID: firstNonEmptyString(ev.RunID, ev.Context.RunID), nodeID: firstNonEmptyString(ev.NodeID, ev.Context.NodeID),
+			attempt: ev.Context.Attempt, callID: callID,
+		}, sessionID: firstNonEmptyString(ev.SessionID, ev.Context.SessionID)}
+		keys[i] = key
+		if key.callID == "" || key.sessionID == "" {
+			continue
+		}
+		if previous, found := sessions[key.toolCallScope]; found && previous != key.sessionID {
+			// An unscoped event cannot safely be joined to either session.
+			sessions[key.toolCallScope] = ""
+		} else {
+			sessions[key.toolCallScope] = key.sessionID
+		}
+	}
+	for i, key := range keys {
+		if key.sessionID == "" {
+			keys[i].sessionID = sessions[key.toolCallScope]
+		}
+	}
+	return keys
 }
 
 func buildTraceSteps(calls []*collapsedToolCall) []string {

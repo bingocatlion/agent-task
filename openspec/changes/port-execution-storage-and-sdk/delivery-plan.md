@@ -1423,6 +1423,10 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 相同三副本和 Runner 的并发 20 复测中，四类请求各核对 100 项。新派发服务端 p95 为 759.739 ms，重放为 27.462 ms。100 次新派发中有 90 次记录到事务重试。最慢的十次请求中，重试耗时均超过对应请求服务端耗时的一半。最慢请求共耗时 956.552 ms，其中事务重试为 906.756 ms。后续对同一个 Runner 的固定派发在进入事务前有界排队，授权、名额、幂等和多数派写入仍由原事务裁决。见 [MongoDB 派发事务重试诊断回执](mongodb-execution-rf3-dispatch-retry-receipt.json)。
 
+### 4.3 MongoDB Linux 制品的物理 RF3 容量复验
+
+使用 `bb4ca27a` 的未插桩 Linux amd64 Execution 和 Runner。MongoDB 8.0.32 在三台物理机启用 TLS 与多数派写入。四轮使用同一 Runner 和原 Run ID 结算 400 个正式样本，另外结算 24 个预热样本。两轮候选的服务端新建派发 p95 为 67.756 和 66.006 ms，重放 p95 为 13.400 和 16.921 ms。客户端往返另行统计。SSH 连接中断时已保全原始容量样本，故障与恢复在原夹具继续。 [容量复验回执](mantis-mongodb-bb4ca27a-rf3-capacity-retry-receipt.json)
+
 ### 4.3 MongoDB 主节点切换与多数派恢复
 
 在单机 TLS 三副本夹具中停止当前主节点，剩余两个投票节点选出新的可写主节点。API 回查此前两轮的 200 个运行及派发键。新主节点以多数派确认一项新派发，原请求重放返回相同运行 ID，修改指纹返回 HTTP 409，真实 Runner 执行并结算。
@@ -2071,6 +2075,12 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 候选 `0c798bf2` 的 HTTP 与 SQL 仓储定向复验通过七项。首轮关闭仓库的测试在 Cookie 查询时提前返回 401。夹具改为在关闭前验证签名 Cookie，随后验证已认证用户遇到写入失败时仍返回 500。固定后端接入和 MySQL、PostgreSQL 独立实库复验按 2.1 继续推进。 [范围复验回执](workflow-metrics-project-scope-verification-receipt.json)。
 
 MongoDB 固定执行入口已接通同一报表。报表先按项目查询，在同一个快照按批读取运行和节点，缺失投影或损坏目录时拒绝输出部分数据。独立副本集验证 253 条运行都进入统计，保留运行耗时、节点重试及最近样本；共享目录也不会泄露其他项目的执行记录，已删除工作流的原项目历史可以读取。首次测试夹具使共享 LOOP 继续使用私有沙箱，被产品规则拒绝。改用自动沙箱后复验通过 3 项顶层及 1 项子用例，无跳过，已合入 `06d18c24`。 [MongoDB 工作流指标回执](mongodb-workflow-metrics-verification-receipt.json)。
+
+### 2.1 个人 Git HTTPS 凭据和授权的选定账号
+
+修订 `be6d18d5` 将个人 Git HTTPS 凭据和工作区凭据绑定到选定关系库。GitHub 设备授权登记登录身份，异步授权完成后复核同一账户。工蜂回调在事务内验证登录身份并更新授权字段，保留其他模型配置。授权升级前发出的工蜂请求需重新授权。
+
+Linux MySQL 8.4.13 与 PostgreSQL 16.15 通过四个个人凭据场景。核对了四份 CI 归档、测试清单、五个 PostgreSQL 角色的证书验证和夹具清理。阶段 2.1 仍需完整验收。 [MySQL 回执](mantis-mysql-application-52443242688-receipt.json) [PostgreSQL 回执](mantis-relational-continuity-52443242906-receipt.json)
 
 ### 2.1 关系数据库共享接口复验
 

@@ -1,0 +1,65 @@
+name: Mantis ScyllaDB Issue dispatch preflight
+on:
+  push:
+    branches: [codex/mantis-scylla-issue-preflight-41112a07-qa]
+permissions:
+  contents: read
+jobs:
+  scylla-issue-dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SOURCE_SHA: 41112a07e1bba0661878413efabbaa166f324142
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded assets and the actual Execution and Runner binaries
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+          go build -mod=readonly -buildvcs=true -p=2 -cover -covermode=set \
+            -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+          go build -mod=readonly -buildvcs=true -p=2 -cover -covermode=set \
+            -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+      - name: Verify rejected dispatch preserves the original key in a real ScyllaDB
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          mkdir -p "$RUNNER_TEMP/issue-dispatch-proof"
+          out="$RUNNER_TEMP/issue-dispatch-proof"
+          key=kernel.apparmor_restrict_unprivileged_userns
+          sysctl -n "$key" > "$out/native-userns-before.txt"
+          cleanup() {
+            original=$?
+            sudo sysctl -w "$key=$(<"$out/native-userns-before.txt")" >/dev/null || exit 1
+            sysctl -n "$key" > "$out/native-userns-after.txt" || exit 1
+            cmp -s "$out/native-userns-before.txt" "$out/native-userns-after.txt" || exit 1
+            exit "$original"
+          }
+          trap cleanup EXIT
+          sudo sysctl -w "$key=0" >/dev/null
+          bash e2e/mantis/execution-scylladb-workspace-coverage-ci.sh "$out/issue-dispatch" \
+            "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/mantis-runner" issue-dispatch
+          cmp -s "$out/issue-dispatch/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.passed and .preflight_rejections_preserve_key == {run:1,pass:1}' "$out/issue-dispatch/test-summary.json"
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\n' "$SOURCE_SHA" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" > "$out/provenance.txt"
+          (cd "$out"; sha256sum provenance.txt issue-dispatch/{coverage.out,coverage-summary.json,provenance.txt,status.txt,test-summary.json} > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-scylla-issue-preflight
+          path: ${{ runner.temp }}/issue-dispatch-proof
+          if-no-files-found: error
+          retention-days: 14

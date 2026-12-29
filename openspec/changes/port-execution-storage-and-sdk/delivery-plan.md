@@ -152,6 +152,8 @@ SQLite 发布库、MySQL 8.4.13 和 PostgreSQL 16.15 TLS 均使用同一组合�
 
 ### 2.1 需求、评论、图片与派发预约
 
+`bc11fd7c` 将定时派发的需求筛选、仓库、负责人及基线对齐接到选定执行库。双 SQLite 的 8 项测试通过。PostgreSQL/MySQL 连续性 24 项通过，含 PostgreSQL 两项新增回归。首次复验缺少原生沙箱，补齐后验证了回放和夹具清理。 [定时派发回执](mantis-scheduled-dispatch-52481677522-receipt.json) [真库复验](https://github.com/bingocatlion/agent-task/actions/runs/52481677522)
+
 需求 API 和派发入口注入 `issuestore.Store`。需求、评论、图片、派发预约与删除判定使用普通 Go 类型。GORM 行定义、查询和事务由关系库 adapter 管理。图片缺失由 adapter 转成领域错误，HTTP 保留原 404 响应。既有图片表主键、元数据和二进制内容保持兼容。
 
 评论提交与派发预约共用需求行锁，删除在同一个需求锁下清理附件、评论和任务。需求先删除时，迟到评论返回领域的未找到错误，API 映射为 404。需求和图片创建共享事务，图片写入失败时不会留下需求或部分图片。
@@ -1426,6 +1428,8 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 ### 4.3 整仓与专项 Go 覆盖复验
 
 `288af976` 的 103 项前置作业通过。整仓 Go 覆盖率独立复算为 84.5754%（145,594 / 172,147）。距 84.8% 门槛还差 387 条。对应 Linux 制品已核验，正式三机负载尚未启动。 [整仓覆盖回执](mantis-platform-go-coverage-52473157767-receipt.json) [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52473157767/job/162349163699)
+
+`5f251c93` 的 SQLite Hub 与真实 Runner 联调通过 8 项和 3 个子场景。验证派发、待审通知、回执丢失、失败、取消、迟到结果与重启恢复。与 `288af976` 的逐块明细比对，Runner 维护和 Docker 专项在未改动源码上去重新增 58 条。此次 Hub 联调覆盖的语句已存在于整仓基线。`b5f77860` 将 Hub 联调纳入整仓门槛。 [联调回执](mantis-hub-runner-lifecycle-52481443332-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52483744189) [同提交 Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52483858519)
 
 `5f251c93` 的扩展 Docker 工作区套件通过 27 项。已核对原生与 Docker 的只读 Git 助手凭据隔离、容器清理和主机设置恢复。原始覆盖归档符合 Platform 的当前准入规则。 [完整回执](mantis-expanded-docker-workspace-52478357376-receipt.json) [真实 Docker CI](https://github.com/bingocatlion/agent-task/actions/runs/52478357376)
 

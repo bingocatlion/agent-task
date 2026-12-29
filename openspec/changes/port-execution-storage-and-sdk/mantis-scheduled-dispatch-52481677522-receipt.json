@@ -1,0 +1,26 @@
+{
+  "source_commit": "bc11fd7ccf074ee074b3163585e7a027911e64e3",
+  "source_tree": "901afcd4e0ab41e66c7545674abbb14a755ef044",
+  "run": 52481677522,
+  "job": 162357529089,
+  "artifact_id": 18128835304,
+  "artifact_digest": "sha256:699a81c12a44906fa2a5098b25ef921aed770d0a9e26e2adc84ad9eb94edb7ab",
+  "native_userns_restored": true,
+  "passed": 24,
+  "selected_regressions": [
+    "TestIssueDispatchUsesSelectedPostgres/selected_baseline_catalog_and_runs",
+    "TestIssueDispatchUsesSelectedPostgres/selected_schedule_candidates"
+  ],
+  "fixture_removed": true,
+  "sqlite": {
+    "run": 52480348442,
+    "job": 162353093245,
+    "artifact_id": 18126713369,
+    "artifact_digest": "sha256:7895a06fc2a8882b369c2ff4b477c4945f21c462226ff2be1d2673f5ea4fdf64",
+    "passed": 8,
+    "selected_regressions": [
+      "TestIssueDispatchUsesSelectedExecutionStores/selected_baseline_catalog_and_runs",
+      "TestIssueDispatchUsesSelectedExecutionStores/selected_schedule_candidates"
+    ]
+  }
+}

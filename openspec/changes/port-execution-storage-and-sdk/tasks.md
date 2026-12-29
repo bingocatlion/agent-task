@@ -7,6 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - `bc11fd7c` 将定时派发的需求筛选、仓库、负责人及基线对齐接到选定执行库。双 SQLite 的 8 项测试通过。PostgreSQL/MySQL 连续性 24 项通过，含 PostgreSQL 两项新增回归。首次复验缺少原生沙箱，补齐后验证了回放和夹具清理。 [定时派发回执](mantis-scheduled-dispatch-52481677522-receipt.json) [真库复验](https://github.com/bingocatlion/agent-task/actions/runs/52481677522)
   - `8d969cf2` 将取消共享和版本恢复时的任务引用核对接到选定调度库。双 SQLite 的三项 HTTP 回归通过。旧实现允许解除仍被引用的角色。修复后选定库的引用返回 409，主库同 ID 的引用也不会误拦截。 [专项回执](mantis-shared-schedule-guard-52470264334-receipt.json) [CI](https://github.com/bingocatlion/agent-task/actions/runs/52470264334)
   - `fde28caa` 补齐主库项目的协作目录隔离。资产、LOOP 或沙箱来自另一库时，群与空间接口返回 503 并保留原消息。SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 的 15 项专项全部通过。已核对 PostgreSQL 五种角色的证书验证及夹具清理。 [三库回执](mantis-primary-collaboration-52469584373-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52469584373)
   - `ea2c7fab` 将旧群消息接口的写入与最后活动时间放在选定库的同一事务。SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 的专项共五项通过。实际 HTTP 回归核对时间写入失败后整笔回滚，成功重试只留一条消息，空间时间线可读回。[三库回执](mantis-room-timeline-52465170505-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52465170505)
@@ -274,6 +275,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - `5f251c93` 的 SQLite Hub 与真实 Runner 联调通过 8 项和 3 个子场景。验证派发、待审通知、回执丢失、失败、取消、迟到结果与重启恢复。与 `288af976` 的逐块明细比对，Runner 维护和 Docker 专项在未改动源码上去重新增 58 条。此次 Hub 联调覆盖的语句已存在于整仓基线。`b5f77860` 将 Hub 联调纳入整仓门槛。 [联调回执](mantis-hub-runner-lifecycle-52481443332-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52483744189) [同提交 Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52483858519)
   - `288af976` 的 103 项前置作业通过。整仓 Go 覆盖率独立复算为 84.5754%（145,594 / 172,147）。距 84.8% 门槛还差 387 条。对应 Linux 制品已核验，正式三机负载尚未启动。 [整仓覆盖回执](mantis-platform-go-coverage-52473157767-receipt.json) [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52473157767/job/162349163699)
   - `5f251c93` 的扩展 Docker 工作区套件通过 27 项。已核对原生与 Docker 的只读 Git 助手凭据隔离、容器清理和主机设置恢复。原始覆盖归档符合 Platform 的当前准入规则。 [完整回执](mantis-expanded-docker-workspace-52478357376-receipt.json) [真实 Docker CI](https://github.com/bingocatlion/agent-task/actions/runs/52478357376)
   - 真实 Docker 专项验证了只读 Git 助手、无 Git 镜像首次使用凭据、旧容器空闲后修复。三项通过并清理容器。相对 Runner 专项去重后新增 24 条命中。已加入 Docker 工作区门禁，等待整套复测。 [专项回执](mantis-docker-git-coverage-52476833589-receipt.json) [CI](https://github.com/bingocatlion/agent-task/actions/runs/52476833589)

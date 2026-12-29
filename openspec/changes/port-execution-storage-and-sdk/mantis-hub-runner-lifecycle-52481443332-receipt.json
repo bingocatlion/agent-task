@@ -1,0 +1,59 @@
+{
+  "source_commit": "5f251c9308d374d62cfdaffab3ab31613c0bbcc8",
+  "source_tree": "3787b52d34ae578d42fab0d1666e1c7191104640",
+  "run": 52481443332,
+  "job": 162356740510,
+  "artifact_id": 18128008414,
+  "artifact_digest": "sha256:164b52aa2a9956c48595617f0eee279d3b30fde5235edaeca1919ec27ba8f1ae",
+  "native_userns_restored": true,
+  "passed_tests": [
+    "TestMantisHubAutomaticDispatchRecoversAfterRestart",
+    "TestMantisHubDispatchBlocksAfterRunnerConfirmsCancellation",
+    "TestMantisHubDispatchBlocksAfterRunnerFailure",
+    "TestMantisHubDispatchRecordsLateRunnerResultAfterLeaseExpiry",
+    "TestMantisHubDispatchRecoversRunnerAfterLostReceipt",
+    "TestMantisHubDispatchRecoversRunnerInSameRequestAfterGatewayError",
+    "TestMantisHubDispatchRecoversRunnerInSameRequestAfterGatewayError/empty-receipt",
+    "TestMantisHubDispatchRecoversRunnerInSameRequestAfterGatewayError/gateway-receipt",
+    "TestMantisHubDispatchRecoversRunnerInSameRequestAfterGatewayError/timeout-receipt",
+    "TestMantisHubDispatchSendsReviewNotice",
+    "TestMantisHubDispatchThroughRunner"
+  ],
+  "coverage_sha256": "b00d677c7f58338d837bc0f9fc341652a428c52e2362d4f13d38019a034cc131",
+  "comparison": {
+    "official_comparison_source": "288af9763ddcac0064b340071270a6d05714ac6b",
+    "slices": {
+      "hub_runner": {
+        "source": "5f251c9308d374d62cfdaffab3ab31613c0bbcc8",
+        "new_statements": 0,
+        "matched_files": {},
+        "hit_statements_excluded_changed_sources": 0
+      },
+      "runner_update": {
+        "source": "06f63721654141118b0e5bbdb99413b49230acd2",
+        "new_statements": 33,
+        "matched_files": {
+          "agentflow/internal/runner/maintenance.go": 30,
+          "agentflow/internal/runtime/git_workspace_tools.go": 3
+        },
+        "hit_statements_excluded_changed_sources": 0
+      },
+      "docker_workspace": {
+        "source": "5f251c9308d374d62cfdaffab3ab31613c0bbcc8",
+        "new_statements": 25,
+        "matched_files": {
+          "agentflow/internal/runtime/git_workspace_tools.go": 18,
+          "agentflow/internal/runtime/sandbox_docker.go": 7
+        },
+        "hit_statements_excluded_changed_sources": 0
+      },
+      "selected_schedule_relational": {
+        "source": "bc11fd7ccf074ee074b3163585e7a027911e64e3",
+        "new_statements": 0,
+        "matched_files": {},
+        "hit_statements_excluded_changed_sources": 642
+      }
+    },
+    "deduplicated_increment_for_unchanged_sources": 58
+  }
+}

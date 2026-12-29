@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitcredentialstore"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
@@ -88,6 +89,10 @@ func resolveGitIdentity(s *repo.Store, userID int64) gitIdentity {
 	if !ok {
 		return gitIdentity{}
 	}
+	return gitIdentityForUser(user)
+}
+
+func gitIdentityForUser(user domain.User) gitIdentity {
 	login := strings.TrimSpace(user.LoginName)
 	if login == "" {
 		return gitIdentity{}
@@ -97,13 +102,40 @@ func resolveGitIdentity(s *repo.Store, userID int64) gitIdentity {
 	return gitIdentity{name: login, email: login + "@users.noreply.loopforge.invalid"}
 }
 
-func (e *Engine) resolveGitIdentityForRun(run domain.Run, creds map[string]domain.GitHTTPExecutionCredential) gitIdentity {
-	var store *repo.Store
-	if e != nil {
-		store = e.repo
+func (e *Engine) executionGitAccountStorage() any {
+	if accounts := e.executionConfiguration.Accounts; accounts != nil {
+		return accounts
 	}
-	fallback := resolveGitIdentity(store, run.ExecutionContext.ResponsibleUserID)
-	if fallback == (gitIdentity{}) || len(creds) == 0 || e == nil || e.ResolveGitCommitIdentity == nil {
+	if e.repo != nil {
+		return e.repo.UsersRepo
+	}
+	return nil
+}
+
+func (e *Engine) executionGitHTTPCredentials(ctx context.Context, userID int64) map[string]domain.GitHTTPExecutionCredential {
+	if accounts, ok := e.executionGitAccountStorage().(gitcredentialstore.HTTPSExecutionCredentials); ok {
+		return accounts.GitHTTPCredentialSecrets(ctx, userID)
+	}
+	return nil
+}
+
+func (e *Engine) executionGitSSHKeys(userID int64, remotes []string) map[string]string {
+	if accounts, ok := e.executionGitAccountStorage().(gitcredentialstore.SSHExecutionKeys); ok {
+		return accounts.GitSSHKeysForRemotes(userID, remotes)
+	}
+	return nil
+}
+
+func (e *Engine) resolveGitIdentityForRun(run domain.Run, creds map[string]domain.GitHTTPExecutionCredential) gitIdentity {
+	if e == nil {
+		return gitIdentity{}
+	}
+	user, found := e.executionUser(run.ExecutionContext.ResponsibleUserID)
+	if !found {
+		return gitIdentity{}
+	}
+	fallback := gitIdentityForUser(user)
+	if fallback == (gitIdentity{}) || len(creds) == 0 || e.ResolveGitCommitIdentity == nil {
 		return fallback
 	}
 	for _, host := range runGitCredentialHostOrder(run, creds) {

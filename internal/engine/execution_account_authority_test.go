@@ -79,6 +79,8 @@ func testSelectedExecutionAccountAuthority(t *testing.T, selected *repo.Store) {
 	primary := open()
 	const ownerID = 429
 	const host = "github.com"
+	const sshHost = "git-ssh.example.test:2222"
+	const sshRemote = "ssh://git@git-ssh.example.test:2222/team/app.git"
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -98,22 +100,39 @@ func testSelectedExecutionAccountAuthority(t *testing.T, selected *repo.Store) {
 	})
 	must(err)
 	must(primary.SaveGitHTTPCredential(ownerID, "", domain.GitHTTPCredentialSecret{
-		GitHTTPCredential: domain.GitHTTPCredential{Host: host, Platform: domain.GitPlatformGitHub}, Token: "fixture-git-link",
+		GitHTTPCredential: domain.GitHTTPCredential{Host: host, Platform: domain.GitPlatformGitHub}, Token: "primary-git-fixture",
 	}))
+	must(selected.SaveGitHTTPCredential(ownerID, "", domain.GitHTTPCredentialSecret{
+		GitHTTPCredential: domain.GitHTTPCredential{Host: host, Platform: domain.GitPlatformGitHub}, Token: "selected-git-fixture",
+	}))
+	must(primary.SaveGitSSHKey(ownerID, "", sshHost, "Primary key", "primary-ssh-fixture"))
+	must(selected.SaveGitSSHKey(ownerID, "", sshHost, "Selected key", "selected-ssh-fixture"))
 	e := NewWithExecutionConfiguration(primary, runtime.NewManager(t.TempDir()), nil, nil, ExecutionConfiguration{Accounts: selected.UsersRepo})
-	run := domain.Run{ExecutionContext: domain.TelemetryContext{ResponsibleUserID: ownerID, ProjectID: "welcome"}}
+	run := domain.Run{
+		ExecutionContext: domain.TelemetryContext{ResponsibleUserID: ownerID, ProjectID: "welcome"},
+		Repository:       domain.RepositoryContext{RepositoryID: "git-fixture", Provider: domain.RepositoryProviderSSH, CloneURL: sshRemote},
+	}
 	got := e.resolveRunCredentials(run)
 	if got.CodeBuddy.APIKey != "selected-codebuddy-fixture" || got.CodeBuddy.Sponsored || got.Codex.APIKey != "selected-codex-fixture" ||
 		got.ClaudeCode.APIKey != "selected-claude-fixture" || got.AgentCLI[runtime.AgentCLIKimi].APIKey != "selected-kimi-fixture" {
 		t.Fatal("execution did not load the selected account's personal providers")
 	}
-	if got.GitHTTPCredentials[host].Token != "fixture-git-link" {
-		t.Fatal("execution lost the existing Git credential for the verified same owner")
+	if got.GitHTTPCredentials[host].Token != "selected-git-fixture" || got.GitSSHKeys[sshRemote] != "selected-ssh-fixture" {
+		t.Fatal("execution loaded credentials outside the selected account")
+	}
+	terminal := e.WorkspaceTerminalGitCredentials(t.Context(), run, ownerID)
+	if terminal.HTTPS[host].Token != "selected-git-fixture" || terminal.SSHKeys[sshRemote] != "selected-ssh-fixture" {
+		t.Fatal("the terminal did not use the same credential source as execution")
+	}
+	primaryDefault := NewWithExecutionConfiguration(primary, runtime.NewManager(t.TempDir()), nil, nil, ExecutionConfiguration{})
+	provided := primaryDefault.resolveRunCredentials(run)
+	if provided.GitHTTPCredentials[host].Token != "primary-git-fixture" || provided.GitSSHKeys[sshRemote] != "primary-ssh-fixture" {
+		t.Fatal("the default primary backend no longer supplies its existing Git credentials")
 	}
 	replay := run
 	replay.ExecutionContext.Purpose = domain.RunPurposeEvolutionReplay
 	got = e.resolveRunCredentials(replay)
-	if got.Codex.APIKey != "selected-codex-fixture" || len(got.GitHTTPCredentials)+len(got.Extra)+len(got.MCPServers) != 0 {
+	if got.Codex.APIKey != "selected-codex-fixture" || len(got.GitHTTPCredentials)+len(got.GitSSHKeys)+len(got.Extra)+len(got.MCPServers) != 0 {
 		t.Fatal("replay did not isolate selected model credentials from side-effect credentials")
 	}
 

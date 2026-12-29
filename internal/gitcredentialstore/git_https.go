@@ -61,6 +61,11 @@ type PersonalStore interface {
 	GitHTTPCredentialByID(context.Context, int64, string) (domain.GitHTTPCredentialSecret, bool, error)
 }
 
+type HTTPSExecutionCredentials interface {
+	GitHTTPCredentialForHost(context.Context, int64, string) (domain.GitHTTPCredentialSecret, bool)
+	GitHTTPCredentialSecrets(context.Context, int64) map[string]domain.GitHTTPExecutionCredential
+}
+
 type Store interface {
 	HTTPSHosts
 	PersonalStore

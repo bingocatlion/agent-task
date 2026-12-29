@@ -42,7 +42,7 @@ func (e *Engine) PushConversationWorkspace(ctx context.Context, runID string, re
 	if len(repositories) == 0 {
 		return nil, fmt.Errorf("当前任务没有绑定可推送的代码仓库")
 	}
-	sshKeys := e.repo.GitSSHKeysForRemotes(requesterID, sshRepositoryURLs(repositories))
+	sshKeys := e.executionGitSSHKeys(requesterID, sshRepositoryURLs(repositories))
 	for _, rc := range repositories {
 		if rc.Provider == domain.RepositoryProviderSSH && sshKeys[rc.CloneURL] == "" {
 			return nil, fmt.Errorf("%s: %w", rc.Name, gitwork.ErrSSHKeyRequired)
@@ -56,7 +56,7 @@ func (e *Engine) PushConversationWorkspace(ctx context.Context, runID string, re
 	sharedTarget = strings.TrimSpace(sharedTarget)
 	ctx, cancel := context.WithTimeout(ctx, conversationPushTimeout)
 	defer cancel()
-	ctx = withGitIdentity(withRunGitCredentials(ctx, runtime.RunCredentials{GitHTTPCredentials: e.repo.GitHTTPCredentialSecrets(ctx, requesterID)}), gitUserName, gitUserEmail)
+	ctx = withGitIdentity(withRunGitCredentials(ctx, runtime.RunCredentials{GitHTTPCredentials: e.executionGitHTTPCredentials(ctx, requesterID)}), gitUserName, gitUserEmail)
 	ctx = gitwork.WithSSHKeys(e.withSSHKnownHosts(ctx), sshKeys)
 	if runnerID := e.defaultExecutionRunner(run); runnerID != "" {
 		return e.pushConversationOnRunner(ctx, runnerID, run, repositories, requesterID, gitUserName, gitUserEmail, message, sharedTarget)

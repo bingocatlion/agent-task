@@ -388,8 +388,8 @@ func (e *Engine) WorkspaceTerminalGitCredentials(ctx context.Context, run domain
 		return runtime.TerminalGitCredentials{}
 	}
 	return runtime.TerminalGitCredentials{
-		HTTPS:   e.repo.GitHTTPCredentialSecrets(ctx, actorID),
-		SSHKeys: e.repo.GitSSHKeysForRemotes(actorID, sshRepositoryURLs(run.RepositoryContexts())),
+		HTTPS:   e.executionGitHTTPCredentials(ctx, actorID),
+		SSHKeys: e.executionGitSSHKeys(actorID, sshRepositoryURLs(run.RepositoryContexts())),
 	}
 }
 

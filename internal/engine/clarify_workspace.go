@@ -9,7 +9,6 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
-	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
 
@@ -113,9 +112,4 @@ func refreshClarifyWorkspace(ctx context.Context, cacheDir, cloneURL, baseBranch
 		}
 	}
 	return nil
-}
-
-// ResolveClarifyGitCredentials resolves only the responsible user's host credentials.
-func ResolveClarifyGitCredentials(s *repo.Store, responsibleUserID int64) runtime.RunCredentials {
-	return runtime.RunCredentials{GitHTTPCredentials: s.GitHTTPCredentialSecrets(context.Background(), responsibleUserID)}
 }

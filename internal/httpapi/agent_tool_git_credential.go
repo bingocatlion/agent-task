@@ -157,9 +157,7 @@ func (d deps) executionGitSSHKeys(userID int64, remotes []string) map[string]str
 }
 
 func (d deps) executionGitHTTPCredentials(ctx context.Context, userID int64) map[string]domain.GitHTTPExecutionCredential {
-	if accounts, ok := d.accountStorage().(interface {
-		GitHTTPCredentialSecrets(context.Context, int64) map[string]domain.GitHTTPExecutionCredential
-	}); ok {
+	if accounts, ok := d.accountStorage().(gitcredentialstore.HTTPSExecutionCredentials); ok {
 		return accounts.GitHTTPCredentialSecrets(ctx, userID)
 	}
 	return nil

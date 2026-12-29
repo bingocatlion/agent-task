@@ -368,9 +368,9 @@ func (h *streamHandlers) prepareClarifyRepo(ctx context.Context, repo domain.Rep
 		return cacheDir, true, ""
 	}
 
-	credentials := engine.ResolveClarifyGitCredentials(h.repo, responsibleUserID)
 	prepCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
+	credentials := runtime.RunCredentials{GitHTTPCredentials: h.executionGitHTTPCredentials(prepCtx, responsibleUserID)}
 
 	if _, err := engine.PrepareClarifyWorkspaceAtBranch(prepCtx, cacheDir, repo, baseBranch, credentials); err != nil {
 		if hadCheckout && baseBranch == "" && !ssh {

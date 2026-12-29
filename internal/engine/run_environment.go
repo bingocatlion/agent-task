@@ -235,9 +235,16 @@ func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
 	if run.ExecutionContext.IsEvolutionReplay() || e.repo == nil {
 		return credentials
 	}
+	if found {
+		credentials.GitHTTPCredentials = e.executionGitHTTPCredentials(context.Background(), userID)
+		credentials.GitSSHKeys = e.executionGitSSHKeys(userID, sshRepositoryURLs(run.RepositoryContexts()))
+		identity := e.resolveGitIdentityForRun(run, credentials.GitHTTPCredentials)
+		credentials.GitUserName = identity.name
+		credentials.GitUserEmail = identity.email
+	}
 	if e.executionConfiguration.Accounts != nil {
-		// Git and other legacy credentials still use primary account IDs. A
-		// numeric ID alone does not authorize reading those credentials.
+		// Deployment extras still use primary account IDs. A numeric ID
+		// alone does not authorize reading them.
 		primary, exists, err := e.repo.UsersRepo.Identity(userID)
 		login := accountstore.CanonicalLogin(user.LoginName)
 		if !found || err != nil || !exists || primary.ID != userID || login == "" ||
@@ -245,12 +252,7 @@ func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
 			return credentials
 		}
 	}
-	credentials.GitHTTPCredentials = e.repo.GitHTTPCredentialSecrets(context.Background(), userID)
 	credentials.Extra = runtime.ExtraRunCredentials(userID)
-	credentials.GitSSHKeys = e.repo.GitSSHKeysForRemotes(userID, sshRepositoryURLs(run.RepositoryContexts()))
-	identity := e.resolveGitIdentityForRun(run, credentials.GitHTTPCredentials)
-	credentials.GitUserName = identity.name
-	credentials.GitUserEmail = identity.email
 	scriptAssets, _, _ := runtime.PrepareMCPServers(e.resolveRunScriptMCPAssets(run), runtime.MCPTarget{
 		GitHTTPCredentials: credentials.GitHTTPCredentials,
 		ExtraCredentials:   credentials.Extra,

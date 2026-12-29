@@ -1301,7 +1301,7 @@ func (s *Service) upsertTAPDRecord(store TAPDIssueStore, projectID, workspaceID 
 		issueKind = "requirement"
 	}
 	existing, found := findTAPDRecord(store, st.ID, externalType, workspaceID)
-	if gateClarification && found && existing.ProjectID != "" && existing.ProjectID != projectID {
+	if found && existing.ProjectID != "" && existing.ProjectID != projectID && (projectID != "" || gateClarification) {
 		return domain.Issue{}, apperr.New(apperr.Conflict, "该 TAPD 工作项已绑定其他项目")
 	}
 	issueID := fmt.Sprintf("tapd-%s", st.ID)
@@ -2081,13 +2081,18 @@ func applyExistingIssue(dst *domain.Issue, existing domain.Issue) {
 }
 
 func pruneDuplicateExternalIssues(store IssueStoreAdapter) {
-	groups := map[string][]domain.Issue{}
+	type trackerScope struct {
+		projectID   string
+		externalKey string
+	}
+	groups := map[trackerScope][]domain.Issue{}
 	for _, issue := range store.Issues() {
 		key := externalIssueKey(issue)
 		if key == "" {
 			continue
 		}
-		groups[key] = append(groups[key], issue)
+		scope := trackerScope{issue.ProjectID, key}
+		groups[scope] = append(groups[scope], issue)
 	}
 	for _, group := range groups {
 		if len(group) < 2 {

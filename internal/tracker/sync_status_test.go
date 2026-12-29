@@ -3,10 +3,68 @@ package tracker
 import (
 	"fmt"
 	"testing"
+	"time"
 
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 )
+
+func TestTAPDSyncAndDeduplicationRespectProjectBindings(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	const first, second, workspace = "tracker-project-a", "tracker-project-b", "10000000"
+	for _, id := range []string{first, second} {
+		if err := store.PutProject(domain.Project{ID: id, Name: id, TAPDWorkspaceID: workspace}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := NewService()
+	record := tapdStory{ID: "1001", Name: "Project A title", Status: "new"}
+	original, err := svc.upsertTAPDRecord(store, first, workspace, record, "requirement", 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	incorrect := record
+	incorrect.Name = "Title from a different project"
+	for _, manual := range []bool{false, true} {
+		_, err := svc.upsertTAPDRecord(store, second, workspace, incorrect, "requirement", 0, manual)
+		if failure, ok := apperr.As(err); !ok || failure.Kind != apperr.Conflict {
+			t.Fatalf("cross-project refresh (manual=%t) returned %v, want conflict", manual, err)
+		}
+	}
+	if stored, ok := store.Issue(original.ID); !ok || stored.ProjectID != first || stored.Title != record.Name {
+		t.Fatalf("another project changed the original work item: %+v", stored)
+	}
+
+	// Old imports can already contain two local records with the same external
+	// ID. Only a duplicate inside the same project may be pruned.
+	localCopy := original
+	localCopy.CreatedAt = original.CreatedAt.Add(time.Hour)
+	localCopy.ID = "tracker-duplicate-a"
+	foreignCopy := localCopy
+	foreignCopy.ID, foreignCopy.ProjectID, foreignCopy.Title = "tracker-legacy-b", second, "Keep project B history"
+	for _, issue := range []domain.Issue{localCopy, foreignCopy} {
+		if err := store.PutIssue(issue); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pruneDuplicateExternalIssues(store)
+	if _, found := store.Issue(localCopy.ID); found {
+		t.Fatal("same-project duplicate remained")
+	}
+	if persisted, found := store.Issue(foreignCopy.ID); !found || persisted.ProjectID != second || persisted.Title != foreignCopy.Title {
+		t.Fatalf("cleanup removed or changed another project's history: %+v", persisted)
+	}
+	record.Name = "Refreshed in project A"
+	refreshed, err := svc.upsertTAPDRecord(store, first, workspace, record, "requirement", 0, false)
+	if err != nil || refreshed.ID != original.ID || refreshed.Title != record.Name {
+		t.Fatalf("original binding no longer refreshes: %+v %v", refreshed, err)
+	}
+}
 
 func TestTAPDRepeatedSyncPreservesLocalStatus(t *testing.T) {
 	for _, kind := range []string{"requirement", "bug", "task"} {

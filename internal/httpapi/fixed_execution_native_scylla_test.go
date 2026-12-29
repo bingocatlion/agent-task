@@ -33,7 +33,9 @@ type nativeHTTPRunnerStore struct {
 
 type nativeDispatchSnapshotProjects struct {
 	*scylladb.ProjectsRepo
-	afterSnapshot atomic.Pointer[func() error]
+	afterSnapshot       atomic.Pointer[func() error]
+	membershipReads     atomic.Int64
+	membershipReadFails atomic.Bool
 }
 
 func (p *nativeDispatchSnapshotProjects) ReadDispatchProject(ctx context.Context, id string) (*scylladb.DispatchProjectSnapshot, error) {
@@ -47,6 +49,14 @@ func (p *nativeDispatchSnapshotProjects) ReadDispatchProject(ctx context.Context
 		}
 	}
 	return snapshot, nil
+}
+
+func (p *nativeDispatchSnapshotProjects) ProjectMembership(id string) (domain.Project, bool, error) {
+	p.membershipReads.Add(1)
+	if p.membershipReadFails.Swap(false) {
+		return domain.Project{}, false, context.DeadlineExceeded
+	}
+	return p.ProjectsRepo.ProjectMembership(id)
 }
 
 func requireNativeHTTPStore[T any](t *testing.T, open func() (T, error)) T {
@@ -378,7 +388,17 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 	if _, found, err := runs.ReadFixedRunAdmission(ctx, expectedRunID); err != nil || found {
 		t.Fatalf("unavailable project read created a dispatch: found=%t err=%v", found, err)
 	}
+	dispatchProjects.membershipReadFails.Store(true)
+	var lookupUnavailable struct{ Error, Code string }
+	request(http.MethodGet, byKey, nil, viewer, http.StatusServiceUnavailable, &lookupUnavailable)
+	if lookupUnavailable != unavailable || dispatchProjects.membershipReadFails.Load() {
+		t.Fatalf("lookup did not surface the project read failure: %+v", lookupUnavailable)
+	}
+	readsBeforeLookup := dispatchProjects.membershipReads.Load()
 	request(http.MethodGet, byKey, nil, member, http.StatusNotFound, nil)
+	if got := dispatchProjects.membershipReads.Load() - readsBeforeLookup; got != 1 {
+		t.Fatalf("dispatch lookup read project membership %d times, want one", got)
+	}
 	var run domain.Run
 	request(http.MethodPost, dispatchPath, dispatch, hub, http.StatusCreated, &run)
 	if run.ID != expectedRunID || run.ExecutionContext.ResponsibleUserID != memberID || run.Status != "queued" {
@@ -399,6 +419,8 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 		t.Fatal(err)
 	}
 	request(http.MethodGet, byKey, nil, outsider, http.StatusForbidden, nil)
+	sealPath := "/api/runs/dispatch/" + key + "/seal?projectId=" + projectID
+	request(http.MethodPost, sealPath, nil, viewer, http.StatusForbidden, nil)
 	runPath := "/api/runs/" + run.ID
 	request(http.MethodGet, runPath, nil, viewer, http.StatusOK, nil)
 	request(http.MethodGet, runPath, nil, outsider, http.StatusForbidden, nil)

@@ -10,6 +10,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
 )
 
 func TestNodeWorkspaceInterruptionResumesSameAttemptOnNewWorker(t *testing.T) {
@@ -115,6 +116,75 @@ func TestNodePreflightRechecksSharedScheduleAssetsBeforeWorkspace(t *testing.T) 
 	got := readNodeExecution(t, store, run.ID).Nodes[node.ID]
 	if got.Status != "failed" || got.Error != revoked.Error() || got.SandboxID != "" {
 		t.Fatalf("node after shared asset revocation = %+v", got)
+	}
+}
+
+func TestSharedScheduleScriptChecksSelectedGrantAfterWorkspacePreparation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kind string
+		want string
+	}{
+		{name: "valid script", kind: "script"},
+		{name: "script after share revoked", kind: "script", want: "skill/release-skill"},
+		{name: "command after version store failed", kind: "command", want: "shared_schedule_versions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, runStore := retryEngine(t)
+			_, catalog := retryEngine(t)
+			worker := NewWithExecutionConfiguration(runStore, runtime.NewManager(t.TempDir()), nil, nil,
+				ExecutionConfiguration{SharedSchedules: catalog.CatalogRepo})
+			worker.ConfigureExecution("scheduled-worker", "scheduled-host", 30*time.Second, true)
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			skill := domain.SkillDefinition{ID: "release-skill", Name: "Release skill", ProjectID: "source", Shared: true, Content: "Verify the result"}
+			job := domain.ScheduleJob{ID: "release-job", Name: "Release job", ProjectID: "source", SkipDispatch: true,
+				AssistantPrompt: "Inspect", References: []domain.AssistantReference{{Type: "skill", ID: skill.ID}}}
+			must(catalog.PutSkill(skill))
+			must(catalog.PutScheduleJob(job))
+			version, err := catalog.PublishSharedSchedule(job.ID, job.ProjectID, domain.SharedScheduleVersion{Name: "Published job", Prompt: "Inspect"}, 0)
+			must(err)
+			must(catalog.ValidateSharedScheduleAssets(version))
+			const output = "shared-node-executed"
+			command := "printf " + output
+			node := domain.WorkflowNode{ID: "node", Name: "Inspect", Type: tc.kind, MaxAttempts: 1, ScriptLanguage: "shell", Script: command, Command: command}
+			run := putPendingNodeExecution(t, runStore, node, domain.TelemetryContext{
+				ProjectID: "target", SharedScheduleID: version.ID, SharedScheduleVersion: version.Version,
+			})
+			run.WorkflowSnapshot.SandboxProfileID = repo.TestNativeSandboxID
+			must(runStore.PutRun(run))
+			_, err = worker.acquireLease(run)
+			must(err)
+			prepared := false
+			worker.executeNode(t.Context(), run.ID, run.WorkflowSnapshot, node, func() error {
+				prepared = true
+				switch tc.kind {
+				case "command":
+					return catalog.DB.Exec("ALTER TABLE shared_schedule_versions RENAME TO unavailable_shared_schedule_versions").Error
+				default:
+					if tc.want != "" {
+						skill.Shared = false
+						return catalog.PutSkill(skill)
+					}
+					return nil
+				}
+			})
+			got := readNodeExecution(t, runStore, run.ID).Nodes[node.ID]
+			if !prepared {
+				t.Fatalf("fixture did not pass initial authorization: %+v", got)
+			}
+			if tc.want == "" {
+				if got.Status != "succeeded" || strings.TrimSpace(got.Output) != output {
+					t.Fatalf("authorized script did not execute: %+v", got)
+				}
+			} else if got.Status != "failed" || strings.Contains(got.Output, output) || !strings.Contains(got.Error, tc.want) {
+				t.Fatalf("shared script ran or lost its authorization diagnostic: %+v", got)
+			}
+		})
 	}
 }
 

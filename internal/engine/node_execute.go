@@ -369,6 +369,20 @@ func dockerfileID(snap *domain.RunnerSandboxSpec) string {
 	return snap.Dockerfile.ID
 }
 
+// Shared assets can be revoked while an execution workspace is prepared.
+// Check the selected schedule catalog both before setup and before invocation.
+func (e *Engine) validateNodeSharedSchedule(exec domain.TelemetryContext) error {
+	if exec.SharedScheduleID == "" {
+		return nil
+	}
+	catalog := e.sharedScheduleVersions()
+	version, err := catalog.SharedScheduleVersion(exec.SharedScheduleID, exec.SharedScheduleVersion)
+	if err != nil {
+		return err
+	}
+	return catalog.ValidateSharedScheduleAssets(version)
+}
+
 func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.WorkflowDefinition, node domain.WorkflowNode, prepareWorkspace ...func() error) {
 	currentLease, ok := e.runLifecycle.RunProgress(runID)
 	if !ok || !e.ownsRun(currentLease) {
@@ -426,15 +440,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 		e.nodeFailedAt(runID, node, executionAttempt, executionGeneration, err, allowReject)
 	}
-	if currentLease.ExecutionContext.SharedScheduleID != "" {
-		version, err := e.sharedScheduleVersions().SharedScheduleVersion(currentLease.ExecutionContext.SharedScheduleID, currentLease.ExecutionContext.SharedScheduleVersion)
-		if err == nil {
-			err = e.sharedScheduleVersions().ValidateSharedScheduleAssets(version)
-		}
-		if err != nil {
-			failNode(err, false)
-			return
-		}
+	if err := e.validateNodeSharedSchedule(currentLease.ExecutionContext); err != nil {
+		failNode(err, false)
+		return
 	}
 	if currentLease.ExecutionContext.IsEvolutionReplay() {
 		if err := e.validateEvolutionReplayDefinition(ctx, wf, currentLease.RepositoryContexts(), currentLease.ExecutionContext); err != nil {
@@ -788,7 +796,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	switch node.Type {
 	case "script", "command":
 		runOnce = func(string) (string, error) {
-
+			if err := e.validateNodeSharedSchedule(current.ExecutionContext); err != nil {
+				return "", err
+			}
 			if reported != nil {
 				reported.reset()
 			}
@@ -944,14 +954,8 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				prompt = runtime.GitPreparationFallbackPrompt(current.RepositoryContexts(), repositoryFallback) + prompt
 			}
 			prompt += projectCredentialNote
-			if current.ExecutionContext.SharedScheduleID != "" {
-				version, assetErr := e.sharedScheduleVersions().SharedScheduleVersion(current.ExecutionContext.SharedScheduleID, current.ExecutionContext.SharedScheduleVersion)
-				if assetErr != nil {
-					return "", assetErr
-				}
-				if assetErr = e.sharedScheduleVersions().ValidateSharedScheduleAssets(version); assetErr != nil {
-					return "", assetErr
-				}
+			if err := e.validateNodeSharedSchedule(current.ExecutionContext); err != nil {
+				return "", err
 			}
 			assets := e.resolveNodeAssets(ctx, agent, current, wf.ID, effectiveNode)
 			applyReplayAssets(e.repo, &assets, current)

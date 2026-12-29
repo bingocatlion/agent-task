@@ -1,0 +1,27 @@
+{
+  "source_commit": "d12c20ca82c8ca9e597cc92f71e26e99f1c727a4",
+  "workflow_commit": "18cacfdc19e9acebb13626c954477e2649bfe6ca",
+  "run": 52460774380,
+  "job": 162288885652,
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52460774380/job/162288885652",
+  "artifact": 18120726508,
+  "outer_sha256": "ab2bad60a62408509d01092778e0522f6ce57d228b4d37d0026a7891981fb0e1",
+  "mysql_version": "8.4.13",
+  "coverage_sha256": "69da62741190167c73b20de7a2b780d03a4fa9d27f41f4db3e08962c943f6b54",
+  "existing_repository_contract_count": 48,
+  "application_contracts": {
+    "repository": 19,
+    "http": 14,
+    "engine": 4
+  },
+  "legacy_fixtures_passed": [
+    "TestBotCharsetMySQLMigration",
+    "TestMySQLConcurrentAssistantSessionCreation",
+    "TestMySQLSandboxMigrationAllocatesUnusedIDs",
+    "TestMySQLSkillBodyMigrationPreflight"
+  ],
+  "fixture_cleanup": [
+    "isolated MySQL fixture removed",
+    "isolated MySQL family authority fixture removed"
+  ]
+}

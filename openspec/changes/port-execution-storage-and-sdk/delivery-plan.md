@@ -1425,6 +1425,12 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 ### 4.3 整仓与专项 Go 覆盖复验
 
+`e814ab8c` 的 103 项前置作业通过。用同次归档逐语句复算为 84.5297%（145,430 / 172,046），距 84.8% 门槛还差 466 条。[整仓覆盖回执](mantis-platform-go-coverage-52454784652-receipt.json)
+
+`82ae4ca3` 的 103 项前置作业通过，空间登记专项完成 15 项，但汇总仍要求 12 项，退出于覆盖率计算之前。`cc9a7896` 按具体测试名校验 15 项空间登记，并核对四个旧 MySQL 兼容用例。以原归档验证新校验接受完整结果，并拒绝漏测、重复或跳过。[汇总诊断回执](mantis-platform-admission-52459649104-receipt.json) [整仓复验](https://github.com/bingocatlion/agent-task/actions/runs/52467208212)
+
+`82ae4ca3` 的正式模式 Linux amd64 Execution 和 Runner 构建通过。已核对源码树、两层归档及两份二进制的摘要和构建信息，确认没有覆盖率插桩。三机复验继续等待整仓通过的最终提交及其对应制品。[Linux 构建回执](mantis-linux-amd64-build-52459710335-receipt.json) [制品 CI](https://github.com/bingocatlion/agent-task/actions/runs/52459710335)
+
 `b7c3d215` 的 103 项上游作业均通过。独立复算整仓 Go 覆盖率为 84.4569%，命中 145,276 / 172,012 条，距固定门槛还差 591 条。`b71872ed` 的运行评分、问题归并和 ScyllaDB 启动配置专项通过。相同源码与上一整仓明细逐条对照，可确认新增 101 条命中。该轮核心 CI 的工作区测试夹具缺少账号记录。 [正式覆盖回执](mantis-platform-go-coverage-52443903414-receipt.json) [专项回执](mantis-sop-storage-focused-52450303050-receipt.json) [当前集成 CI](https://github.com/bingocatlion/agent-task/actions/runs/52451451962)
 
 `b71872ed` 的核心 CI 在工作区凭据测试失败。旧夹具只有凭据行，缺少对应账号。`e814ab8c` 补齐账号，核心作业的普通 Go 测试与真实浏览器测试均通过。 [原失败作业](https://github.com/bingocatlion/agent-task/actions/runs/52451451962/job/162258302382) [核心作业](https://github.com/bingocatlion/agent-task/actions/runs/52454784652/job/162269229672) [整仓复验](https://github.com/bingocatlion/agent-task/actions/runs/52454784652)
@@ -2089,6 +2095,10 @@ MongoDB 固定执行入口已接通同一报表。报表先按项目查询，在
 `86613a51` 的真实 MySQL 和 MongoDB 回迁授权专项通过。独立验证读取原 Worker 心跳和此 Worker 身份提交的业务写入。受保护的交接日志拒绝修改，源仍处于停写围栏下。已核对六个阶段、Worker 正常退出和夹具清理。该回执绑定本次专项提交，集成提交仍需通过同一检查。 [回迁授权回执](mantis-mongodb-native-issue-authorize-52448815455-receipt.json)
 
 ### 2.1 协作群和空间的关系库选型
+
+`ea2c7fab` 将旧群消息接口的写入与最后活动时间放在选定库的同一事务。SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 的专项共五项通过。实际 HTTP 回归核对时间写入失败后整笔回滚，成功重试只留一条消息，空间时间线可读回。[三库回执](mantis-room-timeline-52465170505-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52465170505)
+
+`d12c20ca` 的 MySQL 8.4.13 专项通过 48 项既有仓储、19 项应用仓储、14 项 HTTP 和四项引擎契约。独立旧库夹具覆盖机器人字符集、助手会话并发、沙箱编号分配和技能正文迁移。已核对四项通过及夹具清理。[MySQL 回执](mantis-legacy-mysql-52460774380-receipt.json) [兼容性 CI](https://github.com/bingocatlion/agent-task/actions/runs/52460774380)
 
 `7d353f5a` 补齐回放读取最高尝试号产物和确定性规则的回归。本地 evolution 整包通过 49 项。以 `b7c3d215` 的正式覆盖明细对照不变源码，断言模块新增 33 条语句命中。整仓覆盖率以同提交 Platform 汇总为准。
 

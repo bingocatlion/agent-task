@@ -1,0 +1,30 @@
+{
+  "source_commit": "82ae4ca342d977dd17f4dce2ecfac63a2f24165c",
+  "run": 52459649104,
+  "job": 162305240832,
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52459649104/job/162305240832",
+  "conclusion": "failure",
+  "merged_coverage_generated": false,
+  "relational_registration_artifact": 18120856030,
+  "artifact_sha256": "ea49f9693c4130f3c22e1ab9002b5427ddc4ebb1b822c27027d1aefe44f43b51",
+  "relational_registration_passed": [
+    "TestCollaborationUsesSelectedMySQL",
+    "TestCollaborationUsesSelectedPostgres",
+    "TestCollaborationUsesSelectedStorage",
+    "TestConversationLifecycle",
+    "TestConversationMessageAttachments",
+    "TestConversationRequirementIsExplicit",
+    "TestMySQLSpaceRegistrationContract",
+    "TestPostgresSpaceRegistrationContract",
+    "TestSQLiteSpaceRegistrationContract",
+    "TestSpaceAIPromptAndPureHelpers",
+    "TestSpaceFeaturesLanesCatalogFlowAndUsage",
+    "TestSpaceFeaturesLifecycleAndAuthorization",
+    "TestSpaceFeaturesThreadsMessagesAndDefaults",
+    "TestSpaceRegistrationRoutesLegacyAndRollback",
+    "TestSpaceValidationAndArtifactBranches"
+  ],
+  "previous_policy_expected_count": 12,
+  "corrected_commit": "cc9a78968fce28528db5923b330ff8f6c02f249c",
+  "corrected_platform_run": 52467208212
+}

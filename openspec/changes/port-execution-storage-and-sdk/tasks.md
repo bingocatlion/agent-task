@@ -7,6 +7,8 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - `ea2c7fab` 将旧群消息接口的写入与最后活动时间放在选定库的同一事务。SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 的专项共五项通过。实际 HTTP 回归核对时间写入失败后整笔回滚，成功重试只留一条消息，空间时间线可读回。[三库回执](mantis-room-timeline-52465170505-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52465170505)
+  - `d12c20ca` 的 MySQL 8.4.13 专项通过 48 项既有仓储、19 项应用仓储、14 项 HTTP 和四项引擎契约。独立旧库夹具覆盖机器人字符集、助手会话并发、沙箱编号分配和技能正文迁移。已核对四项通过及夹具清理。[MySQL 回执](mantis-legacy-mysql-52460774380-receipt.json) [兼容性 CI](https://github.com/bingocatlion/agent-task/actions/runs/52460774380)
   - `9ac7219d` 将协作群和空间接到同一关系库。项目权限、成员资料、需求、运行投影、消息和产物使用选定数据库。混合账号、令牌或执行存储配置会返回 503。SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 专项通过 15 项。已核对同 ID 隔离、五种 PostgreSQL 角色的证书验证和夹具清理。 [隔离回执](mantis-collaboration-52456233689-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52456233689)
   - `c0be45a0` 将空间建需求、会话关联和里程碑放在同一事务。三个关系库均核对两连接并发建单、只读成员拒绝和失败后重试。里程碑写入冲突时，需求与会话改动一起回滚。独立 HTTP 夹具复现末笔写入失败，成功重试只留下一个需求和一条里程碑。 [事务回执](mantis-collaboration-52458349576-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52458349576)
   - `86613a51` 的 ScyllaDB 原生回迁三项专项通过。已核对真实运行进程、旧版和历史报表、回滚及夹具清理。 [专项回执](mantis-scylla-native-return-52448815693-receipt.json) [回迁 CI](https://github.com/bingocatlion/agent-task/actions/runs/52448815693)
@@ -270,6 +272,9 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - `e814ab8c` 的 103 项前置作业通过。用同次归档逐语句复算为 84.5297%（145,430 / 172,046），距 84.8% 门槛还差 466 条。[整仓覆盖回执](mantis-platform-go-coverage-52454784652-receipt.json)
+  - `82ae4ca3` 的 103 项前置作业通过，空间登记专项完成 15 项，但汇总仍要求 12 项，退出于覆盖率计算之前。`cc9a7896` 按具体测试名校验 15 项空间登记，并核对四个旧 MySQL 兼容用例。以原归档验证新校验接受完整结果，并拒绝漏测、重复或跳过。[汇总诊断回执](mantis-platform-admission-52459649104-receipt.json) [整仓复验](https://github.com/bingocatlion/agent-task/actions/runs/52467208212)
+  - `82ae4ca3` 的正式模式 Linux amd64 Execution 和 Runner 构建通过。已核对源码树、两层归档及两份二进制的摘要和构建信息，确认没有覆盖率插桩。三机复验继续等待整仓通过的最终提交及其对应制品。[Linux 构建回执](mantis-linux-amd64-build-52459710335-receipt.json) [制品 CI](https://github.com/bingocatlion/agent-task/actions/runs/52459710335)
   - `7d353f5a` 补齐回放读取最高尝试号产物和确定性规则的回归。本地 evolution 整包通过 49 项。以 `b7c3d215` 的正式覆盖明细对照不变源码，断言模块新增 33 条语句命中。整仓覆盖率以同提交 Platform 汇总为准。
   - `b71872ed` 的核心 CI 在工作区凭据测试失败。旧夹具只有凭据行，缺少对应账号。`e814ab8c` 补齐账号，核心作业的普通 Go 测试与真实浏览器测试均通过。 [原失败作业](https://github.com/bingocatlion/agent-task/actions/runs/52451451962/job/162258302382) [核心作业](https://github.com/bingocatlion/agent-task/actions/runs/52454784652/job/162269229672) [整仓复验](https://github.com/bingocatlion/agent-task/actions/runs/52454784652)
   - `5cc1aa56` 在 Linux AMD64 和 ARM64 均通过固定 WASM 工具链和内嵌前端构建。已核对两个归档及二进制哈希。 [双架构回执](mantis-pinned-wasm-52452516779-receipt.json) [构建记录](https://github.com/bingocatlion/agent-task/actions/runs/52452516779)

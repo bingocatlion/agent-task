@@ -1,0 +1,25 @@
+{
+  "source_commit": "ea2c7fab8db1ad35f95f31b336ef78230c7d67ab",
+  "source_tree": "4f03ea707b6e68d5ad18b8902b2bec2436ec7611",
+  "run_id": "52465170505",
+  "workflow_commit": "225ff00a7c5b6ab5c3572d8fd7999ab2aa060511",
+  "job": 162303294800,
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52465170505/job/162303294800",
+  "artifact": 18120593507,
+  "outer_sha256": "c560a01c3282a18158e208d2fa1d0338ff7aca96acf8d83862965134de354c44",
+  "coverage_sha256": "c80b17fd5b321db812e36e22f84523a8f065cc09802d153c75f7ad2a117d70d2",
+  "tests": [
+    "TestMySQLSpaceTimelineContract",
+    "TestPostgresSpaceTimelineContract",
+    "TestSQLiteSpaceTimelineContract",
+    "TestSpaceFeaturesThreadsMessagesAndDefaults",
+    "TestSpaceTimelineRoutesScopeAndStorageFailures"
+  ],
+  "engines": [
+    "SQLite",
+    "MySQL 8.4.13",
+    "PostgreSQL 16.15 verify-full"
+  ],
+  "postgres_verify_full_roles": 5,
+  "fixture_cleanup_exit": 0
+}

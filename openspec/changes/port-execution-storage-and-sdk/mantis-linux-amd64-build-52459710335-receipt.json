@@ -1,0 +1,16 @@
+{
+  "source_commit": "82ae4ca342d977dd17f4dce2ecfac63a2f24165c",
+  "source_tree": "9c8c5eb40f0904913afc2d59e411d099407f2875",
+  "wrapper_commit": "9c494e1b588b63380fc960e0752d92a67651ccdb",
+  "run": 52459710335,
+  "job": 162285385022,
+  "artifact": 18120725752,
+  "outer_sha256": "33992da2324b11e20c658831d709eb600226c4ce54df7eaf02edc5b993d357fb",
+  "inner_archive_sha256": "7178f33594782e6145245c68c35c65833107a5a0763bdcac71c9a7826c1fca20",
+  "execution_sha256": "b9e0b71f3fb315e22936810337017c669bdae0b2d2b9f58511514e8d208870d1",
+  "runner_sha256": "ae51da52335227fbb6cc2360dcaa9d97a4f17776d5b60fc959c6cbb8d7194c7a",
+  "production_linux_amd64": true,
+  "coverage_instrumentation": false,
+  "capacity_verified": false,
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52459710335/job/162285385022"
+}

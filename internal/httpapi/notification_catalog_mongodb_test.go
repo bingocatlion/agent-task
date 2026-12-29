@@ -210,7 +210,18 @@ func TestMongoNotificationHTTPSetupWorkflowAndPermissions(t *testing.T) {
 		fixed := gin.New()
 		fixed.Use((&tokenHandlers{deps: d}).userAccessAuth())
 		registerFixedExecutionNotificationRoutes(fixed, &notificationHandlers{deps: d, catalog: notices, fixedStore: notices})
-		const deliveryID = "fixture-http-delivery"
+		const deliveryID, runID = "fixture-sent-runtime-delivery", "fixture-notification-run"
+		const providerReceipt = "fixture-runtime-provider-receipt"
+		// Trial verification stores its receipt on the recipient, not in the Run outbox.
+		message := domain.NotificationDelivery{ID: deliveryID, ProjectID: projectID, BotID: bot.ID,
+			RunID: runID, SourceType: "run", SourceID: runID, EventType: "succeeded", TargetID: binding.SenderID, TargetType: "single"}
+		if _, err := db.Collection("execution_notification_deliveries").InsertOne(ctx, bson.M{
+			"_id": deliveryID, "project_id": projectID, "message": message, "state": "sent", "generation": 1,
+			"created_at": now, "next_attempt_at": now, "sent_at": at, "provider_message_id": providerReceipt, "receipt_source": "platform",
+			"tenant": bot.TenantKey, "credential_version": bot.CredentialVersion, "binding_revision": bindingRevision, "recipient_user_id": binding.UserID,
+		}); err != nil {
+			t.Fatal(err)
+		}
 		retry := "/api/notification-deliveries/" + deliveryID + "/retry?projectId=" + projectID + "&requestId=catalog-retry&expectedGeneration=1"
 		withUnreadableBot(t, func() {
 			res := requestWithHeaders(t, fixed, http.MethodPost, retry, nil, ownerToken)
@@ -223,7 +234,7 @@ func TestMongoNotificationHTTPSetupWorkflowAndPermissions(t *testing.T) {
 			t.Fatalf("an already-sent delivery must remain non-retryable after recovery: %d %s", res.Code, res.Body.String())
 		}
 		stored, err := notices.ExecutionDelivery(ctx, projectID, deliveryID)
-		if err != nil || stored.Status != "sent" || stored.DeliveryGeneration != 1 || stored.PlatformMessageID != "fixture-receipt-from-local-adapter" {
+		if err != nil || stored.Status != "sent" || stored.DeliveryGeneration != 1 || stored.PlatformMessageID != providerReceipt {
 			t.Fatalf("fixed retry changed the original provider receipt: %v", err)
 		}
 	})

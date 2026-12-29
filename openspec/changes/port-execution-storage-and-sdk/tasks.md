@@ -274,6 +274,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - `cc9a7896` 的 103 项前置作业通过，覆盖率汇总已产出归档。独立复算为 84.5741%（145,591 / 172,146），距 84.8% 门槛还差 389 条。 [整仓覆盖回执](mantis-platform-go-coverage-52467208212-receipt.json) [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52467208212/job/162329083907)
   - `e814ab8c` 的 103 项前置作业通过。用同次归档逐语句复算为 84.5297%（145,430 / 172,046），距 84.8% 门槛还差 466 条。[整仓覆盖回执](mantis-platform-go-coverage-52454784652-receipt.json)
   - `82ae4ca3` 的 103 项前置作业通过，空间登记专项完成 15 项，但汇总仍要求 12 项，退出于覆盖率计算之前。`cc9a7896` 按具体测试名校验 15 项空间登记，并核对四个旧 MySQL 兼容用例。以原归档验证新校验接受完整结果，并拒绝漏测、重复或跳过。[汇总诊断回执](mantis-platform-admission-52459649104-receipt.json) [整仓复验](https://github.com/bingocatlion/agent-task/actions/runs/52467208212)
   - `82ae4ca3` 的正式模式 Linux amd64 Execution 和 Runner 构建通过。已核对源码树、两层归档及两份二进制的摘要和构建信息，确认没有覆盖率插桩。三机复验继续等待整仓通过的最终提交及其对应制品。[Linux 构建回执](mantis-linux-amd64-build-52459710335-receipt.json) [制品 CI](https://github.com/bingocatlion/agent-task/actions/runs/52459710335)

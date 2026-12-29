@@ -1425,6 +1425,8 @@ API 在执行运行持久化后，按 Runner 分开合并新入队请求。每�
 
 ### 4.3 整仓与专项 Go 覆盖复验
 
+`cc9a7896` 的 103 项前置作业通过，覆盖率汇总已产出归档。独立复算为 84.5741%（145,591 / 172,146），距 84.8% 门槛还差 389 条。 [整仓覆盖回执](mantis-platform-go-coverage-52467208212-receipt.json) [覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/52467208212/job/162329083907)
+
 `e814ab8c` 的 103 项前置作业通过。用同次归档逐语句复算为 84.5297%（145,430 / 172,046），距 84.8% 门槛还差 466 条。[整仓覆盖回执](mantis-platform-go-coverage-52454784652-receipt.json)
 
 `82ae4ca3` 的 103 项前置作业通过，空间登记专项完成 15 项，但汇总仍要求 12 项，退出于覆盖率计算之前。`cc9a7896` 按具体测试名校验 15 项空间登记，并核对四个旧 MySQL 兼容用例。以原归档验证新校验接受完整结果，并拒绝漏测、重复或跳过。[汇总诊断回执](mantis-platform-admission-52459649104-receipt.json) [整仓复验](https://github.com/bingocatlion/agent-task/actions/runs/52467208212)

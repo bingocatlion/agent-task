@@ -1,0 +1,17 @@
+{
+  "source_commit": "cc9a78968fce28528db5923b330ff8f6c02f249c",
+  "run": 52467208212,
+  "coverage_job": 162329083907,
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52467208212/job/162329083907",
+  "coverage_job_conclusion": "failure",
+  "prerequisite_jobs_passed": 103,
+  "artifact_id": 18125530005,
+  "artifact_digest": "sha256:7bbb8ec312bfc3e7e2381cb4a714022aafca6c716eb41350a013ff854dd5607c",
+  "covered_statements": 145591,
+  "total_statements": 172146,
+  "required_percent": 84.8,
+  "required_statements": 145980,
+  "additional_statements_required": 389,
+  "statement_coverage_percent": 84.5741,
+  "coverage_verified": true
+}

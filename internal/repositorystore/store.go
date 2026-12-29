@@ -31,6 +31,7 @@ func (a Actor) Manages(project domain.Project) bool {
 
 type Store interface {
 	Reader
+	FindRepository(ctx context.Context, id string) (domain.Repository, bool, error)
 	SaveRepository(ctx context.Context, repo, previous domain.Repository, actor Actor) (domain.Repository, error)
 	DeleteScopedRepository(ctx context.Context, previous domain.Repository, actor Actor) error
 }

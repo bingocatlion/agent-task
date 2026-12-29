@@ -92,10 +92,14 @@ func repositoryProjectActor(project projectRecord, actor repositorystore.Actor) 
 }
 
 func (r *RepositoriesRepo) Repository(id string) (domain.Repository, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), projectTimeout)
-	defer cancel()
-	repo, found, err := r.readRepository(ctx, id)
+	repo, found, err := r.FindRepository(context.Background(), id)
 	return repo, found && err == nil
+}
+
+func (r *RepositoriesRepo) FindRepository(ctx context.Context, id string) (domain.Repository, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, projectTimeout)
+	defer cancel()
+	return r.readRepository(ctx, id)
 }
 
 func (r *RepositoriesRepo) readRepository(ctx context.Context, id string) (domain.Repository, bool, error) {

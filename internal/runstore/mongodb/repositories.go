@@ -62,10 +62,18 @@ func readRepository(ctx context.Context, db *mongo.Database, id string) (domain.
 }
 
 func (r *RepositoriesRepo) Repository(id string) (domain.Repository, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
+	repo, found, _ := r.FindRepository(context.Background(), id)
+	return repo, found
+}
+
+func (r *RepositoriesRepo) FindRepository(ctx context.Context, id string) (domain.Repository, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	repo, err := readRepository(ctx, r.db, id)
-	return repo, err == nil
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return domain.Repository{}, false, nil
+	}
+	return repo, err == nil, err
 }
 
 func (r *RepositoriesRepo) Repositories() []domain.Repository {

@@ -768,6 +768,8 @@ func TestClosedRepositoryErrorResponses(t *testing.T) {
 		want         int
 	}{
 		{http.MethodDelete, "/repositories?id=any", nil, catalog.repositories, nil, http.StatusBadRequest},
+		{http.MethodPost, "/repositories", map[string]string{"projectId": "any", "repoUrl": "https://git.example.com/project/repo.git"},
+			catalog.repositories, nil, http.StatusBadRequest},
 		{http.MethodGet, "/analytics", nil, runs.analytics, nil, http.StatusServiceUnavailable},
 		{http.MethodGet, "/runs", nil, runs.runs, nil, http.StatusBadRequest},
 		{http.MethodDelete, "/schedule/id", nil, schedules.scheduleJob, map[string]string{"id": "id"}, http.StatusBadRequest},

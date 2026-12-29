@@ -16,6 +16,23 @@ import (
 	"gorm.io/gorm"
 )
 
+func (r *CatalogRepo) FindRepository(ctx context.Context, id string) (domain.Repository, bool, error) {
+	var row repositoryRow
+	err := r.DB.WithContext(ctx).Where("id = ?", id).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.Repository{}, false, nil
+	}
+	if err != nil {
+		return domain.Repository{}, false, err
+	}
+	var repository domain.Repository
+	if err := json.Unmarshal(row.Payload, &repository); err != nil {
+		return domain.Repository{}, false, err
+	}
+	repository.ID, repository.ProjectID = row.ID, row.ProjectID
+	return repository, true, nil
+}
+
 func (r *CatalogRepo) SaveRepository(ctx context.Context, next, previous domain.Repository, actor repositorystore.Actor) (domain.Repository, error) {
 	if previous.ID != "" && previous.ID != next.ID {
 		return domain.Repository{}, repositoryWriteConflict()

@@ -73,12 +73,16 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 			c.JSON(400, map[string]string{"error": "id is required"})
 			return
 		}
-		existing, found := h.repositoryStorage().Repository(id)
-		if found && !h.canManageProjectRepositories(c, existing.ProjectID) {
-			return
-		}
 		store, ok := h.repositoryWriter(c)
 		if !ok {
+			return
+		}
+		existing, found, err := store.FindRepository(c.Request.Context(), id)
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		if found && !h.canManageProjectRepositories(c, existing.ProjectID) {
 			return
 		}
 		if err := store.DeleteScopedRepository(c.Request.Context(), existing, h.repositoryActor(c)); err != nil {
@@ -111,7 +115,15 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 	v.WebURL = strings.TrimSpace(v.WebURL)
 	v.CloneURL = strings.TrimSpace(v.CloneURL)
 	v.IntegrateBranch = domain.NormalizeIntegrateBranch(v.IntegrateBranch)
-	existing, exists := h.repositoryStorage().Repository(v.ID)
+	store, ok := h.repositoryWriter(c)
+	if !ok {
+		return
+	}
+	existing, exists, err := store.FindRepository(c.Request.Context(), v.ID)
+	if err != nil {
+		respond(c, err)
+		return
+	}
 	if exists && !h.canManageProjectRepositories(c, existing.ProjectID) {
 		return
 	}
@@ -171,7 +183,7 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 		if v.DefaultBranch == "" {
 			v.DefaultBranch = "main"
 		}
-		h.saveRepository(c, v, existing)
+		h.saveRepository(c, store, v, existing)
 		return
 	}
 	// One pasted repository reference (web / SSH / clone / git clone)
@@ -216,7 +228,7 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 		if v.DefaultBranch == "" {
 			v.DefaultBranch = "main"
 		}
-		h.saveRepository(c, v, existing)
+		h.saveRepository(c, store, v, existing)
 		return
 	}
 	// One pasted repository reference (web / SSH / clone / git clone)
@@ -325,7 +337,7 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 			return
 		}
 	}
-	h.saveRepository(c, v, existing)
+	h.saveRepository(c, store, v, existing)
 }
 
 func (h *catalogHandlers) publicRepositories(allowed map[string]bool, restricted bool) []domain.Repository {
@@ -350,11 +362,7 @@ func (h *catalogHandlers) repositoryWriter(c *gin.Context) (repositorystore.Stor
 	return store, ok
 }
 
-func (h *catalogHandlers) saveRepository(c *gin.Context, v, previous domain.Repository) {
-	store, ok := h.repositoryWriter(c)
-	if !ok {
-		return
-	}
+func (h *catalogHandlers) saveRepository(c *gin.Context, store repositorystore.Store, v, previous domain.Repository) {
 	stored, err := store.SaveRepository(c.Request.Context(), v, previous, h.repositoryActor(c))
 	if err != nil {
 		respond(c, err)

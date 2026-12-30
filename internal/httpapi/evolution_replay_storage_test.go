@@ -279,6 +279,100 @@ func TestEvolutionRefinementPreservesOriginalSampleSet(t *testing.T) {
 	}
 }
 
+func TestEvolutionRefinementKeepsQueuedAuthority(t *testing.T) {
+	for _, name := range []string{"newer draft before admission", "asset shared before admission", "asset shared during model call"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+			t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "")
+			env := newEvoTestEnv(t)
+			selected := cvAStore(t)
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			const projectID = "evo-p"
+			project := domain.Project{ID: projectID, Name: "Evolution", OwnerID: env.user.ID}
+			must(env.store.PutProject(project))
+			must(selected.PutProject(project))
+			must(selected.PutWorkflow(env.wf))
+			ExecutionHTTPStorage{Projects: selected.ProjectsRepo, Runs: selected.RunsRepo, Workflows: selected.CatalogRepo}.configure(env.h.deps)
+
+			diagnosis := env.seedRun(t, "refinement-authority-original", "failed", "failed", "missing a test")
+			holdout := env.seedRun(t, "refinement-authority-holdout", "succeeded", "succeeded", "")
+			must(selected.PutRun(diagnosis))
+			must(selected.PutRun(holdout))
+			finding := domain.EvoFinding{
+				ID: "refinement-authority-finding", ProjectID: projectID, AssetKind: domain.EvoAssetAgent,
+				AssetID: env.agent.ID, Status: domain.EvoFindingOpen, SampleRunIDs: []string{diagnosis.ID},
+			}
+			must(env.store.PutEvoFinding(finding))
+			p := domain.EvoProposal{
+				ID: "refinement-authority-proposal", ProjectID: projectID, FindingID: finding.ID, WorkflowID: env.wf.ID,
+				AssetKind: finding.AssetKind, AssetID: finding.AssetID, CreatedBy: env.user.ID, Status: domain.EvoProposalDrafting,
+				BaseContent: env.agent.Prompt, BaseHash: domain.ContentHash(env.agent.Prompt),
+				CandidateContent: env.agent.Prompt + "\n旧候选。", RefineRound: 1, ExpectedReplays: 2,
+			}
+			must(env.store.PutEvoProposal(p))
+			must(env.store.PutEvoReplay(domain.EvoReplay{ID: "authority-diagnosis", ProposalID: p.ID, ProjectID: projectID,
+				SourceRunID: diagnosis.ID, Group: domain.EvoGroupDiagnosis, Status: "failed", Outcome: domain.EvoOutcomeRegressed}))
+			must(env.store.PutEvoReplay(domain.EvoReplay{ID: "authority-holdout", ProposalID: p.ID, ProjectID: projectID,
+				SourceRunID: holdout.ID, Group: domain.EvoGroupHoldout, Status: "succeeded", Outcome: domain.EvoOutcomeFixed}))
+			queued, found := env.store.EvoProposal(p.ID)
+			if !found || len(queued.Replays) != 2 {
+				t.Fatal("refinement fixture is missing the original replay ledger")
+			}
+
+			const currentTitle = "Newer drafting revision"
+			switch name {
+			case "newer draft before admission":
+				current := queued
+				current.Title = currentTitle
+				must(env.store.PutEvoProposal(current))
+			case "asset shared before admission":
+				must(env.store.ShareAgent(env.agent.ID))
+			}
+			calls := 0
+			setEvoImproveForTest(func(_ context.Context, _ domain.EvoProposal, _, _ string, _ domain.User) (string, error) {
+				calls++
+				if name == "asset shared during model call" {
+					must(env.store.ShareAgent(env.agent.ID))
+				}
+				return `{"title":"Cover the missing test","rationale":"Replay the original failure","content":"原始正文：请完成开发任务并自测。提交前必须运行单元测试。"}`, nil
+			})
+			t.Cleanup(func() { setEvoImproveForTest(nil) })
+
+			env.h.refineProposalJob(queued, queued.Replays)
+			current, found := env.store.EvoProposal(p.ID)
+			if !found {
+				t.Fatal("refinement proposal is missing")
+			}
+			if name == "newer draft before admission" {
+				if calls != 0 || current.Status != domain.EvoProposalDrafting || current.Title != currentTitle || current.Revision != queued.Revision+1 {
+					t.Fatalf("stale queue started or changed a newer draft: calls=%d status=%s title=%q revision=%d", calls, current.Status, current.Title, current.Revision)
+				}
+			} else {
+				wantCalls, wantReason := 0, "共享或平台资产仅供诊断"
+				if name == "asset shared during model call" {
+					wantCalls, wantReason = 1, "反思修正期间资产被修改过"
+				}
+				if calls != wantCalls || current.Status != domain.EvoProposalFailed || !strings.Contains(current.Error, wantReason) {
+					t.Fatalf("shared asset was used by refinement: calls=%d status=%s reason=%q", calls, current.Status, current.Error)
+				}
+				asset, found := env.store.Agent(env.agent.ID)
+				if !found || !asset.Shared || asset.Prompt != env.agent.Prompt {
+					t.Fatal("fixture did not change sharing while preserving the original content")
+				}
+			}
+			if current.ExpectedReplays != 2 || current.CandidateContent != queued.CandidateContent || len(current.Replays) != 2 ||
+				current.Replays[0].ID != queued.Replays[0].ID || current.Replays[1].ID != queued.Replays[1].ID {
+				t.Fatalf("refinement replaced the original replay ledger: status=%s expected=%d replays=%+v", current.Status, current.ExpectedReplays, current.Replays)
+			}
+		})
+	}
+}
+
 func TestEvolutionWaitingReplayKeepsItsGateDuringSourceStorageFailure(t *testing.T) {
 	env := newEvoTestEnv(t)
 	const projectID, proposalID = "evo-p", "evp-waiting-on-source"

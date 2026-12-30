@@ -330,6 +330,10 @@ func TestEvolutionRefinementUsesCurrentSelectedWorkflow(t *testing.T) {
 	check(t, proposal, true)
 	must(selected.DB.Exec("ALTER TABLE workflows RENAME TO temporarily_unavailable_workflows").Error)
 	check(t, proposal, false)
+	proposal, ok := env.store.EvoProposal(proposal.ID)
+	if !ok {
+		t.Fatal("refinement fixture is missing its drafting revision")
+	}
 	h.refineProposalJob(proposal, nil)
 	saved, found := env.store.EvoProposal(proposal.ID)
 	if !found || saved.Status != domain.EvoProposalFailed || saved.RefineRound != 0 ||

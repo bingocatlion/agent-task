@@ -464,7 +464,7 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 		return
 	}
 	current, exists := h.repo.EvoProposal(p.ID)
-	if !exists || current.Status != domain.EvoProposalDrafting {
+	if !exists || current.Status != domain.EvoProposalDrafting || current.Revision != p.Revision {
 		return
 	}
 	p = current
@@ -476,6 +476,10 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 	asset, ok := h.loadAsset(p.AssetKind, p.AssetID)
 	if !ok {
 		h.persistFailedProposal(p, "资产已删除")
+		return
+	}
+	if err := privateEvolutionAsset(asset, p.ProjectID); err != nil {
+		h.persistFailedProposal(p, err.Error())
 		return
 	}
 	if domain.ContentHash(asset.Content) != p.BaseHash {
@@ -627,8 +631,11 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 		h.persistFailedProposal(p, "反思修正未能产出与上轮不同的候选正文："+prevVerdict)
 		return
 	}
-	if latest, ok := h.loadAsset(p.AssetKind, p.AssetID); !ok || domain.ContentHash(latest.Content) != p.BaseHash {
+	if latest, ok := h.loadAsset(p.AssetKind, p.AssetID); !ok || privateEvolutionAsset(latest, p.ProjectID) != nil || domain.ContentHash(latest.Content) != p.BaseHash {
 		h.persistFailedProposal(p, "反思修正期间资产被修改过，请重新生成")
+		return
+	}
+	if current, ok := h.repo.EvoProposal(p.ID); !ok || current.Status != domain.EvoProposalDrafting || current.Revision != p.Revision {
 		return
 	}
 	user, authorized = h.resolveProposalActor(ctx, p, evoAutoAllowSharedKey())
@@ -1043,10 +1050,13 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 			stored, _ := h.repo.EvoProposal(p.ID)
 			return stored
 		}
+		writtenRevision := p.Revision + 1
 		p, _ = h.repo.EvoProposal(p.ID)
 		if launchRefine {
-			replaysCopy := append([]domain.EvoReplay(nil), replays...)
-			go h.refineProposalJob(p, replaysCopy)
+			if p.Status == domain.EvoProposalDrafting && p.Revision == writtenRevision {
+				replaysCopy := append([]domain.EvoReplay(nil), replays...)
+				go h.refineProposalJob(p, replaysCopy)
+			}
 			return p
 		}
 		if p.Status == domain.EvoProposalFailed && (p.Summary.Total > p.Summary.Blocked || p.Summary.AssertionsFailed > 0) {

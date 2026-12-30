@@ -35,6 +35,11 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
           test "$(go env GOVERSION)" = go1.26.12
+          original_aio=$(sysctl -n fs.aio-max-nr)
+          trap 'sudo sysctl -q -w "fs.aio-max-nr=$original_aio"' EXIT
+          if (( original_aio < 262144 )); then
+            sudo sysctl -q -w fs.aio-max-nr=262144
+          fi
           evidence="$RUNNER_TEMP/scylla-fifo-page"
           bash e2e/mantis/execution-scylladb-fifo-page-experiment.sh "$evidence"
           grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"

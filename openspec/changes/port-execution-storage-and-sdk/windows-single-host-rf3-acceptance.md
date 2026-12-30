@@ -26,6 +26,8 @@
 - 使用 `scripts/normalize-mantis-windows-rf3-capacity.py` 收集四轮的容量、结算和独立预热原件。旧 MongoDB 归档可核对 400 个正式 Run 与 24 个预热 Run，留下两轮候选仍超门槛的实测记录。
 - 根据 [Windows RF3 故障恢复证据](windows-rf3-recovery-evidence.md) 收集三个成员各阶段的真实快照。两库旧归档分别核对了 400 个原 Run 和 1 个恢复探针的原生结算。最终候选仍须采集本轮的容量、恢复、授权撤销与资源删除回执。
 
+- 三个数据库容器与执行容器结束后，运行 `scripts/cleanup-mantis-windows-rf3-docker.ps1` 生成清理审计。脚本将本轮的容量、恢复、Runner 正常退出与撤权证据绑定到原 Docker 标识。应用审计计划时按精确标识删除，并复查资源已不存在。归属无法证实的挂载单列，仍需处理后才能关闭清理验收。脚本尚待在 Windows 上实际运行。
+
 ## 当前实测回执
 
 MongoDB 使用 Docker Desktop 的 NVMe 数据盘和三个独立命名卷。认证 TLS 副本集、原发布制品和真实 Runner 已核对。四轮 A/B/B/A 完成 400 项独立派发和 24 项预热。表中的服务端 p95 来自请求处理耗时，客户端往返单独保留。

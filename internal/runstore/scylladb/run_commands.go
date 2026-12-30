@@ -258,7 +258,10 @@ func (r *RunsRepo) readCommandProjectionWithNative(ctx context.Context, address,
 		bindings = append(bindings, &origin)
 	}
 	query := `SELECT ` + columns + ` FROM ` + r.table + ` WHERE command_id = ?`
+	timing := fixedAdmissionStorageTiming(ctx, fixedAdmissionAttachTiming)
+	started := timing.start()
 	err := r.query(ctx, query, address).Consistency(gocql.LocalSerial).Scan(bindings...)
+	timing.record(fixedStorageAttachRead, started)
 	if errors.Is(err, gocql.ErrNotFound) {
 		return runCommand{}, runstore.ErrRunDispatchNotFound
 	}
@@ -656,7 +659,13 @@ func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch
 		}
 	}
 	checkConcurrentCommand = false
+	var timing *fixedAdmissionStorageTimings
+	if !replaceAbandoned {
+		timing = fixedAdmissionStorageTiming(ctx, fixedAdmissionCommandTiming)
+	}
+	started := timing.start()
 	applied, err := r.cas(ctx, query, values...)
+	timing.record(fixedStorageInsertCAS, started)
 	if err != nil {
 		if recovered := r.confirmOperation(ctx, next, err); recovered != nil {
 			return runCommand{}, false, recovered

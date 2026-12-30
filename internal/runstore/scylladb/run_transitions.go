@@ -181,6 +181,7 @@ func (r *RunsRepo) mutateRunContext(ctx context.Context, runID string, leaseOnly
 	}
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
+	timing := fixedAdmissionStorageTiming(ctx, fixedAdmissionAttachTiming)
 	for range 4 {
 		current, err := r.readCommandView(ctx, address, !leaseOnly)
 		if err != nil {
@@ -235,7 +236,9 @@ func (r *RunsRepo) mutateRunContext(ctx context.Context, runID string, leaseOnly
 		if mutation.state != "" {
 			next.state = mutation.state
 		}
+		started := timing.start()
 		applied, err := r.applyRunMutation(ctx, next, current.version, payload, header, admission, leaseOnly, mutation)
+		timing.record(fixedStorageAttachCAS, started)
 		if err != nil {
 			if recovered := r.confirmOperation(ctx, next, err); recovered != nil {
 				return domain.Run{}, recovered

@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -143,5 +145,83 @@ func TestLookPathSkippingIgnoresTheShimDirectory(t *testing.T) {
 	}
 	if _, err := lookPathSkipping("gh", shims, shims); err == nil {
 		t.Fatal("the shim directory alone must not satisfy the lookup")
+	}
+}
+
+func TestGitCLIShimInjectsOnlyTheRequestedHostCredential(t *testing.T) {
+	const host = "git.fixture.test"
+	var lookups atomic.Int32
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lookups.Add(1)
+		var rpc struct {
+			Method string            `json:"method"`
+			Params map[string]string `json:"params"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&rpc); err != nil || rpc.Method != gitCredentialMethod ||
+			rpc.Params["host"] != host || rpc.Params["caller"] != "gh" || rpc.Params["protocol"] != "https" {
+			t.Errorf("unexpected shim credential request: method=%q params=%v err=%v", rpc.Method, rpc.Params, err)
+			http.Error(w, "invalid credential scope", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": gitCredentialReply{Username: "fixture", Password: "scoped-test-token"}})
+	}))
+	t.Cleanup(gateway.Close)
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	t.Setenv(SessionGatewayEnv, gateway.URL)
+	t.Setenv("GH_HOST", "")
+	args := []string{"gh", "--hostname", host, "api", "repos/project/repository"}
+	if code := cliShimMain(nil); code != 2 {
+		t.Fatalf("missing provider exit = %d", code)
+	}
+	if code := cliShimMain(args); code != 127 || lookups.Load() != 0 {
+		t.Fatalf("missing executable exit = %d, credential requests = %d", code, lookups.Load())
+	}
+	executable := filepath.Join(bin, "gh")
+	if err := os.WriteFile(executable, []byte("invalid executable fixture"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code := cliShimMain(args); code != 126 || lookups.Load() != 1 {
+		t.Fatalf("unusable executable exit = %d, credential requests = %d", code, lookups.Load())
+	}
+	// Run through Exec in a child process. The fixture CLI can exercise
+	// argument and token forwarding without receiving any real credentials.
+	script := `#!/bin/sh
+set -eu
+test "$GH_HOST" = git.fixture.test
+test "$GH_ENTERPRISE_TOKEN" = scoped-test-token
+test -z "${GH_TOKEN:-}"
+test "$*" = '--hostname git.fixture.test api repos/project/repository'
+printf '%s\n' scope-ok
+`
+	if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	testBinary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Some Go test binaries are symlinks; preserve their path since the
+	// shim uses the executable's directory to skip its own launcher.
+	cmd := exec.CommandContext(t.Context(), testBinary, "-test.run=^TestGitCLIShimChildProcess$", "--")
+	cmd.Args = append(cmd.Args, args...)
+	cmd.Env = []string{"PATH=" + bin, "HOME=" + t.TempDir(), SessionGatewayEnv + "=" + gateway.URL,
+		"GH_ENTERPRISE_TOKEN=inherited-test-token", "AGENTFLOW_TEST_GIT_CLI_SHIM=1"}
+	output, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(output)) != "scope-ok" || lookups.Load() != 2 {
+		t.Fatalf("scoped CLI invocation failed: output=%q error=%v credential requests=%d", output, err, lookups.Load())
+	}
+}
+
+func TestGitCLIShimChildProcess(t *testing.T) {
+	if os.Getenv("AGENTFLOW_TEST_GIT_CLI_SHIM") != "1" {
+		return
+	}
+	i := slices.Index(os.Args, "--")
+	if i < 0 || i+1 >= len(os.Args) {
+		t.Fatal("expected fixture CLI arguments")
+	}
+	if code := cliShimMain(os.Args[i+1:]); code != 0 {
+		t.Fatalf("fixture CLI failed with %d", code)
 	}
 }

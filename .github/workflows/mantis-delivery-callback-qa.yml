@@ -1,0 +1,80 @@
+name: Mantis relational live delivery callbacks
+on:
+  push:
+    branches: [codex/mantis-relational-delivery-callback-17de8932-qa]
+permissions:
+  contents: read
+jobs:
+  delivery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CANDIDATE: 17de8932e533a1168d46f9c41d5b1ed080a8a422
+      PREDECESSOR: 18a156e1a85997215e98b01dd16c0e766b233824
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 17de8932e533a1168d46f9c41d5b1ed080a8a422
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify selected issue and late delivery results on SQLite
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/delivery"
+          mkdir -m 700 "$evidence"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = "$PREDECESSOR"
+          {
+            printf '%s\n%s\n' "$CANDIDATE" "$PREDECESSOR"
+            go version
+          } >"$evidence/provenance.txt"
+          finalize() {
+            status=$?
+            (cd "$evidence"; sha256sum ./*.jsonl ./*.txt ./*.cover >SHA256SUMS) || true
+            exit "$status"
+          }
+          trap finalize EXIT
+          focus='^Test.*(Delivery|Deliveries|MR)'
+          if ! go test -mod=readonly -p=2 ./internal/repo -count=1 -timeout=6m -json -run "$focus" \
+             -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$evidence/candidate.cover" >"$evidence/candidate.jsonl"; then
+            jq -rc 'select(.Action=="output" and (.Output|test("test.go:|build failed")))|.Output' "$evidence/candidate.jsonl"
+            exit 1
+          fi
+          file=internal/repo/delivery.go
+          git show "$PREDECESSOR:$file" >"$file"
+          if go test -mod=readonly -p=2 ./internal/repo -count=1 -timeout=4m -json \
+             -run '^TestDeliveryCallback(KeepsReopenUntilNewerSOPResult|RollsBackLinkedMR)$' >"$evidence/predecessor.jsonl"; then
+            exit 1
+          fi
+          git restore -- "$file"
+          python3 - "$evidence" <<'PY'
+          import collections, json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          def events(arm):
+              return [json.loads(line) for line in (root / (arm + ".jsonl")).read_text().splitlines()]
+          checks = {
+              "TestDeliveryCallbackKeepsReopenUntilNewerSOPResult": "old SOP result closed a manually reopened issue",
+              "TestDeliveryCallbackRollsBackLinkedMR/poll": "failed live delivery left a linked MR",
+              "TestDeliveryCallbackRollsBackLinkedMR/sop": "failed live delivery left a linked MR",
+          }
+          candidate = events("candidate")
+          passed = collections.Counter(row["Test"] for row in candidate if row["Action"] == "pass" and row.get("Test"))
+          assert all(passed[test] == 1 for test in checks)
+          assert not any(row["Action"] == "fail" for row in candidate)
+          baseline = events("predecessor")
+          failed = {row["Test"] for row in baseline if row["Action"] == "fail" and row.get("Test")}
+          assert set(checks) <= failed, failed
+          for case, marker in checks.items():
+              assert any(row.get("Test") == case and marker in row.get("Output", "") for row in baseline), case
+          print(json.dumps({"delivery_pass_events": len(passed), "verified_reproductions": sorted(checks)}))
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-relational-delivery-callback
+          path: ${{ runner.temp }}/delivery/
+          if-no-files-found: error
+          retention-days: 14

@@ -112,7 +112,7 @@ ScyllaDB 候选 `2c50d429` 在普通目录派发时复用同一请求已确认�
 
 MongoDB `38e8f2ad` 在真实 TLS RF3、并发 20 的 40 项短测中，新派发服务端 p95/p99 为 183.608/186.165 ms。同键重放为 38.300/38.701 ms。目标预检 p95 从上一轮的 17.251 降至 13.491 ms，整体新建仍高于 100 ms。排队 p95 为 87.367 ms，事务为 41.626 ms，本轮无重试记录。40 项由原 Runner 结算，凭证撤销和测试容器停止已核对。
 
-ScyllaDB 普通派发候选 `2c50d429` 已通过真实存储与 HTTP 验证，精确 Linux 构建成功。新候选 `1182fcce` 纳入同一沙箱的读取合并，新批次仍读取最新沙箱，逐请求校验可见性。真实 ScyllaDB 仓储和 HTTP 已验证撤销共享、保留名称迁移及版本复核。同提交 Linux 制品已独立核对归档与 ELF 摘要。Windows 诊断在启动前遇到 SSH 会话断开，恢复连接后继续使用这个制品。 [普通派发专项](https://github.com/bingocatlion/agent-task/actions/runs/52763640369) · [集成 CI](https://github.com/bingocatlion/agent-task/actions/runs/52764833113)
+ScyllaDB 普通派发候选 `2c50d429` 已通过真实存储与 HTTP 验证，精确 Linux 构建成功。新候选 `1182fcce` 纳入同一沙箱的读取合并，新批次仍读取最新沙箱，逐请求校验可见性。真实 ScyllaDB 仓储和 HTTP 已验证撤销共享、保留名称迁移及版本复核。同提交 Linux 制品已独立核对归档与 ELF 摘要。SSH 恢复后使用这个制品完成 Windows 短测，实测见下文。 [普通派发专项](https://github.com/bingocatlion/agent-task/actions/runs/52763640369) · [集成 CI](https://github.com/bingocatlion/agent-task/actions/runs/52764833113)
 
 MongoDB 8.0.32 的认证副本集探针使用 `mantis_execution` 的 `readWrite` 账号。四集合有序批写在多数派事务提交后可见。跨库写入返回权限错误 13。第三项出现重复键时返回索引 2 和错误码 11000，事务全部回滚，夹具已清理。该探针已验证四集合批写的权限与回滚，容量收益待测。 [认证真库探针](https://github.com/bingocatlion/agent-task/actions/runs/52771330598)
 
@@ -125,3 +125,5 @@ MongoDB `46cdf003` 将兼容的新建派发批次合并为一条跨四集合的�
 MongoDB `ca5a9734` 在启用跨集合批写的空闲派发队列上，将首批收集限制在 2.5 ms。批宽为 8。满批、首个不兼容请求或窗口内的截止时间会结束收集。后续积压批次直接处理。15 项顶层回归与 6 项新收集场景通过，已核对原生真库、源码和清理结果。 [首批收集专项](https://github.com/bingocatlion/agent-task/actions/runs/52778122143)
 
 该候选的 Linux amd64 压缩包和两份 ELF 已独立核对精确源码版本、摘要与未插桩构建。同提交 Platform 的 105 个作业全部通过。原始覆盖归档独立复算为 84.8338%（146,547 / 172,746），通过 84.8% 门槛。Windows 容量复测等待恢复 SSH。 [Linux 制品构建](https://github.com/bingocatlion/agent-task/actions/runs/52779256864) · [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52785521220)
+
+ScyllaDB `1182fcce` 已在 Windows H 盘的三容器 TLS RF3 上完成并发 20 的短测。新派发服务端 p95/p99 从 408.189/408.698 ms 降至 269.546/273.286 ms，仍高于 150/200 ms 门槛。同键重放 p95/p99 为 70.196/71.422 ms。新派发入队等待 p95 为 82.123 ms，目标预检 p95 为 58.987 ms。20 项按原 Run 和派发键由真实 Runner 结算，Runner 正常退出并撤销凭证。

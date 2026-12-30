@@ -898,7 +898,8 @@ jobs:
           grep -Fxq 'isolated MySQL family authority fixture removed' "$mysql_adapter/fixture-cleanup.txt"
           test -s "$mysql_adapter/native-userns-before.txt"
           cmp -s "$mysql_adapter/native-userns-before.txt" "$mysql_adapter/native-userns-after.txt"
-          if ! jq -e --arg source "$GITHUB_SHA" --arg profile "$mysql_profile_sha" --arg migration "$mysql_migration_sha" '
+          mysql_cases=$(jq -Rsc 'split("\n") | map(select(length > 0)) | sort' scripts/mysql-adapter-coverage-cases.txt)
+          if ! jq -e --arg source "$GITHUB_SHA" --arg profile "$mysql_profile_sha" --arg migration "$mysql_migration_sha" --argjson cases "$mysql_cases" '
             .status == "passed" and .source_commit == $source and .coverage_sha256 == $profile and
             .schema_migration_sha256 == $migration and .mysql_version == "8.4.13" and
             .independent_admission_schemas == 5 and .isolated_notification_claim_schema and .isolated_stage_g_schema and
@@ -935,7 +936,7 @@ jobs:
               engine: ["TestMySQLExecutionCredentialsRespectSelectedAccountAuthority", "TestMySQLLoopRetroUsesSelectedExecutionStorage",
                 "TestMySQLRunControlsUseSelectedWorkflowCatalog", "TestMySQLRunRelationsUseSelectedExecutionStores"]
             } and
-            (.cases | length == 49 and (unique | length == 49) and contains([
+            .cases == $cases and (.cases | contains([
               "TestBotBindingMySQLConcurrentConfirmation",
               "TestBotInteractionMySQLLeaseCompetition",
               "TestDBNowUSMatchesWallClockOnMySQL",

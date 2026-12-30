@@ -12,56 +12,6 @@ jobs:
     env:
       CANDIDATE: ${{ github.sha }}
       MYSQL_IMAGE: mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
-      TEST_PLAN: |
-        TestMySQLReadsObserveExternalChangesWithoutReload
-        TestMySQLMCPFilesRoundTrip
-        TestMySQLGitSSHCredentialLifecycle
-        TestMySQLPlatformRunAdmissionConcurrentAcrossStores
-        TestMySQLProjectRunAdmissionStartedOutcomesAndFIFO
-        TestMySQLAdmissionBucketsDoNotBlockEachOther
-        TestMySQLConversationWorkspacesDoNotHoldSOPSlots
-        TestMySQLAutoAssignAdmissionConcurrentAcrossTargets
-        TestMySQLRunnerTaskCompletionScrubsCredentials
-        TestMySQLRunnerTaskWithLargeSkillFileIsListedAndClaimed
-        TestMySQLRunnerTaskClaimWithLargePayload
-        TestMySQLRunnerSharingPreservesGrantsAndClearsRevokedDefaults
-        TestMySQLSharedConversationSerialClaimAndReceiptCAS
-        TestMySQLNativeApprovalsShareGenerationControlState
-        TestMySQLAssistantParticipantProjectionReadOnly
-        TestMySQLHeartbeatAgeIsMeasuredOnTheDatabaseClock
-        TestMySQLConcurrentSOPsCannotClaimSameConversationWorkspace
-        TestMySQLConversationSandboxSelectionSerializesWithGeneration
-        TestMySQLConversationWorkspaceMigrationIsScopedAndIdempotent
-        TestMySQLDeliveryRecoveryCommit
-        TestMySQLWorkspaceCheckpointChunks
-        TestMySQLWorkspaceCheckpointSharedBackoff
-        TestMySQLWorkspaceCheckpointPublishCommitError
-        TestMySQLAbandonedLeaseAgeIsMeasuredOnTheDatabaseClock
-        TestMySQLLeaseJustTakenByAHolderWithASlowClockIsKept
-        TestMySQLConcurrentWorkflowPublish
-        TestMySQLNotificationConcurrentClaims
-        TestMySQLNotificationRetryReceiptSerializes
-        TestMySQLHubNoticeReplayReadsCommittedReceiptWhileBotConfigIsLocked
-        TestMySQLBotRetentionPurge
-        TestMySQLScheduledAINotificationTransaction
-        TestMySQLPushTrialReservation
-        TestMySQLPushTrialSettlement
-        TestMySQLWeComTrialReceipt
-        TestMySQLReservedSandboxIDUsesCatalogCollation
-        TestAnalyticsPublicPricesMySQL
-        TestBotBindingMySQLConcurrentConfirmation
-        TestBotInteractionMySQLLeaseCompetition
-        TestDBNowUSMatchesWallClockOnMySQL
-        TestEvolutionQueueMySQLConcurrentAdmission
-        TestMySQLChatOriginsAndClarifySessions
-        TestMySQLConcurrentRunEvalStartsKeepOne
-        TestMySQLConcurrentSavesKeepOneReceiver
-        TestMySQLDeleteRacesSendResultWithoutDeadlock
-        TestMySQLNotificationTargetReceipt
-        TestMySQLRunnerLoginCatalogSurvivesReregistration
-        TestMySQLStageGPushAndDrafts
-        TestMySQLUserOwnershipRelations
-        TestStore_UserMySQL
       APP_REPOSITORY_PLAN: |
         TestAnalyticsMultiRepositoryMRCounts
         TestAssistantMessageSendPreference
@@ -225,7 +175,8 @@ jobs:
               -run "$pattern" -covermode=set -coverpkg=agentflow/internal/... \
               -coverprofile="$output/$shard.cover" >"$output/$shard.jsonl" || status=$?
           }
-          main_pattern=$(printf '%s' "$TEST_PLAN" | grep -Ev "$global_queue" | paste -sd '|')
+          test_plan=$(cat scripts/mysql-adapter-coverage-cases.txt)
+          main_pattern=$(printf '%s' "$test_plan" | grep -Ev "$global_queue" | paste -sd '|')
           run_contracts shared "^($main_pattern)$"
           shard=0
           while read -r test_name; do
@@ -234,7 +185,7 @@ jobs:
             create_fixture_schema "$schema"
             set_fixture_dsn "$schema"
             run_contracts "queue-$shard" "^$test_name$"
-          done < <(printf '%s' "$TEST_PLAN" | grep -E "$global_queue")
+          done < <(printf '%s' "$test_plan" | grep -E "$global_queue")
           test "$shard" = 7
 
           # Keep the application fixtures independent from global admission,
@@ -334,7 +285,9 @@ jobs:
           import sys
 
           root = Path(sys.argv[1])
-          expected = set(os.environ["TEST_PLAN"].split())
+          test_plan = Path("scripts/mysql-adapter-coverage-cases.txt").read_text().splitlines()
+          expected = set(test_plan)
+          assert "" not in expected and len(test_plan) == len(expected)
           actions = {case: Counter() for case in expected}
           package = Counter()
           skipped = set()

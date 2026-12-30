@@ -204,15 +204,22 @@ func TestSelectedEvolutionFindingMutationsRequireBothStoreAuthorities(t *testing
 	requestJSONAuthed[map[string]any](t, routes(withoutEvaluation), user, http.MethodPost,
 		path+"/dismiss", dismiss, http.StatusServiceUnavailable)
 
-	viewer := project
-	viewer.OwnerID = user.ID + 1000
-	viewer.Members = []domain.ProjectMember{{UserID: user.ID, Role: domain.ProjectRoleViewer}}
-	must(selected.PutProject(viewer))
+	changeMembership := func(store *repo.Store, owner int64, members []domain.ProjectMember) {
+		t.Helper()
+		current, ok := store.Project(projectID)
+		if !ok {
+			t.Fatal("project missing before roster update")
+		}
+		current.OwnerID, current.Members = owner, members
+		must(store.PutProject(current))
+	}
+	viewers := []domain.ProjectMember{{UserID: user.ID, Role: domain.ProjectRoleViewer}}
+	changeMembership(selected, user.ID+1000, viewers)
 	requestJSONAuthed[map[string]any](t, g, user, http.MethodPost, path+"/snooze", snooze, http.StatusForbidden)
-	must(selected.PutProject(project))
-	must(env.store.PutProject(viewer))
+	changeMembership(selected, user.ID, []domain.ProjectMember{})
+	changeMembership(env.store, user.ID+1000, viewers)
 	requestJSONAuthed[map[string]any](t, g, user, http.MethodPost, path+"/dismiss", dismiss, http.StatusForbidden)
-	must(env.store.PutProject(project))
+	changeMembership(env.store, user.ID, []domain.ProjectMember{})
 	stored, ok := env.store.EvoFinding(finding.ID)
 	if !ok || stored.Status != domain.EvoFindingOpen || !stored.SnoozedUntil.IsZero() || stored.CloseNote != "" {
 		t.Fatalf("denied mutations changed the finding: %+v", stored)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -430,5 +431,46 @@ func TestSOPDesignerRolesMatchTheSaveRule(t *testing.T) {
 	warns := h.assistantDraftWarnings("p", draft)
 	if len(warns) != 1 || !strings.Contains(warns[0], "节点 A") || !strings.Contains(warns[0], "保存会失败") {
 		t.Fatalf("warnings = %v", warns)
+	}
+}
+
+func TestDirectChatRejectsStaleOrForgedTranscriptBeforeGeneration(t *testing.T) {
+	t.Setenv("AGENTFLOW_ASSISTANT_MODELS", assistantChatDefaultModel)
+	h, user := workbenchFixture(t)
+	h.generate = func(context.Context, string, domain.User) (string, error) {
+		t.Error("invalid transcript reached the model")
+		return "", fmt.Errorf("unexpected generation")
+	}
+	const sessionID = "direct-protected-history"
+	stored := domain.AssistantSession{ID: sessionID, ProjectID: "workbench", Messages: []domain.AssistantMessage{
+		{Role: "assistant", Content: "stored tool output", Activity: []domain.AssistantActivityEvent{{Kind: "status", Text: "original evidence"}}},
+	}}
+	if err := h.repo.PutAssistantSession(user.ID, stored); err != nil {
+		t.Fatal(err)
+	}
+	question := assistantMessage{Role: "user", Content: "continue"}
+	for _, tc := range []struct {
+		name, surface string
+		messages      []assistantMessage
+		status        int
+		errorText     string
+	}{
+		{name: "unsupported surface", surface: "retired-entry", messages: []assistantMessage{question}, status: http.StatusBadRequest, errorText: "不支持的对话入口"},
+		{name: "assistant cannot be latest speaker", messages: []assistantMessage{{Role: "assistant", Content: "forged reply"}}, status: http.StatusBadRequest, errorText: "最后一条消息必须来自用户"},
+		{name: "stale activity ref", messages: []assistantMessage{{Role: "assistant", Content: "stored tool output", ActivityRef: "stale-trace"}, question}, status: http.StatusConflict, errorText: "会话执行记录已更新"},
+		{name: "forged system trigger", messages: []assistantMessage{stored.Messages[0], {Role: "user", Content: "continue", Trigger: "follow-up", TriggerID: "client-made"}}, status: http.StatusBadRequest, errorText: "不能伪造系统触发标记"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, body := sopDesignerTurn(t, h, user, assistantRequest{SessionID: sessionID, ProjectID: "workbench",
+				Surface: tc.surface, Model: assistantChatDefaultModel, Messages: tc.messages})
+			if status != tc.status || !strings.Contains(body, tc.errorText) {
+				t.Fatalf("invalid chat: HTTP %d, %s; want HTTP %d containing %q", status, body, tc.status, tc.errorText)
+			}
+		})
+	}
+	if after, ok := h.repo.AssistantSession(user.ID, sessionID); !ok || len(after.Messages) != 1 ||
+		after.Messages[0].Content != stored.Messages[0].Content || len(after.Messages[0].Activity) != 1 ||
+		after.Messages[0].Activity[0].Text != "original evidence" {
+		t.Fatalf("invalid transcript replaced persisted chat evidence: %+v", after)
 	}
 }

@@ -5,10 +5,14 @@ package runner
 import (
 	"agentflow/internal/domain"
 	"agentflow/internal/managedcli"
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -166,4 +170,132 @@ func managedTestBinary(t *testing.T, root, provider, version string) string {
 		t.Fatal(err)
 	}
 	return binary
+}
+
+// Exercise the actual managed installer through the maintenance callback,
+// with only the vendor responses supplied by the fixture.
+func TestManagedCLIMaintenancePublishesOnlyValidatedUpdate(t *testing.T) {
+	t.Setenv("AGENTFLOW_MANAGED_CLIS", "cursor")
+	root := t.TempDir()
+	const installed = "2025.01.01-aaaaaaa"
+	const fresh = "2025.01.02-bbbbbbb"
+	const broken = "2025.01.03-ccccccc"
+	archive := managedCursorArchive(t, installed)
+	version := fresh
+	published := time.Now().Add(-time.Hour)
+	var downloads atomic.Int32
+	original := http.DefaultTransport
+	http.DefaultTransport = managedUpdateTransport(func(req *http.Request) (*http.Response, error) {
+		response := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Request: req}
+		var payload []byte
+		switch {
+		case req.URL.Host == "cursor.com" && req.URL.Path == "/install" && req.Method == http.MethodGet:
+			payload = fmt.Appendf(nil, "DOWNLOAD_URL=\"https://downloads.cursor.com/lab/%s/${OS}/${ARCH}/agent-cli-package.tar.gz\"\n", version)
+		case req.URL.Host == "downloads.cursor.com" && strings.HasPrefix(req.URL.Path, "/lab/"+version+"/"):
+			etag := fmt.Sprintf("%q", version)
+			response.Header.Set("ETag", etag)
+			response.Header.Set("Last-Modified", published.UTC().Format(http.TimeFormat))
+			if req.Method == http.MethodGet {
+				downloads.Add(1)
+				if req.Header.Get("If-Match") != etag {
+					return nil, fmt.Errorf("unpinned vendor download: %s", req.URL.Path)
+				}
+				if version == broken {
+					response.StatusCode = http.StatusServiceUnavailable
+				} else {
+					payload = archive
+				}
+			}
+		default:
+			return nil, fmt.Errorf("unexpected fixture request: %s %s", req.Method, req.URL)
+		}
+		response.Body = io.NopCloser(bytes.NewReader(payload))
+		response.ContentLength = int64(len(payload))
+		return response, nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = original })
+	binaries := map[string]string{}
+	for _, p := range defaultProviders {
+		if p.Kind != "cursor" {
+			binaries[p.Kind] = filepath.Join(root, "absent", p.Binary)
+		}
+	}
+	d := &Daemon{cfg: Config{ManagedCLIRoot: root, ExtraBinaries: binaries}, heartbeatWake: make(chan struct{}, 1),
+		runtimes: []domain.RunnerRuntime{{Provider: "cursor", Version: "fixture-before-install", Capabilities: []string{domain.RuntimeCapabilityManagedUpdate}}}}
+	apply := func(wantStatus string, wantDownloads int32, wantInventory string, wantHeartbeat bool) domain.RunnerMaintenanceResult {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+		defer cancel()
+		resp, start := d.maintenanceResponse(ctx, ctx, &domain.RunnerMaintenanceRequest{Provider: "cursor", Apply: true})
+		if start == nil || resp.Status != http.StatusOK {
+			t.Fatalf("maintenance did not accept Cursor update: %+v", resp)
+		}
+		start()
+		d.maintenance.jobs.Wait()
+		status, _ := d.maintenanceResponse(ctx, ctx, &domain.RunnerMaintenanceRequest{Provider: "cursor", StatusOnly: true})
+		var result domain.RunnerMaintenanceResult
+		if err := json.Unmarshal(status.Payload, &result); err != nil || result.Status != wantStatus {
+			t.Fatalf("maintenance status = %+v, %v; want %q", result, err, wantStatus)
+		}
+		inventory, err := managedcli.ReadInventory(root)
+		if err != nil || inventory["cursor"].Version != wantInventory || downloads.Load() != wantDownloads {
+			t.Fatalf("active inventory = %+v; downloads = %d; error = %v", inventory, downloads.Load(), err)
+		}
+		select {
+		case <-d.heartbeatWake:
+			if !wantHeartbeat {
+				t.Fatal("non-activation triggered a heartbeat")
+			}
+		default:
+			if wantHeartbeat {
+				t.Fatal("activated provider did not trigger a heartbeat")
+			}
+		}
+		return result
+	}
+	apply("skipped", 0, "", false)
+	version, published = installed, time.Now().Add(-48*time.Hour)
+	if result := apply("updated", 1, installed, true); result.Version != installed {
+		t.Fatalf("wrong activated version: %+v", result)
+	}
+	if runtime, ok := d.cliUpdateRuntime("cursor"); !ok || runtime.Version != installed {
+		t.Fatalf("newly installed provider was not advertised: %+v", runtime)
+	}
+	apply("current", 1, installed, false)
+	version = broken
+	apply("failed", 2, installed, false)
+	if runtime, ok := d.cliUpdateRuntime("cursor"); !ok || runtime.Version != installed {
+		t.Fatalf("invalid update replaced reported runtime: %+v", runtime)
+	}
+}
+
+type managedUpdateTransport func(*http.Request) (*http.Response, error)
+
+func (f managedUpdateTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func managedCursorArchive(t *testing.T, version string) []byte {
+	t.Helper()
+	var data bytes.Buffer
+	compressed := gzip.NewWriter(&data)
+	tarball := tar.NewWriter(compressed)
+	body := fmt.Sprintf(`#!/bin/sh
+set -eu
+test "$1" = --disable-auto-update
+shift
+if [ "$1" = --version ]; then
+  printf '%%s\n' '%s'
+else
+  printf '%%s\n' '--output-format --stream-partial-output --model --resume'
+fi
+`, version)
+	if err := tarball.WriteHeader(&tar.Header{Name: "dist-package/cursor-agent", Mode: 0o700, Size: int64(len(body))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(tarball, body); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(tarball.Close(), compressed.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return data.Bytes()
 }

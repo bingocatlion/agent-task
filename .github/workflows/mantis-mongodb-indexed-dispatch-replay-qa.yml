@@ -1,0 +1,38 @@
+name: MongoDB indexed dispatch replay regression
+on:
+  push:
+    branches: [codex/mantis-mongodb-indexed-dispatch-replay-qa]
+permissions:
+  contents: read
+jobs:
+  indexed-replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_COMMIT: 9a6ff3cad8cd04a159fe746d81562925b6ada9e6
+      SOURCE_TREE: 429dca0db7021527c70b158689e8ef3da79b730b
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify same-snapshot lookup, replay and admission against the pinned replica fixture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOVERSION)" = go1.26.12
+          evidence="$RUNNER_TEMP/mongodb-indexed-replay"
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" fixed-dispatch
+          grep -Fxq "$SOURCE_COMMIT" "$evidence/provenance.txt"
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.passed and (.passed_tests|index("TestMongoExecutionIndexedDispatchReplay")!=null and index("TestMongoExecutionDispatch")!=null)' "$evidence/test-summary.json" >/dev/null
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongodb-indexed-dispatch-verdict
+          path: ${{ runner.temp }}/mongodb-indexed-replay/
+          if-no-files-found: error

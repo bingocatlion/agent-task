@@ -3,10 +3,16 @@
 set -euo pipefail
 umask 077
 
-if [[ $# != 1 ]]; then
-  printf 'usage: %s evidence-directory\n' "${0##*/}" >&2
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+  printf 'usage: %s evidence-directory [pages|receipts]\n' "${0##*/}" >&2
   exit 2
 fi
+mode=${2:-pages}
+case "$mode" in
+  pages) tests=(TestScyllaExecutionFixedAdmissionFIFOPageExperimentRF3) ;;
+  receipts) tests=(TestScyllaExecutionFixedAdmissionCASReceiptClockRF3 TestScyllaExecutionFixedAdmissionIndependentAttachProofRF3) ;;
+  *) printf 'Unknown RF3 experiment mode.\n' >&2; exit 2 ;;
+esac
 mkdir -p "$1"
 evidence=$(cd "$1" && pwd -P)
 if [[ -n $(ls -Aq -- "$evidence") ]]; then
@@ -113,12 +119,21 @@ fi
 export MANTIS_EXECUTION_TEST_SCYLLADB_HOST=127.0.0.1
 export MANTIS_EXECUTION_TEST_SCYLLADB_PORT=${BASH_REMATCH[1]}
 export MANTIS_EXECUTION_TEST_SCYLLADB_DATACENTER=datacenter1
-test_name=TestScyllaExecutionFixedAdmissionFIFOPageExperimentRF3
-go test -mod=readonly -p=2 -count=1 -timeout=5m -json ./internal/runstore/scylladb -run "^$test_name$" \
+pattern=$(IFS='|'; printf '%s' "${tests[*]}")
+go test -mod=readonly -p=2 -count=1 -timeout=7m -json ./internal/runstore/scylladb -run "^($pattern)$" \
   > "$evidence/test.jsonl" 2> "$evidence/test.stderr.log"
-jq -se --arg test "$test_name" 'any(.[]; .Test == $test and .Action == "pass")' "$evidence/test.jsonl" > /dev/null
-jq -r 'select(.Action == "output" and (.Output | contains("rf3 fifo experiment arm="))) | .Output | rtrimstr("\n")' \
-  "$evidence/test.jsonl" | tee "$evidence/turns.txt"
-[[ $(wc -l < "$evidence/turns.txt") == 5 ]]
+for test_name in "${tests[@]}"; do
+  jq -se --arg test "$test_name" 'any(.[]; .Test == $test and .Action == "pass")' "$evidence/test.jsonl" > /dev/null
+done
+if [[ $mode == pages ]]; then
+  jq -r 'select(.Action == "output" and (.Output | contains("rf3 fifo experiment arm="))) | .Output | rtrimstr("\n")' \
+    "$evidence/test.jsonl" | tee "$evidence/turns.txt"
+  [[ $(wc -l < "$evidence/turns.txt") == 5 ]]
+else
+  jq -r 'select(.Action == "output" and (.Output | test("attach-cas-clock arm=|attach-proof phase="))) | .Output | rtrimstr("\n")' \
+    "$evidence/test.jsonl" | tee "$evidence/receipts.txt"
+  [[ $(awk '/exact_committed_clock_returned=/ { count++ } END { print count+0 }' "$evidence/receipts.txt") == 6 ]]
+  [[ $(awk '/queue_proofs_equal=true/ { count++ } END { print count+0 }' "$evidence/receipts.txt") == 3 ]]
+fi
 docker_local 10s exec "${nodes[0]}" nodetool status > "$evidence/ring-after.txt"
 [[ $(awk '$1 == "UN" { count++ } END { print count+0 }' "$evidence/ring-after.txt") == 3 ]]

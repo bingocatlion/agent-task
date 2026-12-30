@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +19,83 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
+
+func TestMongoRunnerTaskEmptyClaimSkipsFenceAndPositiveProbeRechecksRevocation(t *testing.T) {
+	var probes, fences, commits atomic.Int32
+	var pause atomic.Bool
+	atFence, resume := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
+	monitor := &event.CommandMonitor{Started: func(ctx context.Context, cmd *event.CommandStartedEvent) {
+		switch {
+		case cmd.CommandName == "find" && cmd.Command.Lookup("find").StringValue() == runnerTasks:
+			concern, _ := cmd.Command.Lookup("readConcern").DocumentOK()
+			if level, _ := concern.Lookup("level").StringValueOK(); level == "majority" {
+				probes.Add(1)
+			}
+		case cmd.CommandName == "findAndModify" && cmd.Command.Lookup("findAndModify").StringValue() == runnerRegistryEntries:
+			fences.Add(1)
+			if pause.CompareAndSwap(true, false) {
+				close(atFence)
+				select {
+				case <-resume:
+				case <-ctx.Done():
+				}
+			}
+		case cmd.CommandName == "commitTransaction":
+			commits.Add(1)
+		}
+	}}
+	ctx, store, db := newMongoRunnerTaskFixture(t, monitor)
+	peer, err := OpenRunnersRepo(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const runnerID, taskID = "claim-probe-runner", "claim-probe-unbound"
+	const owner int64 = 73
+	runner := registerMongoTeamRunner(t, store, runnerID, owner, domain.RunnerVersionArtifactTransfer)
+	now := time.Now().UTC()
+	mustPutMongoRunnerTask(t, store, domain.RunnerTask{ID: "claim-probe-other-provider", Provider: "claude-code"})
+	beforeProbe, beforeFence, beforeCommit := probes.Load(), fences.Load(), commits.Load()
+	if task, found, err := store.ClaimRunnerTask(runnerID, []string{"codex"}, now, time.Minute, true); err != nil || found || task.ID != "" {
+		t.Fatalf("empty eligible queue: task=%q found=%t err=%v", task.ID, found, err)
+	}
+	if probes.Load() != beforeProbe+1 || fences.Load() != beforeFence || commits.Load() != beforeCommit {
+		t.Fatal("empty claim must perform one majority read and skip the Runner fence and commit")
+	}
+
+	mustPutMongoRunnerTask(t, store, domain.RunnerTask{ID: taskID, Provider: "codex"})
+	beforeProbe = probes.Load()
+	type result struct {
+		task  domain.RunnerTask
+		found bool
+		err   error
+	}
+	done := make(chan result, 1)
+	pause.Store(true)
+	go func() {
+		task, found, err := store.ClaimRunnerTask(runnerID, []string{"codex"}, now, time.Minute, true)
+		done <- result{task: task, found: found, err: err}
+	}()
+	waitForFixedDispatchResult(t, atFence)
+	if probes.Load() != beforeProbe+1 {
+		t.Fatal("claim did not reach the Runner fence after its positive probe")
+	}
+	if err := peer.DeregisterRunner(runnerID, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := peer.RunnerSessionByHash(runner.SessionTokenHash); found {
+		t.Fatal("Runner session remained valid after revocation")
+	}
+	release()
+	if outcome := waitForFixedDispatchResult(t, done); outcome.err != nil || outcome.found || outcome.task.ID != "" {
+		t.Fatalf("positive advisory read let revoked Runner claim: %+v", outcome)
+	}
+	if task, found := peer.RunnerTaskControl(taskID); !found || task.Status != domain.RunnerTaskQueued || task.Attempt != 0 {
+		t.Fatalf("revoked claim changed the queued task: status=%q attempt=%d found=%t", task.Status, task.Attempt, found)
+	}
+	mustClaimMongoRunnerTask(t, peer, "claim-probe-other-runner", "codex", taskID, now)
+}
 
 func TestMongoRunnerTaskClaimsAreExclusiveAndFIFO(t *testing.T) {
 	ctx, store, db := newMongoRunnerTaskFixture(t, nil)

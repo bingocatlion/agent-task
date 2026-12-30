@@ -50,8 +50,12 @@ func (r *RunnersRepo) RunnerTaskAvailable(runnerID string, providers []string, a
 	if revoked, err := r.runnerRevoked(ctx, runnerID); revoked || err != nil {
 		return false, err
 	}
+	return r.queuedRunnerTaskAvailable(ctx, queuedRunnerFilter(runnerID, allowed, allowReclaimed))
+}
+
+func (r *RunnersRepo) queuedRunnerTaskAvailable(ctx context.Context, filter bson.D) (bool, error) {
 	opts := options.FindOne().SetProjection(bson.D{{Key: "_id", Value: 1}})
-	err := r.db.Collection(runnerTasks).FindOne(ctx, queuedRunnerFilter(runnerID, allowed, allowReclaimed), opts).Err()
+	err := r.db.Collection(runnerTasks).FindOne(ctx, filter, opts).Err()
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return false, nil
 	}
@@ -68,13 +72,21 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 		return domain.RunnerTask{}, false, nil
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
+	defer cancel()
+	filter := queuedRunnerFilter(runnerID, allowed, allowReclaimed)
+	// An empty poll need not write the Runner fence. A positive read is
+	// advisory: select from a fresh transaction after fencing revocation.
+	if available, err := r.queuedRunnerTaskAvailable(ctx, filter); err != nil || !available {
+		return domain.RunnerTask{}, false, err
+	}
+
 	// Select and update the oldest eligible header atomically on the
 	// primary. Fetch the body under the same transaction.
-	task, err := transaction(context.Background(), r.db.Client(), func(ctx context.Context) (domain.RunnerTask, error) {
+	task, err := transaction(ctx, r.db.Client(), func(ctx context.Context) (domain.RunnerTask, error) {
 		if revoked, err := r.lockRunnerForQueue(ctx, runnerID); revoked || err != nil {
 			return domain.RunnerTask{}, err
 		}
-		filter := queuedRunnerFilter(runnerID, allowed, allowReclaimed)
 		update := bson.D{
 			{Key: "$set", Value: bson.D{
 				{Key: "status", Value: domain.RunnerTaskLeased}, {Key: "lease_owner", Value: runnerID},

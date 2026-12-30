@@ -104,3 +104,5 @@ ScyllaDB 普通派发候选 `2c50d429` 已通过真实存储与 HTTP 验证，�
 MongoDB 8.0.32 的认证副本集探针使用 `mantis_execution` 的 `readWrite` 账号。四集合有序批写在多数派事务提交后可见。跨库写入返回权限错误 13。第三项出现重复键时返回索引 2 和错误码 11000，事务全部回滚，夹具已清理。该探针已验证四集合批写的权限与回滚，容量收益待测。 [认证真库探针](https://github.com/bingocatlion/agent-task/actions/runs/52771330598)
 
 ScyllaDB 下一轮诊断通过现有可选计时记录拆分命令索引、条件插入、绑定前读取、绑定条件更新和索引清理。18 项压测解析测试和 8 项真实 ScyllaDB 仓储测试通过，已核对源码与夹具清理。 [计时专项](https://github.com/bingocatlion/agent-task/actions/runs/52771208594)
+
+MongoDB `46cdf003` 将兼容的新建派发批次合并为一条跨四集合的有序批写。批写在 MongoDB 8.0 上仍逐项校验 Runner 权限和数据库时间，等原多数派事务提交后才返回成功。14 项顶层回归和 4 项故障子场景通过，核对能力回退、权限拒绝、瞬时失败、提交回执丢失和派生键冲突回滚。真库夹具已清理，Linux amd64 归档与两份 ELF 摘要也已核对。整仓 Platform 在跑，Windows 容量复测等待恢复 SSH。 [真库专项与制品](https://github.com/bingocatlion/agent-task/actions/runs/52774280975) · [整仓 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52774857382)

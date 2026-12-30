@@ -1,0 +1,82 @@
+name: Mantis relational delivery recovery
+on:
+  push:
+    branches: [codex/mantis-relational-delivery-recovery-b54175aa-qa]
+permissions:
+  contents: read
+jobs:
+  delivery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CANDIDATE: b54175aa8426bb96f48a98944e6a7f4e2819fd87
+      PREDECESSOR: 1585ca64955bf0f8c9152722fc1bb7857077269f
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: b54175aa8426bb96f48a98944e6a7f4e2819fd87
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify selected issue and late delivery results on SQLite
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/delivery"
+          mkdir -m 700 "$evidence"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = "$PREDECESSOR"
+          {
+            printf '%s\n%s\n' "$CANDIDATE" "$PREDECESSOR"
+            go version
+          } >"$evidence/provenance.txt"
+          finalize() {
+            status=$?
+            (cd "$evidence"; sha256sum ./*.jsonl ./*.txt ./*.cover >SHA256SUMS) || true
+            exit "$status"
+          }
+          trap finalize EXIT
+          focus='^Test.*(Delivery|Deliveries|MR)'
+          if ! go test -mod=readonly -p=2 ./internal/repo -count=1 -timeout=6m -json -run "$focus" \
+             -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$evidence/candidate.cover" >"$evidence/candidate.jsonl"; then
+            jq -rc 'select(.Action=="output" and (.Output|test("test.go:|build failed")))|.Output' "$evidence/candidate.jsonl"
+            exit 1
+          fi
+          file=internal/repo/delivery.go
+          git show "$PREDECESSOR:$file" >"$file"
+          if go test -mod=readonly -p=2 ./internal/repo -count=1 -timeout=4m -json \
+             -run '^TestDeliveryRecovery(DoesNotCommitStaleRun|RollsBackMRRegistration)$' >"$evidence/predecessor.jsonl"; then
+            exit 1
+          fi
+          git restore -- "$file"
+          python3 - "$evidence" <<'PY'
+          import collections, json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          def events(arm):
+              return [json.loads(line) for line in (root / (arm + ".jsonl")).read_text().splitlines()]
+          stale = "TestDeliveryRecoveryDoesNotCommitStaleRun"
+          rollback = "TestDeliveryRecoveryRollsBackMRRegistration"
+          modes = ("completed", "links")
+          names = ("issue_moved", "task_replaced", "issue_reopened", "task_rebound", "run_generation_replaced")
+          required = {f"{stale}/{mode}/{name}" for mode in modes for name in names} | {f"{rollback}/{mode}" for mode in modes}
+          candidate = events("candidate")
+          passed = collections.Counter(row["Test"] for row in candidate if row["Action"] == "pass" and row.get("Test"))
+          assert all(passed[test] == 1 for test in required), sorted(required - passed.keys())
+          assert not any(row["Action"] == "fail" for row in candidate)
+          previous = events("predecessor")
+          observed = {row["Test"] for row in previous if row["Action"] == "fail" and row.get("Test")}
+          cases = {f"{stale}/{mode}/{name}": "stale recovery changed the current delivery" for mode in modes for name in ("task_replaced", "task_rebound", "run_generation_replaced")}
+          cases.update({f"{rollback}/{mode}": "failed recovery left a partial delivery" for mode in modes})
+          assert set(cases) <= observed, observed
+          for case, marker in cases.items():
+              assert any(row.get("Test") == case and marker in row.get("Output", "") for row in previous), case
+          print(json.dumps({"candidate_pass_events": len(passed), "verified_reproductions": sorted(cases)}))
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-relational-delivery-recovery
+          path: ${{ runner.temp }}/delivery/
+          if-no-files-found: error
+          retention-days: 14

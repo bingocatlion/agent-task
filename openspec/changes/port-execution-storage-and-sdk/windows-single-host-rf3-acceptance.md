@@ -22,7 +22,7 @@
 
 ## Windows 验收证据采集
 
-- 数据库启动并确认认证 TLS 后，在夹具的独立网络仍存在时，从 Docker Desktop 所属账户运行 `scripts/capture-mantis-windows-rf3-host-network.ps1`。提供夹具标识、数据库类型、已核验的 Docker Engine ID 和配置中的 Docker 数据盘路径。脚本核查数据盘所在 SSD、引擎身份和内部网络，保留一份独立的主机与网络回执。首次在 Windows 上的实测待完成。
+- 数据库启动并确认认证 TLS 后，在夹具的独立网络仍存在时，从 Docker Desktop 所属账户运行 `scripts/capture-mantis-windows-rf3-host-network.ps1`。提供夹具标识、数据库类型、已核验的 Docker Engine ID 和配置中的 Docker 数据盘路径。脚本核查数据盘所在 SSD、引擎身份和内部网络，保留一份独立的主机与网络回执。MongoDB 短测夹具已在 Windows 实测，确认 H 盘 NVMe、Docker Linux 引擎及本轮独立网络。
 - 使用 `scripts/normalize-mantis-windows-rf3-capacity.py` 收集四轮的容量、结算和独立预热原件。旧 MongoDB 归档可核对 400 个正式 Run 与 24 个预热 Run，留下两轮候选仍超门槛的实测记录。
 - 根据 [Windows RF3 故障恢复证据](windows-rf3-recovery-evidence.md) 收集三个成员各阶段的真实快照。两库旧归档分别核对了 400 个原 Run 和 1 个恢复探针的原生结算。最终候选仍须采集本轮的容量、恢复、授权撤销与资源删除回执。
 
@@ -131,5 +131,7 @@ ScyllaDB `1182fcce` 已在 Windows H 盘的三容器 TLS RF3 上完成并发 20 
 MongoDB `46cdf003` 在 Windows TLS RF3 上完成 40 项并发 20 的短测。新派发服务端 p95/p99 为 191.587/192.866 ms，重放为 31.819/33.191 ms。新派发未通过 100 ms 门槛。准入等待 p95 为 87.750 ms，事务 p95 为 40.759 ms。逐条扣除对应准入等待后重算服务端 p95，结果仍为 114.341 ms。40 项由原 Runner 结算，Runner 正常退出并撤销凭证。
 
 MongoDB `ca5a9734` 在相同 Windows TLS RF3 上完成 40 项并发 20 的短测。首批收集使新派发服务端 p95 从 191.587 ms 降至 165.991 ms，p99 为 166.937 ms。同键重放 p95/p99 为 36.086/36.436 ms。准入等待 p95 降至 62.715 ms，事务 p95 为 40.487 ms。逐条扣除对应准入等待后，服务端 p95 仍为 106.243 ms。40 项由原 Runner 结算，Runner 正常退出并撤销凭证。
+
+MongoDB `77c34afc` 在现有快照事务中用一次索引聚合读取 Runner 和项目。真实 MongoDB 8.0.32 的 26 项测试及子场景全部通过。执行计划核对两个精确 `_id` 索引和零集合扫描，权限撤销与多数派写入继续由原回归验证。精确 Linux 制品已由 GitHub 构建。Windows 容量验收待实测。 [真实 MongoDB 回归](https://github.com/bingocatlion/agent-task/actions/runs/52802348982) · [Linux 制品构建](https://github.com/bingocatlion/agent-task/actions/runs/52803575449)
 
 两库的同键重放短测均达标，新派发短测仍超过各自门槛。完整四轮容量、故障恢复和精确归属清理仍待最终候选通过。

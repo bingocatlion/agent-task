@@ -58,11 +58,12 @@ func testFixedDispatchRequest(ctx context.Context, project, id, key, runner stri
 func TestMongoFixedDispatchLaneFIFOAndCancellation(t *testing.T) {
 	var lanes fixedDispatchLanes
 	const bucket = "runner:hot"
+	const project = "project"
 	started := make(chan struct{})
 	unblock := make(chan struct{})
 	release := sync.OnceFunc(func() { close(unblock) })
 	defer release()
-	groups := make(chan []string, 4)
+	groups := make(chan []string, 5)
 	execute := func(_ string, group []*fixedDispatchRequest) {
 		ids := make([]string, len(group))
 		for i, request := range group {
@@ -77,10 +78,10 @@ func TestMongoFixedDispatchLaneFIFOAndCancellation(t *testing.T) {
 			request.done <- fixedDispatchOutcome{}
 		}
 	}
-	submit := func(ctx context.Context, bucket, id string) <-chan fixedDispatchOutcome {
+	submit := func(ctx context.Context, bucket, project, id string) <-chan fixedDispatchOutcome {
 		out := make(chan fixedDispatchOutcome, 1)
 		go func() {
-			outcome, admitted := lanes.submit(bucket, testFixedDispatchRequest(ctx, "project", id, id, bucket, 1), execute)
+			outcome, admitted := lanes.submit(bucket, testFixedDispatchRequest(ctx, project, id, id, bucket, 1), execute)
 			if !admitted {
 				outcome.err = errors.New("unexpected dispatch lane overload")
 			}
@@ -89,21 +90,25 @@ func TestMongoFixedDispatchLaneFIFOAndCancellation(t *testing.T) {
 		return out
 	}
 
-	first := submit(t.Context(), bucket, "first")
+	first := submit(t.Context(), bucket, project, "first")
 	waitForFixedDispatchResult(t, started)
-	older := submit(t.Context(), bucket, "older")
+	older := submit(t.Context(), bucket, project, "older")
 	waitForFixedDispatchWaiters(t, &lanes, bucket, 1)
 	cancelCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	cancelled := submit(cancelCtx, bucket, "cancelled")
+	cancelled := submit(cancelCtx, bucket, project, "cancelled")
 	waitForFixedDispatchWaiters(t, &lanes, bucket, 2)
-	next := submit(t.Context(), bucket, "next")
+	next := submit(t.Context(), bucket, project, "next")
 	waitForFixedDispatchWaiters(t, &lanes, bucket, 3)
-	newest := submit(t.Context(), bucket, "newest")
+	newest := submit(t.Context(), bucket, project, "newest")
 	waitForFixedDispatchWaiters(t, &lanes, bucket, 4)
-	different := submit(t.Context(), bucket, "different")
+	different := submit(t.Context(), bucket, "other-project", "different-project")
 	waitForFixedDispatchWaiters(t, &lanes, bucket, 5)
-	if outcome := waitForFixedDispatchResult(t, submit(t.Context(), "runner:other", "independent")); outcome.err != nil {
+	// This request could join the compatible prefix if the lane skipped the
+	// intervening project. It must keep its place behind that request.
+	tail := submit(t.Context(), bucket, project, "tail")
+	waitForFixedDispatchWaiters(t, &lanes, bucket, 6)
+	if outcome := waitForFixedDispatchResult(t, submit(t.Context(), "runner:other", project, "independent")); outcome.err != nil {
 		t.Fatalf("an independent bucket could not proceed: %v", outcome.err)
 	}
 
@@ -111,14 +116,14 @@ func TestMongoFixedDispatchLaneFIFOAndCancellation(t *testing.T) {
 	if outcome := waitForFixedDispatchResult(t, cancelled); !errors.Is(outcome.err, context.Canceled) {
 		t.Fatalf("cancelled queue waiter reached execution: %v", outcome.err)
 	}
-	waitForFixedDispatchWaiters(t, &lanes, bucket, 4)
+	waitForFixedDispatchWaiters(t, &lanes, bucket, 5)
 	release()
-	for _, result := range []<-chan fixedDispatchOutcome{first, older, next, newest, different} {
+	for _, result := range []<-chan fixedDispatchOutcome{first, older, next, newest, different, tail} {
 		if outcome := waitForFixedDispatchResult(t, result); outcome.err != nil {
 			t.Fatalf("live dispatch did not reach execution: %v", outcome.err)
 		}
 	}
-	for _, want := range [][]string{{"independent"}, {"first"}, {"older", "next", "newest"}, {"different"}} {
+	for _, want := range [][]string{{"independent"}, {"first"}, {"older", "next", "newest"}, {"different-project"}, {"tail"}} {
 		if got := waitForFixedDispatchResult(t, groups); !slices.Equal(got, want) {
 			t.Fatalf("group = %v, want %v", got, want)
 		}

@@ -102,13 +102,19 @@ func (r *WorkflowsRepo) lockWorkflowDoc(ctx context.Context, key workflowKey) (w
 }
 
 func (r *WorkflowsRepo) resolveWorkflowDoc(ctx context.Context, id string) (workflowDoc, error) {
-	if genericID := strings.TrimSpace(id); genericID != "" {
-		doc, err := r.readWorkflowDoc(ctx, workflowKey{ID: genericID, Generic: true})
-		if !errors.Is(err, mongo.ErrNoDocuments) {
-			return doc, err
-		}
+	physical := workflowKey{ID: id}
+	genericID := strings.TrimSpace(id)
+	if genericID == "" {
+		return r.readWorkflowDoc(ctx, physical)
 	}
-	return r.readWorkflowDoc(ctx, workflowKey{ID: id})
+	// Both embedded keys use the unique _id index. A generic entry owns
+	// its ID even when it is a tombstone, so select it before decoding.
+	keys := []workflowKey{{ID: genericID, Generic: true}, physical}
+	filter := idFilter(bson.D{{Key: "$in", Value: keys}})
+	order := options.FindOne().SetHint("_id_").SetSort(bson.D{{Key: "_id.generic", Value: -1}})
+	var doc workflowDoc
+	err := r.db.Collection(workflowEntries).FindOne(ctx, filter, order).Decode(&doc)
+	return doc, err
 }
 
 func (r *WorkflowsRepo) Workflow(id string) (domain.WorkflowDefinition, bool) {

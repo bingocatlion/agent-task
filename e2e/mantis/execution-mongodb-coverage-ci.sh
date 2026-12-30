@@ -269,6 +269,8 @@ if shard == "fixed-dispatch":
         "TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge",
         "TestMongoFixedDispatchFullBatchCommitsBeforeAcknowledging",
         "TestMongoFixedDispatchLaneCapsCompatibleGroup",
+        "TestMongoFixedDispatchLaneFIFOAndCancellation",
+        "TestMongoWorkflowLookupReadsEffectiveEntryOnce",
     })
 elif shard == "issue-dispatch-recovery":
     selected = sorted({

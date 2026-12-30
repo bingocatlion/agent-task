@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"agentflow/internal/apperr"
@@ -17,7 +18,73 @@ import (
 	"agentflow/internal/workflowstore"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/event"
 )
+
+func TestMongoWorkflowLookupReadsEffectiveEntryOnce(t *testing.T) {
+	var finds, snapshotFinds atomic.Int32
+	monitor := &event.CommandMonitor{Started: func(_ context.Context, command *event.CommandStartedEvent) {
+		if command.CommandName != "find" || command.Command.Lookup("find").StringValue() != workflowEntries {
+			return
+		}
+		finds.Add(1)
+		concern, _ := command.Command.Lookup("readConcern").DocumentOK()
+		if level, _ := concern.Lookup("level").StringValueOK(); level == "snapshot" {
+			snapshotFinds.Add(1)
+		}
+	}}
+	ctx, runs := testRepo(t, monitor)
+	store, err := OpenWorkflowsRepo(ctx, runs.db, WorkflowLookups{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(id, wantName string, wantGeneric bool) {
+		t.Helper()
+		before, beforeSnapshot := finds.Load(), snapshotFinds.Load()
+		workflow, found, err := store.WorkflowContext(ctx, id)
+		if err != nil || found != (wantName != "") || workflow.Name != wantName || workflow.Generic != wantGeneric {
+			t.Fatalf("lookup %q: found=%t name=%q generic=%t err=%v", id, found, workflow.Name, workflow.Generic, err)
+		}
+		if count, snapshots := finds.Load()-before, snapshotFinds.Load()-beforeSnapshot; count != 1 || snapshots != 1 {
+			t.Fatalf("lookup %q sent %d workflow finds and %d snapshot finds, want one of each", id, count, snapshots)
+		}
+	}
+
+	const id, project = "workflow-lookup", "lookup-project"
+	ordinary := saveMongoWorkflow(t, store, domain.WorkflowDefinition{
+		ID: id, ProjectID: project, Name: "Ordinary", AutoSelectSandbox: true,
+	})
+	lookup(ordinary.ID, ordinary.Name, false)
+	lookup(" "+id+" ", "", false)
+	lookup("missing", "", false)
+
+	if err := store.PutGenericTemplate(workflowstore.GenericTemplate{Workflow: domain.WorkflowDefinition{
+		ID: id, Name: "Generic", AutoSelectSandbox: true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	lookup(id, "Generic", true)
+	lookup(" "+id+" ", "Generic", true)
+
+	// A historical generic tombstone must still mask a live ordinary entry.
+	if _, err := store.db.Collection(workflowEntries).UpdateOne(ctx, idFilter(workflowKey{ID: id, Generic: true}),
+		bson.D{{Key: "$set", Value: bson.D{{Key: "deleted", Value: true}}}}); err != nil {
+		t.Fatal(err)
+	}
+	lookup(id, "", false)
+	_, err = transaction(ctx, store.db.Client(), func(tx context.Context) (bool, error) {
+		_, found, err := store.workflowForReference(tx, id, project)
+		return found, err
+	})
+	mustMongoProjectError(t, err, apperr.Conflict)
+
+	const retired = "retired-ordinary"
+	saveMongoWorkflow(t, store, domain.WorkflowDefinition{ID: retired, ProjectID: project, Name: "Retired", AutoSelectSandbox: true})
+	if err := store.DeleteWorkflow(retired); err != nil {
+		t.Fatal(err)
+	}
+	lookup(retired, "", false)
+}
 
 func TestMongoWorkflowConcurrentSavePublishAndRestore(t *testing.T) {
 	ctx, store := newMongoWorkflowFixture(t, WorkflowLookups{})

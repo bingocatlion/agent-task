@@ -68,6 +68,121 @@ class PhysicalCapacityTests(unittest.TestCase):
         originals = rf3.check_round(self.root, receipt, 2, "candidate", "mongodb", 100, None)
         self.assertEqual(len(originals), 100)
 
+    def test_windows_capacity_samples_must_use_the_windows_topology(self):
+        receipt = self.round("mongodb")
+        with self.assertRaisesRegex(ValueError, "selected database topology"):
+            rf3.check_round(self.root, receipt, 2, "candidate", "mongodb", 100, None, rf3.WINDOWS_TOPOLOGY)
+        measured = json.loads((self.root / "round-2.capacity.json").read_text())
+        measured["target"]["topology"] = rf3.WINDOWS_TOPOLOGY
+        receipt["capacity_sha256"] = self.write_receipt("round-2.capacity.json", measured)
+        self.assertEqual(len(rf3.check_round(self.root, receipt, 2, "candidate", "mongodb", 100, None, rf3.WINDOWS_TOPOLOGY)), 100)
+        with self.assertRaisesRegex(ValueError, "selected database topology"):
+            rf3.check_round(self.root, receipt, 2, "candidate", "mongodb", 100, None)
+
+    def windows_warmups(self, backend="mongodb", reuse=None):
+        measured_keys = {f"dispatch-{number}-{i}" for number in range(1, 5) for i in range(100)}
+        measured_runs = {f"run-{number}-{i}" for number in range(1, 5) for i in range(100)}
+        target = {"backend": backend, "backend_version": "8.0.32" if backend == "mongodb" else "2025.1.3",
+                  "topology": rf3.WINDOWS_TOPOLOGY, "origin": "http://127.0.0.1:39962", "metadata_source": "driver"}
+        rounds = []
+        for number, arm in enumerate(rf3.ARMS, 1):
+            label = f"round-{number}"
+            batch = f"abba-fixture-{label}"
+            fixture = {"project_id": "fixture-project", "workflow_id": "fixture-workflow",
+                       "runner_id": "native-runner", "batch": batch}
+            measured = {"target": target, "fixture": fixture}
+            original = [{"dispatch_key": f"warm-key-{number}-{i}", "run_id": f"warm-run-{number}-{i}"} for i in range(6)]
+            if reuse and number == 4:
+                original[-1].update(reuse)
+            warmup = {
+                "format": "mantis-execution-capacity-v1", "target": target,
+                "fixture": {**fixture, "batch": f"{batch}-warm"},
+                "errors": [], "workload": {"runs": 6, "concurrency": 3, "request_timeout_ms": 30000},
+                "preflight": {"attempted": 6, "verified_absent_with_timing": 6},
+                "operations": {"dispatch_create": {"attempted": 6, "verified": 6, "samples": [
+                    {**identity, "verified": True, "http_status": 201, "errors": [],
+                     "service_ms": 900, "client_round_trip_ms": 1200} for identity in original]}},
+                "write_gate": {"status": "inconclusive"},
+            }
+            settlement = {"expected": 6, "settled_with_native_runner_proof": 6, "remaining": 0, "identities": original}
+            rounds.append({"round": number, "arm": arm,
+                           "capacity_sha256": self.write_receipt(f"{label}.capacity.json", measured),
+                           "warmup_capacity_sha256": self.write_receipt(f"{label}-warm.capacity.json", warmup),
+                           "warmup_settlement_sha256": self.write_receipt(f"{label}-warm.settlement.json", settlement)})
+        return rounds, measured_keys, measured_runs
+
+    def test_windows_warmups_prove_native_settlement_separately_from_latency(self):
+        for backend in ("mongodb", "scylladb"):
+            with self.subTest(backend=backend):
+                warmups = rf3.check_windows_warmups(self.root, *self.windows_warmups(backend))
+                self.assertEqual(warmups, {(f"warm-key-{number}-{i}", f"warm-run-{number}-{i}")
+                                           for number in range(1, 5) for i in range(6)})
+
+    def test_windows_warmups_reject_missing_reports_and_missing_digests(self):
+        for kind in ("capacity", "settlement"):
+            with self.subTest(kind=kind):
+                rounds, keys, runs = self.windows_warmups()
+                (self.root / f"round-3-warm.{kind}.json").unlink()
+                with self.assertRaisesRegex(FileNotFoundError, f"round-3-warm.{kind}.json"):
+                    rf3.check_windows_warmups(self.root, rounds, keys, runs)
+                rounds[2][f"warmup_{kind}_sha256"] = None
+                with self.assertRaisesRegex(ValueError, "Missing Windows warmup digests for round-3-warm"):
+                    rf3.check_windows_warmups(self.root, rounds, keys, runs)
+
+    def test_windows_warmups_reject_reused_keys_or_runs_even_with_a_new_pair(self):
+        for reuse in ({"dispatch_key": "dispatch-1-99"}, {"run_id": "run-1-99"},
+                      {"dispatch_key": "warm-key-1-0"}, {"run_id": "warm-run-1-0"}):
+            with self.subTest(reuse=reuse), self.assertRaisesRegex(ValueError, "reused a warmup or measured"):
+                rf3.check_windows_warmups(self.root, *self.windows_warmups(reuse=reuse))
+
+    def test_windows_warmups_reject_substituted_settlement_identity(self):
+        rounds, keys, runs = self.windows_warmups()
+        name = "round-2-warm.settlement.json"
+        settlement = json.loads((self.root / name).read_text())
+        settlement["identities"][0]["run_id"] = "different-run"
+        rounds[1]["warmup_settlement_sha256"] = self.write_receipt(name, settlement)
+        with self.assertRaisesRegex(ValueError, "settlement did not prove its six original Runs"):
+            rf3.check_windows_warmups(self.root, rounds, keys, runs)
+
+    def test_windows_fixture_rejects_topology_storage_and_recovery_drift(self):
+        owner = "mantis-rf3-windows-test"
+        writer = {"container_id": "e" * 64, "process_id": 122, "started_at": "previous-start"}
+        def snapshot():
+            phases = {}
+            for phase, stopped in (("before", 0), ("degraded", 1), ("quorum-lost", 2), ("recovered", 0)):
+                phases[phase] = {"members": [
+                    {"owner": owner, "container_id": str(i + 1) * 64, "database_member_id": f"db-{i}",
+                     "volume": f"volume-{i}", "network_id": "a" * 64, "published_ports": [], "running": i >= stopped}
+                    for i in range(3)], "writer": dict(writer)}
+            phases["before"]["primary_container_id"] = "1" * 64
+            phases["degraded"]["primary_container_id"] = "2" * 64
+            return {"windows_version": "10.0.19045", "engine": {"id": "docker-engine", "os": "linux", "architecture": "x86_64"},
+                    "storage": {"docker_data_vhdx": r"H:\DockerDesktopWSL\disk\docker_data.vhdx", "drive": "H:", "media_type": "ssd"},
+                    "network": {"id": "a" * 64, "owner": owner, "internal": True}, "fixture_owner": owner,
+                    "tls_authenticated": True, "replication_factor": 3, "majority_durable_writes": True, "phases": phases,
+                    "native_runner": {"container_id": "f" * 64, "started_at": "original-start", "before_instance_id": "runner-1", "recovered_instance_id": "runner-1"},
+                    "docker_cleanup": {"checked_absent": True, "removed_containers": [str(i + 1) * 64 for i in range(3)],
+                                       "removed_volumes": [f"volume-{i}" for i in range(3)], "removed_network_id": "a" * 64}}
+        def verify(proof):
+            receipt = {"topology": {"kind": rf3.WINDOWS_TOPOLOGY, "host_count": 1,
+                                    "snapshot_sha256": self.write_receipt("docker-topology.json", proof)}}
+            return rf3.verify_windows_database_topology(self.root, receipt, "mongodb")
+
+        self.assertEqual(verify(snapshot())["container_count"], 3)
+        mutations = [
+            (lambda value: value["storage"].update(media_type="hdd"), "SSD outside C"),
+            (lambda value: value["phases"]["degraded"]["members"][1].update(published_ports=[27017]), "isolated Docker network"),
+            (lambda value: value["phases"]["recovered"]["members"][0].update(volume="replacement-volume"), "changed a container, member or data volume"),
+            (lambda value: value["phases"]["recovered"]["writer"].update(process_id=126), "changed the Writer process"),
+            (lambda value: value["native_runner"].update(recovered_instance_id="runner-2"), "changed the native Runner instance"),
+            (lambda value: value["docker_cleanup"].update(removed_volumes=[]), "Docker resources remain"),
+        ]
+        for mutate, reason in mutations:
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                proof = snapshot()
+                mutate(proof)
+                verify(proof)
+
     def test_candidate_thresholds_are_exclusive(self):
         variants = [("mongodb", 100, None, 100, None),
                     ("scylladb", 150, None, 150, 200),
@@ -227,6 +342,14 @@ class PhysicalCapacityTests(unittest.TestCase):
             rf3.check_recovery(self.root, self.configure_recovery(workloads, wrong_parent_digest=True), workloads, "mongodb")
         with self.assertRaisesRegex(ValueError, "original Run from its measured workload"):
             rf3.check_recovery(self.root, self.configure_recovery(workloads, wrong_workload=True), workloads, "mongodb")
+
+    def test_recovery_probe_cannot_reuse_windows_warmup_identity(self):
+        workloads = {"1" * 64: {("dispatch", "original")}}
+        receipt = self.configure_recovery(workloads)
+        for warmups, field in (({("probe", "warmup-run")}, "dispatch key"), ({("warmup-key", "new")}, "Run ID")):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, f"reused a Windows warmup {field}"):
+                rf3.check_recovery(self.root, receipt, workloads, "mongodb", warmups)
+        rf3.check_recovery(self.root, receipt, workloads, "mongodb", {("warmup-key", "warmup-run")})
 
     def test_majority_loss_requires_real_timings_within_backend_deadline(self):
         measured = {"request_timeout_ms": 45_000,

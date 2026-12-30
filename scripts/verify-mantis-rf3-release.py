@@ -9,7 +9,7 @@ from ipaddress import ip_address
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import subprocess
 import sys
@@ -19,6 +19,8 @@ from uuid import UUID
 
 ARMS = ("control", "candidate", "candidate", "control")
 HOSTS = ("Server2", "Server3", "Server4")
+PHYSICAL_TOPOLOGY = "physical-vpc-rf3-tls-majority"
+WINDOWS_TOPOLOGY = "windows-docker-rf3-tls-majority"
 OPERATIONS = {"dispatch_create": 201, "dispatch_replay": 201, "read_run": 200, "read_dispatch_key": 200}
 QUORUM_FAILURES = {"prior_lookup", "probe_lookup", "prior_replay", "probe_dispatch"}
 QUORUM_REFUSALS = {"credential_lookup_unavailable", "dispatch_association_unavailable"}
@@ -150,13 +152,13 @@ def percentiles(samples, field):
             "p99_ms": values[math.ceil(len(values) * 0.99) - 1]}
 
 
-def check_round(folder, entry, number, arm, backend, p95, p99):
+def check_round(folder, entry, number, arm, backend, p95, p99, topology=PHYSICAL_TOPOLOGY):
     require(entry["round"] == number and entry["arm"] == arm, "Expected four ordered A/B/B/A rounds")
     measured = read_json(folder / f"round-{number}.capacity.json", entry["capacity_sha256"])
     require(not measured["errors"] and measured["workload"]["runs"] == 100 and measured["workload"]["concurrency"] == 20,
             "The physical capacity round must contain 100 tasks at concurrency 20")
-    require(measured["target"]["backend"] == backend and measured["target"]["topology"] == "physical-vpc-rf3-tls-majority",
-            "Capacity samples are not bound to the expected physical database topology")
+    require(measured["target"]["backend"] == backend and measured["target"]["topology"] == topology,
+            "Capacity samples are not bound to the selected database topology")
     require(measured["timing"]["service_metric"] == "execution_system" and measured["timing"]["percentile_method"] == "nearest_rank",
             "Capacity timing must come from the Execution service")
     operations = measured["operations"]
@@ -196,6 +198,54 @@ def check_round(folder, entry, number, arm, backend, p95, p99):
     return created
 
 
+def check_windows_warmups(folder, rounds, measured_keys, measured_runs):
+    """Copy the benchmark's two raw round-N-warm JSON files per round into evidence/.
+
+    Each Windows round receipt adds warmup_capacity_sha256 and
+    warmup_settlement_sha256 over the unchanged bytes of those files. The
+    measured capacity file also retains the original target and fixture metadata.
+    """
+    require(len(rounds) == len(ARMS), "Windows warmup evidence requires four rounds")
+    warmups = set()
+    warmup_keys, warmup_runs = set(), set()
+    for number, entry in enumerate(rounds, 1):
+        label = f"round-{number}-warm"
+        capacity_sha = entry.get("warmup_capacity_sha256")
+        settlement_sha = entry.get("warmup_settlement_sha256")
+        require(all(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha)
+                    for sha in (capacity_sha, settlement_sha)), f"Missing Windows warmup digests for {label}")
+        capacity = read_json(folder / f"{label}.capacity.json", capacity_sha)
+        settlement = read_json(folder / f"{label}.settlement.json", settlement_sha)
+        measured = read_json(folder / f"round-{number}.capacity.json", entry["capacity_sha256"])
+        fixture = measured["fixture"]
+        require(capacity["format"] == "mantis-execution-capacity-v1"
+                and capacity["target"] == measured["target"]
+                and capacity["target"]["topology"] == WINDOWS_TOPOLOGY
+                and fixture["batch"].endswith(f"-round-{number}")
+                and all(isinstance(fixture.get(field), str) and fixture[field]
+                        for field in ("project_id", "workflow_id", "runner_id"))
+                and capacity["fixture"] == {**fixture, "batch": f"{fixture['batch']}-warm"},
+                f"Windows warmup {label} is not bound to its measured fixture and batch")
+        require(not capacity["errors"] and capacity["workload"]["runs"] == 6 and capacity["workload"]["concurrency"] == 3
+                and capacity["preflight"] == {"attempted": 6, "verified_absent_with_timing": 6},
+                f"Windows warmup {label} did not prove six fresh runs at concurrency three")
+        created = capacity["operations"]["dispatch_create"]
+        require(created["attempted"] == created["verified"] == 6, f"Windows warmup {label} did not create six runs")
+        check_samples(created["samples"], 201)
+        original = identities(created["samples"], 6)
+        require(settlement["expected"] == settlement["settled_with_native_runner_proof"] == 6
+                and settlement["remaining"] == 0 and identities(settlement["identities"], 6) == original,
+                f"Windows warmup {label} settlement did not prove its six original Runs")
+        keys, runs = {key for key, _ in original}, {run for _, run in original}
+        require(warmup_keys.isdisjoint(keys) and warmup_runs.isdisjoint(runs)
+                and measured_keys.isdisjoint(keys) and measured_runs.isdisjoint(runs),
+                f"Windows warmup {label} reused a warmup or measured dispatch key or Run ID")
+        warmups.update(original)
+        warmup_keys.update(keys)
+        warmup_runs.update(runs)
+    return warmups
+
+
 def check_quorum_refusals(samples):
     check_samples(samples, 503)
     require(all(item["response_kind"] in QUORUM_REFUSALS and item["api_error"]["code"] == item["response_kind"]
@@ -215,7 +265,7 @@ def quorum_refusal_timing(result, backend):
     return timing
 
 
-def check_recovery(folder, receipt, workloads, backend):
+def check_recovery(folder, receipt, workloads, backend, warmups=()):
     originals = set().union(*workloads.values())
     count = len(originals)
     expected_counts = {
@@ -246,6 +296,7 @@ def check_recovery(folder, receipt, workloads, backend):
             require((prior["dispatch_key"], prior["run_id"]) in workloads.get(prior["source_sha256"], set()) and
                     all(key != request[0] for key, _ in originals) and re.fullmatch(r"[0-9a-f]{64}", request[1]),
                     "Degraded phase did not select an original Run from its measured workload and a distinct probe")
+            require(all(key != request[0] for key, _ in warmups), "Recovery probe reused a Windows warmup dispatch key")
         require(declared_prior == prior and request == probe_request, f"{phase} changed the original Run or probe request")
         if phase == "quorum-lost":
             check_quorum_refusals(result["samples"])
@@ -269,6 +320,7 @@ def check_recovery(folder, receipt, workloads, backend):
             probe = identities(groups["probe_dispatch"], 1)
             require(probe == {(request[0], declared_probe["run_id"])} and all(run != declared_probe["run_id"] for _, run in originals),
                     "Recovered probe used a different key or reused a prior Run ID")
+            require(all(run != declared_probe["run_id"] for _, run in warmups), "Recovery probe reused a Windows warmup Run ID")
             for operation in ("probe_dispatch", "probe_replay", "probe_read_run", "probe_read_dispatch_key"):
                 check_samples(groups[operation], 201 if operation in ("probe_dispatch", "probe_replay") else 200)
                 require(identities(groups[operation], 1) == probe, f"{operation} did not preserve the single probe Run")
@@ -315,18 +367,80 @@ def verify_scylla_ring_recovery(folder):
         previous = online
 
 
-def verify_backend(root, receipt, backend):
+def verify_windows_database_topology(evidence, receipt, backend):
+    topology = receipt["topology"]
+    require(topology["kind"] == WINDOWS_TOPOLOGY and topology["host_count"] == 1,
+            f"{backend} requires an explicitly declared single Windows host")
+    snapshot = read_json(evidence / "docker-topology.json", topology["snapshot_sha256"])
+    engine = snapshot["engine"]
+    require(snapshot["windows_version"] and engine["id"] and engine["os"] == "linux"
+            and engine["architecture"] in {"amd64", "x86_64"}, "Expected a Windows Docker Desktop Linux amd64 engine")
+    storage = snapshot["storage"]
+    disk = PureWindowsPath(storage["docker_data_vhdx"])
+    require(disk.is_absolute() and disk.name.lower() == "docker_data.vhdx" and disk.drive.upper() == storage["drive"].upper()
+            and disk.drive.upper() != "C:" and storage["media_type"] == "ssd", "Docker database data must be on an SSD outside C:")
+    network = snapshot["network"]
+    owner = snapshot["fixture_owner"]
+    require(re.fullmatch(r"mantis-rf3-[a-z0-9-]+", owner) and network["owner"] == owner and network["internal"] is True
+            and re.fullmatch(r"[0-9a-f]{64}", network["id"]), "Expected an owned internal Docker network")
+    require(snapshot["tls_authenticated"] is True and snapshot["replication_factor"] == 3
+            and snapshot["majority_durable_writes"] is True, f"{backend} requires authenticated TLS and durable RF3")
+
+    runner = snapshot["native_runner"]
+    require(re.fullmatch(r"[0-9a-f]{64}", runner["container_id"]) and runner["started_at"]
+            and runner["before_instance_id"] and runner["before_instance_id"] == runner["recovered_instance_id"],
+            f"{backend} recovery changed the native Runner instance")
+    phases = snapshot["phases"]
+    writer = phases["degraded"]["writer"]
+    require(re.fullmatch(r"[0-9a-f]{64}", writer["container_id"]) and writer["process_id"] > 0 and writer["started_at"]
+            and all(phases[phase]["writer"] == writer for phase in ("quorum-lost", "recovered")),
+            f"{backend} recovery changed the Writer process")
+    previous = None
+    for phase, available in (("before", 3), ("degraded", 2), ("quorum-lost", 1), ("recovered", 3)):
+        members = phases[phase]["members"]
+        require(len(members) == 3 and all(member["owner"] == owner and member["network_id"] == network["id"]
+                and not member["published_ports"] and type(member["running"]) is bool for member in members),
+                f"{backend} {phase} escaped its isolated Docker network")
+        identities = {member["container_id"]: (member["database_member_id"], member["volume"]) for member in members}
+        require(len(identities) == 3 and all(re.fullmatch(r"[0-9a-f]{64}", key) for key in identities)
+                and len({value[0] for value in identities.values() if value[0]}) == 3
+                and len({value[1] for value in identities.values() if value[1]}) == 3,
+                f"{backend} {phase} needs distinct containers, members and volumes")
+        require(previous is None or identities == previous, f"{backend} {phase} changed a container, member or data volume")
+        require(sum(member["running"] for member in members) == available,
+                f"{backend} {phase} did not prove {available} available replicas")
+        previous = identities
+    if backend == "mongodb":
+        before = phases["before"]["primary_container_id"]
+        degraded = phases["degraded"]
+        require(before in previous and degraded["primary_container_id"] in previous and before != degraded["primary_container_id"]
+                and any(member["container_id"] == before and not member["running"] for member in degraded["members"])
+                and any(member["container_id"] == degraded["primary_container_id"] and member["running"] for member in degraded["members"]),
+                "MongoDB did not elect a different primary when its original container stopped")
+    cleanup = snapshot["docker_cleanup"]
+    require(cleanup["checked_absent"] is True and set(cleanup["removed_containers"]) == previous.keys()
+            and set(cleanup["removed_volumes"]) == {item[1] for item in previous.values()}
+            and cleanup["removed_network_id"] == network["id"], f"{backend} owned Docker resources remain")
+    return {"engine_id": engine["id"], "data_vhdx": str(disk), "container_count": len(previous)}
+
+
+def verify_backend(root, receipt, backend, topology=PHYSICAL_TOPOLOGY):
     prefix, p95, p99 = ("mongo", 100, None) if backend == "mongodb" else ("scylla", 150, 200)
     require(receipt["p95_strictly_below_ms"] == p95 and receipt["p99_strictly_below_ms"] == p99,
             f"Incorrect {backend} release thresholds")
-    require(receipt["all_candidate_capacity_rounds_passed"] is True and tuple(receipt["topology"]["physical_hosts"]) == HOSTS,
-            f"{backend} did not pass on the three declared physical hosts")
+    require(receipt["all_candidate_capacity_rounds_passed"] is True, f"{backend} candidate capacity gate failed")
     require(receipt.get("recovery_scope") == "all_rounds",
             f"{backend} release recovery must cover all four measured rounds")
-    require(tuple(receipt["owned_fixture_directories_removed_on"]) == HOSTS, "Fixture closure lacks one or more physical hosts")
-    if backend == "scylladb":
-        require(receipt["owned_fixture_firewall_removed"] is True, "ScyllaDB fixture firewall was not removed")
     evidence = root / f"{prefix}-evidence"
+    docker = None
+    if topology == PHYSICAL_TOPOLOGY:
+        require(tuple(receipt["topology"]["physical_hosts"]) == HOSTS,
+                f"{backend} did not pass on the three declared physical hosts")
+        require(tuple(receipt["owned_fixture_directories_removed_on"]) == HOSTS, "Fixture closure lacks one or more physical hosts")
+        if backend == "scylladb":
+            require(receipt["owned_fixture_firewall_removed"] is True, "ScyllaDB fixture firewall was not removed")
+    else:
+        docker = verify_windows_database_topology(evidence, receipt, backend)
     folder = evidence / "evidence"
     if backend == "scylladb":
         verify_scylla_ring_recovery(folder)
@@ -335,7 +449,7 @@ def verify_backend(root, receipt, backend):
     all_rounds = {}
     all_keys, all_runs = set(), set()
     for number, (round_receipt, arm) in enumerate(zip(receipt["rounds"], ARMS), 1):
-        created = check_round(folder, round_receipt, number, arm, backend, p95, p99)
+        created = check_round(folder, round_receipt, number, arm, backend, p95, p99, topology)
         keys = {key for key, _ in created}
         runs = {run_id for _, run_id in created}
         require(all_keys.isdisjoint(keys) and all_runs.isdisjoint(runs), "Capacity rounds reused a dispatch key or Run ID")
@@ -345,19 +459,25 @@ def verify_backend(root, receipt, backend):
         all_rounds[workload_digest] = created
         if arm == "candidate":
             candidate_runs += len(created)
-    refusal_timing = check_recovery(folder, receipt["recovery"], all_rounds, backend)
+    warmups = check_windows_warmups(folder, receipt["rounds"], all_keys, all_runs) if topology == WINDOWS_TOPOLOGY else ()
+    refusal_timing = check_recovery(folder, receipt["recovery"], all_rounds, backend, warmups)
     cleanup = read_json(evidence / "fixture" / "cleanup.json")
     require(cleanup == receipt["cleanup"] and cleanup["credentialRevoked"] is True and cleanup["runnerExit"] == "exited (0)",
             f"{backend} Runner shutdown or credential revocation is missing")
-    return {"settled_round_runs": len(all_runs),
-            "recovered_candidate_runs_and_probe": candidate_runs + 1,
-            "recovered_original_runs_and_probe": len(all_runs) + 1,
-            "recovery_scope": "all_rounds", "quorum_refusal_timing": refusal_timing}
+    result = {"settled_round_runs": len(all_runs),
+              "recovered_candidate_runs_and_probe": candidate_runs + 1,
+              "recovered_original_runs_and_probe": len(all_runs) + 1,
+              "recovery_scope": "all_rounds", "quorum_refusal_timing": refusal_timing}
+    if docker is not None:
+        result["docker"] = docker
+        result["settled_warmup_runs"] = len(warmups)
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release-commit", required=True)
+    parser.add_argument("--topology", default=PHYSICAL_TOPOLOGY, choices=(PHYSICAL_TOPOLOGY, WINDOWS_TOPOLOGY))
     for name in ("release-archive", "execution", "runner", "evidence-root", "mongodb-receipt", "scylladb-receipt"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     args = parser.parse_args()
@@ -378,18 +498,27 @@ def main():
             require(receipt["remote_artifact_attestation_sha256"] == digest(root / "verified-builds.txt")
                     and receipt["cleanup_log_sha256"] == digest(root / "rf3-cleanup.log"),
                     "Missing or changed physical build attestation or cleanup log")
-        require((root / "rf3-cleanup.log").read_text().splitlines() == [f"remote_fixture_cleaned={host}" for host in HOSTS],
-                "Physical resource cleanup did not cover all three hosts")
+        cleanup_log = (root / "rf3-cleanup.log").read_text().splitlines()
+        if args.topology == PHYSICAL_TOPOLOGY:
+            require(cleanup_log == [f"remote_fixture_cleaned={host}" for host in HOSTS],
+                    "Physical resource cleanup did not cover all three hosts")
+        else:
+            require(cleanup_log == ["owned_docker_fixture_removed=mongodb", "owned_docker_fixture_removed=scylladb"],
+                    "Owned Windows Docker fixture cleanup is incomplete")
         attestation = (root / "verified-builds.txt").read_text().split("arm=project-snapshot\n")
         require(len(attestation) == 2 and {f"source_commit={args.release_commit}", f"source_tree={candidate['source_tree']}",
                 f"{candidate['execution_sha256']}  agentflow", f"{candidate['runner_sha256']}  agentflow-runner",
                 f"{candidate['inner_archive_sha256']}  mantis-linux-amd64-capacity.tar.zst"} <= set(attestation[1].splitlines()),
                 "Physical runner host did not attest the exact release candidate")
-        result = {backend: verify_backend(root, receipt, backend) for backend, receipt in (("mongodb", mongodb), ("scylladb", scylladb))}
+        result = {backend: verify_backend(root, receipt, backend, args.topology)
+                  for backend, receipt in (("mongodb", mongodb), ("scylladb", scylladb))}
+        if args.topology == WINDOWS_TOPOLOGY:
+            require(result["mongodb"]["docker"] == result["scylladb"]["docker"],
+                    "MongoDB and ScyllaDB did not use the same Windows Docker engine and SSD data disk")
     except (KeyError, OSError, TypeError, ValueError, tarfile.TarError, subprocess.SubprocessError) as problem:
         parser.exit(1, f"Physical RF3 release evidence rejected: {problem}\n")
     print(json.dumps({"verified": True, "release_commit": args.release_commit,
-                      "release_archive_sha256": candidate["inner_archive_sha256"], "backends": result}))
+                      "release_archive_sha256": candidate["inner_archive_sha256"], "topology": args.topology, "backends": result}))
 
 
 if __name__ == "__main__":

@@ -187,6 +187,10 @@ func (r *DeliveryRepo) MarkIssueDeliveredFromSOPMRs(issueID string, mrs []domain
 // MarkIssueDeliveredFromSOPInProject commits the Issue and its MR delivery
 // facts only while the Issue still belongs to the project that initiated the Run.
 func (r *DeliveryRepo) MarkIssueDeliveredFromSOPInProject(issueID, projectID string, mrs []domain.DeliveryMR, deliveredAt time.Time) error {
+	return r.commitIssueDelivery(issueID, &projectID, mrs, deliveredAt, true)
+}
+
+func (r *DeliveryRepo) commitIssueDelivery(issueID string, expectedProject *string, mrs []domain.DeliveryMR, deliveredAt time.Time, fromSOP bool) error {
 	if deliveredAt.IsZero() {
 		deliveredAt = time.Now().UTC()
 	}
@@ -197,6 +201,9 @@ func (r *DeliveryRepo) MarkIssueDeliveredFromSOPInProject(issueID, projectID str
 		var row issueRow
 		if err := r.locking(tx).Where("id = ?", issueID).Take(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
+				if expectedProject == nil {
+					return nil
+				}
 				return issuestore.ErrIssueNotFound
 			}
 			return err
@@ -205,7 +212,7 @@ func (r *DeliveryRepo) MarkIssueDeliveredFromSOPInProject(issueID, projectID str
 		if err != nil {
 			return err
 		}
-		if row.ID != issueID || scope != projectID {
+		if row.ID != issueID || expectedProject != nil && scope != *expectedProject {
 			return issuestore.ErrIssueScopeChanged
 		}
 		old, err := row.toIssue()
@@ -217,13 +224,13 @@ func (r *DeliveryRepo) MarkIssueDeliveredFromSOPInProject(issueID, projectID str
 			return err
 		}
 		issue.ProjectID = scope
-		if issueDeliverySkipped(issue, mrs, deliveredAt, true) ||
+		if issueDeliverySkipped(issue, mrs, deliveredAt, fromSOP) ||
 			(strings.EqualFold(issue.DeliveryState, "reopened") && !deliveredAt.After(issue.DeliveryUpdatedAt)) {
 			return nil
 		}
 		txDeps := &deps{DB: tx}
 		delivery := &DeliveryRepo{deps: txDeps, catalog: &CatalogRepo{deps: txDeps}}
-		if err := delivery.applyIssueDelivery(&issue, mrs, deliveredAt, true, true); err != nil {
+		if err := delivery.applyIssueDelivery(&issue, mrs, deliveredAt, fromSOP); err != nil {
 			return err
 		}
 		issues := &IssuesRepo{deps: txDeps, projects: &ProjectsRepo{deps: txDeps}}
@@ -271,27 +278,16 @@ func (r *DeliveryRepo) markIssueDelivered(issueID string, mrs []domain.DeliveryM
 	if issueID == "" {
 		return nil
 	}
-	issue, ok := r.issues.Issue(issueID)
-	if !ok {
-		return nil
-	}
-	if deliveredAt.IsZero() {
-		deliveredAt = time.Now().UTC()
-	}
-	if issueDeliverySkipped(issue, mrs, deliveredAt, fromSOP) {
-		return nil
-	}
-	_ = r.applyIssueDelivery(&issue, mrs, deliveredAt, fromSOP, false)
-	return r.issues.PutIssue(issue)
+	return r.commitIssueDelivery(issueID, nil, mrs, deliveredAt, fromSOP)
 }
 
-func (r *DeliveryRepo) applyIssueDelivery(issue *domain.Issue, mrs []domain.DeliveryMR, deliveredAt time.Time, fromSOP, requireMRWrites bool) error {
+func (r *DeliveryRepo) applyIssueDelivery(issue *domain.Issue, mrs []domain.DeliveryMR, deliveredAt time.Time, fromSOP bool) error {
 	issue.DeliveryState = "merged"
 	if len(mrs) > 0 && (fromSOP || len(issue.DeliveryMRList()) == 0) {
 		list := make([]domain.DeliveryMR, 0, len(mrs))
 		for _, mr := range mrs {
 			state, err := r.registerDeliveryMR(issue.ID, mr, deliveredAt)
-			if err != nil && requireMRWrites {
+			if err != nil {
 				return err
 			}
 			mr.State = state
@@ -508,7 +504,7 @@ func (r *DeliveryRepo) commitRecoveredDelivery(snapshot domain.Issue, task domai
 				mrs[i].State = state
 			}
 			issue.SetDeliveryMRs(mrs)
-		} else if err := delivery.applyIssueDelivery(&issue, mrs, at, false, true); err != nil {
+		} else if err := delivery.applyIssueDelivery(&issue, mrs, at, false); err != nil {
 			return err
 		}
 		issues := &IssuesRepo{deps: txDeps, projects: &ProjectsRepo{deps: txDeps}}

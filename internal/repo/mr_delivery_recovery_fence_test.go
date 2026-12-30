@@ -259,3 +259,71 @@ func exerciseDeliveryRecoveryCommit(t *testing.T, store *Store, linkOnly bool) {
 		t.Fatalf("current run did not commit delivery and MR together: issue=%+v mr=%+v", got, mr)
 	}
 }
+
+func TestDeliveryCallbackKeepsReopenUntilNewerSOPResult(t *testing.T) {
+	store, original, _, _ := newDeliveryRecoveryFixture(t, false)
+	reopenedAt := time.Now().UTC().Truncate(time.Second)
+	if _, err := store.PatchIssue(original.ID, func(issue *domain.Issue) error {
+		issue.DeliveryState, issue.Status, issue.DeliveryUpdatedAt = "reopened", "todo", reopenedAt
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkIssueDeliveredFromSOP(original.ID, recoveredMR, reopenedAt); err != nil {
+		t.Fatal(err)
+	}
+	issue, found := store.Issue(original.ID)
+	_, mrExists := store.mrDeliveryState("org/recovery", 24)
+	if !found || mrExists || issue.DeliveryState != "reopened" || issue.Status != "todo" || len(issue.DeliveryMRList()) != 0 {
+		t.Fatalf("old SOP result closed a manually reopened issue: found=%t mr=%t issue=%+v", found, mrExists, issue)
+	}
+	if err := store.MarkIssueDeliveredFromSOP(original.ID, recoveredMR, reopenedAt.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	issue, found = store.Issue(original.ID)
+	mr, mrExists := store.mrDeliveryState("org/recovery", 24)
+	if !found || !mrExists || mr.IssueID != original.ID || !issue.DeliveryLocked() || issue.DeliveryMRURL != recoveredMR {
+		t.Fatalf("new SOP result did not commit to the original issue: issue=%+v mr=%+v", issue, mr)
+	}
+}
+
+func TestDeliveryCallbackRollsBackLinkedMR(t *testing.T) {
+	for _, mode := range []string{"poll", "sop"} {
+		t.Run(mode, func(t *testing.T) {
+			store, original, _, _ := newDeliveryRecoveryFixture(t, false)
+			deliver := store.MarkIssueDelivered
+			if mode == "sop" {
+				deliver = store.MarkIssueDeliveredFromSOP
+			}
+			const hook = "test:reject_live_delivery_issue"
+			forced := errors.New("fixture rejected live delivery write")
+			updates := store.DB.Callback().Update()
+			if err := updates.Before("gorm:update").Register(hook, func(tx *gorm.DB) {
+				if tx.Statement.Table == "issues" {
+					tx.AddError(forced)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = updates.Remove(hook) })
+			at := time.Now().UTC().Truncate(time.Second)
+			err := deliver(original.ID, recoveredMR, at)
+			issue, found := store.Issue(original.ID)
+			_, mrExists := store.mrDeliveryState("org/recovery", 24)
+			if !errors.Is(err, forced) || !found || mrExists || issue.DeliveryLocked() {
+				t.Fatalf("failed live delivery left a linked MR: error=%v found=%t mr=%t state=%s", err, found, mrExists, issue.DeliveryState)
+			}
+			if err := updates.Remove(hook); err != nil {
+				t.Fatal(err)
+			}
+			if err := deliver(original.ID, recoveredMR, at); err != nil {
+				t.Fatal(err)
+			}
+			issue, found = store.Issue(original.ID)
+			mr, mrExists := store.mrDeliveryState("org/recovery", 24)
+			if !found || !mrExists || mr.IssueID != original.ID || !issue.DeliveryLocked() || issue.DeliveryMRURL != recoveredMR {
+				t.Fatalf("delivery callback retry failed: issue=%+v mr=%+v", issue, mr)
+			}
+		})
+	}
+}

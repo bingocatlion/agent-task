@@ -1,0 +1,31 @@
+{
+  "run": 52641340195,
+  "job": 162903636689,
+  "artifact": 18195992343,
+  "artifact_digest": "sha256:b2dfc851fff27c2e2d2ffe15d565c80b2ec6cd2c0d82ced2c66e4ac2bd8c457f",
+  "source_commit": "b07556b826b2c71f23aea06c7c7e7ffd6c226ba1",
+  "predecessor_commit": "e52b98c7d851357bafc700e33dd2c822552be6df",
+  "wrapper_commit": "c01b299b59080a37e5f10a6ed861123704743ea5",
+  "candidate_pass_events": 272,
+  "candidate_skipped": [
+    "TestGitHubLiveImportAndDelivery",
+    "TestLiveTAPDTaskImportReadOnly"
+  ],
+  "verified_regressions": [
+    "TestTAPDCompletePayloadPreservesRecordWithEmptyResultPhrase",
+    "TestTAPDIncompletePullPreservesExistingHistoryAndReportsFailure/bug_page_limit",
+    "TestTAPDIncompletePullPreservesExistingHistoryAndReportsFailure/bug_persistence",
+    "TestTAPDIncompletePullPreservesExistingHistoryAndReportsFailure/malformed_bug_response",
+    "TestTAPDIncompletePullPreservesExistingHistoryAndReportsFailure/malformed_story_response",
+    "TestTAPDIncompletePullPreservesExistingHistoryAndReportsFailure/story_page_limit",
+    "TestTAPDIncompletePullPreservesExistingHistoryAndReportsFailure/story_persistence",
+    "TestTAPDScheduledPoolKeepsSameNumberStoryAndBug"
+  ],
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52641340195/job/162903636689",
+  "scope": "Complete Go Tracker package using real SQLite and a localhost MCP protocol fixture. The external GitHub and TAPD account tests were skipped by their opt-in conditions.",
+  "checks": [
+    "Scheduled sync dispatches both same-number work items on repeated pulls.",
+    "TAPD record text containing the provider empty-result phrase remains ordinary issue content.",
+    "Page cap, malformed response or persistence failure preserves local history for both work-item types; a subsequent complete pull can reconcile."
+  ]
+}

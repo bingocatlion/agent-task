@@ -22,25 +22,30 @@ func TestMongoFixedDispatchTargetPreflightSnapshot(t *testing.T) {
 	const owner, member int64 = 101, 102
 	var f mongoFixedTargetFixture
 	var armed atomic.Bool
-	var runnerReads, projectReads, snapshotStarts atomic.Int64
+	var aggregates, finds, snapshotStarts, commits atomic.Int64
 	offlineResult := make(chan error, 1)
 	monitor := &event.CommandMonitor{Started: func(_ context.Context, cmd *event.CommandStartedEvent) {
-		if !armed.Load() || cmd.CommandName != "find" {
+		if !armed.Load() {
 			return
 		}
-		collection, _ := cmd.Command.Lookup("find").StringValueOK()
-		switch collection {
-		case runnerRegistryEntries:
-			runnerReads.Add(1)
+		switch cmd.CommandName {
+		case "aggregate":
+			if cmd.Command.Lookup("aggregate").StringValue() != runnerRegistryEntries {
+				return
+			}
+			aggregates.Add(1)
 			start, _ := cmd.Command.Lookup("startTransaction").BooleanOK()
 			concern, _ := cmd.Command.Lookup("readConcern").DocumentOK()
 			level, _ := concern.Lookup("level").StringValueOK()
 			if start && level == "snapshot" {
 				snapshotStarts.Add(1)
 			}
-		case projectEntries:
-			if projectReads.Add(1) == 1 {
-				// The Runner was read before this snapshot's project query.
+		case "find":
+			finds.Add(1)
+		case "commitTransaction":
+			if commits.Add(1) == 1 {
+				// Both documents have been read, but the preflight has
+				// not yet returned its snapshot to the caller.
 				offlineResult <- f.runners.MarkRunnerOffline(runnerID, time.Now())
 			}
 		}
@@ -59,17 +64,47 @@ func TestMongoFixedDispatchTargetPreflightSnapshot(t *testing.T) {
 			t.Fatal(err)
 		}
 	default:
-		t.Fatal("preflight did not reach the project read")
+		t.Fatal("preflight did not commit its snapshot")
 	}
-	if runnerReads.Load() != 1 || projectReads.Load() != 1 || snapshotStarts.Load() != 1 {
-		t.Fatalf("preflight should start with one snapshot Runner read and then read the project once: Runner=%d project=%d snapshotStarts=%d",
-			runnerReads.Load(), projectReads.Load(), snapshotStarts.Load())
+	if aggregates.Load() != 1 || finds.Load() != 0 || snapshotStarts.Load() != 1 || commits.Load() != 1 {
+		t.Fatalf("preflight should use one aggregate and one snapshot commit: aggregates=%d finds=%d snapshotStarts=%d commits=%d",
+			aggregates.Load(), finds.Load(), snapshotStarts.Load(), commits.Load())
 	}
 	if !allowed || allowedRunner.ID != runnerID || allowedRunner.Status != domain.RunnerStatusOnline {
 		t.Fatalf("preflight did not return the authorized snapshot state: allowed=%t status=%q", allowed, allowedRunner.Status)
 	}
 	if offline, allowed := f.runners.RunnerForDispatch(f.ctx, runnerID, project, member); !allowed || offline.Status != domain.RunnerStatusOffline {
 		t.Fatalf("fresh preflight did not see authorized offline state: allowed=%t status=%q", allowed, offline.Status)
+	}
+	setArchivedAt := func(at *time.Time) {
+		t.Helper()
+		if err := f.projects.SetProjectArchived(project, at, owner); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC()
+	setArchivedAt(&now)
+	if denied, allowed := f.runners.RunnerForDispatch(f.ctx, runnerID, project, member); allowed || denied.ID != "" {
+		t.Fatalf("archived project exposed the offline Runner: allowed=%t id=%q", allowed, denied.ID)
+	}
+	setArchivedAt(nil)
+	if offline, allowed := f.runners.RunnerForDispatch(f.ctx, runnerID, project, owner); !allowed || offline.Status != domain.RunnerStatusOffline {
+		t.Fatalf("explicit archive null lost the owner's grant: allowed=%t status=%q", allowed, offline.Status)
+	}
+	f.projectRole(t, project, member, domain.ProjectRoleViewer)
+	if denied, allowed := f.runners.RunnerForDispatch(f.ctx, runnerID, project, member); allowed || denied.ID != "" {
+		t.Fatalf("demoted member received Runner details: allowed=%t id=%q", allowed, denied.ID)
+	}
+	f.projectRole(t, project, member, domain.ProjectRoleMember)
+	registry := f.runs.db.Collection(runnerRegistryEntries)
+	if _, err := registry.UpdateOne(f.ctx, idFilter(runnerID), bson.M{"$set": bson.M{"revoked_at_ns": nil}}); err != nil {
+		t.Fatal(err)
+	}
+	if denied, allowed := f.runners.RunnerForDispatch(f.ctx, runnerID, project, member); allowed || denied.ID != "" {
+		t.Fatalf("preflight treated a present revocation field as active: allowed=%t id=%q", allowed, denied.ID)
+	}
+	if _, err := registry.UpdateOne(f.ctx, idFilter(runnerID), bson.M{"$unset": bson.M{"revoked_at_ns": ""}}); err != nil {
+		t.Fatal(err)
 	}
 	f.share(t, runnerID, owner)
 	if denied, allowed := f.runners.RunnerForDispatch(f.ctx, runnerID, project, member); allowed || denied.ID != "" {
@@ -82,6 +117,58 @@ func TestMongoFixedDispatchTargetPreflightSnapshot(t *testing.T) {
 	}
 	for _, name := range []string{dispatchCommands, dispatchKeys, runSnapshots, admissionGates} {
 		requireCount(t, f.ctx, f.runs.db.Collection(name), bson.D{}, 0)
+	}
+	t.Run("indexes", testMongoDispatchTargetPreflightUsesBothIDIndexes)
+}
+
+func testMongoDispatchTargetPreflightUsesBothIDIndexes(t *testing.T) {
+	f := newMongoFixedTargetFixture(t, nil)
+	const project, runnerID = "preflight-index-project", "preflight-index-runner"
+	const owner int64 = 101
+	f.project(t, project, owner)
+	f.runner(t, runnerID, owner, 1)
+	f.share(t, runnerID, owner, project)
+	for _, suffix := range []string{"-a", "-b", "-c"} {
+		f.project(t, project+suffix, owner)
+		f.runner(t, runnerID+suffix, owner, 1)
+	}
+
+	aggregate := bson.D{
+		{Key: "aggregate", Value: runnerRegistryEntries},
+		{Key: "pipeline", Value: runnerDispatchTargetPipeline(runnerID, project)},
+		{Key: "cursor", Value: bson.D{}}, {Key: "hint", Value: "_id_"},
+	}
+	var explanation struct {
+		Stages []struct {
+			Cursor *struct {
+				ExecutionStats struct {
+					TotalKeysExamined int64 `bson:"totalKeysExamined"`
+					TotalDocsExamined int64 `bson:"totalDocsExamined"`
+				} `bson:"executionStats"`
+			} `bson:"$cursor"`
+			Lookup            bson.Raw `bson:"$lookup"`
+			IndexesUsed       []string `bson:"indexesUsed"`
+			CollectionScans   int64    `bson:"collectionScans"`
+			TotalDocsExamined int64    `bson:"totalDocsExamined"`
+		} `bson:"stages"`
+	}
+	command := bson.D{{Key: "explain", Value: aggregate}, {Key: "verbosity", Value: "executionStats"}}
+	if err := f.runs.db.RunCommand(f.ctx, command).Decode(&explanation); err != nil {
+		t.Fatal(err)
+	}
+	var runnerIndexed, projectIndexed bool
+	for _, stage := range explanation.Stages {
+		if stage.Cursor != nil {
+			stats := stage.Cursor.ExecutionStats
+			runnerIndexed = stats.TotalKeysExamined == 1 && stats.TotalDocsExamined == 1
+		}
+		if len(stage.Lookup) != 0 {
+			projectIndexed = slices.Equal(stage.IndexesUsed, []string{"_id_"}) &&
+				stage.CollectionScans == 0 && stage.TotalDocsExamined == 1
+		}
+	}
+	if !runnerIndexed || !projectIndexed {
+		t.Fatalf("preflight must use bounded _id matching: Runner=%t project=%t", runnerIndexed, projectIndexed)
 	}
 }
 

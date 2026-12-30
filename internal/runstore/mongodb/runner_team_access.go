@@ -5,6 +5,7 @@ package mongodb
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/runnerstore"
@@ -123,10 +124,49 @@ func (r *RunnersRepo) CanUseConversationRunner(runner domain.Runner, projectID s
 }
 
 func (r *RunnersRepo) RunnerForDispatch(ctx context.Context, id, projectID string, userID int64) (domain.Runner, bool) {
-	if projectID == "" {
+	if id == "" || projectID == "" || userID <= 0 {
 		return domain.Runner{}, false
 	}
-	return r.currentRunnerUse(ctx, id, projectID, userID, false)
+	runner, err := transaction(ctx, r.db.Client(), func(ctx context.Context) (domain.Runner, error) {
+		rows, err := r.db.Collection(runnerRegistryEntries).Aggregate(ctx, runnerDispatchTargetPipeline(id, projectID),
+			options.Aggregate().SetHint("_id_"))
+		if err != nil {
+			return domain.Runner{}, err
+		}
+		var matches []struct {
+			Runner   runnerRegistryDoc `bson:",inline"`
+			Projects []projectDoc      `bson:"dispatch_project"`
+		}
+		if err := rows.All(ctx, &matches); err != nil {
+			return domain.Runner{}, err
+		}
+		if len(matches) == 0 {
+			return domain.Runner{}, mongo.ErrNoDocuments
+		}
+		target := matches[0]
+		runner := target.Runner.runner()
+		if len(target.Projects) == 0 || !currentRunnerUseAllowed(runner, runnerProject(target.Projects[0]), projectID, userID, false) {
+			return domain.Runner{}, nil
+		}
+		return runner, nil
+	})
+	return runner, err == nil && runner.ID != ""
+}
+
+func runnerDispatchTargetPipeline(id, projectID string) mongo.Pipeline {
+	// Both matches are exact _id lookups in the same transaction snapshot.
+	// Reuse the project projection and Go authorization used by team access.
+	runner := append(idFilter(strings.TrimSpace(id)), activeRunnerRegistryEntries())
+	project := mongo.Pipeline{
+		{{Key: "$match", Value: idFilter(projectID)}},
+		{{Key: "$project", Value: runnerProjectProjection()}},
+	}
+	return mongo.Pipeline{
+		{{Key: "$match", Value: runner}},
+		{{Key: "$lookup", Value: bson.D{
+			{Key: "from", Value: projectEntries}, {Key: "pipeline", Value: project}, {Key: "as", Value: "dispatch_project"},
+		}}},
+	}
 }
 
 func (r *RunnersRepo) currentRunnerUse(ctx context.Context, id, projectID string, userID int64, conversation bool) (domain.Runner, bool) {

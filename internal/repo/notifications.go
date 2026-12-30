@@ -374,12 +374,18 @@ func (r *NotificationsRepo) ConfirmBotTenant(id, tenantKey string, expectedVersi
 	return b, err
 }
 
-// SetBotTenantName stores the display-only enterprise name.
-func (r *NotificationsRepo) SetBotTenantName(id, name string) error {
+// SetBotTenantName stores the display-only enterprise name for the verified configuration.
+func (r *NotificationsRepo) SetBotTenantName(id, name string, expectedVersion int64) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		var row notificationBotRow
 		if err := r.locking(tx).Where("id = ?", id).First(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrBotConfigChanged
+			}
 			return err
+		}
+		if row.ConfigVersion != expectedVersion {
+			return ErrBotConfigChanged
 		}
 		b, err := row.bot()
 		if err != nil {

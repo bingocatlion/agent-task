@@ -230,6 +230,17 @@ func TestMongoNotificationConfigCASReceiveSlotAndEncryptedCredential(t *testing.
 		t.Fatalf("notification concurrent edit did not honor configuration CAS: %v, %v", one.err, two.err)
 	}
 	bot = one.bot
+	const tenantName = "Verified enterprise for current configuration"
+	if err := store.SetBotTenantName(bot.ID, tenantName, bot.ConfigVersion); err != nil {
+		t.Fatalf("current metadata update failed: %v", err)
+	}
+	if err := store.SetBotTenantName(bot.ID, "Stale enterprise", original.ConfigVersion); !errors.Is(err, notificationstore.ErrBotConfigChanged) {
+		t.Fatalf("a stale configuration rewrote tenant metadata: %v", err)
+	}
+	bot, err = store.NotificationBot(bot.ID)
+	if err != nil || bot.TenantName != tenantName || bot.ConfigVersion != one.bot.ConfigVersion {
+		t.Fatalf("stale metadata changed the selected configuration: revision=%d, %v", bot.ConfigVersion, err)
+	}
 	edit := bot
 	edit.ProjectID = "wrong-project"
 	if _, err := store.SaveNotificationBotChecked(edit, "", &bot.ConfigVersion); !errors.Is(err, notificationstore.ErrBotImmutableField) {

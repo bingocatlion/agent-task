@@ -82,8 +82,11 @@ func (r *NotificationsRepo) RediscoverBotTenant(id string, expectedVersion int64
 	})
 }
 
-func (r *NotificationsRepo) SetBotTenantName(id, name string) error {
+func (r *NotificationsRepo) SetBotTenantName(id, name string, expectedVersion int64) error {
 	_, err := r.updateNotificationTenant(id, func(bot *domain.NotificationBot) error {
+		if bot.ConfigVersion != expectedVersion {
+			return notificationstore.ErrBotConfigChanged
+		}
 		bot.TenantName = truncateNotificationMetadata(name)
 		return nil
 	})

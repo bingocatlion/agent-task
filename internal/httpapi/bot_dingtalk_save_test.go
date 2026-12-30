@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/botinteraction"
 	"agentflow/internal/domain"
 	"agentflow/internal/notification"
+	"agentflow/internal/repo"
 	"context"
 	"encoding/json"
 	"errors"
@@ -86,5 +87,111 @@ func TestDingTalkBotSaveRequiresCorpIdAndVerifiesCredentials(t *testing.T) {
 	rec = cvBDirectHandlerRequest(t, f, http.MethodPut, "/api/notification-bots/"+id, update, nh.bot, map[string]string{"id": id}, true)
 	if rec.Code != 200 {
 		t.Fatalf("rename = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+type tenantMetadataChannel struct {
+	stubChannel
+	verify func(botinteraction.Credential) (botinteraction.Verification, error)
+}
+
+func (c tenantMetadataChannel) Verify(_ context.Context, _ domain.NotificationBot, credential botinteraction.Credential) (botinteraction.Verification, error) {
+	return c.verify(credential)
+}
+
+type tenantMetadataProjects struct {
+	*repo.ProjectsRepo
+	beforeRead func()
+}
+
+func (p tenantMetadataProjects) ProjectMembership(id string) (domain.Project, bool, error) {
+	p.beforeRead()
+	return p.ProjectsRepo.ProjectMembership(id)
+}
+
+func TestDingTalkTenantMetadataRechecksCurrentConfigurationAndMembership(t *testing.T) {
+	for _, name := range []string{"unchanged", "membership changed during verification", "rotated during verification", "rotated before write"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+			t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "")
+			f := cvBNewHTTPFixture(t)
+			owner := f.user.ID
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			must(f.s.PutUser(domain.User{LoginName: "notification-bot-manager"}))
+			actor, ok := f.s.UserByLoginName("notification-bot-manager")
+			if !ok {
+				t.Fatal("fixture bot manager was not created")
+			}
+			f.user = actor
+			const projectID, botID = "tenant-metadata-project", "tenant-metadata-bot"
+			must(f.s.PutProject(domain.Project{ID: projectID, Name: "Tenant metadata", OwnerID: owner,
+				Members: []domain.ProjectMember{{UserID: actor.ID, Role: domain.ProjectRoleMember}}}))
+			original, err := f.s.SaveNotificationBotChecked(domain.NotificationBot{ID: botID, ProjectID: projectID, OwnerID: actor.ID,
+				Name: "Tenant metadata", BotID: "metadata-application", Channel: domain.BotChannelDingTalk, Enabled: true,
+				TenantName: "Original enterprise"}, "fixture-original-secret", nil)
+			must(err)
+			rotate := func() {
+				t.Helper()
+				current, err := f.s.NotificationBot(botID)
+				must(err)
+				_, err = f.s.SaveNotificationBotChecked(current, "fixture-rotated-secret", &current.ConfigVersion)
+				must(err)
+			}
+			const verifiedName = "Enterprise returned for the original credential"
+			service := notification.New(f.s)
+			checks := 0
+			service.Interactions.RegisterChannel(tenantMetadataChannel{stubChannel: stubChannel{kind: domain.BotChannelDingTalk},
+				verify: func(credential botinteraction.Credential) (botinteraction.Verification, error) {
+					checks++
+					if credential.Secret != "fixture-original-secret" {
+						t.Fatal("provider did not receive the original configuration credential")
+					}
+					switch name {
+					case "membership changed during verification":
+						project, found := f.s.Project(projectID)
+						if !found {
+							t.Fatal("fixture project was not created")
+						}
+						project.Members[0].Role = domain.ProjectRoleViewer
+						must(f.s.PutProject(project))
+					case "rotated during verification":
+						rotate()
+					}
+					return botinteraction.Verification{TenantKey: "fixture-original-tenant", TenantName: verifiedName}, nil
+				}})
+			membershipReads := 0
+			projects := tenantMetadataProjects{ProjectsRepo: f.s.ProjectsRepo, beforeRead: func() {
+				membershipReads++
+				if name == "rotated before write" && membershipReads == 2 {
+					rotate()
+				}
+			}}
+			h := &notificationHandlers{deps: &deps{repo: f.s, projectAccess: projects}, service: service}
+			response := cvBDirectHandlerRequest(t, f, http.MethodGet, "/api/notification-bots/"+botID+"/tenant", nil, h.tenant, map[string]string{"id": botID}, true)
+			if checks != 1 {
+				t.Fatalf("provider verification calls = %d, want 1", checks)
+			}
+			current, err := f.s.NotificationBot(botID)
+			must(err)
+			if name == "unchanged" {
+				if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), verifiedName) || current.TenantName != verifiedName || current.ConfigVersion != original.ConfigVersion {
+					t.Fatalf("current enterprise metadata was not refreshed: status=%d, name=%q, version=%d", response.Code, current.TenantName, current.ConfigVersion)
+				}
+				return
+			}
+			wantStatus, wantVersion, wantCredential := http.StatusConflict, original.ConfigVersion+1, original.CredentialVersion+1
+			if name == "membership changed during verification" {
+				wantStatus, wantVersion, wantCredential = http.StatusForbidden, original.ConfigVersion, original.CredentialVersion
+			}
+			if response.Code != wantStatus || strings.Contains(response.Body.String(), verifiedName) || current.TenantName != original.TenantName ||
+				current.ConfigVersion != wantVersion || current.CredentialVersion != wantCredential || (wantStatus == http.StatusConflict && !strings.Contains(response.Body.String(), "config_changed")) {
+				t.Fatalf("tenant-name probe accepted stale authority: status=%d, name=%q, revision=%d", response.Code, current.TenantName, current.ConfigVersion)
+			}
+		})
 	}
 }

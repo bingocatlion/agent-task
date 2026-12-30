@@ -21,7 +21,7 @@ type Catalog interface {
 	BotCredential(botID string) (string, error)
 	ConfirmBotTenant(id, tenantKey string, expectedVersion int64, actor int64) (domain.NotificationBot, error)
 	RediscoverBotTenant(id string, expectedVersion int64) (domain.NotificationBot, error)
-	SetBotTenantName(id, name string) error
+	SetBotTenantName(id, name string, expectedVersion int64) error
 }
 
 var (

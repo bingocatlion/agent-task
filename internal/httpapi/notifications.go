@@ -582,14 +582,30 @@ func (h *notificationHandlers) tenant(c *gin.Context) {
 		c.JSON(409, gin.H{"error": "机器人凭据不可用"})
 		return
 	}
-	info := gin.H{"tenantState": bot.TenantState, "candidate": bot.TenantCandidate, "tenantKey": bot.TenantKey, "configVersion": bot.ConfigVersion}
-	if verified, err := adapter.Verify(c.Request.Context(), bot, botinteraction.Credential{Secret: secret}); err == nil {
-		info["queried"] = gin.H{"tenantKey": verified.TenantKey, "tenantName": verified.TenantName}
-		if verified.TenantName != "" && verified.TenantName != bot.TenantName {
-			_ = h.notificationCatalog().SetBotTenantName(bot.ID, verified.TenantName)
+	verified, verifyErr := adapter.Verify(c.Request.Context(), bot, botinteraction.Credential{Secret: secret})
+	current, ok := h.find(c, true)
+	if !ok {
+		return
+	}
+	if current.ConfigVersion != bot.ConfigVersion {
+		botSaveError(c, notificationstore.ErrBotConfigChanged)
+		return
+	}
+	info := gin.H{"tenantState": current.TenantState, "candidate": current.TenantCandidate, "tenantKey": current.TenantKey, "configVersion": current.ConfigVersion}
+	if verifyErr == nil {
+		if verified.TenantName != "" && verified.TenantName != current.TenantName {
+			if err := h.notificationCatalog().SetBotTenantName(current.ID, verified.TenantName, current.ConfigVersion); err != nil {
+				if errors.Is(err, notificationstore.ErrBotConfigChanged) {
+					botSaveError(c, err)
+				} else {
+					respondNotificationCatalogUnavailable(c)
+				}
+				return
+			}
 		}
+		info["queried"] = gin.H{"tenantKey": verified.TenantKey, "tenantName": verified.TenantName}
 	} else {
-		info["queryError"] = err.Error()
+		info["queryError"] = verifyErr.Error()
 	}
 	c.JSON(200, info)
 }

@@ -9,10 +9,13 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/runstore"
+
+	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
 var _ runstore.Lifecycle = (*FixedTargetLifecycle)(nil)
 var _ runstore.KeyedDispatchLifecycle = (*FixedTargetLifecycle)(nil)
+var _ runstore.CommittedDispatchStateReader = (*FixedTargetLifecycle)(nil)
 var _ runstore.FixedAdmission = (*FixedTargetLifecycle)(nil)
 
 // FixedTargetLifecycle provides the Engine lifecycle contract for explicitly
@@ -39,6 +42,28 @@ func (r *FixedTargetLifecycle) CreateDispatchedRun(run domain.Run, dispatch runs
 
 func (r *FixedTargetLifecycle) CreateDispatchedRunContext(ctx context.Context, run domain.Run, dispatch runstore.Dispatch) (domain.Run, bool, error) {
 	return r.RunsRepo.CreateDispatchedRun(ctx, run, dispatch, r.settings)
+}
+
+func (r *FixedTargetLifecycle) RunStateAfterDispatch(id string, committedRevision int) (domain.Run, bool) {
+	if !r.snapshotRead {
+		return r.RunState(id)
+	}
+	// A fresh snapshot session selects the primary's latest majority-committed
+	// state. The driver pins the header timestamp for the entries and blobs.
+	run, err := readExecutionSnapshot(context.Background(), r.db.Client(), func(ctx context.Context) (domain.Run, error) {
+		return r.readRun(ctx, id, runState)
+	})
+	if err == nil && run.ID != "" && run.Revision >= committedRevision {
+		return run, true
+	}
+	if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
+		return domain.Run{}, false
+	}
+	// Recheck a snapshot that did not contain the just-acknowledged revision.
+	if current, ok := r.RunState(id); ok && current.Revision >= committedRevision {
+		return current, true
+	}
+	return domain.Run{}, false
 }
 
 // RequiresDispatchKey prevents Engine paths that currently rely on local or

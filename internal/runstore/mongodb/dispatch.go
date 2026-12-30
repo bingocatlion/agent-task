@@ -30,6 +30,7 @@ type RunsRepo struct {
 	fixedDispatchLanes fixedDispatchLanes
 	fixedDispatchBulk  *fixedDispatchBulkSupport
 	indexedReplay      bool
+	snapshotRead       bool
 }
 
 func OpenRunsRepo(ctx context.Context, db *mongo.Database) (*RunsRepo, error) {
@@ -47,7 +48,8 @@ func OpenRunsRepo(ctx context.Context, db *mongo.Database) (*RunsRepo, error) {
 func newRunsRepo(db *mongo.Database, primary executionReplicaPrimary) *RunsRepo {
 	bulk := dispatchBulkSupport(primary)
 	return &RunsRepo{db: db, fixedDispatchBulk: bulk, fixedDispatchLanes: fixedDispatchLanes{bulk: bulk},
-		indexedReplay: primary.MaxWireVersion == mongoDispatchIndexedReplayWireVersion}
+		indexedReplay: primary.MaxWireVersion == mongoDispatchIndexedReplayWireVersion,
+		snapshotRead:  primary.MaxWireVersion == mongoSnapshotReadWireVersion}
 }
 
 type dispatchID struct {

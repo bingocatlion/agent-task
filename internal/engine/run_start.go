@@ -461,7 +461,14 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		return domain.Run{}, err
 	}
 	r.IssueDispatchGeneration = 0
-	if current, ok := e.runLifecycle.RunState(r.ID); ok {
+	var current domain.Run
+	var found bool
+	if reader, ok := e.runLifecycle.(runstore.CommittedDispatchStateReader); dispatch != nil && dispatchStart.commit == nil && ok {
+		current, found = reader.RunStateAfterDispatch(r.ID, r.Revision)
+	} else {
+		current, found = e.runLifecycle.RunState(r.ID)
+	}
+	if found {
 		r = current
 	}
 	if !workspace {

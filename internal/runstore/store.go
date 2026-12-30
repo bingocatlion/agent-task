@@ -91,6 +91,12 @@ type KeyedDispatchLifecycle interface {
 	CreateDispatchedRunContext(context.Context, domain.Run, Dispatch) (domain.Run, bool, error)
 }
 
+// CommittedDispatchStateReader refreshes the complete state of a newly created
+// dispatch at or after its acknowledged revision, before the engine publishes it.
+type CommittedDispatchStateReader interface {
+	RunStateAfterDispatch(runID string, committedRevision int) (domain.Run, bool)
+}
+
 // KeyedDispatchIDAllocator determines the durable run ID before the engine
 // encodes any run-scoped graph, event or workspace references.
 type KeyedDispatchIDAllocator interface {

@@ -1,0 +1,22 @@
+{
+  "run": 52657310357,
+  "job": 162956769243,
+  "source_commit": "2711505efcbab3429451992b84d914a3e6c609d7",
+  "wrapper_commit": "66290bce9cdf7e739637aa337b3f6e00deb75804",
+  "artifact": 18203640891,
+  "artifact_digest": "sha256:f480e55149ce688245e54bf8b186dce82c4fc189d7aec06050d0e652e0909a3f",
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52657310357/job/162956769243",
+  "pass_events": 19,
+  "first_failure_reused_slot": true,
+  "fixture_cleaned": true,
+  "linux_userns_restored": true,
+  "verified_binaries": 3,
+  "native_counter_files": 88,
+  "evidence_scope": "单节点真实 ScyllaDB，独立 Execution API、Worker、原生 Linux Runner 和 Hub。",
+  "verified_business_outcomes": [
+    "子流程首个 Shell 退出码 23，原 Run 与子 Run 均保留失败结果，下游审核和脚本没有运行。",
+    "同一派发键查询原 Run，Runner 清理原工作区后才完成结算，并用唯一名额执行另一个任务。",
+    "Hub 原任务进入阻塞，tasks.md 复核后仍保留原有复选框。"
+  ],
+  "hosted_workflow_scope": "真实 Runner 专项作业通过，同工作流独立仓储作业因缺少嵌入资源在编译阶段结束，仓储对照改由单独作业复验。"
+}

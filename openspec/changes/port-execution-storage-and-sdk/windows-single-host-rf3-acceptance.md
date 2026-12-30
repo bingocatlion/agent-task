@@ -95,4 +95,8 @@ ScyllaDB `4e597226` 的真库复验已通过。Windows H 盘的三容器 TLS RF3
 
 MongoDB 固定派发将 Runner 在线状态和项目使用权限从同一快照读回，移除预检中的一次重复查询。同键重放继续先于目标预检，入队继续在写事务里复核权限。合并候选 `38e8f2ad` 的真实 MongoDB 仓储、HTTP 和精确 Linux 制品作业均通过。Windows 容量复测使用该提交。 [集成 CI](https://github.com/bingocatlion/agent-task/actions/runs/52762514759)
 
-ScyllaDB 候选 `2c50d429` 在普通目录派发时复用同一请求已确认的命令行缺失结果，省去条件插入前一次查询。项目和 Runner 复核、索引持久化和条件插入仍按原顺序执行。保存已存在的命令和封存记录，冲突及未知提交继续走权威复核。真实 ScyllaDB 仓储与 HTTP 专项正在验证。 [候选 CI](https://github.com/bingocatlion/agent-task/actions?query=branch%3Acodex%2Fmantis-integrated-rf3-2c50d429-build)
+ScyllaDB 候选 `2c50d429` 在普通目录派发时复用同一请求已确认的命令行缺失结果，省去条件插入前一次查询。项目和 Runner 复核、索引持久化和条件插入仍按原顺序执行。保存已存在的命令和封存记录，冲突及未知提交继续走权威复核。真实 ScyllaDB 仓储与 HTTP 专项已通过。 [候选 CI](https://github.com/bingocatlion/agent-task/actions?query=branch%3Acodex%2Fmantis-integrated-rf3-2c50d429-build)
+
+MongoDB `38e8f2ad` 在真实 TLS RF3、并发 20 的 40 项短测中，新派发服务端 p95/p99 为 183.608/186.165 ms。同键重放为 38.300/38.701 ms。目标预检 p95 从上一轮的 17.251 降至 13.491 ms，整体新建仍高于 100 ms。排队 p95 为 87.367 ms，事务为 41.626 ms，本轮无重试记录。40 项由原 Runner 结算，凭证撤销和测试容器停止已核对。
+
+ScyllaDB 普通派发候选 `2c50d429` 已通过真实存储与 HTTP 验证，精确 Linux 构建成功。新候选 `1182fcce` 纳入同一沙箱的读取合并，新批次仍读取最新沙箱，逐请求校验可见性。真实 ScyllaDB 仓储和 HTTP 已验证撤销共享、保留名称迁移及版本复核。同提交 Linux 制品已独立核对归档与 ELF 摘要。Windows 诊断在启动前遇到 SSH 会话断开，恢复连接后继续使用这个制品。 [普通派发专项](https://github.com/bingocatlion/agent-task/actions/runs/52763640369) · [集成 CI](https://github.com/bingocatlion/agent-task/actions/runs/52764833113)

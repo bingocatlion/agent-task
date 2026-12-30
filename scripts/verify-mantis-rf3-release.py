@@ -382,6 +382,9 @@ def verify_windows_database_topology(evidence, receipt, backend, *, verify_workl
     require(topology["kind"] == WINDOWS_TOPOLOGY and topology["host_count"] == 1,
             f"{backend} requires an explicitly declared single Windows host")
     snapshot = read_json(evidence / "docker-topology.json", topology["snapshot_sha256"])
+    if verify_workloads:
+        require(snapshot.get("capacity_evidence_status") == "capacity_gate_passed",
+                f"{backend} closure audit is ineligible for release without a passing capacity gate")
     engine = snapshot["engine"]
     require(snapshot["windows_version"] and engine["id"] and engine["os"] == "linux"
             and engine["architecture"] in {"amd64", "x86_64"}, "Expected a Windows Docker Desktop Linux amd64 engine")

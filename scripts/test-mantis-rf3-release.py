@@ -268,7 +268,7 @@ class PhysicalCapacityTests(unittest.TestCase):
                                        "runtime_cleanup": {"removed_container_id": "f" * 64,
                                                            "removed_volume": owner + "_runtime", "checked_absent": True}}}
 
-        def verify(proof):
+        def verify(proof, *, verify_workloads=False):
             def write_original(name, value):
                 return self.write_receipt(f"windows-closure-original/{name}", value)
 
@@ -297,9 +297,13 @@ class PhysicalCapacityTests(unittest.TestCase):
                                                 "docker-cleanup-raw.json": write_original("docker-cleanup-raw.json", cleanup)}
             receipt = {"topology": {"kind": rf3.WINDOWS_TOPOLOGY, "host_count": 1,
                                     "snapshot_sha256": self.write_receipt("docker-topology.json", proof)}}
-            return rf3.verify_windows_database_topology(self.root, receipt, "mongodb")
+            return rf3.verify_windows_database_topology(self.root, receipt, "mongodb", verify_workloads=verify_workloads)
 
         self.assertEqual(verify(snapshot())["container_count"], 3)
+        diagnostic = {**snapshot(), "capacity_evidence_status": "diagnostic_capacity_gate_failed"}
+        self.assertEqual(verify(diagnostic)["container_count"], 3)
+        with self.assertRaisesRegex(ValueError, "ineligible for release"):
+            verify(diagnostic, verify_workloads=True)
         mutations = [
             (lambda value: value["storage"].update(media_type="hdd"), "SSD outside C"),
             (lambda value: value["phases"]["degraded"]["members"][1].update(published_ports=[27017]), "isolated Docker network"),

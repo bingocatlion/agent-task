@@ -18,4 +18,6 @@ python3 scripts/normalize-mantis-windows-rf3-closure.py --backend mongodb \
   --cleanup-plan "$docker_cleanup_plan" --cleanup-raw "$docker_cleanup_raw" --output "$closure"
 ```
 
-将 `docker-topology.json`、`fixture/cleanup.json` 和 `windows-closure-original/` 放入对应数据库的证据目录。`windows-closure-receipt.json` 提供 `topology` 和 `cleanup` 字段供发布回执引用。完整发布验收还需两库的当轮容量和恢复结果、制品证明及两库实际清理记录。历史诊断范围和未证明归属的挂载无法通过归一化。
+将通过容量门槛的 `docker-topology.json`、`fixture/cleanup.json` 和 `windows-closure-original/` 放入对应数据库的发布证据目录。`windows-closure-receipt.json` 提供 `topology` 和 `cleanup` 字段供发布回执引用。完整发布验收还需两库的当轮容量和恢复结果、制品证明及两库实际清理记录。
+
+正式形状的四轮对照已完成和结算、但候选延迟超出门槛时，显式加 `--allow-failed-capacity` 可生成独立的拓扑和清理审计。该快照保留 `diagnostic_capacity_gate_failed`，发布验证器会拒收。原始容量、恢复、撤权、资源归属和实际删除仍须逐项核对。短测范围、不完整的四轮原件和无法证明归属的挂载无法通过该审计。

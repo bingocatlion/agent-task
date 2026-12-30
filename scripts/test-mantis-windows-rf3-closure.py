@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 from copy import deepcopy
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 
 path = Path(__file__).with_name("normalize-mantis-windows-rf3-closure.py")
@@ -27,6 +30,32 @@ class WindowsClosureTests(unittest.TestCase):
         self.members = [{"container_id": str(number) * 64, "database_member_id": f"{number - 1}:mongo{number}:27017",
                          "volume": f"{self.owner}_data{number}"} for number in range(1, 4)]
         self.initial = {"members": self.members, "runner": {"container_id": "4" * 64}}
+
+    def test_a_complete_failed_latency_comparison_can_proceed_to_diagnostic_recovery(self):
+        measured = {"all_candidate_capacity_rounds_passed": False,
+                    "capacity_evidence_status": "diagnostic_capacity_gate_failed"}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            raw = root / "capacity" / "raw"
+            raw.mkdir(parents=True)
+            (root / "capacity" / "terminal.json").touch()
+            for index in range(1, 5):
+                for label in (f"round-{index}", f"round-{index}-warm"):
+                    for name in ("capacity", "settlement"):
+                        (raw / f"{label}.{name}.json").touch()
+            inputs = [root / name for name in closure.INPUT_NAMES]
+            for file, data in zip(inputs, (self.host, {}, {}, {})):
+                file.write_text(json.dumps(data), encoding="utf-8")
+            output = root / "closure"
+            with patch.object(closure.capacity, "normalize", return_value=measured), \
+                    patch.object(closure.recovery, "collect_recovery", side_effect=ValueError("original recovery is missing")) as collect:
+                with self.assertRaisesRegex(ValueError, "The capacity gate failed"):
+                    closure.normalize("mongodb", root, inputs, output)
+                collect.assert_not_called()
+                with self.assertRaisesRegex(ValueError, "original recovery is missing"):
+                    closure.normalize("mongodb", root, inputs, output, allow_failed_capacity=True)
+                collect.assert_called_once()
+            self.assertFalse(output.exists())
 
     def test_host_capture_is_owned_internal_and_matches_the_configured_ssd(self):
         closure.check_host(self.host, self.owner, "mongodb")

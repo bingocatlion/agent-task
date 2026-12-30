@@ -128,7 +128,7 @@ def check_cleanup(backend, host, initial, plan, raw, plan_sha, original_digests)
                 "Docker cleanup did not preserve the same raw evidence, Compose configuration, and archives")
 
 
-def normalize(backend, source, inputs, output):
+def normalize(backend, source, inputs, output, *, allow_failed_capacity=False):
     rf3.require(not output.exists() and not output.is_symlink(), "Closure output already exists")
     with tempfile.TemporaryDirectory(prefix=".windows-rf3-closure-", dir=output.parent) as temporary:
         stage = Path(temporary)
@@ -148,10 +148,11 @@ def normalize(backend, source, inputs, output):
             for trial in (f"round-{round_number}", f"round-{round_number}-warm"):
                 for kind in ("capacity", "settlement"):
                     recovery.original_file(source, f"capacity/raw/{trial}.{kind}.json")
-        formal = capacity.normalize(backend, recovery.original_file(source, "capacity/terminal.json"),
-                                    archived, archived, stage / "capacity")
-        rf3.require(formal["all_candidate_capacity_rounds_passed"] is True,
-                    "A diagnostic or failed capacity scope cannot establish formal Windows closure")
+        measured = capacity.normalize(backend, recovery.original_file(source, "capacity/terminal.json"),
+                                      archived, archived, stage / "capacity")
+        rf3.require(measured["all_candidate_capacity_rounds_passed"] is True or allow_failed_capacity,
+                    "The capacity gate failed; use --allow-failed-capacity for a diagnostic closure audit")
+        capacity_status = measured["capacity_evidence_status"]
         recovery.collect_recovery(source, stage / "recovery", backend)
         original_phases = stage / "recovery" / "windows-recovery-original"
         phases = {phase: rf3.read_json(original_phases / f"{phase}.json") for phase in recovery.PHASES}
@@ -186,6 +187,7 @@ def normalize(backend, source, inputs, output):
         snapshot = {field: host[field] for field in ("windows_version", "engine", "storage", "fixture_owner", "network")}
         runner = before["runner"]
         snapshot.update(tls_authenticated=True, majority_durable_writes=True, replication_factor=3,
+                        capacity_evidence_status=capacity_status,
                         native_runner={"container_id": runner["container_id"], "started_at": runner["started_at"],
                                        "before_instance_id": runner["instance_id"],
                                        "recovered_instance_id": phases["recovered"]["runner"]["instance_id"]},
@@ -194,6 +196,7 @@ def normalize(backend, source, inputs, output):
         path = bundle / "docker-topology.json"
         path.write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
         fragment = {"backend": backend, "closure_evidence_status": "owned_docker_resources_verified_absent",
+                    "capacity_evidence_status": capacity_status,
                     "topology": {"kind": rf3.WINDOWS_TOPOLOGY, "host_count": 1, "snapshot_sha256": rf3.digest(path)},
                     "cleanup": cleanup}
         rf3.verify_windows_database_topology(bundle, fragment, backend)
@@ -206,11 +209,14 @@ def normalize(backend, source, inputs, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=("mongodb", "scylladb"), required=True)
+    parser.add_argument("--allow-failed-capacity", action="store_true",
+                        help="audit closure for a complete four-round comparison that missed its latency gate")
     for name in ("source", "host-network", "bootstrap", "cleanup-plan", "cleanup-raw", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     args = parser.parse_args()
     try:
-        normalize(args.backend, args.source, (args.host_network, args.bootstrap, args.cleanup_plan, args.cleanup_raw), args.output)
+        normalize(args.backend, args.source, (args.host_network, args.bootstrap, args.cleanup_plan, args.cleanup_raw),
+                  args.output, allow_failed_capacity=args.allow_failed_capacity)
     except (KeyError, TypeError, AttributeError, IndexError, ValueError, OSError) as error:
         parser.exit(1, f"Windows RF3 closure evidence rejected: {error}\n")
     print(f"windows_rf3_closure_collected={args.backend}")

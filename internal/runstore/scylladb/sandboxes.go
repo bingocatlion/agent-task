@@ -51,7 +51,8 @@ func OpenSandboxRepo(ctx context.Context, session *gocql.Session, keyspace strin
 		return nil, errors.New("ScyllaDB execution sandbox catalog requires explicit upgrade")
 	}
 	return &SandboxRepo{session: session, profiles: qualifiedTable(keyspace, sandboxTable),
-		directory: qualifiedTable(keyspace, sandboxBucketTable)}, nil
+		directory:     qualifiedTable(keyspace, sandboxBucketTable),
+		workflowReads: closedReadCohort[string, sandboxRecord]{serializePerKey: true}}, nil
 }
 
 type sandboxRecord struct {

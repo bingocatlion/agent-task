@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/assetstore"
@@ -128,6 +129,97 @@ func TestScyllaExecutionSandboxWorkflowLookupObservesCurrentVisibility(t *testin
 	}
 	if _, found, err := reader.LookupWorkflowSandbox(ctx, id); err != nil || found {
 		t.Fatalf("workflow lookup returned a deleted profile: found=%v err=%v", found, err)
+	}
+}
+
+func TestScyllaExecutionSandboxWorkflowQueuedReadsObserveShareRevocation(t *testing.T) {
+	ctx, reader, writer := openScyllaSandboxPair(t)
+	const id, project, foreign = "queued-sandbox-workflow-lookup", "source-project", "foreign-project"
+	profile := domain.SandboxProfile{ID: id, ProjectID: project, Name: "Shared profile", Driver: domain.SandboxDriverNative,
+		Shared: true, Environment: map[string]string{"APP_MODE": "shared"}}
+	if err := writer.PutSandbox(profile); err != nil {
+		t.Fatal(err)
+	}
+	previous, found, err := writer.SandboxForDelete(ctx, id)
+	if err != nil || !found || !previous.Profile.Shared {
+		t.Fatalf("initial shared sandbox is unavailable: found=%t err=%v", found, err)
+	}
+
+	cohort := &reader.workflowReads
+	cohort.window = 8 * time.Second // LookupWorkflowSandbox keeps its 12-second read deadline.
+	requests, stop := context.WithCancel(context.WithoutCancel(ctx))
+	defer stop()
+	loaded, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	first := cohort.join(requests, id, func(ctx context.Context, id string) (sandboxRecord, error) {
+		row, err := reader.readSandboxRecord(ctx, id)
+		close(loaded)
+		select {
+		case <-release:
+			return row, err
+		case <-ctx.Done():
+			return sandboxRecord{}, ctx.Err()
+		}
+	})
+	first.ready <- struct{}{}
+	waitForClosedReadSignal(t, loaded)
+	private := profile
+	private.Shared = false
+	private.Environment = map[string]string{"APP_MODE": "private"}
+	if err := writer.SaveSandboxForSnapshot(ctx, private, previous); err != nil {
+		t.Fatal(err)
+	}
+
+	const callers = 20
+	var profiles [callers]domain.SandboxProfile
+	var foundProfiles [callers]bool
+	var failures [callers]error
+	var waiters sync.WaitGroup
+	returned := make(chan struct{}, callers)
+	for index := range profiles {
+		waiters.Go(func() {
+			profiles[index], foundProfiles[index], failures[index] = reader.LookupWorkflowSandbox(requests, id)
+			returned <- struct{}{}
+		})
+	}
+	queued := waitForFixedTargetCohort(t, ctx, cohort, id, callers)
+	if queued == first {
+		t.Fatal("lookups entered a read that observed the earlier share")
+	}
+	queued.ready <- struct{}{}
+	select {
+	case <-returned:
+		t.Fatal("the new same-key cohort returned while its predecessor was still active")
+	case <-time.After(20 * time.Millisecond):
+	}
+	// Check both the earlier request's stable snapshot and the new requests'
+	// fresh private profile. Each caller owns the decoded environment.
+	select {
+	case release <- struct{}{}:
+	case <-first.done:
+		t.Fatal("the earlier read completed before the fixture released it")
+	}
+	row, err := cohort.await(requests, id, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, found, err := row.effectiveSnapshot()
+	if err != nil || !found || !reflect.DeepEqual(original.Profile, profile) {
+		t.Fatalf("earlier request lost its original sandbox snapshot: found=%t err=%v", found, err)
+	}
+	for range callers {
+		waitForClosedReadSignal(t, returned)
+	}
+	waiters.Wait()
+	for index, current := range profiles {
+		if failures[index] != nil || !foundProfiles[index] || !reflect.DeepEqual(current, private) ||
+			domain.CatalogVisible(current.ProjectID, current.Shared, foreign) {
+			t.Fatalf("lookups did not observe committed revocation: caller=%d found=%t err=%v", index, foundProfiles[index], failures[index])
+		}
+	}
+	profiles[0].Environment["APP_MODE"] = "local-only"
+	if profiles[1].Environment["APP_MODE"] != "private" {
+		t.Fatal("one lookup mutated another caller's decoded environment")
 	}
 }
 

@@ -87,6 +87,12 @@ MongoDB `7c0db802` 的 Windows 短测已完成。并发 20 下的 40 项新派�
 
 历史 Windows 归档已补齐两库各 4 轮共 24 项预热的创建及结算原件。每组均核对原派发键、Run ID 与 400 项正式测量互不重复。MongoDB 通过新版预热校验。ScyllaDB 的历史文件保留原物理机标签，新的 Windows 发布校验明确拒绝该标签；这些样本用于历史诊断。21 项验收验证器测试通过。
 
-MongoDB 重试明细专项的 16 个顶层测试、2 个子场景实际全部通过，无跳过，真库夹具正常退出并完成清理。首轮 CI 汇总把通过事件都当成顶层测试，作业因此未通过。汇总已改为分别核对确切顶层和子场景名称，同一产品提交正复验。 [原始专项作业](https://github.com/bingocatlion/agent-task/actions/runs/52753974672)
+MongoDB 重试明细专项在修正顶层测试与子场景的计数后正式通过。16 个顶层测试、2 个子场景全部通过，已核对生产源码版本、真实数据库测试和夹具清理。 [专项复验](https://github.com/bingocatlion/agent-task/actions/runs/52757724959)
 
-ScyllaDB `4e597226` 将同账号身份查询，以及派发初始项目读取和执行准入内的项目版本复核纳入新鲜读合并。`LOCAL_SERIAL`、原有复核顺序与权限边界保持约束。已提交真实 ScyllaDB 的账号与项目成员撤权专项及精确 Linux 制品构建，还需实测该候选对延迟的影响。 [候选验证](https://github.com/bingocatlion/agent-task/actions?query=branch%3Acodex%2Fmantis-integrated-rf3-4e597226-build)
+ScyllaDB `4e597226` 将同账号身份查询，以及派发初始项目读取和执行准入内的项目版本复核纳入新鲜读合并。`LOCAL_SERIAL`、原有复核顺序与权限边界保持约束。精确 Linux 制品的构建已通过。真实 ScyllaDB 的 6 项回归全部通过，已独立核对账号与项目成员撤权、源码版本和夹具清理。首轮 CI 的回执检查漏掉版本字段的 `commit=` 前缀，已修正并提交同源码复验。 [首轮精确制品与原始事件](https://github.com/bingocatlion/agent-task/actions/runs/52757723424) · [修正后的真库复验](https://github.com/bingocatlion/agent-task/actions/runs/52760561431)
+
+ScyllaDB `4e597226` 的真库复验已通过。Windows H 盘的三容器 TLS RF3 短测已结束。并发 20 下，新派发 p95/p99 为 408.189/408.698 ms，重放为 80.940/81.105 ms。20 项均按原派发键由真实 Runner 结算，Runner 正常退出并撤销凭证。重放短测通过，新派发仍超标。 [真库复验](https://github.com/bingocatlion/agent-task/actions/runs/52760561431)
+
+MongoDB 固定派发将 Runner 在线状态和项目使用权限从同一快照读回，移除预检中的一次重复查询。同键重放继续先于目标预检，入队继续在写事务里复核权限。合并候选 `38e8f2ad` 的真实 MongoDB 仓储、HTTP 和精确 Linux 制品作业均通过。Windows 容量复测使用该提交。 [集成 CI](https://github.com/bingocatlion/agent-task/actions/runs/52762514759)
+
+ScyllaDB 候选 `2c50d429` 在普通目录派发时复用同一请求已确认的命令行缺失结果，省去条件插入前一次查询。项目和 Runner 复核、索引持久化和条件插入仍按原顺序执行。保存已存在的命令和封存记录，冲突及未知提交继续走权威复核。真实 ScyllaDB 仓储与 HTTP 专项正在验证。 [候选 CI](https://github.com/bingocatlion/agent-task/actions?query=branch%3Acodex%2Fmantis-integrated-rf3-2c50d429-build)

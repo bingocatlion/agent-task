@@ -123,6 +123,41 @@ func TestNotificationBotAPIAuthBindingAndSecrets(t *testing.T) {
 	if bot.Target == nil || bot.Target.Name != "研发群" || bot.Target.Type != "group" {
 		t.Fatal("target missing")
 	}
+	t.Run("invalid settings preserve the bound delivery target", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, method, path, body, message string
+		}{
+			{"unsupported channel", http.MethodPost, "/bots", `{"projectId":"notify-project","name":"Bot","botId":"bot","secret":"fixture-only","channel":"unknown"}`, "不支持的渠道"},
+			{"change channel", http.MethodPut, "/bots/" + bot.ID, `{"name":"Bot","botId":"wecom","channel":"dingtalk"}`, "immutable_field"},
+			{"change identity without rotating secret", http.MethodPut, "/bots/" + bot.ID, `{"name":"Bot","botId":"replacement"}`, "必须同时填写新 Secret"},
+			{"invalid DingTalk tenant", http.MethodPost, "/bots", `{"projectId":"notify-project","name":"Bot","botId":"dt","secret":"fixture-only","channel":"dingtalk","tenantKey":"corp with spaces"}`, "CorpId 格式无效"},
+			{"invalid DingTalk card", http.MethodPost, "/bots", `{"projectId":"notify-project","name":"Bot","botId":"dt","secret":"fixture-only","channel":"dingtalk","tenantKey":"fixture-corp","cardTemplateId":"invalid/card"}`, "卡片模板 ID 格式无效"},
+			{"unattended DingTalk writes", http.MethodPost, "/bots", `{"projectId":"notify-project","name":"Bot","botId":"dt","secret":"fixture-only","channel":"dingtalk","tenantKey":"fixture-corp","writeApproval":"auto"}`, "只支持只读查询或网页确认"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				response := request("owner", tc.method, tc.path, tc.body)
+				if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), tc.message) {
+					t.Fatalf("settings response = %d %s", response.Code, response.Body.String())
+				}
+			})
+		}
+		stored, err := s.NotificationBot(bot.ID)
+		if err != nil || stored.BotID != bot.BotID || stored.ChannelKind() != bot.ChannelKind() ||
+			stored.ConfigVersion != bot.ConfigVersion || stored.Target == nil || stored.Target.ID != bot.Target.ID {
+			t.Fatalf("invalid settings changed the bound bot: %+v, %v", stored, err)
+		}
+	})
+	t.Run("maintenance refuses a configuration write", func(t *testing.T) {
+		t.Setenv("AGENTFLOW_BOT_WORKERS_ENABLED", "false")
+		response := request("owner", http.MethodPut, "/bots/"+bot.ID, `{"name":"replacement","botId":"wecom"}`)
+		if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "bot_maintenance") {
+			t.Fatalf("maintenance response = %d %s", response.Code, response.Body.String())
+		}
+		stored, err := s.NotificationBot(bot.ID)
+		if err != nil || stored.Name != bot.Name || stored.ConfigVersion != bot.ConfigVersion {
+			t.Fatalf("configuration changed during maintenance: %+v, %v", stored, err)
+		}
+	})
 	after, _ := s.BotCredential(bot.ID)
 	if after != storedSecret {
 		t.Fatal("blank secret erased credential")

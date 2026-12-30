@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/png"
 	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -438,6 +439,102 @@ func TestResolveMentionedKnowledgeRefsForAgentAndSOP(t *testing.T) {
 	_, sopBlock, err := h.workbenchReference(domain.AssistantReference{Type: "sop", ID: "wf-kb-union"}, "workbench")
 	if err != nil || !strings.Contains(sopBlock, `"roleKnowledgeBase"`) {
 		t.Fatalf("expected sop workbenchReference to expose roleKnowledgeBase, got err=%v block=%s", err, sopBlock)
+	}
+}
+
+func TestWorkbenchCatalogMountsOnlyAvailableOwnedKnowledge(t *testing.T) {
+	h, user := workbenchFixture(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/foreign" {
+			t.Error("workbench queried another account's connector")
+			http.Error(w, "unexpected connector", http.StatusForbidden)
+			return
+		}
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		var result any
+		switch req.Method {
+		case "initialize":
+			result = map[string]any{"protocolVersion": "2024-11-05", "capabilities": map[string]any{"tools": map[string]any{}}}
+		case "tools/list":
+			tools := []map[string]any{{"name": "write_document", "annotations": map[string]bool{"readOnlyHint": false}}}
+			if r.URL.Path == "/owned" {
+				tools = append(tools, map[string]any{
+					"name": "search_docs", "description": "Search team docs",
+					"annotations": map[string]bool{"readOnlyHint": true},
+					"inputSchema": json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"}}}`),
+				})
+			}
+			result = map[string]any{"tools": tools}
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusNoContent)
+			return
+		default:
+			t.Errorf("catalog issued unexpected method %q", req.Method)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+	}))
+	t.Cleanup(server.Close)
+
+	connect := func(owner int64, name string) string {
+		t.Helper()
+		conn, err := h.deps.knowledgeService().CreateConnector(context.Background(), owner, knowledge.ConnectorInput{
+			Type: domain.ConnectorTypeMCP, Name: name, Endpoint: server.URL + "/" + name, Enabled: new(true),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return conn.ID
+	}
+	owned := connect(user.ID, "owned")
+	empty := connect(user.ID, "empty")
+	foreign := connect(user.ID+1000, "foreign")
+	collector := &assistantDiagnosticsCollector{}
+	ctx := context.WithValue(context.Background(), assistantDiagnosticsKey{}, collector)
+	session := &AgentToolSession{ctx: ctx, User: user, UserID: user.ID, Mode: AgentToolAssistant,
+		ProjectID: "workbench", KnowledgeRefs: []domain.KnowledgeRef{
+			{ConnectorID: foreign, Mode: "all"},
+			{ConnectorID: empty, Mode: "all"},
+			{ConnectorID: owned, Mode: "all"},
+		}}
+	gateway := &agentToolGateway{deps: h.deps}
+	var selected []agentToolDescriptor
+	for _, tool := range gateway.buildCatalog(ctx, session) {
+		if tool.Kind == "knowledge" {
+			selected = append(selected, tool)
+		}
+	}
+	if len(selected) != 1 {
+		t.Fatalf("knowledge tools = %+v, want exactly one authorized read tool", selected)
+	}
+	tool := selected[0]
+	if tool.Name != knowledgeToolNamespace(owned)+"__search_docs" || tool.ServerID != owned ||
+		tool.UpstreamName != "search_docs" || !strings.Contains(tool.Description, "Search team docs") ||
+		!strings.Contains(string(tool.InputSchema), `"query"`) {
+		t.Fatalf("catalog lost the connector identity or schema: %+v", tool)
+	}
+	var unavailable, noReadTools bool
+	for _, event := range collector.snapshot(domain.AssistantGeneration{}).Timeline {
+		unavailable = unavailable || event.Kind == "knowledge.unavailable" && strings.Contains(event.Message, foreign)
+		noReadTools = noReadTools || event.Kind == "knowledge.empty_tools" && strings.Contains(event.Message, empty)
+	}
+	if !unavailable || !noReadTools {
+		t.Fatal("catalog did not distinguish unavailable ownership from a connector with no read tool")
+	}
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if tools := gateway.knowledgeReferenceCatalog(cancelled, session); len(tools) != 0 {
+		t.Fatalf("cancelled discovery published tools: %+v", tools)
 	}
 }
 

@@ -1,0 +1,77 @@
+{
+  "source_commit": "467be3ac3dc30aff8702cea3334c14e320b1915d",
+  "source_tree": "60297f2e460ca565b318ef5cc4435f9fd58bde8c",
+  "wrapper_commit": "b0254ca3e188d81438e28341fff526ca4bf071ba",
+  "inner_archive_sha256": "7884fe211d075b852418f91c42c2e30ca72139cf1984f677868fbeec3c245682",
+  "execution_sha256": "b02e65f8b7a1229f0b8f8c60be8f1cc1a63718eb2f1831638b098ba7d899d7d2",
+  "runner_sha256": "39b98761a68eaf22072582d6add10138c16fdc019dd9d2fb8d0a4df3a7ceffc2",
+  "run": 52667170693,
+  "job": 162989452237,
+  "artifact": 18204889247,
+  "outer_sha256": "684fe73cf404e6f1e9e1a4c940a1b0e7ef4494bb381a104ff22d837a37100ee6",
+  "evidence_scope": "linux_amd64_release_and_offline_rf3_preflight",
+  "binaries": [
+    "agentflow",
+    "agentflow-runner"
+  ],
+  "coverage_instrumentation": false,
+  "local_release_verifier_sha256": "bf261f128830d63437db068d4ec624a39a51a092b086df91de2d27668a51068d",
+  "physical_preflight_offline": {
+    "historical_control": "aacca503c99c6b5989d72fb8a25cfa25252158af",
+    "historical_control_archive_sha256": "fedaf4f8b1272a4bc341927c4685533dc53013a10d9c923113cdabdcf7cff5e6",
+    "prior_backend_recovery_receipts": [
+      {
+        "backend": "mongodb",
+        "receipt": "mantis-mongodb-bb4ca27a-rf3-recovery-receipt.json",
+        "sha256": "349922848b3de1212e5c9904ee376fc871ccc2e2358cbde3ae2b24f5c18d28a0",
+        "prior_release_archive_sha256": "d4fc94b3890d0aac0c5baf2babe031226ef5bab711854ba749a942754c20bdc7"
+      },
+      {
+        "backend": "scylladb",
+        "receipt": "mantis-scylladb-bb4ca27a-rf3-recovery-receipt.json",
+        "sha256": "c80418395be9becaf7d2a483bf05543ecbc350c95b85fb96602c5fd69c87c2d0",
+        "prior_release_archive_sha256": "d4fc94b3890d0aac0c5baf2babe031226ef5bab711854ba749a942754c20bdc7"
+      }
+    ],
+    "tls_node_certificates_verified": 6,
+    "strict_wireguard_ssh_aliases_checked_offline": 4,
+    "staging_probes_by_bash_major": {
+      "3": {
+        "release_pair": {
+          "exact_archives_accepted": true
+        },
+        "mongodb": {
+          "exact_artifact_accepted": true,
+          "wrong_commit_rejected": true,
+          "wrong_tree_rejected": true
+        },
+        "scylladb": {
+          "exact_artifact_accepted": true,
+          "wrong_commit_rejected": true,
+          "wrong_tree_rejected": true
+        }
+      },
+      "5": {
+        "release_pair": {
+          "exact_archives_accepted": true
+        },
+        "mongodb": {
+          "exact_artifact_accepted": true,
+          "wrong_commit_rejected": true,
+          "wrong_tree_rejected": true
+        },
+        "scylladb": {
+          "exact_artifact_accepted": true,
+          "wrong_commit_rejected": true,
+          "wrong_tree_rejected": true
+        }
+      }
+    },
+    "refused_missing_or_previous_coverage": true,
+    "real_ssh_calls": 0
+  },
+  "required_platform_run": 52667171172,
+  "platform_coverage_verified_by_this_receipt": false,
+  "physical_mongodb_rf3_verified_by_this_receipt": false,
+  "physical_scylladb_rf3_verified_by_this_receipt": false
+}

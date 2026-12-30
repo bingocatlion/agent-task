@@ -1499,6 +1499,8 @@ ScyllaDB 的角色列表、规则删除、附件目录及个人 Git HTTPS 凭据
 
 `c7151d9f` 在查询企业信息后重新核对项目权限与配置版本。SQLite HTTP 专项通过 9 个测试事件，MongoDB 真库的目录事务通过。轮换凭据前后的三个异常场景在前一版本复现。验证使用受控渠道响应。 [通知企业信息回执](mantis-notification-tenant-metadata-52666155264-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52666155264/job/162986136774)
 
+`467be3ac` 的 Linux amd64 Execution 和 Runner 发布制品通过独立校验。已核对 Git 源码树、归档摘要、实际 ELF 和无覆盖率插桩的 Go 构建信息。MongoDB、ScyllaDB 的六张 TLS 节点证书及四个 WireGuard SSH 别名已在本机核对。两套派发前置脚本在离线演练中接收同提交制品，并拒绝错误提交或源码树。本轮完整 Platform 已启动，2.1、4.3 及最终物理复验子项仍待验收。完整 Platform 通过后，才启动该提交的物理复验。 [Linux 制品及离线预检回执](mantis-linux-amd64-build-52667170693-receipt.json) [Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52667170693) [整仓 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52667171172)
+
 `32307f28` 的完整 MySQL 8.4.13 适配器复验通过。核对 48 项既有合同、21 项应用仓储、21 项应用 HTTP 和 4 项引擎测试。已独立重算 12 份覆盖配置并确认两套隔离夹具已清理与主机设置已恢复。 [MySQL 适配器回执](mantis-mysql-adapter-52568446851-receipt.json)
 
 共享计划在工作区准备之后、脚本或命令执行之前复核选定执行库的授权。原生 Linux 沙箱与双 SQLite 专项通过，核对合法脚本执行、共享授权撤销后停止、目录故障后停止，旧实现已复现撤权后执行。两批专项与 `4386c6ed` 对照新增命中 4 条未改动语句。正式整仓上次结果为 84.6183%。 [共享计划执行回执](mantis-shared-schedule-script-52549635833-receipt.json)

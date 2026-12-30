@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -156,7 +157,7 @@ func TestMongoFixedDispatchLaneGroupCompatibility(t *testing.T) {
 
 func TestMongoFixedDispatchLaneCapsCompatibleGroup(t *testing.T) {
 	var waiters []*fixedDispatchRequest
-	for i := range 17 {
+	for i := range fixedDispatchBulkLimit + 1 {
 		id := strconv.Itoa(i)
 		waiters = append(waiters, testFixedDispatchRequest(t.Context(), "project", id, id, "runner", 1))
 	}
@@ -170,7 +171,7 @@ func TestMongoFixedDispatchLaneCapsCompatibleGroup(t *testing.T) {
 		width   int
 	}{
 		{"unsupported", nil, false, 8},
-		{"enabled", bulk, true, 16},
+		{"enabled", bulk, true, 24},
 		{"disabled", bulk, false, 8},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -373,4 +374,113 @@ func TestMongoFixedDispatchLaneStartupGather(t *testing.T) {
 		close(expect(t, batches, "singleton").proceed)
 		complete(t, singleton)
 	})
+}
+
+func TestMongoFixedDispatchLaneAdaptiveStartup(t *testing.T) {
+	const bucket, project = "runner:adaptive", "project"
+	type execution struct {
+		ids     []string
+		elapsed time.Duration
+	}
+	for _, scenario := range []struct {
+		name string
+		kind string
+		want time.Duration
+	}{
+		{"singleton_keeps_base_window", "singleton", fixedDispatchStartupWindow},
+		{"compatible_burst_reaches_twenty", "burst", fixedDispatchBurstWindow},
+		{"near_deadline_prevents_extension", "earlier-deadline", fixedDispatchStartupWindow},
+		{"new_near_deadline_ends_extension", "deadline", 3 * time.Millisecond},
+		{"incompatible_arrival_ends_extension", "project", 3 * time.Millisecond},
+		{"cancellation_of_second_waiter_ends_extension", "cancel", 3 * time.Millisecond},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				bulk := &fixedDispatchBulkSupport{}
+				bulk.enabled.Store(true)
+				lanes := fixedDispatchLanes{bulk: bulk}
+				started := time.Now()
+				batches := make(chan execution, 2)
+				execute := func(_ string, group []*fixedDispatchRequest) {
+					batch := execution{elapsed: time.Since(started)}
+					for _, request := range group {
+						batch.ids = append(batch.ids, request.run.ID)
+						request.done <- fixedDispatchOutcome{}
+					}
+					batches <- batch
+				}
+				submit := func(ctx context.Context, scope, id string) <-chan fixedDispatchOutcome {
+					out := make(chan fixedDispatchOutcome, 1)
+					request := testFixedDispatchRequest(ctx, scope, id, id, bucket, 1)
+					go func() {
+						result, admitted := lanes.submit(bucket, request, fixedDispatchStartupWindow, execute)
+						if !admitted {
+							result.err = errors.New("unexpected dispatch lane overload")
+						}
+						out <- result
+					}()
+					synctest.Wait()
+					return out
+				}
+
+				want := []string{"first"}
+				responses := []<-chan fixedDispatchOutcome{submit(t.Context(), project, "first")}
+				if scenario.kind != "singleton" {
+					time.Sleep(time.Millisecond)
+					ctx := t.Context()
+					var cancel context.CancelFunc
+					switch scenario.kind {
+					case "earlier-deadline":
+						ctx, cancel = context.WithTimeout(ctx, 3*time.Millisecond)
+						defer cancel()
+					case "cancel":
+						ctx, cancel = context.WithCancel(ctx)
+					}
+					second := submit(ctx, project, "second")
+					if scenario.kind != "cancel" {
+						want = append(want, "second")
+						responses = append(responses, second)
+					}
+					if scenario.kind != "earlier-deadline" {
+						time.Sleep(2 * time.Millisecond)
+					}
+					switch scenario.kind {
+					case "burst":
+						for i := range 18 {
+							id := strconv.Itoa(i)
+							want = append(want, id)
+							responses = append(responses, submit(t.Context(), project, id))
+						}
+					case "deadline":
+						ctx, release := context.WithTimeout(t.Context(), time.Millisecond)
+						defer release()
+						want = append(want, "third")
+						responses = append(responses, submit(ctx, project, "third"))
+					case "project":
+						responses = append(responses, submit(t.Context(), "other-project", "barrier"))
+					case "cancel":
+						cancel()
+						if outcome := <-second; !errors.Is(outcome.err, context.Canceled) {
+							t.Fatalf("cancelled waiter reached execution: %v", outcome.err)
+						}
+					}
+				}
+				batch := <-batches
+				if batch.elapsed != scenario.want || !slices.Equal(batch.ids, want) {
+					t.Fatalf("group = %v at %v, want %v at %v", batch.ids, batch.elapsed, want, scenario.want)
+				}
+				if scenario.kind == "project" {
+					barrier := <-batches
+					if !slices.Equal(barrier.ids, []string{"barrier"}) || barrier.elapsed != batch.elapsed {
+						t.Fatalf("incompatible backlog did not drain separately and immediately: %+v", barrier)
+					}
+				}
+				for _, response := range responses {
+					if outcome := <-response; outcome.err != nil {
+						t.Fatal(outcome.err)
+					}
+				}
+			})
+		})
+	}
 }

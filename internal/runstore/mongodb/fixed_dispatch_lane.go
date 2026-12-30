@@ -16,8 +16,9 @@ const (
 	fixedDispatchMaxLanes      = 128
 	fixedDispatchMaxWaiters    = 64
 	fixedDispatchStartupWindow = 2500 * time.Microsecond
+	fixedDispatchBurstWindow   = 5500 * time.Microsecond
 	fixedDispatchBatchLimit    = 8
-	fixedDispatchBulkLimit     = 16
+	fixedDispatchBulkLimit     = 24
 )
 
 // MongoDB's bucket, project and Runner fences still arbitrate across clients.
@@ -36,9 +37,10 @@ func (g *fixedDispatchLanes) batchLimit() int {
 }
 
 type fixedDispatchLane struct {
-	waiters      []*fixedDispatchRequest
-	startupUntil time.Time
-	startupReady chan struct{}
+	waiters         []*fixedDispatchRequest
+	startupUntil    time.Time
+	startupReady    chan struct{}
+	startupExtended bool
 }
 
 // Release the one-shot startup latch under the lane table mutex.
@@ -96,7 +98,7 @@ func (g *fixedDispatchLanes) submit(bucket string, request *fixedDispatchRequest
 			}
 		}
 		g.lanes[bucket] = lane
-		go g.flush(bucket, lane, lane.startupReady, execute)
+		go g.flush(bucket, lane, lane.startupReady, request.queuedAt.Add(fixedDispatchBurstWindow), execute)
 	}
 	if len(lane.waiters) >= fixedDispatchMaxWaiters {
 		g.mu.Unlock()
@@ -122,7 +124,7 @@ func (g *fixedDispatchLanes) submit(bucket string, request *fixedDispatchRequest
 		index := slices.Index(lane.waiters, request)
 		if index >= 0 {
 			lane.waiters = slices.Delete(lane.waiters, index, index+1)
-			if len(lane.waiters) == 0 {
+			if len(lane.waiters) == 0 || lane.startupExtended && len(lane.waiters) == 1 {
 				lane.finishStartup()
 			}
 		}
@@ -136,18 +138,13 @@ func (g *fixedDispatchLanes) submit(bucket string, request *fixedDispatchRequest
 	}
 }
 
-func (g *fixedDispatchLanes) flush(bucket string, lane *fixedDispatchLane, startupReady <-chan struct{},
+func (g *fixedDispatchLanes) flush(bucket string, lane *fixedDispatchLane, startupReady <-chan struct{}, burstUntil time.Time,
 	execute func(string, []*fixedDispatchRequest),
 ) {
 	// Only an idle lane gets a collection window. Once its first group is
 	// ready, the existing FIFO drain runs without waiting for another batch.
 	if startupReady != nil {
-		timer := time.NewTimer(time.Until(lane.startupUntil))
-		select {
-		case <-timer.C:
-		case <-startupReady:
-		}
-		timer.Stop()
+		g.waitStartup(lane, startupReady, burstUntil)
 	}
 	for {
 		group := g.next(bucket, lane)
@@ -156,6 +153,47 @@ func (g *fixedDispatchLanes) flush(bucket string, lane *fixedDispatchLane, start
 		}
 		execute(bucket, group)
 	}
+}
+
+func (g *fixedDispatchLanes) waitStartup(lane *fixedDispatchLane, ready <-chan struct{}, burstUntil time.Time) {
+	timer := time.NewTimer(time.Until(lane.startupUntil))
+	defer timer.Stop()
+	select {
+	case <-ready:
+		return
+	case <-timer.C:
+	}
+
+	g.mu.Lock()
+	extended := lane.extendStartup(burstUntil, g.batchLimit())
+	g.mu.Unlock()
+	if extended {
+		timer.Reset(time.Until(burstUntil))
+		select {
+		case <-ready:
+		case <-timer.C:
+		}
+	}
+}
+
+// Extend an observed compatible burst once, with the cutoff anchored to the
+// first arrival. Hold the lane table mutex while checking waiters and deadlines.
+func (l *fixedDispatchLane) extendStartup(until time.Time, limit int) bool {
+	if l.startupReady == nil || limit <= fixedDispatchBatchLimit ||
+		len(l.waiters) < 2 || len(l.waiters) >= limit ||
+		!until.After(l.startupUntil) || !until.After(time.Now()) ||
+		fixedDispatchGroupWidth(l.waiters, limit) != len(l.waiters) {
+		return false
+	}
+	for _, waiter := range l.waiters {
+		deadline, hasDeadline := waiter.ctx.Deadline()
+		if waiter.ctx.Err() != nil || hasDeadline && !deadline.After(until) {
+			return false
+		}
+	}
+	l.startupUntil = until
+	l.startupExtended = true
+	return true
 }
 
 func (g *fixedDispatchLanes) next(bucket string, lane *fixedDispatchLane) []*fixedDispatchRequest {

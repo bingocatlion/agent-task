@@ -92,12 +92,15 @@ func testMongoWideDispatchFallsBackInFIFOOrder(t *testing.T) {
 			t.Fatalf("fallback changed the durable replay for member %d: id=%q err=%v", i, replay.ID, err)
 		}
 	}
-	if got := len(commandSizes); got != 2 || aborts.Load() != 1 || bulks.Load() != 0 || commits.Load() != 2 {
-		t.Fatalf("expected one aborted wide attempt and two legacy commits: insert commands=%d aborts=%d bulk=%d commits=%d",
-			got, aborts.Load(), bulks.Load(), commits.Load())
+	legacyBatches := (len(group) + fixedDispatchBatchLimit - 1) / fixedDispatchBatchLimit
+	if got := len(commandSizes); got != legacyBatches || aborts.Load() != 1 || bulks.Load() != 0 || commits.Load() != int32(legacyBatches) {
+		t.Fatalf("expected one aborted wide attempt and %d legacy commits: insert commands=%d aborts=%d bulk=%d commits=%d",
+			legacyBatches, got, aborts.Load(), bulks.Load(), commits.Load())
 	}
-	if first, second := <-commandSizes, <-commandSizes; first != fixedDispatchBatchLimit || second != fixedDispatchBatchLimit {
-		t.Fatalf("legacy fallback widths = %d and %d, want eight each", first, second)
+	for start := 0; start < len(group); start += fixedDispatchBatchLimit {
+		if got, want := <-commandSizes, min(fixedDispatchBatchLimit, len(group)-start); got != want {
+			t.Fatalf("legacy fallback width = %d, want %d", got, want)
+		}
 	}
 	requireCount(t, f.ctx, f.runs.db.Collection(dispatchCommands), bson.D{}, fixedDispatchBulkLimit)
 	requireCount(t, f.ctx, f.runs.db.Collection(dispatchKeys), bson.D{}, fixedDispatchBulkLimit)

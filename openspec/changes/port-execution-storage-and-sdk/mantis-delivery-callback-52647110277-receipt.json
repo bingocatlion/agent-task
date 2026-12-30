@@ -1,0 +1,53 @@
+{
+  "run": 52647110277,
+  "job": 162923010187,
+  "artifact": 18197494310,
+  "artifact_digest": "sha256:fe277ceccf4803a8473a918809fb73f910643ddc41d8574868e7293d1b86e0b2",
+  "source_commit": "17de8932e533a1168d46f9c41d5b1ed080a8a422",
+  "wrapper_commit": "723bca831aee85e350cbb7df0df5792891540867",
+  "candidate_pass_events": 101,
+  "candidate_required": [
+    "TestDeliveryCallbackKeepsReopenUntilNewerSOPResult",
+    "TestDeliveryCallbackRollsBackLinkedMR/poll",
+    "TestDeliveryCallbackRollsBackLinkedMR/sop"
+  ],
+  "candidate_skipped": [
+    "TestAnalyticsMultiRepositoryMRCounts/mysql",
+    "TestBusinessDeliveryMetrics/mysql",
+    "TestConversationMRStorageContract/mysql",
+    "TestConversationMRStorageContract/postgres",
+    "TestMRMergeAnalytics/mysql",
+    "TestMySQLDeliveryRecoveryCommit",
+    "TestPostgresDeliveryRecoveryCommit"
+  ],
+  "predecessor_reproductions": [
+    "TestDeliveryCallbackKeepsReopenUntilNewerSOPResult",
+    "TestDeliveryCallbackRollsBackLinkedMR/poll",
+    "TestDeliveryCallbackRollsBackLinkedMR/sop"
+  ],
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52647110277/job/162923010187",
+  "predecessor_commit": "18a156e1a85997215e98b01dd16c0e766b233824",
+  "scope": "Live MR polling and SOP callback transaction regressions against SQLite. The same exact source also reran the two delivery recovery contracts on native MySQL and verify-full PostgreSQL.",
+  "same_source_recovery_contracts": {
+    "run": 52647110464,
+    "job": 162923010916,
+    "artifact": 18198495361,
+    "artifact_digest": "sha256:6d5cc8bec0f3c4595a6e0368fac5e5620f3bfd066229b069fd7fc3478c6aaae7",
+    "source_commit": "17de8932e533a1168d46f9c41d5b1ed080a8a422",
+    "wrapper_commit": "e995c26324e0923f07424af6d672bca683534eda",
+    "candidate_pass_events": 2,
+    "candidate_required": [
+      "TestMySQLDeliveryRecoveryCommit",
+      "TestPostgresDeliveryRecoveryCommit"
+    ],
+    "candidate_skipped": [],
+    "predecessor_reproductions": [],
+    "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52647110464/job/162923010916",
+    "fixture_cleanup_verified": true
+  },
+  "checks": [
+    "An SOP result at or before the manual reopen timestamp cannot lock the issue again, while a newer result can.",
+    "Both live MR polling and SOP callback preserve the original Issue and roll back linked MR registration on an injected Issue write failure.",
+    "A retry accepts the same MR on the original Issue after the failure is cleared."
+  ]
+}

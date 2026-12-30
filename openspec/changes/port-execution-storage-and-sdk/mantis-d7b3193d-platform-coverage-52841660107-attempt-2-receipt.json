@@ -1,0 +1,42 @@
+{
+  "source_commit": "d7b3193d38f7ef518560dd66c16e7e8c0cc2e40e",
+  "run": 52841660107,
+  "platform_status": "completed",
+  "platform_conclusion": "success",
+  "jobs": {
+    "success": 105
+  },
+  "failed_jobs": [],
+  "coverage_job": 163603715516,
+  "covered_statements": 146545,
+  "total_statements": 172768,
+  "required_statements": 146508,
+  "required_percent": 84.8,
+  "additional_statements_required": 0,
+  "statement_coverage_percent": 84.8218,
+  "artifact_id": 18281900932,
+  "artifact_digest": "sha256:363934090ad7c71b0811984ca6b8bb62531b7238deaf2568c20eb2dd2afa887f",
+  "coverage_verified": true,
+  "run_attempt": 2,
+  "successful_job_count": 105,
+  "required_checks": [
+    {
+      "name": "Mantis Hub storage (mongodb)",
+      "id": 163603706620,
+      "conclusion": "success",
+      "html_url": "https://github.com/bingocatlion/agent-task/actions/runs/52841660107/job/163603706620"
+    },
+    {
+      "name": "Mantis storage required",
+      "id": 163609068955,
+      "conclusion": "success",
+      "html_url": "https://github.com/bingocatlion/agent-task/actions/runs/52841660107/job/163609068955"
+    },
+    {
+      "name": "platform-required",
+      "id": 163609335336,
+      "conclusion": "success",
+      "html_url": "https://github.com/bingocatlion/agent-task/actions/runs/52841660107/job/163609335336"
+    }
+  ]
+}

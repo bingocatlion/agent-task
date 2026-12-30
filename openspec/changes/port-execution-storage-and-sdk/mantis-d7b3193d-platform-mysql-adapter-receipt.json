@@ -1,0 +1,17 @@
+{
+  "source_commit": "d7b3193d38f7ef518560dd66c16e7e8c0cc2e40e",
+  "run": 52841660107,
+  "job": 163576588852,
+  "artifact": 18279645123,
+  "artifact_sha256": "sha256:ee224d0c1333f52da98bf9ad8c9a8e94a3acfbbb86b18cb17f7ec1c245d4f9ae",
+  "coverage_sha256": "c3c4b1aa434bff967a7bfee7e91e3b99e4b881916caf4ea98580a06192e0b4b8",
+  "schema_migration_sha256": "277b291927b473f21b0154aeb3f6448f5bc1775b0388ba491f83ed8d7593d46c",
+  "mysql_version": "8.4.13",
+  "adapter_cases": 49,
+  "application_contracts": {
+    "repository": 21,
+    "http": 21,
+    "engine": 4
+  },
+  "fixture_cleanup": "verified"
+}

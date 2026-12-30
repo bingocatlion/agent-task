@@ -1,0 +1,19 @@
+{
+  "source_commit": "d7b3193d38f7ef518560dd66c16e7e8c0cc2e40e",
+  "run": 52841660107,
+  "job": 163576589740,
+  "artifact": 18279984424,
+  "artifact_digest": "sha256:f529bad33e07c0e8996655b18ef26a8fba7dc277eb297c5738a222475bfd1148",
+  "profile_sha256": "f9b360a64d0ec9e2c45cce05a541946226fb33ce7c500bc7b6296f139a494acc",
+  "required_case_count": 37,
+  "workspace_and_list": [
+    "TestRunListUsesSelectedMySQLAndLegacyScope",
+    "TestSOPWorkspaceRestoresConversationCheckpointOnMySQL",
+    "TestSOPWorkspaceRestoresConversationCheckpointOnMySQL/async",
+    "TestSOPWorkspaceRestoresConversationCheckpointOnMySQL/sync"
+  ],
+  "fixture_status": [
+    "fixture_exit=0",
+    "cleanup_exit=0"
+  ]
+}

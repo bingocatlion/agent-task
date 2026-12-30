@@ -6,7 +6,8 @@
 
 ## 2. Relational execution storage
 
-- [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+- [x] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
+  - 集成候选 `d7b3193d` 的正式 Platform 共 105 项通过。独立复算 Go 语句覆盖率为 84.8218%（146,545 / 172,768），达到 84.8% 门槛。同提交 MySQL 8.4.13 的适配器 49 项、应用合同 46 项及迁移后执行分片 37 项均通过。已核对迁移和制品摘要，以及夹具清理。 [Platform 第二次尝试](https://github.com/bingocatlion/agent-task/actions/runs/52841660107/attempts/2) [覆盖率回执](mantis-d7b3193d-platform-coverage-52841660107-attempt-2-receipt.json) [MySQL 适配器回执](mantis-d7b3193d-platform-mysql-adapter-receipt.json) [MySQL 执行分片回执](mantis-d7b3193d-platform-mysql-migrated-receipt.json)
   - `017ce65f` 的 103 项前置作业全部通过。整仓原始覆盖归档经逐块复算为 84.6560%（145,847 / 172,282），距 84.8% 门槛还差 249 条语句。较上一轮缺口缩小 64 条。Linux amd64 Execution 和 Runner 制品通过独立校验。该提交的物理容量复验尚未执行。 [整仓回执](mantis-platform-go-coverage-52553867186-receipt.json) [Linux 制品回执](mantis-linux-amd64-build-52553866818-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52553867186)
   - MySQL 8.4.13 的完整适配器复验通过。已核对 48 项既有仓储合同、19 项应用仓储、21 项应用 HTTP 和 4 项引擎测试。新纳入的 7 项工作区用例均在完整适配器中通过。独立核对了应用测试清单、合并覆盖摘要、两个夹具清理和主机配置恢复。 [MySQL 适配器回执](mantis-mysql-adapter-52543239750-receipt.json)
   - SQLite 与 MongoDB 8.0.32 的通知目录恢复用例分别通过 4 和 21 个测试事件，无跳过。目录读取失败返回可重试的 503，Bot 确认缺失时返回 404。恢复后，同一个 Hub 事件只生成一份投递回执。MongoDB 固定执行保留原已发送回执及代次。首轮专项因新增子用例未登记被门禁拒绝，后续补齐清单及固定执行夹具。 [通知恢复回执](mantis-notification-catalog-outage-52544027767-receipt.json)

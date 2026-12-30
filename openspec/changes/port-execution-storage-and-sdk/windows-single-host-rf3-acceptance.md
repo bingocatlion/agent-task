@@ -2,6 +2,8 @@
 
 本轮以一台 Windows 主机上的 Docker Desktop Linux 引擎作为正式验收环境。MongoDB 和 ScyllaDB 各运行三个独立数据库容器，共用同一台宿主机。报告记录 Docker 主机身份、容器 ID、数据库成员身份和副本集或机架。三个容器的独立故障验证范围包括进程退出、选主和多数派失效。此前物理三机回执继续作为对应提交及环境的历史记录。
 
+**当前验收进度。** OpenSpec 2.1 已通过。集成候选 `d7b3193d` 的 Platform 共 105 项通过，独立复算 Go 语句覆盖率为 84.8218%。4.3 仍待完成，两库需用同一最终候选完成 Windows 四轮容量和故障恢复验收。 [正式 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52841660107/attempts/2)
+
 ## 发布候选与试验环境
 
 - 第一轮诊断使用 `132acc88384ae955fa3d97c80ad86c0e5043e96d`。正式验收以最终发布提交及其对应制品为准。该次 Platform 作业 `52684668499` 的 Go 覆盖率为 146,276 / 172,473。采用构建作业 `52684668309` 生成的 Linux amd64 Execution 和 Runner，校验 Git 源码树、压缩包和两个二进制的摘要。A/B 对照沿用已登记的控制制品。
@@ -242,7 +244,7 @@ ScyllaDB 在隔离测试提交 `87caf3b7` 中验证四票分页的 CQL 批次。
 
 针对 2.1，独立测试候选 `7255e7e7` 在执行库使用既有迁移流程建立的 MySQL 8.4.13 上增加同步、异步工作区恢复合同。核对原归档字节、准备状态、工作区详情、目录和文件 SHA-256。Owner 可恢复，只读成员可查看，外部账号被拒绝。SQLite 的同一套同步与异步用例通过。MySQL 分片共确认 36 个必测项及子项，夹具和清理退出码均为 0。
 
-Platform 的覆盖汇总已新增两项工作区恢复合同校验，当前回执来自独立的测试候选。最初专项 CI 在读取已生成回执的步骤退出，原件显示两种数据库的用例通过。改用逐项核对回执字段后复验通过。2.1 继续等待该合同进入集成候选后的验证。 [MySQL 与 SQLite 专项验收](https://github.com/bingocatlion/agent-task/actions/runs/52835936464)
+Platform 的覆盖汇总已新增两项工作区恢复合同校验。最初专项 CI 在读取已生成回执的步骤退出，原件显示两种数据库的用例通过。改用逐项核对回执字段后复验通过。 [MySQL 与 SQLite 专项验收](https://github.com/bingocatlion/agent-task/actions/runs/52835936464)
 
 普通运行列表补充了迁移后 MySQL 的真实回归。旧需求仅在 JSON 中记录项目时，原总列表显示了所属项目的运行。加入项目筛选会遗漏同一条运行。复现提交 `c8f1b6dd` 命中该失败。
 
@@ -252,4 +254,4 @@ Platform 的覆盖汇总已新增两项工作区恢复合同校验，当前回�
 
 工作区与运行列表两项合同已纳入测试候选 `d7b3193d`。同提交的迁移后 MySQL 执行分片完成 37 项，经归档核对包含同步、异步恢复与运行列表筛选。夹具和清理退出码均为 0。 [迁移后 MySQL 执行分片](https://github.com/bingocatlion/agent-task/actions/runs/52841660107/job/163576589740)
 
-正式 Platform 的 Hub MongoDB 作业达到 10 分钟上限，连带存储汇总检查失败。该次正式运行共 102 项通过，超时作业和两个汇总检查待复验。已独立复算同提交的 Go 覆盖率为 84.8218%（146,545 / 172,768）。第二次尝试已启动，仅复跑超时作业及其依赖检查。 [集成验证](https://github.com/bingocatlion/agent-task/actions/runs/52841660107)
+正式 Platform 首轮的 Hub MongoDB 作业达到 10 分钟上限，连带两个汇总检查未通过。第二次尝试在同一提交复跑该作业及其依赖检查，三项均通过。已逐项核对 105 个成功作业，并依据原始覆盖归档独立复算为 84.8218%（146,545 / 172,768）。OpenSpec 2.1 验收关闭。 [Platform 第二次尝试](https://github.com/bingocatlion/agent-task/actions/runs/52841660107/attempts/2)

@@ -19,6 +19,13 @@
 
 每个数据库的正式 `evidence/` 目录保留驱动产生的 `round-N-warm.capacity.json` 与 `round-N-warm.settlement.json`，每轮两份。归一化回执为两份原始字节分别登记 `warmup_capacity_sha256`、`warmup_settlement_sha256`。验证器检查同轮项目、工作流、原生 Runner、批次和拓扑，逐轮核对 6 项创建与原生结算。24 项预热使用独立派发键和 Run ID，不计入 400 项延迟或 401 项故障恢复。
 
+
+## Windows 验收证据采集
+
+- 数据库启动并确认认证 TLS 后，在夹具的独立网络仍存在时，从 Docker Desktop 所属账户运行 `scripts/capture-mantis-windows-rf3-host-network.ps1`。提供夹具标识、数据库类型、已核验的 Docker Engine ID 和配置中的 Docker 数据盘路径。脚本核查数据盘所在 SSD、引擎身份和内部网络，保留一份独立的主机与网络回执。首次在 Windows 上的实测待完成。
+- 使用 `scripts/normalize-mantis-windows-rf3-capacity.py` 收集四轮的容量、结算和独立预热原件。旧 MongoDB 归档可核对 400 个正式 Run 与 24 个预热 Run，留下两轮候选仍超门槛的实测记录。
+- 根据 [Windows RF3 故障恢复证据](windows-rf3-recovery-evidence.md) 收集三个成员各阶段的真实快照。两库旧归档分别核对了 400 个原 Run 和 1 个恢复探针的原生结算。最终候选仍须采集本轮的容量、恢复、授权撤销与资源删除回执。
+
 ## 当前实测回执
 
 MongoDB 使用 Docker Desktop 的 NVMe 数据盘和三个独立命名卷。认证 TLS 副本集、原发布制品和真实 Runner 已核对。四轮 A/B/B/A 完成 400 项独立派发和 24 项预热。表中的服务端 p95 来自请求处理耗时，客户端往返单独保留。
@@ -110,3 +117,5 @@ MongoDB `46cdf003` 将兼容的新建派发批次合并为一条跨四集合的�
 同提交 Platform 的 105 个作业全部通过。原始覆盖归档独立复算为 84.8247%（146,511 / 172,722），通过 84.8% 门槛。Windows 容量复测等待恢复 SSH。 [真库专项与制品](https://github.com/bingocatlion/agent-task/actions/runs/52774280975) · [整仓 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52774857382)
 
 MongoDB `ca5a9734` 在启用跨集合批写的空闲派发队列上，将首批收集限制在 2.5 ms。批宽为 8。满批、首个不兼容请求或窗口内的截止时间会结束收集。后续积压批次直接处理。15 项顶层回归与 6 项新收集场景通过，已核对原生真库、源码和清理结果。 [首批收集专项](https://github.com/bingocatlion/agent-task/actions/runs/52778122143)
+
+该候选的 Linux amd64 压缩包和两份 ELF 已独立核对精确源码版本、摘要与未插桩构建。Windows 容量复测等待恢复 SSH。 [Linux 制品构建](https://github.com/bingocatlion/agent-task/actions/runs/52779256864) · [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52785521220)

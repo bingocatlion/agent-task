@@ -1,0 +1,24 @@
+{
+  "source_commit": "35838ec4a286277ddd5b88cd1a2ccf8561d37098",
+  "source_tree": "021d6a2d5691505e093b047254b46ac3bd2a346e",
+  "http_run": 52861690543,
+  "wrapper_commit": "04b8397b16823c8a8c3cb731ca8fcf099a26ec04",
+  "http_artifact": 18286543241,
+  "http_artifact_digest": "sha256:252a54644b42c9cc0f6dbe6a2e1acdef94c238fc8868a989df9393eaecc47ab2",
+  "http_go_log_sha256": "5d108e00fce35d70b347a997a74f6c2755d4b7f9b7456ea01db6e6254b77f1b9",
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "go_test_pass_events": 24,
+  "exact_replay_precedence_test": "TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput",
+  "verified_build_run": 52861690574,
+  "verified_linux_amd64_build": {
+    "artifact": 18287670368,
+    "source_commit": "35838ec4a286277ddd5b88cd1a2ccf8561d37098",
+    "source_tree": "021d6a2d5691505e093b047254b46ac3bd2a346e",
+    "zip_sha256": "9bd6271df61a7483adc362035b6d155374de1ebe1a401b4661df31f2d43ad9d9",
+    "linux_amd64_archive_sha256": "c69af4cb05a800ac75e4208aec1dac4ee61fef2cbac4beeca25cdb510dc6b260",
+    "execution_sha256": "631b5fb7bd660c2c7cdfafbecb55f38052046e53144e6da92db8b50dadd71972",
+    "runner_sha256": "4283fdaf5516383f254f333e56288fd0fbd38c6f68abeefdbe0f6bb46bed25c6",
+    "binary_headers_and_build_metadata_verified": true
+  }
+}

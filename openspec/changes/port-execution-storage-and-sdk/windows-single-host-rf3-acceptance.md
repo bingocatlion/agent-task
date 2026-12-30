@@ -250,6 +250,10 @@ MongoDB 候选 `bffa7220` 用单条快照聚合读取固定 Runner 与项目成�
 
 准入候选 `ce3e0c3c` 将兼容批写上限提高到 24。空闲通道仍先按 2.5 ms 收集。只有首批出现多个兼容请求且期限允许时，才延长到首个请求后的 5.5 ms。积压批次直接处理。真库回归通过，已核对同提交 Linux amd64 制品。 [固定派发回归](https://github.com/bingocatlion/agent-task/actions/runs/52859353495) [Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52859353490)
 
+同提交在 Windows 三容器短测完成 40 项，并发 20。两批各收纳 20 项，准入等待 p95 由上一轮的 40.006 ms 降为 5.875 ms。新建派发 p95/p99 为 104.464/105.858 ms，重放为 27.591/29.204 ms。新建派发仍高于 100 ms。40 项都由真实 Runner 结算，凭证已撤销，本轮 Docker 资源已清理。 [Windows 短测回执](mantis-ce3e0c3c-windows-mongodb-adaptive-burst-diagnostic.json)
+
+本轮事务 p95 为 48.570 ms。提交后完成阶段 p95 为 19.645 ms，其中包含回读 Run。后续尝试用 MongoDB 8.0 的快照会话回读 Run 状态。需要验证多个集合保持同一读时点，并保持原有多数派写入与确认语义。
+
 ScyllaDB 在隔离测试提交 `87caf3b7` 中验证四票分页的 CQL 批次。换页批次最多使用十条条件语句，保留每张票和操作的独立回执。首轮托管 CI 的第三个节点因 Linux AIO 配额不足未启动。隔离测试机调整配额后，三成员试验通过，清理退出码为 0。
 
 24 张就绪票的三票对照需要 8 次提交，用时 26.401 和 26.039 ms。四票分页需要 6 次提交，用时 21.802 和 62.737 ms。四票方案在真实换页提交的确认丢失后保留精确重放。它也通过了独立会话取消非队首票并预留队首的检查。
@@ -261,6 +265,12 @@ ScyllaDB 候选 `8cca56db` 在持久化派发命令期间预读固定 Runner 的
 同提交的 ScyllaDB Windows 短测以并发 20 完成 20 项。新建派发服务端 p95/p99 为 292.543/300.202 ms，重放为 52.621/52.670 ms。入队等待 p95 为 57.341 ms，此前同规模短测为 79.133 ms。新建仍超过 150/200 ms 门槛。 [Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52857240590)
 
 真实 Runner 结算 20 项后正常退出，凭证已撤销。已核对清理本轮 4 个容器、4 个卷和 1 个网络。首轮启动因 Docker 网段重叠终止。该轮部分资源已按归属清理，原有网络保留，随后用单独网段完成短测。 [Windows 短测回执](mantis-8cca56db-windows-scylladb-prepared-cold-head-diagnostic.json)
+
+ScyllaDB 三成员真库实验验证了 6 种成功的条件写回执。另一会话通过 `LOCAL_SERIAL` 读到了持久化时钟。单语句和批量回执均未包含该值。入队、挂接、取消三个阶段的队列回执相同，命令版本依次为 1、2、3。该结果支持保留现有挂接的命令读取和条件写。 [真库实验回执](mantis-7f4e8bd1-scylladb-rf3-attach-proof.json) [实验 CI](https://github.com/bingocatlion/agent-task/actions/runs/52862033409)
+
+候选 `35838ec4` 在项目写权限通过后，并行执行固定 Runner 派发的工作流读取与重放查找。精确重放可直接返回并取消工作流读取。未命中的请求仍执行工作流、沙箱和 Runner 校验。真实 HTTP 回归通过，已复核 Linux amd64 制品。 [真库及制品回执](mantis-35838ec4-scylladb-overlapping-workflow-qa-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52861690543)
+
+Windows 静态 CPU 核对显示，原 ScyllaDB 各容器的 4 个逻辑核来自 2 个物理核。后续重新绑定 4 个独立物理核，运行端使用另 16 个独立物理核。同一 `8cca56db` 制品、TLS 与多数派配置复跑 20 项。新建派发 p95/p99 为 279.088/287.041 ms，重放为 53.501/54.644 ms。该轮超过 150/200 ms 门槛，20 项均由真实 Runner 结算。凭证已撤销，测试容器、卷和网络已清理。 [CPU 对照短测回执](mantis-8cca56db-windows-scylladb-exclusive-core-diagnostic.json)
 
 ## MySQL 运行工作区兼容性
 

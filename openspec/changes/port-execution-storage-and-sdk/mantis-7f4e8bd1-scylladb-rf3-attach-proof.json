@@ -1,0 +1,64 @@
+{
+  "source_commit": "7f4e8bd18734193cad149df94daf3c5a08243240",
+  "source_tree": "a4b20e138bf814c7a567e6ddb1835bbc09c864d3",
+  "scope": "test_only_ScyllaDB_RF3_attach_proof",
+  "run": 52862033409,
+  "wrapper_commit": "b1640ce9a40d416daed15c7945725b11dbd7792e",
+  "artifact": 18287636206,
+  "artifact_digest": "sha256:2090c03640e193074342976eb5dd6de09c925ba9ea1aa6dfa3e539bdf7d713ee",
+  "nodes_up_before": 3,
+  "nodes_up_after": 3,
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "passed_events": 8,
+  "cql_lwt_shapes": [
+    {
+      "shape": "single-insert",
+      "persisted_clock_returned": false
+    },
+    {
+      "shape": "single-update",
+      "persisted_clock_returned": false
+    },
+    {
+      "shape": "single-update-clock-in-guard",
+      "persisted_clock_returned": false
+    },
+    {
+      "shape": "batch-insert",
+      "persisted_clock_returned": false
+    },
+    {
+      "shape": "batch-update",
+      "persisted_clock_returned": false
+    },
+    {
+      "shape": "batch-update-clock-in-guard",
+      "persisted_clock_returned": false
+    }
+  ],
+  "queue_proofs_unchanged": [
+    {
+      "phase": "Q1",
+      "command_state": "awaiting-ticket",
+      "run_status": "queued",
+      "command_revision": 1,
+      "attachment_events": 0
+    },
+    {
+      "phase": "A1",
+      "command_state": "queued",
+      "run_status": "queued",
+      "command_revision": 2,
+      "attachment_events": 1
+    },
+    {
+      "phase": "C1",
+      "command_state": "queued",
+      "run_status": "cancelled",
+      "command_revision": 3,
+      "attachment_events": 1
+    }
+  ],
+  "raw_receipts_sha256": "060fb60c474ce8fecc24c9a83e876cf66c07e6577cae17045812d8e3ff1f5175"
+}

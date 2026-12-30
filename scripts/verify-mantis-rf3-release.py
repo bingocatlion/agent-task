@@ -22,6 +22,7 @@ HOSTS = ("Server2", "Server3", "Server4")
 PHYSICAL_TOPOLOGY = "physical-vpc-rf3-tls-majority"
 WINDOWS_TOPOLOGY = "windows-docker-rf3-tls-majority"
 OPERATIONS = {"dispatch_create": 201, "dispatch_replay": 201, "read_run": 200, "read_dispatch_key": 200}
+SERVICE_LIMITS = {"mongodb": (100, None), "scylladb": (150, 200)}
 QUORUM_FAILURES = {"prior_lookup", "probe_lookup", "prior_replay", "probe_dispatch"}
 QUORUM_REFUSALS = {"credential_lookup_unavailable", "dispatch_association_unavailable"}
 QUORUM_TIMEOUT_MS = {"mongodb": 45_000, "scylladb": 8_000}
@@ -152,7 +153,7 @@ def percentiles(samples, field):
             "p99_ms": values[math.ceil(len(values) * 0.99) - 1]}
 
 
-def check_round(folder, entry, number, arm, backend, p95, p99, topology=PHYSICAL_TOPOLOGY):
+def check_round(folder, entry, number, arm, backend, p95, p99, topology=PHYSICAL_TOPOLOGY, *, require_candidate_pass=True):
     require(entry["round"] == number and entry["arm"] == arm, "Expected four ordered A/B/B/A rounds")
     measured = read_json(folder / f"round-{number}.capacity.json", entry["capacity_sha256"])
     require(not measured["errors"] and measured["workload"]["runs"] == 100 and measured["workload"]["concurrency"] == 20,
@@ -179,23 +180,33 @@ def check_round(folder, entry, number, arm, backend, p95, p99, topology=PHYSICAL
         passed = passed and service["p95_ms"] < p95 and (p99 is None or service["p99_ms"] < p99)
     client = percentiles(operations["dispatch_create"]["samples"], "client_round_trip_ms")
     require(all(entry["client_create"][key] == value for key, value in client.items()), "Inconsistent client round-trip latency")
-    require(entry["passing_service_latency"] is passed and (arm != "candidate" or passed), "Candidate service latency exceeded its gate")
+    require(entry["passing_service_latency"] is passed and (not require_candidate_pass or arm != "candidate" or passed),
+            "Candidate service latency exceeded its gate")
 
-    settled = read_json(folder / f"round-{number}.settled.json", entry["settlement_sha256"])
-    if backend == "scylladb":
-        require(settled["expected"] == settled["settled_with_native_runner_proof"] == 100 and settled["remaining"] == 0,
-                "ScyllaDB Runner did not settle 100 original Runs")
-        settled_samples = settled["identities"]
+    if topology == WINDOWS_TOPOLOGY:
+        settled = read_json(folder / f"round-{number}.settlement.json", entry["settlement_sha256"])
+        settled_identity = native_settlement_identities(settled, 100, "Windows Runner did not settle 100 original Runs")
     else:
-        require(settled["phase"] == "settled" and settled["status"] == "passed" and not settled["errors"],
-                "MongoDB Runner settlement did not pass")
-        settled_samples = settled["samples"]
-        check_samples(settled_samples, 200)
-        require(all(item["operation"] == "native_settlement" and item["dispatch_settled"] is True for item in settled_samples),
-                "MongoDB settlement is missing native Runner completion")
-    require(entry["terminal_original_runs"] == 100 and identities(settled_samples, 100) == created,
+        settled = read_json(folder / f"round-{number}.settled.json", entry["settlement_sha256"])
+        if backend == "scylladb":
+            settled_identity = native_settlement_identities(settled, 100, "ScyllaDB Runner did not settle 100 original Runs")
+        else:
+            require(settled["phase"] == "settled" and settled["status"] == "passed" and not settled["errors"],
+                    "MongoDB Runner settlement did not pass")
+            settled_samples = settled["samples"]
+            check_samples(settled_samples, 200)
+            require(all(item["operation"] == "native_settlement" and item["dispatch_settled"] is True for item in settled_samples),
+                    "MongoDB settlement is missing native Runner completion")
+            settled_identity = identities(settled_samples, 100)
+    require(entry["terminal_original_runs"] == 100 and settled_identity == created,
             "Runner settlement contains different Run IDs or dispatch keys")
     return created
+
+
+def native_settlement_identities(settlement, count, detail):
+    require(settlement["expected"] == settlement["settled_with_native_runner_proof"] == count and settlement["remaining"] == 0,
+            detail)
+    return identities(settlement["identities"], count)
 
 
 def check_windows_warmups(folder, rounds, measured_keys, measured_runs):
@@ -233,9 +244,8 @@ def check_windows_warmups(folder, rounds, measured_keys, measured_runs):
         require(created["attempted"] == created["verified"] == 6, f"Windows warmup {label} did not create six runs")
         check_samples(created["samples"], 201)
         original = identities(created["samples"], 6)
-        require(settlement["expected"] == settlement["settled_with_native_runner_proof"] == 6
-                and settlement["remaining"] == 0 and identities(settlement["identities"], 6) == original,
-                f"Windows warmup {label} settlement did not prove its six original Runs")
+        detail = f"Windows warmup {label} settlement did not prove its six original Runs"
+        require(native_settlement_identities(settlement, 6, detail) == original, detail)
         keys, runs = {key for key, _ in original}, {run for _, run in original}
         require(warmup_keys.isdisjoint(keys) and warmup_runs.isdisjoint(runs)
                 and measured_keys.isdisjoint(keys) and measured_runs.isdisjoint(runs),
@@ -425,7 +435,8 @@ def verify_windows_database_topology(evidence, receipt, backend):
 
 
 def verify_backend(root, receipt, backend, topology=PHYSICAL_TOPOLOGY):
-    prefix, p95, p99 = ("mongo", 100, None) if backend == "mongodb" else ("scylla", 150, 200)
+    prefix = "mongo" if backend == "mongodb" else "scylla"
+    p95, p99 = SERVICE_LIMITS[backend]
     require(receipt["p95_strictly_below_ms"] == p95 and receipt["p99_strictly_below_ms"] == p99,
             f"Incorrect {backend} release thresholds")
     require(receipt["all_candidate_capacity_rounds_passed"] is True, f"{backend} candidate capacity gate failed")

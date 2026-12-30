@@ -15,6 +15,10 @@ SCRIPT = Path(__file__).resolve().with_name("verify-mantis-rf3-release.py")
 SPEC = importlib.util.spec_from_file_location("verify_mantis_rf3_release", SCRIPT)
 rf3 = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(rf3)
+NORMALIZER_SPEC = importlib.util.spec_from_file_location(
+    "normalize_mantis_windows_rf3", SCRIPT.with_name("normalize-mantis-windows-rf3-capacity.py"))
+normalizer = importlib.util.module_from_spec(NORMALIZER_SPEC)
+NORMALIZER_SPEC.loader.exec_module(normalizer)
 
 
 class PhysicalCapacityTests(unittest.TestCase):
@@ -75,6 +79,11 @@ class PhysicalCapacityTests(unittest.TestCase):
         measured = json.loads((self.root / "round-2.capacity.json").read_text())
         measured["target"]["topology"] = rf3.WINDOWS_TOPOLOGY
         receipt["capacity_sha256"] = self.write_receipt("round-2.capacity.json", measured)
+        receipt["settlement_sha256"] = self.write_receipt("round-2.settlement.json", {
+            "expected": 100, "settled_with_native_runner_proof": 100, "remaining": 0,
+            "identities": [{key: row[key] for key in ("dispatch_key", "run_id")}
+                           for row in measured["operations"]["dispatch_create"]["samples"]],
+        })
         self.assertEqual(len(rf3.check_round(self.root, receipt, 2, "candidate", "mongodb", 100, None, rf3.WINDOWS_TOPOLOGY)), 100)
         with self.assertRaisesRegex(ValueError, "selected database topology"):
             rf3.check_round(self.root, receipt, 2, "candidate", "mongodb", 100, None)
@@ -143,6 +152,88 @@ class PhysicalCapacityTests(unittest.TestCase):
         rounds[1]["warmup_settlement_sha256"] = self.write_receipt(name, settlement)
         with self.assertRaisesRegex(ValueError, "settlement did not prove its six original Runs"):
             rf3.check_windows_warmups(self.root, rounds, keys, runs)
+
+    def windows_capacity_bundle(self, backend, *, failed=False):
+        self.windows_warmups(backend)
+        p95, p99 = rf3.SERVICE_LIMITS[backend]
+        terminal_rounds = []
+        for number, arm in enumerate(rf3.ARMS, 1):
+            label = f"round-{number}"
+            capacity_name = f"{label}.capacity.json"
+            measured = json.loads((self.root / capacity_name).read_text())
+            passing = not failed or arm == "control"
+            latency = 70 if passing else p95
+            self.round(backend, number=number, arm=arm, service=latency)
+            report = json.loads((self.root / capacity_name).read_text())
+            report.update(measured, format="mantis-execution-capacity-v1",
+                          preflight={"attempted": 100, "verified_absent_with_timing": 100})
+            gate_operations = {name: {"service_p95_ms": latency, "passed": passing}
+                               for name in ("dispatch_create", "dispatch_replay")}
+            gate = {"status": "passed" if passing else "failed", "service_p95_strictly_below_ms": p95,
+                    "minimum_samples_per_operation": 20, "operations": gate_operations}
+            if p99 is not None:
+                gate["service_p99_strictly_below_ms"] = p99
+                for operation in gate_operations.values():
+                    operation["service_p99_ms"] = latency
+            report["write_gate"] = gate
+            originals = [{field: row[field] for field in ("dispatch_key", "run_id")}
+                         for row in report["operations"]["dispatch_create"]["samples"]]
+            terminal_rounds.append({
+                "label": label, "variant": "B" if arm == "candidate" else "A", "original_runs_settled": 100,
+                "capacity_sha256": self.write_receipt(capacity_name, report),
+                "settlement_sha256": self.write_receipt(f"{label}.settlement.json", {
+                    "expected": 100, "settled_with_native_runner_proof": 100, "remaining": 0, "identities": originals,
+                }),
+                "write_gate": gate["status"], "writes": {name: {**row, "service_p99_ms": latency}
+                                                       for name, row in gate_operations.items()},
+            })
+        terminal = {"comparison_id": "fixture", "comparison_complete": True, "last_phase": "complete",
+                    "same_runner_state_last_checked": True, "rounds": terminal_rounds,
+                    "container_capacity": "failed" if failed else "passed", "reason": "write_gate_failed" if failed else None,
+                    "measured_original_runs_settled": 400, "warmup_original_runs_settled": 24}
+        self.write_receipt("terminal.json", terminal)
+        return terminal
+
+    def test_normalizer_preserves_raw_bytes_and_classifies_measured_threshold(self):
+        for backend, failed in (("mongodb", True), ("scylladb", False)):
+            with self.subTest(backend=backend):
+                self.windows_capacity_bundle(backend, failed=failed)
+                output = self.root / backend
+                receipt = normalizer.normalize(backend, self.root / "terminal.json", self.root, self.root, output)
+                self.assertEqual(receipt["all_candidate_capacity_rounds_passed"], not failed)
+                self.assertEqual(receipt["capacity_evidence_status"],
+                                 "diagnostic_capacity_gate_failed" if failed else "capacity_gate_passed")
+                self.assertEqual((receipt["settled_round_runs"], receipt["settled_warmup_runs"]), (400, 24))
+                self.assertNotIn("recovery", receipt)
+                for copied in (output / "evidence").iterdir():
+                    self.assertEqual(copied.read_bytes(), (self.root / copied.name).read_bytes())
+                self.assertEqual(receipt, json.loads((output / "capacity-receipt.json").read_text()))
+
+    def test_normalizer_rejects_digest_native_identity_and_threshold_mismatches(self):
+        for problem, reason in (("digest", "Digest mismatch"), ("identity", "settlement contains different Run IDs"),
+                                ("threshold", "different capacity thresholds"), ("arm", "ordered A/B/B/A")):
+            with self.subTest(problem=problem):
+                terminal = self.windows_capacity_bundle("mongodb")
+                second = terminal["rounds"][1]
+                if problem == "arm":
+                    second["variant"] = "A"
+                elif problem == "identity":
+                    name = "round-2.settlement.json"
+                    report = json.loads((self.root / name).read_text())
+                    report["identities"][0]["run_id"] = "different-run"
+                    second["settlement_sha256"] = self.write_receipt(name, report)
+                else:
+                    name = "round-2.capacity.json"
+                    report = json.loads((self.root / name).read_text())
+                    report["write_gate"]["service_p95_strictly_below_ms"] = 101
+                    checksum = self.write_receipt(name, report)
+                    if problem == "threshold":
+                        second["capacity_sha256"] = checksum
+                self.write_receipt("terminal.json", terminal)
+                output = self.root / "invalid"
+                with self.assertRaisesRegex(ValueError, reason):
+                    normalizer.normalize("mongodb", self.root / "terminal.json", self.root, self.root, output)
+                self.assertFalse(output.exists())
 
     def test_windows_fixture_rejects_topology_storage_and_recovery_drift(self):
         owner = "mantis-rf3-windows-test"

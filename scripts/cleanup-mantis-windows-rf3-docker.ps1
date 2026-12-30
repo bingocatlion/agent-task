@@ -152,19 +152,19 @@ function Read-StoppedContainer([string]$Id, [string]$Service, [string]$NetworkId
     }
 }
 
-function Read-Network([string]$Id, $ContainerIds) {
-    Require ($Id -cmatch '^[0-9a-f]{64}$') 'Expected a full network ID.'
-    $network = Inspect 'network' $Id
-    Require ($network.Id -ceq $Id -and $network.Name -ceq "$($project)_rf3" -and
+function Read-Network([string]$NetworkId, $ContainerIds) {
+    Require ($NetworkId -cmatch '^[0-9a-f]{64}$') 'Expected a full network ID.'
+    $network = Inspect 'network' $NetworkId
+    Require ($network.Id -ceq $NetworkId -and $network.Name -ceq "$($project)_rf3" -and
         $network.Internal -is [bool] -and $network.Internal -and $network.Driver -ceq 'bridge' -and
         $network.Labels.$ownerLabel -ceq $project -and $network.Labels.'com.docker.compose.project' -ceq $project) 'The network is not the original owned internal bridge.'
     foreach ($endpoint in @(Fields $network.Containers)) {
         Require ($endpoint.Name -cin $ContainerIds) 'The fixture network has a foreign endpoint.'
     }
-    foreach ($id in @(Docker @('container','ls','--all','--no-trunc','--quiet','--filter',"network=$Id"))) {
-        Require ($id -cin $ContainerIds) 'The fixture network is used by a foreign container.'
+    foreach ($attachedContainerId in @(Docker @('container','ls','--all','--no-trunc','--quiet','--filter',"network=$NetworkId"))) {
+        Require ($attachedContainerId -cin $ContainerIds) 'The fixture network is used by a foreign container.'
     }
-    return [ordered]@{ id = $Id; name = $network.Name; internal = $true }
+    return [ordered]@{ id = $NetworkId; name = $network.Name; internal = $true }
 }
 
 Require ($env:OS -ceq 'Windows_NT') 'Run this only on the captured Windows Docker Desktop host.'

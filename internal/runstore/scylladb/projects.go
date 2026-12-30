@@ -51,6 +51,7 @@ type ProjectsRepo struct {
 	insightManagement   *insightManagementAuthority
 	membershipReads     closedReadCohort[string, projectRecordRead]
 	projectReads        closedReadCohort[string, projectRecordRead]
+	dispatchReads       closedReadCohort[string, projectRecordRead]
 }
 
 func OpenProjectsRepo(ctx context.Context, session *gocql.Session, keyspace string) (*ProjectsRepo, error) {
@@ -64,7 +65,8 @@ func OpenProjectsRepo(ctx context.Context, session *gocql.Session, keyspace stri
 	repo := &ProjectsRepo{session: session, projects: qualifiedTable(keyspace, projectTable),
 		candidates: qualifiedTable(keyspace, projectCandidateTable), resourceIDs: qualifiedTable(keyspace, projectResourceIDsTable),
 		repositoryDirectory: qualifiedTable(keyspace, repositoryDirectoryTable),
-		workerClaims:        newWorkerClaimAuthority(session, keyspace, audit.Version)}
+		workerClaims:        newWorkerClaimAuthority(session, keyspace, audit.Version),
+		dispatchReads:       closedReadCohort[string, projectRecordRead]{serializePerKey: true}}
 	if audit.Version > 0 && audit.Version == len(audit.History) {
 		last := audit.History[audit.Version-1]
 		if isBusinessDomainAssignmentCatalogRelease(last) || hasBusinessReportProjectCatalogRelease(last) {
@@ -274,11 +276,17 @@ type DispatchProjectSnapshot struct {
 func (r *ProjectsRepo) ReadDispatchProject(ctx context.Context, id string) (*DispatchProjectSnapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, projectTimeout)
 	defer cancel()
-	row, found, err := r.readProjectCohort(ctx, id, &r.projectReads, r.projectReadColumns())
+	row, found, err := r.readDispatchProjectRecord(ctx, id)
 	if err != nil || !found {
 		return nil, err
 	}
 	return &DispatchProjectSnapshot{repo: r, row: row}, nil
+}
+
+// The writer snapshot and admission's revision check use the same CQL
+// projection. Each caller must join before that cohort starts its read.
+func (r *ProjectsRepo) readDispatchProjectRecord(ctx context.Context, id string) (projectRecord, bool, error) {
+	return r.readProjectCohort(ctx, id, &r.dispatchReads, r.projectReadColumns())
 }
 
 func (s *DispatchProjectSnapshot) Membership() domain.Project {

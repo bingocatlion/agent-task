@@ -90,7 +90,7 @@ func (c *FixedAdmissionCoordinator) SubmitWithProjectSnapshot(ctx context.Contex
 	projectMatches := snapshot == nil
 	if snapshot != nil {
 		reads.membership = func(ctx context.Context, id string) (domain.Project, bool, error) {
-			row, found, err := projects.readProjectCohort(ctx, id, &projects.membershipReads, 0)
+			row, found, err := projects.readDispatchProjectRecord(ctx, id)
 			if err != nil || !found {
 				return domain.Project{}, found, err
 			}

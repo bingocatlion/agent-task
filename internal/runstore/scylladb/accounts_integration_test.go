@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"agentflow/internal/accountstore"
 	"agentflow/internal/domain"
@@ -40,6 +41,47 @@ func testAccountStores(t *testing.T) (context.Context, *AccountsRepo, *AccountsR
 		t.Fatal(err)
 	}
 	return ctx, accounts, other
+}
+
+func TestScyllaExecutionAccountIdentityCohortObservesRevokedRole(t *testing.T) {
+	ctx, accounts, peer := testAccountStores(t)
+	user, err := accounts.RefreshIdentity(domain.User{LoginName: "identity-cohort-fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.SetUserPlatformRole(user.ID, domain.PlatformRoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	before, found, err := accounts.Identity(user.ID)
+	if err != nil || !found || !domain.IsPlatformAdmin(before) {
+		t.Fatalf("fixture identity did not have its original role: found=%t err=%v", found, err)
+	}
+	if err := peer.SetUserPlatformRole(user.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	accounts.identityReads.window = 8 * time.Second
+	const callers = 20
+	type identityResult struct {
+		user  domain.User
+		found bool
+		err   error
+	}
+	results := make(chan identityResult, callers)
+	for range callers {
+		go func() {
+			current, found, err := accounts.Identity(user.ID)
+			results <- identityResult{current, found, err}
+		}()
+	}
+	batch := waitForFixedTargetCohort(t, ctx, &accounts.identityReads, user.ID, callers)
+	batch.ready <- struct{}{}
+	for range callers {
+		result := waitForClosedReadSignal(t, results)
+		if result.err != nil || !result.found || result.user.ID != user.ID || domain.IsPlatformAdmin(result.user) {
+			t.Fatalf("fresh identity after revocation: found=%t err=%v", result.found, result.err)
+		}
+	}
 }
 
 func TestScyllaExecutionAccountsConcurrentBootstrapAndPrivacy(t *testing.T) {

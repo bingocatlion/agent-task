@@ -60,7 +60,8 @@ func OpenAccountsRepo(ctx context.Context, session *gocql.Session, keyspace stri
 		return nil, errors.New("ScyllaDB execution accounts require a current execution catalog")
 	}
 	repo := &AccountsRepo{session: session, table: qualifiedTable(keyspace, accountsTable),
-		bootstrapTable: qualifiedTable(keyspace, accountBootstrapTable)}
+		bootstrapTable: qualifiedTable(keyspace, accountBootstrapTable),
+		identityReads:  closedReadCohort[int64, accountIdentitySnapshot]{serializePerKey: true}}
 	if audit.Version == len(audit.History) && hasInsightManagementCatalogRelease(audit.History[audit.Version-1]) {
 		repo.insightManagement = newInsightManagementAuthority(session, keyspace)
 	}

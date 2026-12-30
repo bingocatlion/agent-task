@@ -34,6 +34,69 @@ func waitForFixedTargetCohort[K comparable, V any](t *testing.T, ctx context.Con
 	}
 }
 
+func TestScyllaExecutionFixedAdmissionSharesFreshDispatchProjectRead(t *testing.T) {
+	f := testFixedAdmissionCoordinator(t)
+	projects := f.first.runners.projects
+	// Leave time for both paths to reach the read before the test releases it.
+	// ReadDispatchProject keeps its regular 12-second request deadline.
+	projects.dispatchReads.window = 8 * time.Second
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(f.ctx), 20*time.Second)
+	defer cancel()
+	type snapshotResult struct {
+		snapshot *DispatchProjectSnapshot
+		err      error
+	}
+	readSnapshot := func() <-chan snapshotResult {
+		result := make(chan snapshotResult, 1)
+		go func() {
+			snapshot, err := projects.ReadDispatchProject(ctx, coordinatorProject)
+			result <- snapshotResult{snapshot, err}
+		}()
+		return result
+	}
+	authorize := readSnapshot()
+	first := waitForFixedTargetCohort(t, ctx, &projects.dispatchReads, coordinatorProject, 1)
+	first.ready <- struct{}{}
+	original := waitForClosedReadSignal(t, authorize)
+	if original.err != nil || original.snapshot == nil || !original.snapshot.Membership().HasWritableMember(f.actor) {
+		t.Fatalf("initial snapshot did not authorize the fixture actor: %v", original.err)
+	}
+	proposed, dispatch := coordinatorRun("target-shared-project-revision", f.actor)
+	submitted := make(chan error, 1)
+	go func() {
+		_, _, err := f.first.SubmitWithProjectSnapshot(ctx, proposed, dispatch, original.snapshot)
+		submitted <- err
+	}()
+	recheck := waitForFixedTargetCohort(t, ctx, &projects.dispatchReads, coordinatorProject, 1)
+	if first == recheck {
+		t.Fatal("admission reused its original project snapshot read")
+	}
+	later := readSnapshot()
+	if batch := waitForFixedTargetCohort(t, ctx, &projects.dispatchReads, coordinatorProject, 2); batch != recheck {
+		t.Fatal("admission did not share its pending project read with another writer snapshot")
+	}
+	peer := f.peer.runners.projects
+	revoked, found, err := peer.ReadProject(ctx, coordinatorProject)
+	if err != nil || !found {
+		t.Fatalf("could not read project roster before revocation: found=%t err=%v", found, err)
+	}
+	revoked.Members = []domain.ProjectMember{}
+	if err := peer.PutProject(revoked); err != nil {
+		t.Fatal(err)
+	}
+	recheck.ready <- struct{}{}
+	current := waitForClosedReadSignal(t, later)
+	if current.err != nil || current.snapshot == nil || current.snapshot.Membership().HasWritableMember(f.actor) {
+		t.Fatalf("later snapshot retained a revoked membership: %v", current.err)
+	}
+	if err := waitForClosedReadSignal(t, submitted); !errors.Is(err, runstore.ErrRunDispatchForbidden) {
+		t.Fatalf("admission accepted a revoked membership: %v", err)
+	}
+	if _, err := f.peer.ReplayFixedDispatch(f.ctx, dispatch); !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+		t.Fatalf("revoked dispatch left a replayable run: %v", err)
+	}
+}
+
 func TestScyllaExecutionFixedAdmissionSubmitClosingFence(t *testing.T) {
 	f := testFixedAdmissionCoordinator(t)
 	cohort := &f.first.submitTargetReads

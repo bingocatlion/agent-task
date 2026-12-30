@@ -1,0 +1,58 @@
+name: ScyllaDB optional submission timings
+
+on:
+  push:
+    branches: [codex/mantis-integrated-rf3-947bbf9c-timing-qa]
+
+permissions:
+  contents: read
+
+
+jobs:
+  scylla-real-dispatch-authority:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 947bbf9c35978e7acea4f4773dd35cf21fe655ea
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build native adapter web assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - run: node --test e2e/mantis/execution-capacity.test.mjs
+      - name: Test negotiated authorities with real ScyllaDB
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 947bbf9c35978e7acea4f4773dd35cf21fe655ea
+          test "$(git rev-parse 'HEAD^{tree}')" = c6b2f156afcaba051920a6575484d827f1350626
+          test "$(go env GOVERSION)" = go1.26.12
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          harness = Path('e2e/mantis/execution-scylladb-coverage-ci.sh')
+          text = harness.read_text()
+          anchor = '        "TestScyllaExecutionFixedAdmissionSubmitMiddleCohorts",\n'
+          assert text.count(anchor) == 1
+          additions = '        "TestScyllaExecutionAccountIdentityCohortObservesRevokedRole",\n        "TestScyllaExecutionFixedAdmissionSharesFreshDispatchProjectRead",\n        "TestScyllaExecutionFixedAdmissionSubmitTiming",\n        "TestFixedAdmissionStorageTimingAggregatesParallelIndexAttempts",\n'
+          harness.write_text(text.replace(anchor, anchor + additions))
+          PYTHON
+          folder="$RUNNER_TEMP/scylla-real-authority"
+          bash e2e/mantis/execution-scylladb-coverage-ci.sh "$folder" target-fence
+          grep -Fqx 'commit=947bbf9c35978e7acea4f4773dd35cf21fe655ea' "$folder/provenance.txt"
+          cmp "$folder/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: scylla-optional-storage-timing-verdict
+          path: ${{ runner.temp }}/scylla-real-authority/
+          if-no-files-found: error

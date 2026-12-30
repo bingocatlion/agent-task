@@ -214,30 +214,9 @@ func (r *RunsRepo) dispatchActions(request *fixedDispatchRequest, bucketLocked *
 		if run.ExecutionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
 			return r.prepareAutoDispatch(ctx, run, dispatch, settings)
 		}
-		if err := checkInitialRun(run, dispatch); err != nil {
-			return nil, err
-		}
-		if err := settings.validate(); err != nil {
-			return nil, err
-		}
-		bucket := settings.bucket(run.ExecutionContext.ExecutionRunnerID)
-		if bucketLocked == nil || !*bucketLocked {
-			if err := r.lockAdmissionBucket(ctx, bucket); err != nil {
-				return nil, err
-			}
-			if bucketLocked != nil {
-				*bucketLocked = true
-			}
-		}
-		policy, err := r.fixedTargetAdmission(ctx, run, settings, lockedProject)
+		policy, err := r.prepareFixedDispatch(ctx, request, bucketLocked, lockedProject, workflowFences)
 		if err != nil {
 			return nil, err
-		}
-		if err := r.fenceNewDispatchWorkflow(ctx, run, workflowFences); err != nil {
-			return nil, err
-		}
-		if policy.Bucket != bucket {
-			return nil, errors.New("MongoDB dispatch admission bucket changed during creation")
 		}
 		return func(ctx context.Context) (domain.Run, error) {
 			return r.createAdmittedRun(ctx, run, policy.CheckedAt, policy, batch)
@@ -246,12 +225,52 @@ func (r *RunsRepo) dispatchActions(request *fixedDispatchRequest, bucketLocked *
 	return recheckProject, prepare
 }
 
-func (r *RunsRepo) createAdmittedRun(ctx context.Context, run domain.Run, at time.Time, policy dispatchAdmission, batch *dispatchAdmissionSnapshot) (domain.Run, error) {
+func (r *RunsRepo) prepareFixedDispatch(ctx context.Context, request *fixedDispatchRequest, bucketLocked *bool,
+	lockedProject *domain.Project, workflowFences map[dispatchWorkflowFenceKey]bool,
+) (dispatchAdmission, error) {
+	run, settings := request.run, request.settings
+	if err := checkInitialRun(run, request.dispatch); err != nil {
+		return dispatchAdmission{}, err
+	}
+	if err := settings.validate(); err != nil {
+		return dispatchAdmission{}, err
+	}
+	bucket := settings.bucket(run.ExecutionContext.ExecutionRunnerID)
+	if bucketLocked == nil || !*bucketLocked {
+		if err := r.lockAdmissionBucket(ctx, bucket); err != nil {
+			return dispatchAdmission{}, err
+		}
+		if bucketLocked != nil {
+			*bucketLocked = true
+		}
+	}
+	policy, err := r.fixedTargetAdmission(ctx, run, settings, lockedProject)
+	if err != nil {
+		return dispatchAdmission{}, err
+	}
+	if err := r.fenceNewDispatchWorkflow(ctx, run, workflowFences); err != nil {
+		return dispatchAdmission{}, err
+	}
+	if policy.Bucket != bucket {
+		return dispatchAdmission{}, errors.New("MongoDB dispatch admission bucket changed during creation")
+	}
+	return policy, nil
+}
+
+func (r *RunsRepo) stageAdmittedRun(ctx context.Context, run domain.Run, at time.Time, policy dispatchAdmission, batch *dispatchAdmissionSnapshot) (domain.Run, error) {
 	run.UpdatedAt = at
 	run.Revision++
 	run.LeaseUntil = run.LeaseUntil.Truncate(time.Millisecond)
 	run.WorkspaceCleanedAt = run.WorkspaceCleanedAt.Truncate(time.Millisecond)
 	if err := r.admitDispatch(ctx, &run, policy, batch); err != nil {
+		return domain.Run{}, err
+	}
+	return run, nil
+}
+
+func (r *RunsRepo) createAdmittedRun(ctx context.Context, run domain.Run, at time.Time, policy dispatchAdmission, batch *dispatchAdmissionSnapshot) (domain.Run, error) {
+	run, err := r.stageAdmittedRun(ctx, run, at, policy, batch)
+	if err != nil {
 		return domain.Run{}, err
 	}
 	if err := r.insertRun(ctx, run, policy.Bucket); err != nil {

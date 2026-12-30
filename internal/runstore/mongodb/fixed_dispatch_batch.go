@@ -5,6 +5,7 @@ package mongodb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"agentflow/internal/domain"
@@ -159,6 +160,21 @@ func (r *RunsRepo) applyFixedDispatchGroup(tx context.Context, group []*fixedDis
 	if err != nil {
 		return nil, err
 	}
+	var results []dispatchResult
+	if len(reservations.byKey) == 0 {
+		results, err = r.applyNewFixedDispatchGroup(tx, commands, group)
+	} else {
+		results, err = r.applyFixedDispatchGroupWithReservations(tx, commands, group, reservations)
+	}
+	if rejectedFixedDispatch(err) {
+		return nil, fixedDispatchGroupRejection{err}
+	}
+	return results, err
+}
+
+func (r *RunsRepo) applyFixedDispatchGroupWithReservations(tx context.Context, commands *mongo.Collection,
+	group []*fixedDispatchRequest, reservations fixedDispatchReservations,
+) ([]dispatchResult, error) {
 	results := make([]dispatchResult, len(group))
 	bucketLocked := false
 	var admission dispatchAdmissionSnapshot
@@ -172,12 +188,64 @@ func (r *RunsRepo) applyFixedDispatchGroup(tx context.Context, group []*fixedDis
 		authorize, prepare := r.dispatchActions(request, &bucketLocked, &admission, &lockedProject, workflowFences)
 		result, err := r.applyDispatchWithReservations(tx, commands, request.entry, reservation, authorize, prepare)
 		if err != nil {
-			if rejectedFixedDispatch(err) {
-				return nil, fixedDispatchGroupRejection{err}
-			}
 			return nil, err
 		}
 		results[i] = result
+	}
+	return results, nil
+}
+
+// All members have distinct keys and run IDs, with the same locked bucket,
+// project, Runner and settings. Stage quota decisions in lane order so each
+// member observes the preceding members' admissions. Runner authorization
+// still uses a fresh replica timestamp per member; all writes share the
+// same transaction and become visible together.
+func (r *RunsRepo) applyNewFixedDispatchGroup(tx context.Context, commands *mongo.Collection, group []*fixedDispatchRequest) ([]dispatchResult, error) {
+	results := make([]dispatchResult, len(group))
+	entries := make([]dispatchCommand, 0, len(group))
+	snapshots := make([]runSnapshot, 0, len(group))
+	var history []runEntry
+	bucketLocked := false
+	var admission dispatchAdmissionSnapshot
+	var lockedProject domain.Project
+	workflowFences := make(map[dispatchWorkflowFenceKey]bool)
+	for i, request := range group {
+		policy, err := r.prepareFixedDispatch(tx, request, &bucketLocked, &lockedProject, workflowFences)
+		if err != nil {
+			return nil, err
+		}
+		run, err := r.stageAdmittedRun(tx, request.run, policy.CheckedAt, policy, &admission)
+		if err != nil {
+			return nil, err
+		}
+		snapshot, err := encodeRunSnapshot(run, policy.Bucket)
+		if err != nil {
+			return nil, err
+		}
+		runHistory, err := encodeInitialRunEntries(run)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, request.entry)
+		snapshots = append(snapshots, snapshot)
+		history = append(history, runHistory...)
+		admission.recordInsert(run.AdmissionState)
+		results[i] = dispatchResult{command: request.entry, run: run, created: true}
+	}
+	if _, err := commands.InsertMany(tx, entries); err != nil {
+		if mongo.IsDuplicateKeyError(err) {
+			return nil, errWriteRace
+		}
+		return nil, err
+	}
+	if _, err := r.db.Collection(runSnapshots).InsertMany(tx, snapshots); err != nil {
+		return nil, fmt.Errorf("insert initial MongoDB runs: %w", err)
+	}
+	if err := insertEntries(tx, r.db.Collection(runEntries), history); err != nil {
+		return nil, err
+	}
+	if _, err := r.db.Collection(dispatchKeys).InsertMany(tx, entries); err != nil {
+		return nil, err
 	}
 	return results, nil
 }

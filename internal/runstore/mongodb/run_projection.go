@@ -183,16 +183,16 @@ func encodeRunHeader(run domain.Run) ([]byte, error) {
 	return json.Marshal(run)
 }
 
-func (r *RunsRepo) insertRun(ctx context.Context, run domain.Run, bucket string) error {
+func encodeRunSnapshot(run domain.Run, bucket string) (runSnapshot, error) {
 	payload, err := encodeRunHeader(run)
 	if err != nil {
-		return fmt.Errorf("encode initial MongoDB run: %w", err)
+		return runSnapshot{}, fmt.Errorf("encode initial MongoDB run: %w", err)
 	}
 	queueKind := ""
 	if run.Status == "queued" && validAutoQueueBucket(bucket) {
 		queueKind = domain.ExecutionPoolProjectAuto
 	}
-	_, err = r.db.Collection(runSnapshots).InsertOne(ctx, runSnapshot{
+	return runSnapshot{
 		ID: run.ID, ProjectID: run.ExecutionContext.ProjectID, ParentRunID: run.ExecutionContext.ParentRunID,
 		WorkspaceRunID:  run.ExecutionContext.WorkspaceRunID,
 		AdmissionBucket: bucket, AdmissionState: run.AdmissionState,
@@ -206,33 +206,43 @@ func (r *RunsRepo) insertRun(ctx context.Context, run domain.Run, bucket string)
 		NodeCount: len(run.Nodes), EventCount: len(run.Events), WriteRevision: run.Revision,
 		Control:        &runControl{Cancel: run.CancelRequested, Pause: run.PauseRequested},
 		QueueEnteredAt: run.QueueEnteredAt, QueueKind: queueKind, Timeline: timelineCountersFor(run),
-	})
-	if err != nil {
-		return fmt.Errorf("insert initial MongoDB run: %w", err)
-	}
+	}, nil
+}
 
+func encodeInitialRunEntries(run domain.Run) ([]runEntry, error) {
 	// Keep the graph and timeline out of the run header so the snapshot does
 	// not grow with the number of nodes or events.
 	entries := make([]runEntry, 0, len(run.Nodes)+len(run.Events))
 	for i, key := range slices.Sorted(maps.Keys(run.Nodes)) {
 		entry, err := encodeNode(run.ID, key, int64(i), run.Nodes[key])
 		if err != nil {
-			return err
+			return nil, err
 		}
 		entries = append(entries, entry)
 	}
 	for i, event := range run.Events {
 		entry, err := encodeEntry(run.ID, eventEntry, int64(i), event.ID, event)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		entries = append(entries, entry)
 	}
-	if len(entries) == 0 {
-		return nil
+	return entries, nil
+}
+
+func (r *RunsRepo) insertRun(ctx context.Context, run domain.Run, bucket string) error {
+	snapshot, err := encodeRunSnapshot(run, bucket)
+	if err != nil {
+		return err
 	}
-	_, err = r.db.Collection(runEntries).InsertMany(ctx, entries)
-	return err
+	if _, err := r.db.Collection(runSnapshots).InsertOne(ctx, snapshot); err != nil {
+		return fmt.Errorf("insert initial MongoDB run: %w", err)
+	}
+	entries, err := encodeInitialRunEntries(run)
+	if err != nil {
+		return err
+	}
+	return insertEntries(ctx, r.db.Collection(runEntries), entries)
 }
 
 func (r *RunsRepo) readRun(ctx context.Context, id string, view runView) (domain.Run, error) {

@@ -1,0 +1,42 @@
+name: ScyllaDB direct serial-read diagnostic build
+on:
+  push:
+    branches: [codex/mantis-scylladb-serial-read-diagnostic]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      SOURCE_COMMIT: 803f117357c69a7e8f4ba2e2211ec5baaf5182c1
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Build the read-only diagnostic with the product ScyllaDB connection stack
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse 'HEAD^')" = "$SOURCE_COMMIT"
+          cmp <(git diff --name-only "$SOURCE_COMMIT" HEAD) <(printf '%s\n' \
+            .github/workflows/mantis-scylla-direct-read-diagnostic.yml cmd/mantis-scylla-direct-read-diagnostic/main.go)
+          test "$(go env GOVERSION)" = go1.26.12
+          test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
+          out="$RUNNER_TEMP/mantis-scylla-direct-read"
+          mkdir -p "$out"
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags="-s -w" \
+             -o "$out/scylla-read-probe" ./cmd/mantis-scylla-direct-read-diagnostic
+          file "$out/scylla-read-probe" | grep -F 'ELF 64-bit LSB executable, x86-64'
+          go version -m "$out/scylla-read-probe" > "$out/buildinfo.txt"
+          printf 'product_source=%s\nfixture_transport=product-tls\n' "$SOURCE_COMMIT" > "$out/provenance.txt"
+          cd "$out"
+          sha256sum scylla-read-probe buildinfo.txt provenance.txt > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mantis-scylla-read-probe-linux-amd64
+          path: ${{ runner.temp }}/mantis-scylla-direct-read
+          if-no-files-found: error

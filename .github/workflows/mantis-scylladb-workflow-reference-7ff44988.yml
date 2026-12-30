@@ -1,0 +1,57 @@
+name: ScyllaDB extended workflow reference selection
+
+on:
+  push:
+    branches: [codex/mantis-integrated-rf3-7ff44988-workflow-reference-qa]
+
+permissions:
+  contents: read
+
+
+jobs:
+  scylla-real-dispatch-authority:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 7ff449882fe27575887fd7b539b91e79950e88be
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build native adapter web assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Test negotiated authorities with real ScyllaDB
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 7ff449882fe27575887fd7b539b91e79950e88be
+          test "$(git rev-parse 'HEAD^{tree}')" = f096713ed45efebb1688fdc999a5a89651e1117c
+          test "$(go env GOVERSION)" = go1.26.12
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          harness = Path('e2e/mantis/execution-scylladb-coverage-ci.sh')
+          text = harness.read_text()
+          anchor = '        "TestScyllaExecutionFixedAdmissionSubmitMiddleCohorts",\n'
+          assert text.count(anchor) == 1
+          additions = '        "TestScyllaExecutionAccountIdentityCohortObservesRevokedRole",\n        "TestScyllaExecutionFixedAdmissionSharesFreshDispatchProjectRead",\n        "TestScyllaExecutionWorkflowReferenceFences",\n'
+          harness.write_text(text.replace(anchor, anchor + additions))
+          PYTHON
+          folder="$RUNNER_TEMP/scylla-real-authority"
+          bash e2e/mantis/execution-scylladb-coverage-ci.sh "$folder" target-fence
+          grep -Fqx 'commit=7ff449882fe27575887fd7b539b91e79950e88be' "$folder/provenance.txt"
+          cmp "$folder/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: scylla-workflow-reference-selection-verdict
+          path: ${{ runner.temp }}/scylla-real-authority/
+          if-no-files-found: error

@@ -1,0 +1,89 @@
+name: Mantis notification tenant metadata authority
+on:
+  push:
+    branches: [codex/mantis-notification-tenant-metadata-c7151d9f-qa]
+permissions:
+  contents: read
+jobs:
+  tenant-metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    env:
+      CANDIDATE: c7151d9f698f8a0abc9ae37969f89c72233e61c4
+      PREDECESSOR: e80552f4f05c2c510f2d2c862869ed1e9ff7c4fb
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Exercise tenant verification and version fencing with SQLite and MongoDB
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          proof="$RUNNER_TEMP/tenant-metadata"
+          mkdir -m 700 "$proof"
+          {
+            printf 'source=%s\nsource_tree=%s\npredecessor=%s\nrun_id=%s\n' "$CANDIDATE" "$(git rev-parse 'HEAD^{tree}')" "$PREDECESSOR" "$GITHUB_RUN_ID"
+            go version
+          } > "$proof/provenance.txt"
+          pattern='^(TestDingTalkTenantMetadataRechecksCurrentConfigurationAndMembership|TestDingTalkBotSaveRequiresCorpIdAndVerifiesCredentials|TestNotificationBotMutationBranches|TestNotificationInteractiveAndUpdateBranches|TestNotificationSessionsTargetAndSend)$'
+          if ! go test -mod=readonly -p=2 -count=1 -timeout=6m -json ./internal/httpapi -run "$pattern" \
+            -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$proof/sqlite.cover" > "$proof/sqlite.jsonl"; then
+            jq -rc 'select(.Action=="fail" or .Action=="build-output" or (.Action=="output" and (.Output|test("_test\\.go:[0-9]+:"))))|{Test,Output}' "$proof/sqlite.jsonl"
+            exit 1
+          fi
+          fixture=e2e/mantis/.tenant-metadata-mongo-qa.sh
+          trap 'rm -f -- "$fixture"' EXIT
+          awk '/^test_status=0$/ {exit} {print}' e2e/mantis/execution-mongodb-coverage-ci.sh > "$fixture"
+          cat >> "$fixture" <<'SH'
+          MANTIS_EXECUTION_TEST_MONGODB_URI="$uri" go test "${go_flags[@]}" -timeout=4m \
+            -run '^TestMongoNotificationConfigCASReceiveSlotAndEncryptedCredential$' -coverprofile="$profile" ./internal/runstore/mongodb > "$evidence/tests.jsonl"
+          SH
+          bash "$fixture" "$proof/mongodb" http
+          cmp "$proof/mongodb/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          files=(internal/httpapi/notifications.go internal/notificationstore/catalog.go internal/repo/notifications.go internal/runstore/mongodb/notification_tenants.go)
+          for file in "${files[@]}"; do git show "$PREDECESSOR:$file" > "$file"; done
+          previous=0
+          go test -mod=readonly -p=2 -count=1 -timeout=5m -json ./internal/httpapi -run '^TestDingTalkTenantMetadataRechecksCurrentConfigurationAndMembership$' \
+            > "$proof/previous.jsonl" || previous=$?
+          git restore -- "${files[@]}"
+          test "$previous" -eq 1
+          python3 - "$proof" <<'PY'
+          from collections import Counter
+          import json,pathlib,sys
+          root=pathlib.Path(sys.argv[1])
+          def events(file):
+              return [json.loads(line) for line in (root/file).read_text().splitlines()]
+          http=events('sqlite.jsonl')
+          mongo=events('mongodb/tests.jsonl')
+          prior=events('previous.jsonl')
+          ancestor='TestDingTalkTenantMetadataRechecksCurrentConfigurationAndMembership'
+          denied={ancestor+'/'+case for case in ('membership_changed_during_verification','rotated_during_verification','rotated_before_write')}
+          assert not any(e['Action'] in {'fail','skip'} for e in http+mongo)
+          assert {e['Test'] for e in http if e['Action']=='pass' and e.get('Test')} >= denied | {ancestor+'/unchanged'}
+          assert {e['Test'] for e in mongo if e['Action']=='pass' and e.get('Test')} == {'TestMongoNotificationConfigCASReceiveSlotAndEncryptedCredential'}
+          assert {e['Test'] for e in prior if e['Action']=='fail' and e.get('Test')} == denied | {ancestor}
+          assert all(any(e.get('Test')==test and 'tenant-name probe accepted stale authority' in e.get('Output','') for e in prior) for test in denied)
+          print(json.dumps({'sqlite_pass_events':sum(e['Action']=='pass' and bool(e.get('Test')) for e in http),'mongo_pass_events':1,'predecessor_reproductions':sorted(denied)}))
+          PY
+          (cd "$proof"; sha256sum provenance.txt sqlite.cover sqlite.jsonl previous.jsonl mongodb/{coverage.out,status.txt,tests.jsonl,provenance.txt} >SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-notification-tenant-metadata
+          path: ${{ runner.temp }}/tenant-metadata/
+          if-no-files-found: ignore
+          retention-days: 14

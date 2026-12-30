@@ -1,0 +1,50 @@
+{
+  "run": 52645677268,
+  "job": 162918214536,
+  "artifact": 18195824753,
+  "artifact_digest": "sha256:e5efa5f7f7bba4c3a78af5a7947ab0aeb525ebf8eb8f9591a786f320a91ad6cf",
+  "source_commit": "b54175aa8426bb96f48a98944e6a7f4e2819fd87",
+  "wrapper_commit": "d376ab7a1a973cab9eb0fd347e75acb1aabe0a2b",
+  "candidate_pass_events": 97,
+  "candidate_required": [
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/completed/issue_moved",
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/completed/issue_reopened",
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/completed/run_generation_replaced",
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/completed/task_rebound",
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/completed/task_replaced",
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/links/issue_moved",
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/links/issue_reopened",
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/links/run_generation_replaced",
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/links/task_rebound",
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/links/task_replaced",
+    "TestDeliveryRecoveryRollsBackMRRegistration/completed",
+    "TestDeliveryRecoveryRollsBackMRRegistration/links"
+  ],
+  "candidate_skipped": [
+    "TestAnalyticsMultiRepositoryMRCounts/mysql",
+    "TestBusinessDeliveryMetrics/mysql",
+    "TestConversationMRStorageContract/mysql",
+    "TestConversationMRStorageContract/postgres",
+    "TestMRMergeAnalytics/mysql"
+  ],
+  "predecessor_reproductions": [
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/completed/issue_moved",
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/completed/run_generation_replaced",
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/completed/task_rebound",
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/completed/task_replaced",
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/links/issue_moved",
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/links/issue_reopened",
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/links/run_generation_replaced",
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/links/task_rebound",
+    "TestDeliveryRecoveryDoesNotCommitStaleRun/links/task_replaced",
+    "TestDeliveryRecoveryRollsBackMRRegistration/completed",
+    "TestDeliveryRecoveryRollsBackMRRegistration/links"
+  ],
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52645677268/job/162918214536",
+  "predecessor_commit": "1585ca64955bf0f8c9152722fc1bb7857077269f",
+  "scope": "SQLite repository delivery-recovery, MR, and related reporting contracts on Go 1.26.12 linux/amd64.",
+  "checks": [
+    "Both completion backfill and MR link recovery reject a moved or reopened issue and a replaced task, rebound task or newer Run generation.",
+    "Issue-update rollback leaves no MR row and the original run can retry successfully."
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "run": 52646080604,
+  "job": 162919598399,
+  "artifact": 18196463148,
+  "artifact_digest": "sha256:492b051a31d8efc70f27245c634fc8cd1e92d3adbbe40edaa57afdf615ba91e8",
+  "source_commit": "7d1cb681deab42ffadd6a7bddb16902e2ecb2c9f",
+  "wrapper_commit": "884fe91e38d636e6a256ec679c3be183642821a7",
+  "candidate_pass_events": 2,
+  "candidate_required": [
+    "TestMySQLDeliveryRecoveryCommit",
+    "TestPostgresDeliveryRecoveryCommit"
+  ],
+  "candidate_skipped": [],
+  "predecessor_reproductions": [],
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52646080604/job/162919598399",
+  "fixture_cleanup_verified": true,
+  "scope": "Actual MySQL 8.4.13 and verify-full TLS PostgreSQL fixtures on Go 1.26.12 linux/amd64.",
+  "checks": [
+    "Generation advance does not attach older MR data.",
+    "A refused Issue update rolls back the MR registration, followed by one successful retry tied to the original Issue.",
+    "Both cases are required in the canonical Platform database plans."
+  ]
+}

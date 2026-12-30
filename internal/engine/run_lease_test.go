@@ -909,3 +909,31 @@ func TestWorkerHonorsDurableControlBeforeStartingPendingNodes(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerDoesNotRestartNodeWithAnInvalidWorkspaceMount(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	e := New(store, runtime.NewManager(t.TempDir()))
+	e.ConfigureExecution("mount-owner", "mount-host", time.Minute, true)
+	const mountError = "working directory outside of container mount"
+	node := domain.WorkflowNode{ID: "approval", Type: "approval", Name: "Approval"}
+	run := domain.Run{ID: "run-with-invalid-mount", WorkflowID: "mount-graph", Status: "running",
+		WorkflowSnapshot: domain.WorkflowDefinition{ID: "mount-graph", Nodes: []domain.WorkflowNode{node}},
+		Nodes:            map[string]*domain.NodeRun{node.ID: {NodeID: node.ID, Status: "pending", Error: mountError, Attempt: 1}}}
+	if err := store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.acquireLease(run); err != nil {
+		t.Fatal(err)
+	}
+	e.execute(t.Context(), run.ID)
+	got, err := store.RunWithNodes(run.ID)
+	nr := got.Nodes[node.ID]
+	if err != nil || got.Status != "failed" || got.OwnerInstanceID != "" || nr == nil ||
+		nr.Status != "failed" || nr.Error != mountError || nr.Attempt != 1 {
+		t.Fatalf("unsafe resumed node was not settled without another attempt: %+v, %v", got, err)
+	}
+}

@@ -2252,7 +2252,9 @@ func TestOAuthConnectorLockLifecycleAndSweep(t *testing.T) {
 
 func TestOAuthConfigFallbackRejectsStaleConnectionSettings(t *testing.T) {
 	store := newMemoryConnectorStore()
-	service := NewService(store, func() string { return "oauth-config-cas" })
+	// Present only the legacy Store contract (without the optional narrow CAS).
+	legacy := struct{ Store }{store}
+	service := NewService(legacy, func() string { return "oauth-config-cas" })
 	original := domain.KnowledgeConnector{ID: "config", OwnerUserID: 19, Name: "Connector",
 		SecretEnc: "fixture-sealed-credential", SecretConfigured: true,
 		Config: domain.KnowledgeConnectorConfig{TimeoutSec: 15}}

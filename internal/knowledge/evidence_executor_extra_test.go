@@ -559,3 +559,24 @@ func TestKnowledgeCatalogDropsExpiredAndOldestEntriesAtCapacity(t *testing.T) {
 		t.Fatalf("another account saw owned catalog contents: %s", foreign)
 	}
 }
+
+func TestCancelledCatalogWaiterDoesNotDiscardTheSharedResult(t *testing.T) {
+	service := NewService(newMemoryConnectorStore(), func() string { return "unused-id" })
+	executor := NewExecutor(service)
+	refs := []domain.KnowledgeRef{{ConnectorID: "pending-connector", Mode: "all"}}
+	const owner = int64(19)
+	key := executor.catalogCacheKey(owner, "chat", refs)
+	flight := &catalogFlight{done: make(chan struct{})}
+	executor.inflight[key] = flight
+
+	waiter, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got := executor.BuildCatalogXML(waiter, owner, refs, "chat", nil); got != "" || executor.inflight[key] != flight {
+		t.Fatalf("cancelled consumer changed the active catalog lookup: result=%q", got)
+	}
+	flight.xml = "<bound_knowledge_bases>authorized catalog</bound_knowledge_bases>"
+	close(flight.done)
+	if got := executor.BuildCatalogXML(t.Context(), owner, refs, "chat", nil); got != flight.xml {
+		t.Fatalf("the next consumer did not get the shared authorized result: %q", got)
+	}
+}

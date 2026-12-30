@@ -385,59 +385,139 @@ func (r *DeliveryRepo) ReconcileMergedMRDeliveries() error {
 	return nil
 }
 
-// ReconcileUnlinkedDeliveryMRs attaches MR links that were present in a
-// succeeded run but missed at delivery time. It is a one-shot backfill for
-// items already locked with an empty link; new runs record the link when they
-// finish. Items with nothing to recover stay empty and are not retried here.
+// ReconcileUnlinkedDeliveryMRs attaches MR links from the succeeded run
+// that owns the current delivery. It does not change the issue lifecycle.
 func (r *DeliveryRepo) ReconcileUnlinkedDeliveryMRs() error {
-	now := time.Now().UTC()
+	return r.reconcileSuccessfulDeliveries(true)
+}
+
+// ReconcileCompletedDeliveries locks issues whose latest LOOP succeeded
+// before delivery locking shipped.
+func (r *DeliveryRepo) ReconcileCompletedDeliveries() error {
+	return r.reconcileSuccessfulDeliveries(false)
+}
+
+func (r *DeliveryRepo) reconcileSuccessfulDeliveries(linksOnly bool) error {
 	for _, issue := range r.issues.Issues() {
-		if !issue.DeliveryLocked() || len(issue.DeliveryMRList()) > 0 {
+		if !issueNeedsDeliveryRecovery(issue, linksOnly) {
 			continue
 		}
-		recovered := r.recoverUnlinkedDeliveryMRs(issue)
-		if len(recovered) == 0 {
+		task, found := r.tasks.Task(strings.TrimSpace(issue.LatestTaskID))
+		if !found || task.IssueID != issue.ID || strings.TrimSpace(task.RunID) == "" || !linksOnly && task.Status != "completed" {
 			continue
 		}
-		for idx := range recovered {
-			recovered[idx].State, _ = r.registerDeliveryMR(issue.ID, recovered[idx], now)
+		run, err := r.runs.ReadEvaluationRun(task.RunID)
+		if err != nil {
+			return err
 		}
-		issue.SetDeliveryMRs(recovered)
-		if err := r.issues.PutIssue(issue); err != nil {
+		if run.ID != task.RunID || !deliveryRunMatchesIssue(run, issue) {
+			continue
+		}
+		mrs := domain.ResolveRunDeliveryMRs(run, nil)
+		if linksOnly && len(mrs) == 0 {
+			continue
+		}
+		if err := r.commitRecoveredDelivery(issue, task, run, mrs, linksOnly); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// ReconcileCompletedDeliveries locks issues whose latest LOOP already succeeded
-// but were created before delivery locking shipped.
-func (r *DeliveryRepo) ReconcileCompletedDeliveries() error {
-	for _, issue := range r.issues.Issues() {
-		if issue.DeliveryLocked() || strings.EqualFold(issue.DeliveryState, "reopened") {
-			continue
-		}
-		taskID := strings.TrimSpace(issue.LatestTaskID)
-		if taskID == "" {
-			continue
-		}
-		task, ok := r.tasks.Task(taskID)
-		if !ok || task.Status != "completed" || strings.TrimSpace(task.RunID) == "" {
-			continue
-		}
-		run, ok := r.runs.Run(task.RunID)
-		if !ok || run.Status != "succeeded" {
-			continue
-		}
-		at := run.UpdatedAt
-		if at.IsZero() {
-			at = time.Now().UTC()
-		}
-		if err := r.markIssueDelivered(issue.ID, domain.ResolveRunDeliveryMRs(run, nil), at, false); err != nil {
+func issueNeedsDeliveryRecovery(issue domain.Issue, linksOnly bool) bool {
+	if issue.ManuallyClosed() || strings.TrimSpace(issue.LatestTaskID) == "" {
+		return false
+	}
+	if linksOnly {
+		return issue.DeliveryLocked() && len(issue.DeliveryMRList()) == 0
+	}
+	return !issue.DeliveryLocked() && !strings.EqualFold(issue.DeliveryState, "reopened")
+}
+
+func deliveryRunMatchesIssue(run domain.Run, issue domain.Issue) bool {
+	scope := run.ExecutionContext
+	return run.Status == "succeeded" && !scope.IsEvolutionReplay() &&
+		(scope.ProjectID == "" || scope.ProjectID == issue.ProjectID) &&
+		(scope.IssueID == "" || scope.IssueID == issue.ID)
+}
+
+func (r *DeliveryRepo) commitRecoveredDelivery(snapshot domain.Issue, task domain.Task, run domain.Run, mrs []domain.DeliveryMR, linksOnly bool) error {
+	r.issues.mu.Lock()
+	defer r.issues.mu.Unlock()
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		var row issueRow
+		if err := r.locking(tx).Where("id = ?", snapshot.ID).Take(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
 			return err
 		}
-	}
-	return nil
+		projectID, err := row.executionProjectID()
+		if err != nil {
+			return err
+		}
+		if row.ID != snapshot.ID || projectID != snapshot.ProjectID {
+			return nil
+		}
+		issue, err := row.toIssue()
+		if err != nil {
+			return err
+		}
+		issue.ProjectID = projectID
+		if strings.TrimSpace(issue.LatestTaskID) != task.ID || !issue.DeliveryUpdatedAt.Equal(snapshot.DeliveryUpdatedAt) ||
+			!issueNeedsDeliveryRecovery(issue, linksOnly) {
+			return nil
+		}
+		var currentTask taskRow
+		if err := r.locking(tx).Select("id", "issue_id", "run_id", "status").Where("id = ?", task.ID).Take(&currentTask).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		if currentTask.ID != task.ID || currentTask.IssueID != issue.ID || currentTask.RunID != run.ID ||
+			(!linksOnly && currentTask.Status != "completed") {
+			return nil
+		}
+		var currentRun runRow
+		if err := r.locking(tx).Select("id", "status", "revision", "execution_generation", "execution_context", "updated_at").
+			Where("id = ?", run.ID).Take(&currentRun).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		latest := runFromRow(currentRun)
+		if latest.ID != run.ID || latest.Revision != run.Revision || latest.Generation != run.Generation ||
+			!latest.UpdatedAt.Equal(run.UpdatedAt) || !deliveryRunMatchesIssue(latest, issue) {
+			return nil
+		}
+		txDeps := &deps{DB: tx}
+		delivery := &DeliveryRepo{deps: txDeps, catalog: &CatalogRepo{deps: txDeps}}
+		at := run.UpdatedAt
+		if at.IsZero() || linksOnly {
+			at = time.Now().UTC()
+		}
+		before := issue
+		if linksOnly {
+			for i := range mrs {
+				state, err := delivery.registerDeliveryMR(issue.ID, mrs[i], at)
+				if err != nil {
+					return err
+				}
+				mrs[i].State = state
+			}
+			issue.SetDeliveryMRs(mrs)
+		} else if err := delivery.applyIssueDelivery(&issue, mrs, at, false, true); err != nil {
+			return err
+		}
+		issues := &IssuesRepo{deps: txDeps, projects: &ProjectsRepo{deps: txDeps}}
+		issue, err = issues.prepareIssueForSaveFrom(issue, before, true, false)
+		if err != nil {
+			return err
+		}
+		return tx.Model(&issueRow{}).Where("id = ?", row.ID).Updates(issueValues(issue)).Error
+	}, r.admissionTxOptions()...)
 }
 
 // ReconcileDeliveryMRStates refreshes deliveryMrState labels for locked issues.
@@ -583,25 +663,6 @@ func (r *DeliveryRepo) promoteIntegratedIssues(project string, promoteAt time.Ti
 // recoverUnlinkedDeliveryMRs reads the issue's latest succeeded LOOP. Branch
 // lookup already ran at delivery time; this pass only recovers MR URLs quoted
 // in artifacts so a missed link can be attached without reopening the item.
-func (r *DeliveryRepo) recoverUnlinkedDeliveryMRs(issue domain.Issue) []domain.DeliveryMR {
-	if r.tasks == nil || r.runs == nil {
-		return nil
-	}
-	taskID := strings.TrimSpace(issue.LatestTaskID)
-	if taskID == "" {
-		return nil
-	}
-	task, ok := r.tasks.Task(taskID)
-	if !ok || strings.TrimSpace(task.RunID) == "" {
-		return nil
-	}
-	run, ok := r.runs.Run(task.RunID)
-	if !ok || run.Status != "succeeded" {
-		return nil
-	}
-	return domain.ResolveRunDeliveryMRs(run, nil)
-}
-
 // MergedWorkMRs lists merged work MRs for one Gongfeng project. Baseline
 // promote rows are omitted; the caller decides landing from commit refs.
 func (r *DeliveryRepo) MergedWorkMRs(project string) ([]domain.MRDeliveryState, error) {

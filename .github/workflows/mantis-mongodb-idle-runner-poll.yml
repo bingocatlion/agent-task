@@ -1,0 +1,54 @@
+name: MongoDB idle Runner polling and dispatch regression
+on:
+  push:
+    branches: [codex/mantis-mongodb-idle-runner-poll-qa]
+permissions:
+  contents: read
+jobs:
+  fixed-dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 7c0db80265c14e21f9c35fbcf51e12b0f66960f1
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify atomic grouped writes with real MongoDB
+        env:
+          EXPECTED_SOURCE: 7c0db80265c14e21f9c35fbcf51e12b0f66960f1
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          evidence="$RUNNER_TEMP/mongodb-fixed-dispatch"
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          path = Path('e2e/mantis/execution-mongodb-coverage-ci.sh')
+          contents = path.read_text()
+          anchor = '        "TestMongoWorkflowLookupReadsEffectiveEntryOnce",\n'
+          assert contents.count(anchor) == 1
+          tests = (
+              'TestMongoRunnerTaskEmptyClaimSkipsFenceAndPositiveProbeRechecksRevocation',
+              'TestMongoRunnerTaskClaimsAreExclusiveAndFIFO',
+              'TestMongoRunnerTaskLeasesFenceAttemptsAndPreserveEventCursor',
+              'TestMongoRunnerTaskStableIDRequeueKeepsLifetimeFence',
+          )
+          path.write_text(contents.replace(anchor, anchor + ''.join(f'        "{name}",\n' for name in tests)))
+          PYTHON
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" fixed-dispatch
+          grep -Fxq "$EXPECTED_SOURCE" "$evidence/provenance.txt"
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          jq -e --slurpfile plan "$evidence/test-plan.json" '
+            .passed and .go_test_exit == 0 and .package == "agentflow/internal/runstore/mongodb" and
+            (.passed_tests | length == 13) and
+            (.passed_tests | index("TestMongoRunnerTaskEmptyClaimSkipsFenceAndPositiveProbeRechecksRevocation") != null) and (.passed_tests | sort) == ($plan[0].selected_tests | sort) and
+            ([.failed_tests, .declared_topology_skips, .unexpected_skips, .unexpected_tests, .incomplete_tests,
+              .required_tests_not_passed] | all(length == 0))' "$evidence/test-summary.json" >/dev/null
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongodb-atomic-bulk-dispatch
+          path: ${{ runner.temp }}/mongodb-fixed-dispatch/
+          if-no-files-found: error

@@ -1,0 +1,23 @@
+{
+  "run": 52654386681,
+  "job": 162947154706,
+  "artifact": 18200562414,
+  "artifact_digest": "sha256:bc428ab057d1ccc8e1b1469ef8fe8adade7dc8c0a146e4da19eafb8caed44bc8",
+  "source_commit": "f444cab6af5003daa346ecb00948859dfa33dc10",
+  "predecessor_commit": "6c1eda8343ac957ef316e2e0ed90e44d475cd1e7",
+  "wrapper_commit": "22d3f21c45b05facc21e3303adc10d9381d83dca",
+  "candidate_pass_events": 22,
+  "candidate_skipped": [],
+  "verified_regressions": [
+    "TestEvolutionRefinementKeepsQueuedAuthority/asset_shared_before_admission",
+    "TestEvolutionRefinementKeepsQueuedAuthority/asset_shared_during_model_call",
+    "TestEvolutionRefinementKeepsQueuedAuthority/newer_draft_before_admission"
+  ],
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52654386681/job/162947154706",
+  "evidence_scope": "选定的 SQLite 项目和 LOOP 仓储，Linux Runner 沙箱及受控模型响应。",
+  "verification_cases": [
+    "排队期间草稿版本变化时，旧尝试保留原回放记录且不调用模型。",
+    "Agent 角色转为共享时，旧尝试不得继续修正，保留原回放记录。",
+    "正常自动修正仍能进入下一轮样本回放。"
+  ]
+}

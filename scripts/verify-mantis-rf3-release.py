@@ -377,7 +377,7 @@ def verify_scylla_ring_recovery(folder):
         previous = online
 
 
-def verify_windows_database_topology(evidence, receipt, backend):
+def verify_windows_database_topology(evidence, receipt, backend, *, verify_workloads=False):
     topology = receipt["topology"]
     require(topology["kind"] == WINDOWS_TOPOLOGY and topology["host_count"] == 1,
             f"{backend} requires an explicitly declared single Windows host")
@@ -392,6 +392,7 @@ def verify_windows_database_topology(evidence, receipt, backend):
     network = snapshot["network"]
     owner = snapshot["fixture_owner"]
     require(re.fullmatch(r"mantis-rf3-[a-z0-9-]+", owner) and network["owner"] == owner and network["internal"] is True
+            and network["name"] == owner + "_rf3" and network["owner_label"] == "mantis.acceptance.owner"
             and re.fullmatch(r"[0-9a-f]{64}", network["id"]), "Expected an owned internal Docker network")
     require(snapshot["tls_authenticated"] is True and snapshot["replication_factor"] == 3
             and snapshot["majority_durable_writes"] is True, f"{backend} requires authenticated TLS and durable RF3")
@@ -431,7 +432,78 @@ def verify_windows_database_topology(evidence, receipt, backend):
     require(cleanup["checked_absent"] is True and set(cleanup["removed_containers"]) == previous.keys()
             and set(cleanup["removed_volumes"]) == {item[1] for item in previous.values()}
             and cleanup["removed_network_id"] == network["id"], f"{backend} owned Docker resources remain")
-    return {"engine_id": engine["id"], "data_vhdx": str(disk), "container_count": len(previous)}
+    runtime = cleanup.get("runtime_cleanup", {})
+    empty_inventory = {"containers": [], "volumes": [], "networks": []}
+    require(runtime.get("checked_absent") is True and runtime["removed_container_id"] == runner["container_id"]
+            and runner["container_id"] not in previous and runtime["removed_volume"] not in cleanup["removed_volumes"]
+            and runtime["removed_volume"].startswith(owner + "_")
+            and cleanup.get("unproven_observed_mounts") == []
+            and cleanup.get("after_inventory") == cleanup.get("after_owner_inventory") == empty_inventory,
+            f"{backend} original runtime absence or complete Docker inventory is missing")
+    originals = evidence / "windows-closure-original"
+    hashes = snapshot["closure_original_sha256"]
+    names = ("host-network.json", "database-bootstrap.json", "docker-cleanup-plan.json", "docker-cleanup-raw.json")
+    require(set(hashes) == set(names) and all(re.fullmatch(r"[0-9a-f]{64}", value) for value in hashes.values()),
+            "Original Windows closure artifact digests are missing")
+    host, bootstrap, plan, raw = (read_json(originals / name, hashes[name]) for name in names)
+    require(host["format"] == "mantis-windows-rf3-host-network-v1" and all(host[key] == snapshot[key] for key in (
+        "windows_version", "engine", "storage", "fixture_owner", "network")), "Original Windows host capture differs")
+    require(raw == cleanup and raw["format"] == "mantis-windows-rf3-docker-cleanup-raw-v1"
+            and plan["format"] == "mantis-windows-rf3-docker-cleanup-plan-v1"
+            and raw["plan_sha256"] == hashes["docker-cleanup-plan.json"]
+            and raw["fixture_owner"] == plan["fixture_owner"] == owner
+            and raw["docker_engine_id"] == plan["docker_engine_id"] == engine["id"]
+            and raw["backend"] == plan["backend"] == backend and plan["unproven_observed_mounts"] == []
+            and plan["inputs_sha256"] == raw["inputs_sha256"]
+            and plan["runtime"]["container_id"] == runner["container_id"]
+            and plan["runtime"]["volume"] == runtime["removed_volume"],
+            "Original Windows Docker cleanup and reviewed plan differ")
+    require(len(plan["database"]) == 3
+            and {row["container_id"]: row["volume"] for row in plan["database"]} == {
+                container: identity[1] for container, identity in previous.items()}
+            and plan["network"] == {"id": network["id"], "name": network["name"], "internal": True}
+            and all(row["preserved_other_volumes"] == [] for row in [*plan["database"], plan["runtime"]]),
+            "Reviewed Windows Docker plan changed an original resource or preserved a volume")
+    if backend == "mongodb":
+        require(bootstrap.get("format") == "mantis-windows-rf3-mongodb-bootstrap-v1"
+                and bootstrap["fixture_owner"] == owner and bootstrap["tls_mode"] == "requireTLS"
+                and bootstrap["unauthenticated_read_code"] == 13 and bootstrap["majority_journal"] is True
+                and bootstrap["authenticated_app_role"] == {"role": "readWrite", "db": "mantis_execution"}
+                and bootstrap["majority_vote_count"] == 2 and bootstrap["healthy_data_members"] == 3
+                and {row["member_id"] for row in bootstrap["members"]} == {value[0] for value in previous.values()},
+                "Live MongoDB bootstrap evidence is missing or differs")
+    else:
+        observed = bootstrap["topology"]
+        require(observed["owner"] == owner and observed["authenticated_tls"] is True and observed["durable_writes"] is True
+                and observed["replication"].get("mantis_dc") == "3"
+                and {row["member_id"] for row in observed["members"]} == {value[0] for value in previous.values()},
+                "Live ScyllaDB bootstrap evidence is missing or differs")
+    inputs = raw["inputs_sha256"]
+    for name, phase in phases.items():
+        path = f"{name}.json"
+        checksum = inputs[path]
+        require(re.fullmatch(r"[0-9a-f]{64}", checksum) and read_json(originals / path, checksum) == phase,
+                "Original Windows Docker recovery phase differs")
+    require(inputs["cleanup.json"] == digest(evidence / "fixture" / "cleanup.json"),
+            "Original Windows Runner shutdown receipt differs")
+    if verify_workloads:
+        folder = evidence / "evidence"
+        paths = {"capacity/terminal.json": folder / "terminal.json"}
+        for number in range(1, len(ARMS) + 1):
+            for label in (f"round-{number}", f"round-{number}-warm"):
+                for sample in ("capacity", "settlement"):
+                    name = f"{label}.{sample}.json"
+                    paths[f"capacity/raw/{name}"] = folder / name
+        for phase in phases:
+            if phase != "before":
+                paths[f"probe-{phase}.json"] = folder / f"{phase}.json"
+            if backend == "scylladb":
+                paths[f"{phase}.ring.txt"] = folder / f"{phase}.ring"
+        require(all(inputs[key] == digest(path) for key, path in paths.items()),
+                "Release measurements differ from the original Windows cleanup inputs")
+    return {"engine_id": engine["id"], "data_vhdx": str(disk), "container_count": len(previous),
+            "candidate_archive_sha256": inputs["candidate.tar.zst"],
+            "control_archive_sha256": inputs["control.tar.zst"]}
 
 
 def verify_backend(root, receipt, backend, topology=PHYSICAL_TOPOLOGY):
@@ -451,7 +523,10 @@ def verify_backend(root, receipt, backend, topology=PHYSICAL_TOPOLOGY):
         if backend == "scylladb":
             require(receipt["owned_fixture_firewall_removed"] is True, "ScyllaDB fixture firewall was not removed")
     else:
-        docker = verify_windows_database_topology(evidence, receipt, backend)
+        docker = verify_windows_database_topology(evidence, receipt, backend, verify_workloads=True)
+        require(all(docker[f"{arm}_archive_sha256"] == receipt["builds"][arm]["inner_archive_sha256"]
+                    for arm in ("control", "candidate")),
+                f"{backend} preserved Windows release archives differ from the tested build pair")
     folder = evidence / "evidence"
     if backend == "scylladb":
         verify_scylla_ring_recovery(folder)

@@ -238,6 +238,11 @@ class PhysicalCapacityTests(unittest.TestCase):
     def test_windows_fixture_rejects_topology_storage_and_recovery_drift(self):
         owner = "mantis-rf3-windows-test"
         writer = {"container_id": "e" * 64, "process_id": 122, "started_at": "previous-start"}
+        originals = self.root / "windows-closure-original"
+        originals.mkdir()
+        (self.root / "fixture").mkdir()
+        shutdown_digest = self.write_receipt("fixture/cleanup.json", {"credentialRevoked": True, "runnerExit": "exited (0)"})
+
         def snapshot():
             phases = {}
             for phase, stopped in (("before", 0), ("degraded", 1), ("quorum-lost", 2), ("recovered", 0)):
@@ -249,12 +254,47 @@ class PhysicalCapacityTests(unittest.TestCase):
             phases["degraded"]["primary_container_id"] = "2" * 64
             return {"windows_version": "10.0.19045", "engine": {"id": "docker-engine", "os": "linux", "architecture": "x86_64"},
                     "storage": {"docker_data_vhdx": r"H:\DockerDesktopWSL\disk\docker_data.vhdx", "drive": "H:", "media_type": "ssd"},
-                    "network": {"id": "a" * 64, "owner": owner, "internal": True}, "fixture_owner": owner,
+                    "network": {"id": "a" * 64, "owner": owner, "internal": True, "name": owner + "_rf3",
+                                "owner_label": "mantis.acceptance.owner"}, "fixture_owner": owner,
                     "tls_authenticated": True, "replication_factor": 3, "majority_durable_writes": True, "phases": phases,
                     "native_runner": {"container_id": "f" * 64, "started_at": "original-start", "before_instance_id": "runner-1", "recovered_instance_id": "runner-1"},
-                    "docker_cleanup": {"checked_absent": True, "removed_containers": [str(i + 1) * 64 for i in range(3)],
-                                       "removed_volumes": [f"volume-{i}" for i in range(3)], "removed_network_id": "a" * 64}}
+                    "docker_cleanup": {"format": "mantis-windows-rf3-docker-cleanup-raw-v1", "backend": "mongodb",
+                                       "fixture_owner": owner, "docker_engine_id": "docker-engine", "checked_absent": True,
+                                       "removed_containers": [str(i + 1) * 64 for i in range(3)],
+                                       "removed_volumes": [f"volume-{i}" for i in range(3)], "removed_network_id": "a" * 64,
+                                       "unproven_observed_mounts": [],
+                                       "after_inventory": {"containers": [], "volumes": [], "networks": []},
+                                       "after_owner_inventory": {"containers": [], "volumes": [], "networks": []},
+                                       "runtime_cleanup": {"removed_container_id": "f" * 64,
+                                                           "removed_volume": owner + "_runtime", "checked_absent": True}}}
+
         def verify(proof):
+            def write_original(name, value):
+                return self.write_receipt(f"windows-closure-original/{name}", value)
+
+            cleanup = proof["docker_cleanup"]
+            cleanup["inputs_sha256"] = {f"{phase}.json": write_original(f"{phase}.json", data)
+                                        for phase, data in proof["phases"].items()}
+            cleanup["inputs_sha256"].update({"cleanup.json": shutdown_digest, "candidate.tar.zst": "1" * 64,
+                                             "control.tar.zst": "2" * 64})
+            plan = {"format": "mantis-windows-rf3-docker-cleanup-plan-v1", "backend": "mongodb",
+                    "fixture_owner": owner, "docker_engine_id": "docker-engine", "inputs_sha256": cleanup["inputs_sha256"],
+                    "database": [{"container_id": str(i + 1) * 64, "volume": f"volume-{i}",
+                                  "preserved_other_volumes": []} for i in range(3)],
+                    "runtime": {"container_id": "f" * 64, "volume": owner + "_runtime", "preserved_other_volumes": []},
+                    "network": {"id": "a" * 64, "name": owner + "_rf3", "internal": True}, "unproven_observed_mounts": []}
+            cleanup["plan_sha256"] = write_original("docker-cleanup-plan.json", plan)
+            host = {key: proof[key] for key in ("windows_version", "engine", "storage", "fixture_owner", "network")}
+            host["format"] = "mantis-windows-rf3-host-network-v1"
+            bootstrap = {"format": "mantis-windows-rf3-mongodb-bootstrap-v1", "fixture_owner": owner,
+                         "tls_mode": "requireTLS", "unauthenticated_read_code": 13, "majority_journal": True,
+                         "authenticated_app_role": {"role": "readWrite", "db": "mantis_execution"},
+                         "majority_vote_count": 2, "healthy_data_members": 3,
+                         "members": [{"member_id": f"db-{i}"} for i in range(3)]}
+            proof["closure_original_sha256"] = {"host-network.json": write_original("host-network.json", host),
+                                                "database-bootstrap.json": write_original("database-bootstrap.json", bootstrap),
+                                                "docker-cleanup-plan.json": cleanup["plan_sha256"],
+                                                "docker-cleanup-raw.json": write_original("docker-cleanup-raw.json", cleanup)}
             receipt = {"topology": {"kind": rf3.WINDOWS_TOPOLOGY, "host_count": 1,
                                     "snapshot_sha256": self.write_receipt("docker-topology.json", proof)}}
             return rf3.verify_windows_database_topology(self.root, receipt, "mongodb")
@@ -267,6 +307,8 @@ class PhysicalCapacityTests(unittest.TestCase):
             (lambda value: value["phases"]["recovered"]["writer"].update(process_id=126), "changed the Writer process"),
             (lambda value: value["native_runner"].update(recovered_instance_id="runner-2"), "changed the native Runner instance"),
             (lambda value: value["docker_cleanup"].update(removed_volumes=[]), "Docker resources remain"),
+            (lambda value: value["docker_cleanup"]["runtime_cleanup"].update(removed_container_id="b" * 64), "runtime absence"),
+            (lambda value: value["docker_cleanup"].update(unproven_observed_mounts=[{"name": "unowned"}]), "complete Docker inventory"),
         ]
         for mutate, reason in mutations:
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):

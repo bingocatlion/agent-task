@@ -1,0 +1,68 @@
+name: Mantis Platform non-browser Go coverage diagnostic
+on:
+  push:
+    branches: [codex/mantis-platform-core-diagnostic-cc23187c-qa]
+permissions:
+  contents: read
+jobs:
+  core-go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CANDIDATE: cc23187c572153792d9311ae5d822e647dad6dda
+      REAL_BROWSER_TESTS: '^(TestMainBotBrowserStartsAndDrivesRunBrowser|TestBrowserStreamPushesFramesAndRunsCommands|TestRunnerStartsPanelBrowserInRunSandbox|TestBrowserAgentOperationsDriveRealChromium|TestBrowserScrollEndsOnASharpFrame)$'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: cc23187c572153792d9311ae5d822e647dad6dda
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the same embedded assets as Platform
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap
+      - name: Measure the non-browser Go shard for this candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          evidence="$RUNNER_TEMP/core-diagnostic"
+          mkdir -m 700 "$evidence"
+          {
+            printf '%s\n' "$CANDIDATE"
+            go version
+            printf 'excluded=%s\n' "$REAL_BROWSER_TESTS"
+          } >"$evidence/provenance.txt"
+          knob=kernel.apparmor_restrict_unprivileged_userns
+          before=$(sysctl -n "$knob")
+          cleanup() {
+            result=$?
+            sudo sysctl -qw "$knob=$before" || result=1
+            test "$(sysctl -n "$knob")" = "$before" || result=1
+            printf 'original=%s\nrestored=%s\n' "$before" "$(sysctl -n "$knob")" >"$evidence/userns.txt"
+            (cd "$evidence"; sha256sum ./*.txt ./*.jsonl ./*.cover >SHA256SUMS) || true
+            exit "$result"
+          }
+          trap cleanup EXIT
+          sudo sysctl -qw "$knob=0"
+          if ! go test -mod=readonly -p=2 ./... -count=1 -timeout=600s -skip "$REAL_BROWSER_TESTS" -json \
+             -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$evidence/core.cover" >"$evidence/core.jsonl"; then
+            jq -rc 'select(.Action=="fail" or .Action=="build-output")|{Package,Test,Output}' "$evidence/core.jsonl"
+            exit 1
+          fi
+          test -s "$evidence/core.cover"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-platform-core-diagnostic
+          path: ${{ runner.temp }}/core-diagnostic/
+          if-no-files-found: ignore
+          retention-days: 14

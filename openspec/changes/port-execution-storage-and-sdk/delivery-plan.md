@@ -1493,6 +1493,8 @@ ScyllaDB 的角色列表、规则删除、附件目录及个人 Git HTTPS 凭据
 
 `2711505e` 在真实 ScyllaDB 上用同提交 Execution、Runner 和 Hub 完成 19 个测试事件。子 LOOP 首个脚本以 23 退出后，原 Run 保留失败输出，Runner 持证清理原工作区，随后用同一个名额接下一项任务。原 Hub 任务进入阻塞，tasks.md 保持原勾选状态。该专项使用单节点夹具。 [原生执行回执](mantis-scylla-family-first-failure-52657310357-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52657310357/job/162956769243)
 
+`d3d87b0d` 在两个独立 ScyllaDB 仓储连接上通过 10 个测试事件。确认首次脚本失败会绑定原工作区。旧版缺少绑定时，可从唯一且已应用的 Runner 回执恢复原工作区，收到清理回执后释放原名额。前一版本复现了两个问题。 [仓储恢复回执](mantis-scylla-family-legacy-cleanup-52659569535-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52659569535/job/162964203401)
+
 `32307f28` 的完整 MySQL 8.4.13 适配器复验通过。核对 48 项既有合同、21 项应用仓储、21 项应用 HTTP 和 4 项引擎测试。已独立重算 12 份覆盖配置并确认两套隔离夹具已清理与主机设置已恢复。 [MySQL 适配器回执](mantis-mysql-adapter-52568446851-receipt.json)
 
 共享计划在工作区准备之后、脚本或命令执行之前复核选定执行库的授权。原生 Linux 沙箱与双 SQLite 专项通过，核对合法脚本执行、共享授权撤销后停止、目录故障后停止，旧实现已复现撤权后执行。两批专项与 `4386c6ed` 对照新增命中 4 条未改动语句。正式整仓上次结果为 84.6183%。 [共享计划执行回执](mantis-shared-schedule-script-52549635833-receipt.json)

@@ -1,0 +1,21 @@
+{
+  "run": 52659569535,
+  "job": 162964203401,
+  "source_commit": "d3d87b0dcc133416aea91673b4c6015e071f4a90",
+  "wrapper_commit": "29f29226c9c2a9fede59398792706b6b554441e0",
+  "artifact": 18201989189,
+  "artifact_digest": "sha256:89746daf2d47a30564a03004241787d7f4b0b39902b022e381b7930a9dd25019",
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52659569535/job/162964203401",
+  "pass_events": 10,
+  "predecessor_cases": [
+    "TestScyllaExecutionWorkerSettlesFirstFailedFamilyScript/first-failure",
+    "TestScyllaExecutionWorkerSettlesFirstFailedFamilyScript/first-failure-legacy"
+  ],
+  "fixture_cleaned": true,
+  "evidence_scope": "隔离单节点 ScyllaDB，两个真实仓储连接和原任务领取回执。",
+  "verification_cases": [
+    "首次 Shell 失败时绑定原工作区。",
+    "旧工作流缺少工作区标记时从唯一、已应用的原 Runner 回执恢复。",
+    "复查失败及前一未启动租约过期事件，后续审批未启动，只有原工作区清理回执能释放名额。"
+  ]
+}

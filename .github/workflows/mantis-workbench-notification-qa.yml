@@ -1,0 +1,75 @@
+name: Mantis workbench and notification safeguards
+'on':
+  push:
+    branches:
+    - codex/mantis-workbench-notification-c910a281-qa
+permissions:
+  contents: read
+jobs:
+  httpapi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    env:
+      CANDIDATE: c910a281e9fcd33ef89541a584559a02e4874fea
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        ref: ${{ env.CANDIDATE }}
+        fetch-depth: 2
+        persist-credentials: false
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: go.mod
+    - uses: actions/setup-node@v7.1.0
+      with:
+        node-version: '22'
+    - name: Build embedded assets
+      run: |
+        bash scripts/install-ci-wasm-toolchain.sh
+        export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+        bash scripts/build-chatbot.sh
+        make mantis-execution-web
+    - name: Verify workbench knowledge scope and notification safeguards
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$CANDIDATE"
+        proof="$RUNNER_TEMP/workbench-notification"
+        mkdir -m 700 "$proof"
+        {
+          printf 'source=%s\nsource_tree=%s\nrun_id=%s\n' "$CANDIDATE" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID"
+          go version
+        } > "$proof/provenance.txt"
+        pattern='^(TestWorkbenchCatalogMountsOnlyAvailableOwnedKnowledge|TestResolveMentionedKnowledgeRefsForAgentAndSOP|TestNotificationBotAPIAuthBindingAndSecrets|TestDingTalkBotSaveRequiresCorpIdAndVerifiesCredentials)$'
+        result=0
+        go test -mod=readonly -p=2 -count=1 -timeout=6m -json ./internal/httpapi -run "$pattern" \
+          -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$proof/coverage.out" > "$proof/tests.jsonl" || result=$?
+        if (( result != 0 )); then
+          jq -rc 'select(.Action=="fail" or .Action=="build-output" or (.Action=="output" and (.Output|test("_test\\.go:[0-9]+:"))))|{Test,Output}' "$proof/tests.jsonl"
+          exit "$result"
+        fi
+        python3 -B - "$proof" <<'PROOF'
+        import json, sys
+        from pathlib import Path
+        proof = Path(sys.argv[1])
+        events = [json.loads(line) for line in (proof / 'tests.jsonl').read_text().splitlines()]
+        assert not any(e['Action'] in {'fail', 'skip'} for e in events)
+        prefix = 'TestNotificationBotAPIAuthBindingAndSecrets'
+        expected = {'TestWorkbenchCatalogMountsOnlyAvailableOwnedKnowledge', 'TestResolveMentionedKnowledgeRefsForAgentAndSOP',
+                    'TestDingTalkBotSaveRequiresCorpIdAndVerifiesCredentials', prefix,
+                    prefix + '/invalid_settings_preserve_the_bound_delivery_target', prefix + '/maintenance_refuses_a_configuration_write'}
+        for case in ('unsupported_channel', 'change_channel', 'change_identity_without_rotating_secret',
+                     'invalid_DingTalk_tenant', 'invalid_DingTalk_card', 'unattended_DingTalk_writes'):
+            expected.add(prefix + '/invalid_settings_preserve_the_bound_delivery_target/' + case)
+        passed = {e['Test'] for e in events if e['Action'] == 'pass' and 'Test' in e}
+        assert expected <= passed, sorted(expected - passed)
+        assert {e['Package'] for e in events if e['Action'] == 'pass' and 'Test' not in e} == {'agentflow/internal/httpapi'}
+        print(json.dumps({'passed': sorted(passed), 'blocked_or_missing': []}))
+        PROOF
+        (cd "$proof"; sha256sum provenance.txt coverage.out tests.jsonl > SHA256SUMS)
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: mantis-workbench-notification
+        path: ${{ runner.temp }}/workbench-notification/
+        if-no-files-found: ignore
+        retention-days: 14

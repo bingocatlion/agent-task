@@ -132,6 +132,10 @@ MongoDB `46cdf003` 在 Windows TLS RF3 上完成 40 项并发 20 的短测。新
 
 MongoDB `ca5a9734` 在相同 Windows TLS RF3 上完成 40 项并发 20 的短测。首批收集使新派发服务端 p95 从 191.587 ms 降至 165.991 ms，p99 为 166.937 ms。同键重放 p95/p99 为 36.086/36.436 ms。准入等待 p95 降至 62.715 ms，事务 p95 为 40.487 ms。逐条扣除对应准入等待后，服务端 p95 仍为 106.243 ms。40 项由原 Runner 结算，Runner 正常退出并撤销凭证。
 
-MongoDB `77c34afc` 在现有快照事务中用一次索引聚合读取 Runner 和项目。真实 MongoDB 8.0.32 的 26 项测试及子场景全部通过。执行计划核对两个精确 `_id` 索引和零集合扫描，权限撤销与多数派写入继续由原回归验证。精确 Linux 制品已由 GitHub 构建。Windows 容量验收待实测。 [真实 MongoDB 回归](https://github.com/bingocatlion/agent-task/actions/runs/52802348982) · [Linux 制品构建](https://github.com/bingocatlion/agent-task/actions/runs/52803575449)
+MongoDB `77c34afc` 在现有快照事务中用一次索引聚合读取 Runner 和项目。真实 MongoDB 8.0.32 的 26 项测试及子场景全部通过。执行计划核对两个精确 `_id` 索引和零集合扫描，权限撤销与多数派写入继续由原回归验证。已独立核对精确 Linux 制品的源码、摘要和未插桩二进制。Windows 短测已完成。 [真实 MongoDB 回归](https://github.com/bingocatlion/agent-task/actions/runs/52802348982) · [Linux 制品构建](https://github.com/bingocatlion/agent-task/actions/runs/52803575449)
+
+`77c34afc` 的 40 项 Windows 短测中，新派发服务端 p95/p99 为 203.057/204.301 ms。重放为 39.814/40.462 ms。准入等待 p95 为 80.917 ms，事务 p95 为 48.947 ms。40 项由真实 Runner 结算，Runner 正常退出并撤销凭证。
+
+本轮未观察到索引合并查询带来的端到端容量收益。MongoDB 继续以实测最快的 `ca5a9734` 为短测基线。单轮样本中准入排队和事务耗时也出现变化，暂时无法单独归因。
 
 两库的同键重放短测均达标，新派发短测仍超过各自门槛。完整四轮容量、故障恢复和精确归属清理仍待最终候选通过。

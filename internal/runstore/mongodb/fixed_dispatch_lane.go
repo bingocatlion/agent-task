@@ -45,6 +45,7 @@ type fixedDispatchOutcome struct {
 	result                  dispatchResult
 	err                     error
 	wait, batch, txn, retry time.Duration
+	details                 map[string]time.Duration
 }
 
 // submit returns false at the local bounds, so overload still goes through

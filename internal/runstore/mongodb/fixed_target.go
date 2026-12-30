@@ -46,7 +46,7 @@ func (r *RunsRepo) lockDispatchProject(ctx context.Context, projectID string, us
 	if errors.Is(err, runnerstore.ErrProjectDenied) {
 		return domain.Project{}, runstore.ErrRunDispatchForbidden
 	}
-	return project, err
+	return project, dispatchOperationError(ctx, dispatchRetryProject, err)
 }
 
 // A grouped dispatch can reuse the project projection only after writing the
@@ -92,7 +92,7 @@ func (r *RunsRepo) fixedTargetAdmission(ctx context.Context, run domain.Run, set
 		return zero, runstore.ErrRunTargetDenied
 	}
 	if err != nil {
-		return zero, err
+		return zero, dispatchOperationError(ctx, dispatchRetryRunner, err)
 	}
 	runner := doc.Runner.runner()
 	policy := dispatchAdmission{Bucket: settings.bucket(runner.ID), Limit: settings.PlatformRunLimit,

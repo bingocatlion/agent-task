@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"agentflow/internal/domain"
@@ -22,10 +24,15 @@ func (outcome *fixedDispatchOutcome) record(stage string, elapsed time.Duration)
 		outcome.txn += elapsed
 	case "mongo_retry":
 		outcome.retry += elapsed
+	default:
+		if outcome.details == nil {
+			outcome.details = make(map[string]time.Duration)
+		}
+		outcome.details[stage] += elapsed
 	}
 }
 
-func (outcome fixedDispatchOutcome) publishTimings(observe func(string, time.Duration)) {
+func (outcome fixedDispatchOutcome) publishTimings(observe func(string, time.Duration), detailed bool) {
 	observe("mongo_admission_wait", outcome.wait)
 	if outcome.batch > 0 {
 		observe("mongo_admission_batch", outcome.batch)
@@ -35,6 +42,11 @@ func (outcome fixedDispatchOutcome) publishTimings(observe func(string, time.Dur
 	}
 	if outcome.retry > 0 {
 		observe("mongo_retry", outcome.retry)
+	}
+	if detailed {
+		for _, stage := range slices.Sorted(maps.Keys(outcome.details)) {
+			observe(stage, outcome.details[stage])
+		}
 	}
 }
 
@@ -64,13 +76,18 @@ func (r *RunsRepo) executeFixedDispatchGroup(_ string, group []*fixedDispatchReq
 	// adjacent accepted commands. Keep even a disconnected group bounded by
 	// the earliest original deadline, and report only its committed results.
 	deadline := started.Add(operationTimeout)
+	var detailed bool
 	for _, request := range group {
 		if at, ok := request.ctx.Deadline(); ok && at.Before(deadline) {
 			deadline = at
 		}
+		detailed = detailed || runstore.DispatchTimingDetails(request.ctx)
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
+	if detailed {
+		ctx = runstore.WithDispatchTimingDetails(ctx)
+	}
 	var shared fixedDispatchOutcome
 	results, err := dispatchTransaction(runstore.WithDispatchTiming(ctx, shared.record), r.db.Client(), func(tx context.Context) ([]dispatchResult, error) {
 		return r.applyFixedDispatchGroup(tx, group)
@@ -78,7 +95,7 @@ func (r *RunsRepo) executeFixedDispatchGroup(_ string, group []*fixedDispatchReq
 	var rejected fixedDispatchGroupRejection
 	canRetryIndividually := errors.As(err, &rejected)
 	for i, request := range group {
-		outcome := fixedDispatchOutcome{err: err, wait: started.Sub(request.queuedAt), batch: shared.txn, txn: shared.txn, retry: shared.retry}
+		outcome := fixedDispatchOutcome{err: err, wait: started.Sub(request.queuedAt), batch: shared.txn, txn: shared.txn, retry: shared.retry, details: shared.details}
 		switch {
 		case err == nil:
 			outcome.result = results[i]
@@ -86,6 +103,7 @@ func (r *RunsRepo) executeFixedDispatchGroup(_ string, group []*fixedDispatchReq
 			if cancelErr := request.ctx.Err(); cancelErr != nil {
 				outcome.err = cancelErr
 			} else {
+				outcome.details = maps.Clone(shared.details)
 				outcome.result, outcome.err = r.applyDispatchRequest(runstore.WithDispatchTiming(request.ctx, outcome.record), request)
 			}
 		}
@@ -158,7 +176,7 @@ func (r *RunsRepo) applyFixedDispatchGroup(tx context.Context, group []*fixedDis
 	commands := r.db.Collection(dispatchCommands)
 	reservations, err := readFixedDispatchReservations(tx, commands, group)
 	if err != nil {
-		return nil, err
+		return nil, dispatchOperationError(tx, dispatchRetryReservation, err)
 	}
 	var results []dispatchResult
 	if len(reservations.byKey) == 0 {
@@ -234,18 +252,18 @@ func (r *RunsRepo) applyNewFixedDispatchGroup(tx context.Context, commands *mong
 	}
 	if _, err := commands.InsertMany(tx, entries); err != nil {
 		if mongo.IsDuplicateKeyError(err) {
-			return nil, errWriteRace
+			err = errWriteRace
 		}
-		return nil, err
+		return nil, dispatchOperationError(tx, dispatchRetryInsert, err)
 	}
 	if _, err := r.db.Collection(runSnapshots).InsertMany(tx, snapshots); err != nil {
-		return nil, fmt.Errorf("insert initial MongoDB runs: %w", err)
+		return nil, dispatchOperationError(tx, dispatchRetryInsert, fmt.Errorf("insert initial MongoDB runs: %w", err))
 	}
 	if err := insertEntries(tx, r.db.Collection(runEntries), history); err != nil {
-		return nil, err
+		return nil, dispatchOperationError(tx, dispatchRetryInsert, err)
 	}
 	if _, err := r.db.Collection(dispatchKeys).InsertMany(tx, entries); err != nil {
-		return nil, err
+		return nil, dispatchOperationError(tx, dispatchRetryInsert, err)
 	}
 	return results, nil
 }

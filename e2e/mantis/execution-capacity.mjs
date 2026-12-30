@@ -61,6 +61,11 @@ const nativeDispatchMetrics = [
   'execution_dispatch_mongo_admission_batch',
   'execution_dispatch_mongo_transaction',
   'execution_dispatch_mongo_retry',
+  'execution_dispatch_mongo_commit_result_retry',
+  ...['other', 'reservation', 'bucket', 'project', 'runner', 'workflow', 'admission', 'insert', 'commit'].flatMap(operation => [
+    `execution_dispatch_mongo_retry_${operation}`,
+    `execution_dispatch_mongo_write_conflict_${operation}`,
+  ]),
 ];
 const help = `Usage: node e2e/mantis/execution-capacity.mjs --execute --url ORIGIN \\
   --project ID --workflow ID --runner ID --batch UNIQUE_ID \\

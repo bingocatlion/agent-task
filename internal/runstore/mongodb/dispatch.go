@@ -185,7 +185,7 @@ func (r *RunsRepo) CreateDispatchedRun(ctx context.Context, run domain.Run, disp
 		outcome, admitted := r.fixedDispatchLanes.submit(settings.bucket(target.ExecutionRunnerID), &request, r.executeFixedDispatchGroup)
 		if admitted {
 			if observe != nil {
-				outcome.publishTimings(observe)
+				outcome.publishTimings(observe, runstore.DispatchTimingDetails(ctx))
 			}
 			return outcome.result.run, outcome.result.created, outcome.err
 		}
@@ -238,7 +238,7 @@ func (r *RunsRepo) prepareFixedDispatch(ctx context.Context, request *fixedDispa
 	bucket := settings.bucket(run.ExecutionContext.ExecutionRunnerID)
 	if bucketLocked == nil || !*bucketLocked {
 		if err := r.lockAdmissionBucket(ctx, bucket); err != nil {
-			return dispatchAdmission{}, err
+			return dispatchAdmission{}, dispatchOperationError(ctx, dispatchRetryBucket, err)
 		}
 		if bucketLocked != nil {
 			*bucketLocked = true
@@ -249,7 +249,7 @@ func (r *RunsRepo) prepareFixedDispatch(ctx context.Context, request *fixedDispa
 		return dispatchAdmission{}, err
 	}
 	if err := r.fenceNewDispatchWorkflow(ctx, run, workflowFences); err != nil {
-		return dispatchAdmission{}, err
+		return dispatchAdmission{}, dispatchOperationError(ctx, dispatchRetryWorkflow, err)
 	}
 	if policy.Bucket != bucket {
 		return dispatchAdmission{}, errors.New("MongoDB dispatch admission bucket changed during creation")
@@ -263,7 +263,7 @@ func (r *RunsRepo) stageAdmittedRun(ctx context.Context, run domain.Run, at time
 	run.LeaseUntil = run.LeaseUntil.Truncate(time.Millisecond)
 	run.WorkspaceCleanedAt = run.WorkspaceCleanedAt.Truncate(time.Millisecond)
 	if err := r.admitDispatch(ctx, &run, policy, batch); err != nil {
-		return domain.Run{}, err
+		return domain.Run{}, dispatchOperationError(ctx, dispatchRetryAdmission, err)
 	}
 	return run, nil
 }
@@ -274,7 +274,7 @@ func (r *RunsRepo) createAdmittedRun(ctx context.Context, run domain.Run, at tim
 		return domain.Run{}, err
 	}
 	if err := r.insertRun(ctx, run, policy.Bucket); err != nil {
-		return run, err
+		return run, dispatchOperationError(ctx, dispatchRetryInsert, err)
 	}
 	if batch != nil {
 		batch.recordInsert(run.AdmissionState)
@@ -297,12 +297,20 @@ func dispatchTransaction[T any](ctx context.Context, client *mongo.Client, apply
 	observe := runstore.DispatchTimingObserver(ctx)
 	var attemptStarted time.Time
 	var retry time.Duration
+	var details *dispatchRetryTimings
 	if observe != nil {
+		if runstore.DispatchTimingDetails(ctx) {
+			details = &dispatchRetryTimings{}
+			ctx = context.WithValue(ctx, dispatchRetryTimingsKey{}, details)
+		}
 		started := time.Now()
 		defer func() {
 			observe("mongo_transaction", time.Since(started))
 			if retry > 0 {
 				observe("mongo_retry", retry)
+			}
+			if details != nil {
+				details.publish(observe)
 			}
 		}()
 	}
@@ -312,7 +320,11 @@ func dispatchTransaction[T any](ctx context.Context, client *mongo.Client, apply
 			if !attemptStarted.IsZero() {
 				// A new callback means the preceding attempt was abandoned.
 				// Include its work, abort or failed commit, and the retry wait.
-				retry += started.Sub(attemptStarted)
+				elapsed := started.Sub(attemptStarted)
+				retry += elapsed
+				if details != nil {
+					details.recordAbandonedAttempt(elapsed)
+				}
 			}
 			attemptStarted = started
 		}
@@ -326,7 +338,7 @@ func (r *RunsRepo) applyDispatchInTransaction(ctx context.Context, entry dispatc
 	commands := r.db.Collection(dispatchCommands)
 	reservations, err := readDispatchReservations(ctx, commands, entry)
 	if err != nil {
-		return dispatchResult{}, err
+		return dispatchResult{}, dispatchOperationError(ctx, dispatchRetryReservation, err)
 	}
 	return r.applyDispatchWithReservations(ctx, commands, entry, reservations, authorizeReplay, prepare)
 }
@@ -362,9 +374,9 @@ func (r *RunsRepo) applyDispatchWithReservations(ctx context.Context, commands *
 	}
 	if _, err := commands.InsertOne(ctx, entry); err != nil {
 		if mongo.IsDuplicateKeyError(err) {
-			return dispatchResult{}, errWriteRace
+			err = errWriteRace
 		}
-		return dispatchResult{}, err
+		return dispatchResult{}, dispatchOperationError(ctx, dispatchRetryInsert, err)
 	}
 	var run domain.Run
 	if create != nil {
@@ -374,7 +386,7 @@ func (r *RunsRepo) applyDispatchWithReservations(ctx context.Context, commands *
 		}
 	}
 	if _, err := r.db.Collection(dispatchKeys).InsertOne(ctx, entry); err != nil {
-		return dispatchResult{}, err
+		return dispatchResult{}, dispatchOperationError(ctx, dispatchRetryInsert, err)
 	}
 	return dispatchResult{command: entry, run: run, created: create != nil}, nil
 }

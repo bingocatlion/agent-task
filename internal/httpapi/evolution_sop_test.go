@@ -742,3 +742,39 @@ func TestEvolutionSOPRollbackHashFallbackPreservesPreRollbackRuns(t *testing.T) 
 		t.Fatalf("P2-9: pre-rollback runs must stay on v1 and not bleed into v3 rollback row: v0=%+v v1=%+v", detail.Versions[0], detail.Versions[1])
 	}
 }
+
+func TestEvolutionSOPPolicyAcceptsPersonalAndSponsoredModelCatalogs(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "")
+	t.Setenv(assistantSponsorLoginEnv, "")
+	t.Setenv("AGENTFLOW_ASSISTANT_MODEL", "deployment-model")
+	t.Setenv("AGENTFLOW_ASSISTANT_MODELS", "deployment-model")
+	stubCLIModelDiscovery(t)
+	env := newEvoTestEnv(t)
+	path := "/api/evolution/sops/" + env.wf.ID + "/policy?projectId=evo-p"
+	requestJSONAuthed[map[string]string](t, env.router, env.user, http.MethodPut, path,
+		map[string]string{"model": "outside-model"}, http.StatusBadRequest)
+	personal := requestJSONAuthed[domain.EvoSOPPolicy](t, env.router, env.user, http.MethodPut, path,
+		map[string]string{"model": "deployment-model"}, http.StatusOK)
+	if personal.Model != "deployment-model" {
+		t.Fatalf("personal model did not survive saving: %+v", personal)
+	}
+	if _, err := env.store.UpdateUserCredentials(env.user.ID, repo.UserCredentialUpdate{CodeBuddyAPIKeyClear: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.SetPlatformCodeBuddyKey(repo.PlatformCodeBuddyKeyUpdate{
+		APIKey: "fixture-shared-codebuddy", Models: []string{"sponsored-model"},
+	}, env.user.ID); err != nil {
+		t.Fatal(err)
+	}
+	sponsored := requestJSONAuthed[domain.EvoSOPPolicy](t, env.router, env.user, http.MethodPut, path,
+		map[string]string{"model": "sponsored-model"}, http.StatusOK)
+	if sponsored.Model != "sponsored-model" || sponsored.UpdatedBy != env.user.ID {
+		t.Fatalf("shared model did not retain policy owner: %+v", sponsored)
+	}
+	requestJSONAuthed[map[string]string](t, env.router, env.user, http.MethodPut, path,
+		map[string]string{"model": "outside-model"}, http.StatusBadRequest)
+	if saved := env.store.EvoSOPPolicy("evo-p", env.wf.ID); saved.Model != sponsored.Model || saved.UpdatedBy != env.user.ID {
+		t.Fatalf("unavailable model replaced the authorized policy: %+v", saved)
+	}
+}

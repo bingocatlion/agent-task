@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -244,5 +246,52 @@ func TestCodeBuddyModelDiscoveryRetriesFailuresSoon(t *testing.T) {
 	}
 	if window := cachedFor(); window <= 0 || window > cliModelRetryTTL {
 		t.Fatalf("failed refresh is cached for %s, want at most %s", window, cliModelRetryTTL)
+	}
+}
+
+func TestCodeBuddyModelDiscoveryRunsWithOnlyRequestedCredentials(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "probe-work")
+	if err := os.Mkdir(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", work)
+	t.Setenv("CODEBUDDY_API_KEY", "host-only-key")
+	t.Setenv("CODEBUDDY_CONFIG_DIR", filepath.Join(root, "host-config"))
+	t.Setenv("CODEBUDDY_INTERNET_ENVIRONMENT", "host-only-environment")
+	bin := filepath.Join(root, "codebuddy")
+	t.Setenv("AGENTFLOW_CODEBUDDY_BIN", bin)
+	script := `#!/bin/sh
+set -eu
+test "$1" = --help
+test "$HOME" = "$PWD"
+test "$HOME" = "$CODEBUDDY_CONFIG_DIR"
+test "$CODEBUDDY_INTERNET_ENVIRONMENT" = fixture-environment
+case "${CODEBUDDY_API_KEY:-}" in
+  account-fixture) printf '%s\n' 'Currently supported: (account-model, echo, cli:model)' ;;
+  '') printf '%s\n' 'Currently supported: (public-model)' ;;
+  *) exit 19 ;;
+esac
+`
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, key string
+		want      []string
+	}{
+		{name: "authenticated", key: " account-fixture ", want: []string{"account-model"}},
+		{name: "public does not inherit host auth", want: []string{"public-model"}},
+		{name: "failed CLI has no advertised models", key: "unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if models := discoverCodeBuddyModels(t.Context(), "fixture-environment", tc.key); !slices.Equal(models, tc.want) {
+				t.Fatalf("discovered models = %v, want %v", models, tc.want)
+			}
+			left, err := os.ReadDir(work)
+			if err != nil || len(left) != 0 {
+				t.Fatalf("CLI discovery left a work directory behind: %v, %v", left, err)
+			}
+		})
 	}
 }

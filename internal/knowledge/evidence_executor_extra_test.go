@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -96,7 +97,7 @@ type catalogVariantConnector struct {
 	err     error
 }
 
-func (c *catalogVariantConnector) Type() string                 { return c.typ }
+func (c *catalogVariantConnector) Type() string                      { return c.typ }
 func (c *catalogVariantConnector) Check(context.Context) CheckResult { return CheckResult{OK: true} }
 func (c *catalogVariantConnector) ListSources(context.Context) ([]Source, error) {
 	return c.sources, c.err
@@ -514,5 +515,47 @@ func TestSiYuanAndObsidianRemainingBranches(t *testing.T) {
 	plainRead, err := obConn.CallTool(ctx, WeKnoraToolReadDocument, map[string]any{"knowledge_id": "README.md"}, SourceScope{Mode: "all"})
 	if err != nil || !strings.Contains(plainRead.Text, "Plain markdown response.") {
 		t.Fatalf("expected plain markdown read_document, got %+v err=%v", plainRead, err)
+	}
+}
+
+func TestKnowledgeCatalogDropsExpiredAndOldestEntriesAtCapacity(t *testing.T) {
+	store := newMemoryConnectorStore()
+	registry := DefaultRegistry()
+	registry.Register(customPlugFactory{})
+	service := NewServiceWithRegistry(store, registry, func() string { return "catalog-capacity" })
+	const owner = int64(8)
+	connector, err := service.CreateConnector(t.Context(), owner, ConnectorInput{
+		Type: "feishu_wiki", Name: "Project knowledge", Endpoint: "https://catalog.invalid", Enabled: new(true),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	executor := NewExecutor(service)
+	now := time.Now()
+	executor.catalog["expired"] = catalogCacheEntry{xml: "stale user catalog", expiresAt: now.Add(-time.Hour)}
+	executor.catalog["oldest-unexpired"] = catalogCacheEntry{xml: "older catalog", expiresAt: now.Add(time.Hour)}
+	for i := range catalogCacheMax - 1 {
+		key := fmt.Sprintf("existing-%d", i)
+		executor.catalog[key] = catalogCacheEntry{xml: key, expiresAt: now.Add(2*time.Hour + time.Duration(i)*time.Second)}
+	}
+	refs := []domain.KnowledgeRef{{ConnectorID: connector.ID, Mode: "all"}}
+	xml := executor.BuildCatalogXML(t.Context(), owner, refs, "chat", nil)
+	if !strings.Contains(xml, "Project knowledge") {
+		t.Fatalf("owner did not receive the bound catalog: %s", xml)
+	}
+	if len(executor.catalog) != catalogCacheMax || executor.catalog["expired"].xml != "" || executor.catalog["oldest-unexpired"].xml != "" {
+		t.Fatalf("eviction did not reserve exactly one slot, count=%d", len(executor.catalog))
+	}
+	for i := range catalogCacheMax - 1 {
+		key := fmt.Sprintf("existing-%d", i)
+		if executor.catalog[key].xml != key {
+			t.Fatalf("recent entry %s was evicted", key)
+		}
+	}
+	if cached := executor.BuildCatalogXML(t.Context(), owner, refs, "chat", nil); cached != xml {
+		t.Fatalf("fresh entry was not reused: %s", cached)
+	}
+	if foreign := executor.BuildCatalogXML(t.Context(), owner+1, refs, "chat", nil); strings.Contains(foreign, "Project knowledge") || strings.Contains(foreign, "search_wiki") {
+		t.Fatalf("another account saw owned catalog contents: %s", foreign)
 	}
 }

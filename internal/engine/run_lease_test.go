@@ -868,3 +868,44 @@ func TestDrainParksRunningRunForResume(t *testing.T) {
 	}
 	t.Fatalf("worker-b did not resume node: %+v", got.Nodes["wait"])
 }
+
+func TestWorkerHonorsDurableControlBeforeStartingPendingNodes(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		request      func(*repo.Store, string) (domain.Run, error)
+	}{
+		{"cancel", "cancelled", func(store *repo.Store, id string) (domain.Run, error) { return store.RequestRunCancel(id) }},
+		{"pause", "waiting", func(store *repo.Store, id string) (domain.Run, error) { return store.RequestRunPause(id) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := repo.OpenTest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(store.Close)
+			e := New(store, runtime.NewManager(t.TempDir()))
+			e.ConfigureExecution("control-owner", "control-host", time.Minute, true)
+			node := domain.WorkflowNode{ID: "confirmation", Name: "Confirmation", Type: "approval"}
+			run := domain.Run{ID: "control-before-start", WorkflowID: "control-graph", Status: "running",
+				WorkflowSnapshot: domain.WorkflowDefinition{ID: "control-graph", Nodes: []domain.WorkflowNode{node}},
+				Nodes:            map[string]*domain.NodeRun{node.ID: {NodeID: node.ID, Status: "pending"}}}
+			if err := store.PutRun(run); err != nil {
+				t.Fatal(err)
+			}
+			owned, err := e.acquireLease(run)
+			if err != nil || !e.ownsRun(owned) {
+				t.Fatalf("worker did not acquire the test run: %+v, %v", owned, err)
+			}
+			if _, err := tc.request(store, run.ID); err != nil {
+				t.Fatal(err)
+			}
+			e.execute(t.Context(), run.ID)
+			got, ok := store.RunState(run.ID)
+			pending := got.Nodes[node.ID]
+			if !ok || got.Status != tc.status || got.Generation != owned.Generation || got.OwnerInstanceID != "" ||
+				!got.LeaseUntil.IsZero() || pending == nil || pending.Status != "pending" || pending.Attempt != 0 {
+				t.Fatalf("durable control did not settle before starting work: %+v", got)
+			}
+		})
+	}
+}

@@ -2249,3 +2249,34 @@ func TestOAuthConnectorLockLifecycleAndSweep(t *testing.T) {
 		t.Fatal("lock entry leaked after the last release")
 	}
 }
+
+func TestOAuthConfigFallbackRejectsStaleConnectionSettings(t *testing.T) {
+	store := newMemoryConnectorStore()
+	service := NewService(store, func() string { return "oauth-config-cas" })
+	original := domain.KnowledgeConnector{ID: "config", OwnerUserID: 19, Name: "Connector",
+		SecretEnc: "fixture-sealed-credential", SecretConfigured: true,
+		Config: domain.KnowledgeConnectorConfig{TimeoutSec: 15}}
+	if err := store.PutKnowledgeConnector(original); err != nil {
+		t.Fatal(err)
+	}
+	old, err := json.Marshal(original.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := service.casConnectorConfig(t.Context(), original.OwnerUserID+1, original.ID, string(old), `{"timeoutSec":30}`); ok || !errors.Is(err, ErrConnectorNotFound) {
+		t.Fatalf("foreign connector update = %t, %v", ok, err)
+	}
+	if ok, err := service.casConnectorConfig(t.Context(), original.OwnerUserID, original.ID, string(old), `{"timeoutSec":`); ok || err == nil {
+		t.Fatalf("invalid configuration update = %t, %v", ok, err)
+	}
+	if ok, err := service.casConnectorConfig(t.Context(), original.OwnerUserID, original.ID, string(old), `{"timeoutSec":30}`); !ok || err != nil {
+		t.Fatalf("current configuration update = %t, %v", ok, err)
+	}
+	if ok, err := service.casConnectorConfig(t.Context(), original.OwnerUserID, original.ID, string(old), `{"timeoutSec":45}`); ok || err != nil {
+		t.Fatalf("stale configuration update = %t, %v", ok, err)
+	}
+	saved, found := store.GetKnowledgeConnector(original.OwnerUserID, original.ID)
+	if !found || saved.Config.TimeoutSec != 30 || saved.SecretEnc != original.SecretEnc || !saved.SecretConfigured {
+		t.Fatalf("config CAS did not preserve the authorized change and credential: %+v", saved)
+	}
+}

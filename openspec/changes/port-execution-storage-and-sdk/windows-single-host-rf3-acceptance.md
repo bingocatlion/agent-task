@@ -13,7 +13,7 @@
 - 每库按 A/B/B/A 跑四轮，每轮 100 次独立新派发，并发 20。真实 Runner 按原派发键及 Run ID 结算 400 项，另记 24 项预热。每轮保留原始服务端和客户端耗时，同键重放单列。MongoDB 候选两轮新派发与重放的服务端 p95 严格低于 100 ms。ScyllaDB 候选两轮的服务端 p95 严格低于 150 ms，p99 严格低于 200 ms。
 - 停一个容器后验证健康成员和选主，查询原 400 个 Run、派发键与尚不存在的恢复探针。停第二个容器后验证四类请求均在相应期限内被拒绝，逐项核对 HTTP 503 和业务错误码。MongoDB 的多数派观察时限为 45 秒，ScyllaDB 为 8 秒。
 - 启动原容器及卷后核对成员身份。使用同一恢复 Writer 和真实 Runner，验证原 400 个 Run、原派发键及唯一恢复探针，核对 401 项结算。撤销 Runner 凭证，并核对只清理本轮创建的容器、卷、网络及配置文件。
-- 将正式 Platform、两库原始样本、容器拓扑、制品摘要和清理证据绑定同一发布提交。同步 OpenSpec 与 HTML 回执。全部门槛通过后快进 `man/main`，再核对远端 SHA。发布提交和运行时制品变化时重新进行受影响的验收。
+- 将正式 Platform、两库原始样本、容器拓扑、制品摘要和清理证据绑定同一发布提交。同步 OpenSpec 与 HTML 回执。全部门槛通过后快进 `man/main`，再核对远端 SHA。发布提交或运行时制品变化时，重跑受影响的验收。
 
 ## 预热原始证据
 
@@ -41,9 +41,13 @@ MongoDB 新派发容量门槛未通过。两轮候选都有约九成请求进入
 
 MongoDB 首次故障恢复流程停止在单成员失效后的状态查询。SSH 恢复后通过 Docker Engine 核对，原运行容器及另外两个 MongoDB 成员在同一时刻以 255 退出，未标为内存耗尽。原 Writer 和 Runner 已终止。降级读取、失去多数派、恢复和清理仍无通过回执。
 
-MongoDB 修订候选 `2a5ddfab319d56a8227ececdccaa0a36d7353ddc` 在同一多数派事务中按集合合并全新派发组的写入。三请求组的四类插入命令由 12 次降至 4 次。回归校验逐请求授权、FIFO 名额、提交前无回执、同键跨客户端重放及事务失败语义。MongoDB 8.0.32 专项 5 项全过，无跳过，夹具清理成功。已独立校验 Linux amd64 归档、二进制摘要和未插桩构建信息。同提交 Platform 105 项全部通过，独立重算语句覆盖率为 84.8158%（146,331 / 172,528）。候选制品已在 Windows H 盘核对，四轮复测结果见下文。 [真库回归](https://github.com/bingocatlion/agent-task/actions/runs/52719024574) · [Linux amd64 制品](https://github.com/bingocatlion/agent-task/actions/runs/52719314662) · [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52720858645)
+MongoDB 修订候选 `2a5ddfab319d56a8227ececdccaa0a36d7353ddc` 在同一多数派事务中按集合合并全新派发组的写入。三请求组的四类插入命令由 12 次降至 4 次。回归校验逐请求授权、FIFO 名额、提交前无回执、同键跨客户端重放及事务失败语义。MongoDB 8.0.32 专项 5 项全过，无跳过，夹具清理成功。
 
-ScyllaDB 固定镜像已在 Windows H 盘独立校验并加载。首次启动时三个容器各自成为单节点环。已保留首次启动日志和卷，为三个容器显式配置同一个 seed，并用新命名卷依次启动。已核对同一个环上的三个成员、三个机架和三个命名卷，认证 TLS 与持久 RF3 已通过。首轮诊断已完成四轮容量和故障恢复。最终同提交发布验收仍开放。 [ScyllaDB Docker 配置](https://docs.scylladb.com/manual/stable/operating-scylla/procedures/tips/best-practices-scylla-on-docker.html)
+已独立校验 Linux amd64 归档、二进制摘要和未插桩构建信息。同提交 Platform 105 项全部通过，独立重算语句覆盖率为 84.8158%（146,331 / 172,528）。候选制品已在 Windows H 盘核对，四轮复测结果见下文。 [真库回归](https://github.com/bingocatlion/agent-task/actions/runs/52719024574) · [Linux amd64 制品](https://github.com/bingocatlion/agent-task/actions/runs/52719314662) · [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52720858645)
+
+ScyllaDB 固定镜像已在 Windows H 盘独立校验并加载。首次启动时三个容器各自成为单节点环。已保留首次启动日志和卷，为三个容器显式配置同一个 seed，并用新命名卷依次启动。
+
+已核对同一个环上的三个成员、三个机架和三个命名卷，认证 TLS 与持久 RF3 已通过。首轮诊断已完成四轮容量和故障恢复。最终同提交发布验收仍开放。 [ScyllaDB Docker 配置](https://docs.scylladb.com/manual/stable/operating-scylla/procedures/tips/best-practices-scylla-on-docker.html)
 
 ScyllaDB 第一轮候选的 100 次新派发中，服务端 p95 为 603.615 ms，p99 为 616.475 ms，均超过门槛。客户端往返 p95 为 613.981 ms。同键重放的服务端 p95 为 98.006 ms，p99 为 111.074 ms。样本中的主要耗时包括 Runner 授权的两次 LOCAL_SERIAL 读取、固定 Runner 准入等待和工作流读取。
 
@@ -51,7 +55,7 @@ ScyllaDB 第一轮候选的 100 次新派发中，服务端 p95 为 603.615 ms�
 
 ScyllaDB 四轮诊断共核对 400 项正式派发与 24 项预热。两轮候选的新派发服务端 p95 分别为 603.615 和 658.210 ms，p99 分别为 616.475 和 678.454 ms。两轮对照的新派发 p95 分别为 709.293 和 698.175 ms。
 
-同一 Writer 和 Runner 在副本可用数依次为 3、2、1、3 的情况下通过故障恢复。单副本失效后仍可按 ID 和派发键读取 400 项原任务，失去多数派时四类请求均返回结构化 503，最长客户端往返为 64.920 ms。恢复后按原标识核对 400 项任务及唯一恢复探针，共 401 项真实 Runner 结算。运行容器退出码为 143，Runner 退出与凭证撤销缺少回执，ScyllaDB 清理验收仍开放。测试容器和数据卷已保留以供核对。
+同一 Writer 和 Runner 在副本可用数依次为 3、2、1、3 的情况下通过故障恢复。单副本失效后仍可按 ID 和派发键读取 400 项原任务。失去多数派时四类请求均返回结构化 503，最长客户端往返为 64.920 ms。恢复后按原标识核对 400 项任务及唯一恢复探针，共 401 项真实 Runner 结算。运行容器退出码为 143，Runner 退出与凭证撤销缺少回执，ScyllaDB 清理验收仍开放。测试容器和数据卷已保留以供核对。
 
 MongoDB 修订版 `2a5ddfab` 在并发 20 下完成四轮容量复测。两轮候选新派发服务端 p95 为 282.306 和 270.561 ms，同键重放分别为 33.755 和 36.134 ms。第一轮候选的准入等待 p95 为 202.192 ms，事务 p95 为 47.703 ms。100 ms 门槛仍未通过。
 

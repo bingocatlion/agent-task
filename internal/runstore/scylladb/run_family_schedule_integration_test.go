@@ -38,6 +38,14 @@ func TestScyllaExecutionWorkerCancelsOriginalFamily(t *testing.T) {
 	}
 }
 
+func TestScyllaExecutionWorkerSettlesFirstFailedFamilyScript(t *testing.T) {
+	for _, scenario := range []string{"first-failure", "first-failure-legacy"} {
+		t.Run(scenario, func(t *testing.T) {
+			exerciseScyllaFamilyLifecycle(t, scenario)
+		})
+	}
+}
+
 func exerciseScyllaFamilyLifecycle(t *testing.T, scenario string) {
 	t.Helper()
 	_, session, keyspace := testScyllaCatalog(t)
@@ -261,6 +269,52 @@ func exerciseScyllaFamilyLifecycle(t *testing.T, scenario string) {
 	}
 	if scenario == "cancel-active" {
 		verifyScyllaFamilyTaskCancellation(t, ctx, recovery, tasks, artifacts, held, runner, current, scope.ProjectID, dispatch, true)
+		return
+	}
+	if scenario == "first-failure" || scenario == "first-failure-legacy" {
+		const output, failure = "script output before failure", "first child script exited with status 23"
+		identity := artifactDigest([]byte("family workspace"))
+		exitCode := 23
+		outcome := domain.RunnerTask{Status: domain.RunnerTaskFailed, ExitCode: &exitCode, Result: output, Error: failure,
+			Outputs: &domain.RunnerTaskOutputs{WorkspaceIdentity: identity}}
+		for range 2 {
+			if err := tasks.CompleteFamilyTask(ctx, runner, current, outcome); err != nil {
+				t.Fatalf("exact failed Runner result could not be recorded or replayed: %v", err)
+			}
+		}
+		for range 4 {
+			reconcile()
+		}
+		finished, err := other.RunForDispatch(dispatch.ProjectID, dispatch.DispatchKey, dispatch.Fingerprint)
+		if err != nil || finished.ID != root.ID || finished.Status != "failed" || finished.Nodes["verify"].Attempt != 0 {
+			t.Fatalf("first script failure did not settle the original graph: %q, %q, %v", finished.ID, finished.Status, err)
+		}
+		head, err := other.families.readHead(ctx, root.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		failed, err := other.families.readGraph(ctx, head, childID)
+		if err != nil || failed.Status != "failed" || failed.Nodes["shell"].Error != failure || failed.Nodes["shell"].Output != output ||
+			failed.Nodes["review"].Attempt != 0 || len(failed.Events) != 1 {
+			t.Fatalf("failed child lost its original result or entered approval: %q, %v", failed.Status, err)
+		}
+		if scenario == "first-failure" {
+			stored, err := other.families.payload(ctx, root.ID, runFamilyWorkspaceKind, runFamilyWorkspaceKey)
+			if err != nil || string(stored) != identity {
+				t.Fatalf("first failure did not bind the original workspace: %v", err)
+			}
+		} else {
+			// Recreate a terminal family written by the old Worker without a workspace marker.
+			stmt := "DELETE FROM " + other.families.table + " WHERE root_id=? AND kind=? AND entry_id=?"
+			if err := peer.Query(stmt, root.ID, runFamilyWorkspaceKind, runFamilyWorkspaceKey).WithContext(ctx).Consistency(gocql.LocalQuorum).Exec(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := other.families.payload(ctx, root.ID, runFamilyWorkspaceKind, runFamilyWorkspaceKey); !errors.Is(err, gocql.ErrNotFound) {
+				t.Fatalf("legacy fixture still had a workspace binding: %v", err)
+			}
+		}
+		expireScyllaFamilyFixtureLease(t, ctx, other.families, root.ID)
+		verifyScyllaFamilyCleanup(t, ctx, recovery, tasks, artifacts, held, "failure-cleanup-worker", dispatch, true)
 		return
 	}
 	if err := tasks.CompleteFamilyTask(ctx, runner, current, domain.RunnerTask{

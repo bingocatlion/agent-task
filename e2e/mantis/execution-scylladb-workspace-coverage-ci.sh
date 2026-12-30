@@ -35,7 +35,7 @@ case "$mode" in
     fi
     ;;
   hub-approval)
-    selector='TestScyllaExecutionBinary(SeparateAPIAndWorkerApproveOriginalHubTask|ChainTerminalGateOriginalHubTask|ChainIntermediateGateOriginalHubTask|ChainMultipleGatesOriginalHubTask|NestedLOOPKeepsWorkspaceAndHubReceipt|NestedLOOPCancelsOriginalHubTask|NestedLOOPAutomaticallyPlacesOriginalHubTask)'
+    selector='TestScyllaExecutionBinary(SeparateAPIAndWorkerApproveOriginalHubTask|ChainTerminalGateOriginalHubTask|ChainIntermediateGateOriginalHubTask|ChainMultipleGatesOriginalHubTask|NestedLOOPKeepsWorkspaceAndHubReceipt|NestedLOOPCancelsOriginalHubTask|NestedLOOPFailsOriginalHubTask|NestedLOOPAutomaticallyPlacesOriginalHubTask)'
     if [[ ${MANTIS_HUB_BIN:-} != /* || ! -f $MANTIS_HUB_BIN || ! -x $MANTIS_HUB_BIN ]]; then
       printf 'Provide an absolute path to the candidate Hub binary in MANTIS_HUB_BIN.\n' >&2
       exit 2
@@ -165,14 +165,15 @@ if mode == "hub-approval":
     nested = "TestScyllaExecutionBinaryNestedLOOPKeepsWorkspaceAndHubReceipt"
     nested_cancel = "TestScyllaExecutionBinaryNestedLOOPCancelsOriginalHubTask"
     nested_auto = "TestScyllaExecutionBinaryNestedLOOPAutomaticallyPlacesOriginalHubTask"
+    nested_failure = "TestScyllaExecutionBinaryNestedLOOPFailsOriginalHubTask"
     chains = ("TestScyllaExecutionBinaryChainTerminalGateOriginalHubTask",
               "TestScyllaExecutionBinaryChainIntermediateGateOriginalHubTask",
               "TestScyllaExecutionBinaryChainMultipleGatesOriginalHubTask")
-    hub_cases = {direct, direct + "/issue_closure", direct + "/active_cancellation", nested, nested_cancel, nested_auto, *chains}
+    hub_cases = {direct, direct + "/issue_closure", direct + "/active_cancellation", nested, nested_cancel, nested_auto, nested_failure, *chains}
     hub_cases.update(f"{test}/{action}" for test in chains for action in ("approve", "reject", "cancel"))
     cases = {name: Counter() for name in sorted(hub_cases)}
     expected_approved = {direct, nested, nested_auto, *(test + "/approve" for test in chains)}
-    approvals, active_cancellations, automatic_placements = Counter(), Counter(), Counter()
+    approvals, active_cancellations, automatic_placements, failures = Counter(), Counter(), Counter(), Counter()
 project_auto_receipts = 0
 authenticated_checkouts = 0
 git_continuations = []
@@ -229,6 +230,8 @@ with Path(source).open() as stream:
                     active_cancellations[test] += 1
                 if "real Scylla automatic placement used the second Runner for run " in message and " preserved the first Runner slot" in message:
                     automatic_placements[test] += 1
+                if "real Runner failed the first child script for run " in message and " cleaned the workspace and reused the slot" in message:
+                    failures[test] += 1
         if action not in {"run", "pass", "skip", "fail"}:
             continue
         if test in cases:
@@ -246,7 +249,8 @@ if mode == "hub-approval":
     expected_cancellations = {direct + "/active_cancellation", nested_cancel}
     passed = (passed and approvals == Counter(dict.fromkeys(expected_approved, 1))
               and active_cancellations == Counter(dict.fromkeys(expected_cancellations, 1))
-              and automatic_placements == Counter({nested_auto: 1}))
+              and automatic_placements == Counter({nested_auto: 1})
+              and failures == Counter({nested_failure: 1}))
 report = {"scenario": mode, "test": selector, "go_test_exit": int(status), "test_events": dict(actions),
           "package_events": dict(package_actions), "unexpected_test_count": len(unexpected),
           "failure_locations": [] if passed else sorted(locations), "passed": passed}
@@ -278,6 +282,7 @@ if mode == "hub-approval":
     report["hub_approval_receipts"] = dict(approvals)
     report["hub_active_cancellation_receipts"] = dict(active_cancellations)
     report["hub_automatic_placement_receipts"] = dict(automatic_placements)
+    report["hub_first_script_failure_receipts"] = dict(failures)
 Path(output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report))
 sys.exit(0 if passed else 1)

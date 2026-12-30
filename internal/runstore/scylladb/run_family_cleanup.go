@@ -137,7 +137,8 @@ func (s runFamilyAuthority) familyCleanupWorkspace(ctx context.Context, head run
 	tasks := s.session.Query(stmt, head.root, runFamilyTaskKind).WithContext(ctx).Consistency(gocql.LocalSerial).Iter()
 	var id string
 	var deadline int64
-	var workspacePossible bool
+	var workspacePossible, conflictingIdentity bool
+	var receiptIdentity string
 	for tasks.Scan(&id, &body, &deadline) {
 		receipt, err := decodeFamilyTaskRow(body, deadline, head.root, id)
 		if err != nil || receipt.Runner != head.runner || receipt.Project != head.project ||
@@ -147,18 +148,30 @@ func (s runFamilyAuthority) familyCleanupWorkspace(ctx context.Context, head run
 		}
 		if receipt.Claim != (gocql.UUID{}) {
 			var result scyllaTaskResult
-			neverPrepared := receipt.Status == domain.RunnerTaskCanceled && receipt.StartedMS == 0 &&
-				json.Unmarshal([]byte(receipt.Result), &result) == nil && result.Outputs != nil &&
+			hasOutputs := receipt.Result != "" && json.Unmarshal([]byte(receipt.Result), &result) == nil && result.Outputs != nil
+			neverPrepared := hasOutputs && receipt.Status == domain.RunnerTaskCanceled && receipt.StartedMS == 0 &&
 				result.Outputs.WorkspaceNotPrepared && result.Outputs.WorkspaceIdentity == ""
 			workspacePossible = workspacePossible || !neverPrepared
+			if hasOutputs && receipt.AppliedRevision > 0 && domain.ValidRunnerWorkspaceIdentity(result.Outputs.WorkspaceIdentity) {
+				observed := result.Outputs.WorkspaceIdentity
+				conflictingIdentity = conflictingIdentity || receiptIdentity != "" && receiptIdentity != observed
+				receiptIdentity = observed
+			}
 		}
 	}
 	if err := tasks.Close(); err != nil {
 		return "", err
 	}
 	identity, err := s.payload(ctx, head.root, runFamilyWorkspaceKind, runFamilyWorkspaceKey)
-	if errors.Is(err, gocql.ErrNotFound) && !workspacePossible {
-		return "", nil
+	if errors.Is(err, gocql.ErrNotFound) {
+		if !workspacePossible {
+			return "", nil
+		}
+		// Older Workers did not bind failed scripts. Recover only a unique
+		// workspace from receipts already consumed by the family graph.
+		if receiptIdentity != "" && !conflictingIdentity {
+			return receiptIdentity, nil
+		}
 	}
 	if err != nil || !domain.ValidRunnerWorkspaceIdentity(string(identity)) {
 		return "", errors.Join(ErrFixedAdmissionCleanupRequired, err)

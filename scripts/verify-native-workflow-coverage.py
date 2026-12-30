@@ -90,6 +90,7 @@ SCYLLA_CASES = {
 SCYLLA_HUB_DIRECT = "TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask"
 SCYLLA_HUB_NESTED = "TestScyllaExecutionBinaryNestedLOOPKeepsWorkspaceAndHubReceipt"
 SCYLLA_HUB_NESTED_CANCEL = "TestScyllaExecutionBinaryNestedLOOPCancelsOriginalHubTask"
+SCYLLA_HUB_NESTED_FAILURE = "TestScyllaExecutionBinaryNestedLOOPFailsOriginalHubTask"
 SCYLLA_HUB_NESTED_AUTO = "TestScyllaExecutionBinaryNestedLOOPAutomaticallyPlacesOriginalHubTask"
 SCYLLA_HUB_CHAINS = {
     "TestScyllaExecutionBinaryChainTerminalGateOriginalHubTask",
@@ -159,13 +160,14 @@ def verify_scylla(root, source, version, scenario_names=None):
                 f"ScyllaDB {scenario}: expected test and process counters are incomplete")
         if scenario == "hub-approval":
             active_cancel = SCYLLA_HUB_DIRECT + "/active_cancellation"
-            hub_cases = {SCYLLA_HUB_DIRECT, SCYLLA_HUB_DIRECT + "/issue_closure", active_cancel, SCYLLA_HUB_NESTED, SCYLLA_HUB_NESTED_CANCEL, SCYLLA_HUB_NESTED_AUTO} | SCYLLA_HUB_CHAINS
+            hub_cases = {SCYLLA_HUB_DIRECT, SCYLLA_HUB_DIRECT + "/issue_closure", active_cancel, SCYLLA_HUB_NESTED, SCYLLA_HUB_NESTED_CANCEL, SCYLLA_HUB_NESTED_AUTO, SCYLLA_HUB_NESTED_FAILURE} | SCYLLA_HUB_CHAINS
             hub_cases.update(f"{name}/{action}" for name in SCYLLA_HUB_CHAINS for action in ("approve", "reject", "cancel"))
             approved = {SCYLLA_HUB_DIRECT, SCYLLA_HUB_NESTED, SCYLLA_HUB_NESTED_AUTO} | {name + "/approve" for name in SCYLLA_HUB_CHAINS}
             require(summary["hub_cases"] == dict.fromkeys(hub_cases, {"run": 1, "pass": 1})
                     and summary["hub_approval_receipts"] == dict.fromkeys(approved, 1)
                     and summary["hub_active_cancellation_receipts"] == {active_cancel: 1, SCYLLA_HUB_NESTED_CANCEL: 1}
-                    and summary["hub_automatic_placement_receipts"] == {SCYLLA_HUB_NESTED_AUTO: 1},
+                    and summary["hub_automatic_placement_receipts"] == {SCYLLA_HUB_NESTED_AUTO: 1}
+                    and summary["hub_first_script_failure_receipts"] == {SCYLLA_HUB_NESTED_FAILURE: 1},
                     "ScyllaDB Hub approval cases or original task receipts are incomplete")
         else:
             require(summary["test"] == test and summary["test_events"] == {"run": 1, "pass": 1},

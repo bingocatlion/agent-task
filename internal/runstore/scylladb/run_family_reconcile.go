@@ -208,7 +208,7 @@ func (s runFamilyAuthority) applyFamilyScriptResult(ctx context.Context, head ru
 	if err != nil {
 		return false, err
 	}
-	identity, err := s.pendingFamilyWorkspace(ctx, head, task, cancelling)
+	identity, err := s.pendingFamilyWorkspace(ctx, head, task)
 	if err != nil {
 		return false, err
 	}
@@ -234,11 +234,9 @@ func (s runFamilyAuthority) applyFamilyScriptResult(ctx context.Context, head ru
 	return s.commitFamilyResult(ctx, head, run, receipt, raw, identity)
 }
 
-// A successful shell or the stop receipt of a cancelling family can bind
-// the original workspace. A later report cannot replace that identity.
-func (s runFamilyAuthority) pendingFamilyWorkspace(ctx context.Context, head runFamilyHead, task domain.RunnerTask,
-	cancelling bool,
-) (string, error) {
+// A terminal receipt can bind the workspace even when the script fails after
+// preparation. A later report cannot replace the original identity.
+func (s runFamilyAuthority) pendingFamilyWorkspace(ctx context.Context, head runFamilyHead, task domain.RunnerTask) (string, error) {
 	if task.Outputs == nil || task.Outputs.WorkspaceIdentity == "" {
 		if task.Status == domain.RunnerTaskSuccess {
 			return "", ErrFixedAdmissionCleanupRequired
@@ -251,10 +249,7 @@ func (s runFamilyAuthority) pendingFamilyWorkspace(ctx context.Context, head run
 	}
 	stored, err := s.payload(ctx, head.root, runFamilyWorkspaceKind, runFamilyWorkspaceKey)
 	if errors.Is(err, gocql.ErrNotFound) {
-		if task.Status == domain.RunnerTaskSuccess || cancelling {
-			return identity, nil
-		}
-		return "", nil
+		return identity, nil
 	}
 	if err != nil {
 		return "", err

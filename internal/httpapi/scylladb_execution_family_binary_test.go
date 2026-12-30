@@ -36,10 +36,15 @@ func TestScyllaExecutionBinaryNestedLOOPAutomaticallyPlacesOriginalHubTask(t *te
 	exerciseScyllaExecutionBinaryNestedLOOP(t, "automatic")
 }
 
+func TestScyllaExecutionBinaryNestedLOOPFailsOriginalHubTask(t *testing.T) {
+	exerciseScyllaExecutionBinaryNestedLOOP(t, "failed")
+}
+
 func exerciseScyllaExecutionBinaryNestedLOOP(t *testing.T, scenario string) {
 	t.Helper()
 	automatic := scenario == "automatic"
 	cancelRunning := scenario == "cancelled"
+	failFirstScript := scenario == "failed"
 	executionBin, runnerBin, hubBin := os.Getenv("MANTIS_EXECUTION_BIN"), os.Getenv("MANTIS_RUNNER_BIN"), os.Getenv("MANTIS_HUB_BIN")
 	if executionBin == "" || runnerBin == "" || hubBin == "" {
 		t.Skip("provide built MANTIS_EXECUTION_BIN, MANTIS_RUNNER_BIN and MANTIS_HUB_BIN")
@@ -80,6 +85,9 @@ func exerciseScyllaExecutionBinaryNestedLOOP(t *testing.T, scenario string) {
 	}
 	if cancelRunning {
 		child.Nodes[0].Script = "printf started > running.txt; /bin/sleep 180; printf unexpected-completion"
+	}
+	if failFirstScript {
+		child.Nodes[0].Script = "printf failed > shared.txt; printf first-child-script-failed; exit 23"
 	}
 	parent := domain.WorkflowDefinition{ID: parentID, Name: "Parent LOOP", ProjectID: projectID, SandboxProfileID: sandboxID,
 		Nodes: []domain.WorkflowNode{
@@ -138,7 +146,7 @@ func exerciseScyllaExecutionBinaryNestedLOOP(t *testing.T, scenario string) {
 			registered, found := runners.Runner(target.id)
 			return found && registered.OwnerUserID == ownerID && registered.Status == domain.RunnerStatusOnline && registered.SupportsFamilyTasks
 		})
-		if automatic {
+		if automatic || failFirstScript {
 			if err := runners.SetOwnedRunnerRunLimit(ctx, target.id, ownerID, 1); err != nil {
 				t.Fatal(err)
 			}
@@ -176,7 +184,7 @@ func exerciseScyllaExecutionBinaryNestedLOOP(t *testing.T, scenario string) {
 	awaitMongoWorkbench(t, ctx, "original Hub task dispatches the nested LOOP", func() bool {
 		worker.requireRunning(t)
 		receipt = hub.submit()
-		if receipt.Status == "failed" {
+		if receipt.Status == "failed" && (!failFirstScript || receipt.RunID == "") {
 			t.Fatalf("native family dispatch failed: %+v", receipt)
 		}
 		return receipt.RunID != "" && receipt.Key != "" && receipt.TaskID == hub.taskID
@@ -203,6 +211,25 @@ func exerciseScyllaExecutionBinaryNestedLOOP(t *testing.T, scenario string) {
 	if cancelRunning {
 		verifyScyllaBinaryFamilyCancellation(t, ctx, base, executionBin, dir, env, runnerWorkspace, runnerID, projectID,
 			receipt, hub, worker, runner, reviewer, viewer)
+		return
+	}
+
+	if failFirstScript {
+		verifyScyllaBinaryFamilyFailure(t, ctx, base, runnerWorkspace, runnerID, projectID, receipt, hub, worker, runner, viewer)
+		const followupID = "family-slot-release-probe"
+		publish(domain.WorkflowDefinition{ID: followupID, Name: "Released Runner slot", ProjectID: projectID, SandboxProfileID: sandboxID,
+			Nodes: []domain.WorkflowNode{{ID: "probe", Type: "script", ScriptLanguage: "shell", Script: "printf released-slot", MaxAttempts: 1}}})
+		var next domain.Run
+		call(base, http.MethodPost, "/api/runs/dispatch", map[string]string{"projectId": projectID, "workflowId": followupID,
+			"runnerId": runnerID, "dispatchKey": followupID}, owner, http.StatusCreated, &next)
+		if next.ID == "" || next.ID == receipt.RunID {
+			t.Fatal("a new dispatch did not receive its own Run")
+		}
+		awaitMongoWorkbench(t, ctx, "the original Runner takes another dispatch in its only slot", func() bool {
+			call(base, http.MethodGet, "/api/runs/"+next.ID, nil, viewer, http.StatusOK, &next)
+			return next.Status == "succeeded" && next.ExecutionContext.ExecutionRunnerID == runnerID && !next.WorkspaceCleanedAt.IsZero()
+		})
+		t.Logf("real Runner failed the first child script for run %s and original Hub task %s, cleaned the workspace and reused the slot", receipt.RunID, hub.taskID)
 		return
 	}
 
@@ -374,6 +401,49 @@ func verifyScyllaBinaryFamilyCancellation(t *testing.T, ctx context.Context, bas
 		t.Fatalf("cancelled nested LOOP changed the original checklist: %v", err)
 	}
 	t.Logf("true Runner cancellation retained %s for Hub task %s and remained unsettled until its replacement Worker cleaned the workspace", receipt.RunID, hub.taskID)
+}
+
+func verifyScyllaBinaryFamilyFailure(t *testing.T, ctx context.Context, base, workspace, runnerID, projectID string,
+	receipt mongoWorkbenchHubDispatch, hub *mongoWorkbenchHub, worker, runner mongoFixtureProcess, viewer *http.Cookie,
+) {
+	t.Helper()
+	call := mongoExecutionHTTPCall(t, ctx)
+	lookup := "/api/runs/by-dispatch-key/" + url.PathEscape(receipt.Key) + "?projectId=" + url.QueryEscape(projectID)
+	var dispatch struct {
+		ID, Status string
+		Settled    bool `json:"dispatchSettled"`
+	}
+	awaitMongoWorkbench(t, ctx, "first child failure settles the original dispatch after cleanup", func() bool {
+		worker.requireRunning(t)
+		runner.requireRunning(t)
+		call(base, http.MethodGet, lookup, nil, viewer, http.StatusOK, &dispatch)
+		return dispatch.ID == receipt.RunID && dispatch.Status == "failed" && dispatch.Settled
+	})
+	var root, child domain.Run
+	call(base, http.MethodGet, "/api/runs/"+receipt.RunID, nil, viewer, http.StatusOK, &root)
+	if root.Nodes["child"].ChildRunID == "" {
+		t.Fatal("the failed Run lost its original child")
+	}
+	call(base, http.MethodGet, "/api/runs/"+root.Nodes["child"].ChildRunID, nil, viewer, http.StatusOK, &child)
+	if root.Status != "failed" || root.WorkspaceCleanedAt.IsZero() || root.Nodes["verify"].Attempt != 0 ||
+		child.Status != "failed" || child.ExecutionContext.WorkspaceRunID != root.ID || child.Nodes["write"].Status != "failed" ||
+		child.Nodes["write"].Attempt != 1 || !strings.Contains(child.Nodes["write"].Output, "first-child-script-failed") || child.Nodes["review"].Attempt != 0 {
+		t.Fatal("first failure lost its original output or advanced downstream nodes")
+	}
+	assertScyllaFamilyCleanupWitness(t, workspace, root.ID, runnerID)
+	awaitMongoWorkbench(t, ctx, "the original Hub task reflects the first child failure", func() bool {
+		result := hub.submit()
+		return result.Status == "failed" && result.RunID == receipt.RunID && result.Key == receipt.Key && result.TaskID == hub.taskID
+	})
+	var task struct{ Status string }
+	hub.request(http.MethodGet, "/projects/demo/tasks/"+hub.taskID, hub.ownerToken, nil, &task)
+	if task.Status != "blocked" {
+		t.Fatalf("Hub task status after a failed child script = %q, want blocked", task.Status)
+	}
+	hub.command("sync", "-url", hub.url, "-project", "demo", "-change", "mongo-proof", "-file", hub.checklist)
+	if text, err := os.ReadFile(hub.checklist); err != nil || string(text) != mongoWorkbenchChecklist {
+		t.Fatalf("failed nested LOOP changed the original checklist: %v", err)
+	}
 }
 
 func assertScyllaFamilyCleanupWitness(t *testing.T, runnerWorkspace, rootID, runnerID string) {

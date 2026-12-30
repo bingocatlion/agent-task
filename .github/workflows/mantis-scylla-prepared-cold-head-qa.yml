@@ -1,0 +1,70 @@
+name: Mantis ScyllaDB prepared cold FIFO head QA
+
+on:
+  push:
+    branches: [codex/mantis-scylla-prepared-cold-head-8cca56db-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  scylla-real-integrated-dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [enqueue, http]
+    env:
+      COVERAGE_SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 8cca56dba922d373004830c1f4b5e7615631f208
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build native adapter web assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Test ordinary dispatch with real ScyllaDB
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 8cca56dba922d373004830c1f4b5e7615631f208
+          test "$(git rev-parse 'HEAD^{tree}')" = 8ed90c45d747064c167f978498c7edd9f2cb2969
+          test "$(go env GOVERSION)" = go1.26.12
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          harness = Path('e2e/mantis/execution-scylladb-coverage-ci.sh')
+          text = harness.read_text()
+          anchor = '        "TestScyllaExecutionFixedAdmissionFIFOSlotAndPendingProof",\n'
+          assert text.count(anchor) == 1
+          additions = '        "TestScyllaExecutionFixedAdmissionPreparedColdHeadPreservesFIFO",\n'
+          harness.write_text(text.replace(anchor, anchor + additions))
+          PYTHON
+          folder="$RUNNER_TEMP/scylla-real-authority"
+          bash e2e/mantis/execution-scylladb-coverage-ci.sh "$folder" "$COVERAGE_SHARD"
+          grep -Fqx 'commit=8cca56dba922d373004830c1f4b5e7615631f208' "$folder/provenance.txt"
+          cmp "$folder/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          if [ "$COVERAGE_SHARD" = enqueue ]; then
+            grep -arFq -- '--- PASS: TestScyllaExecutionFixedAdmissionPreparedColdHeadPreservesFIFO ' "$folder"
+            go test -race -count=1 -v ./internal/runstore/scylladb -run '^TestFixedAdmissionEnqueueCoalescer' | tee "$folder/coalescer-race.log"
+            grep -Fq -- '--- PASS: TestFixedAdmissionEnqueueCoalescerPreparesOnlyOneIdleHead ' "$folder/coalescer-race.log"
+            grep -Fq -- '--- PASS: TestFixedAdmissionEnqueueCoalescerAdoptsPreparedHeadOnce ' "$folder/coalescer-race.log"
+          else
+            grep -arFq -- '--- PASS: TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput ' "$folder"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: scylla-integrated-dispatch-${{ matrix.shard }}-verdict
+          path: ${{ runner.temp }}/scylla-real-authority/
+          if-no-files-found: error

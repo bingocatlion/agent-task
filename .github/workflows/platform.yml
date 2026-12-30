@@ -898,7 +898,7 @@ jobs:
           grep -Fxq 'isolated MySQL family authority fixture removed' "$mysql_adapter/fixture-cleanup.txt"
           test -s "$mysql_adapter/native-userns-before.txt"
           cmp -s "$mysql_adapter/native-userns-before.txt" "$mysql_adapter/native-userns-after.txt"
-          jq -e --arg source "$GITHUB_SHA" --arg profile "$mysql_profile_sha" --arg migration "$mysql_migration_sha" '
+          if ! jq -e --arg source "$GITHUB_SHA" --arg profile "$mysql_profile_sha" --arg migration "$mysql_migration_sha" '
             .status == "passed" and .source_commit == $source and .coverage_sha256 == $profile and
             .schema_migration_sha256 == $migration and .mysql_version == "8.4.13" and
             .independent_admission_schemas == 5 and .isolated_notification_claim_schema and .isolated_stage_g_schema and
@@ -935,7 +935,7 @@ jobs:
               engine: ["TestMySQLExecutionCredentialsRespectSelectedAccountAuthority", "TestMySQLLoopRetroUsesSelectedExecutionStorage",
                 "TestMySQLRunControlsUseSelectedWorkflowCatalog", "TestMySQLRunRelationsUseSelectedExecutionStores"]
             } and
-            (.cases | length == 48 and (unique | length == 48) and contains([
+            (.cases | length == 49 and (unique | length == 49) and contains([
               "TestBotBindingMySQLConcurrentConfirmation",
               "TestBotInteractionMySQLLeaseCompetition",
               "TestDBNowUSMatchesWallClockOnMySQL",
@@ -944,13 +944,17 @@ jobs:
               "TestMySQLConcurrentRunEvalStartsKeepOne",
               "TestMySQLConcurrentSavesKeepOneReceiver",
               "TestMySQLDeleteRacesSendResultWithoutDeadlock",
+              "TestMySQLDeliveryRecoveryCommit",
               "TestMySQLNotificationTargetReceipt",
               "TestMySQLRunnerLoginCatalogSurvivesReregistration",
               "TestMySQLStageGPushAndDrafts",
               "TestMySQLUserOwnershipRelations",
               "TestStore_UserMySQL"
             ]))
-          ' "$mysql_adapter/mysql-adapter-proof.json"
+          ' "$mysql_adapter/mysql-adapter-proof.json" >/dev/null; then
+            echo '::error title=MySQL execution coverage evidence::The attested source, coverage, fixture, or required MySQL cases did not match the Platform contract.' >&2
+            exit 1
+          fi
           docker_workspace="$RUNNER_TEMP/docker-workspace-coverage"
           docker_workspace_sha=$(sha256sum "$docker_workspace/docker-workspace.cover" | cut -d ' ' -f 1)
           grep -Fxq 'workspace fixture containers removed' "$docker_workspace/cleanup.txt"

@@ -193,6 +193,8 @@ ScyllaDB 在 RF3 依次处于 3、2、1、3 个可用成员时完成恢复。单
 - MongoDB 原件归档 SHA-256 `b01c0dbc0d784c55c88ba36eeed453f9c74fc7ddbbbd9d9d7d11caf8b2f872b9`。
 - ScyllaDB 原件归档 SHA-256 `481d0e056a4388c2541574af8abcbc4f7006c401bdcd7ef95616ac54455d7063`。
 
+同一 `b2eebb15` 提交的正式 Platform 作业 52831074490 共 105 项，全部通过。从同次覆盖归档独立复算 Go 语句覆盖率为 84.8203%（146,539 / 172,764），达到 84.8% 门槛。 [Platform 验收](https://github.com/bingocatlion/agent-task/actions/runs/52831074490)
+
 ## 新建派发的容量差距
 
 同一套 Windows 环境下，两库原有同键重放均通过容量门槛。新建派发需要完成额外的授权、持久化和排队操作，服务端样本仍超标。

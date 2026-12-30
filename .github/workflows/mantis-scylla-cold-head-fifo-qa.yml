@@ -1,0 +1,149 @@
+name: Mantis ScyllaDB cold FIFO head batch QA
+
+on:
+  push:
+    branches: [codex/mantis-scylla-cold-head-fifo-fc0c6e1c-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  execution-capacity-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arm: candidate
+            commit: fc0c6e1c676bebe5960e07edd5a2c151a499312c
+    env:
+      SOURCE_COMMIT: ${{ matrix.commit }}
+      CAPACITY_ARM: ${{ matrix.arm }}
+      SOURCE_TREE: a494e5e867e7dd3dd58385e8d8aaa0e63c0f19c0
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build native adapter web assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Build and identify the release-mode Execution and Runner binaries
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
+          test "$(go env GOVERSION)" = go1.26.12
+          git diff --exit-code -- '*.go' go.mod go.sum migrations
+          package="$RUNNER_TEMP/mantis-physical-capacity"
+          output="$RUNNER_TEMP/mantis-capacity-artifact"
+          mkdir -p "$package" "$output"
+          go build -mod=readonly -trimpath -ldflags='-s -w' -o "$package/agentflow" ./cmd/agentflow
+          go build -mod=readonly -trimpath -ldflags='-s -w' -o "$package/agentflow-runner" ./cmd/agentflow-runner
+          for name in agentflow agentflow-runner; do
+            file "$package/$name" | grep -F 'ELF 64-bit LSB executable, x86-64'
+            go version -m "$package/$name" | tee "$package/$name.buildinfo"
+            grep -F "vcs.revision=$SOURCE_COMMIT" "$package/$name.buildinfo"
+            grep -F 'vcs.modified=false' "$package/$name.buildinfo"
+            if grep -F -e '-cover=' -e '-covermode=' "$package/$name.buildinfo"; then
+              printf 'Coverage instrumentation is invalid for capacity measurements.\n' >&2
+              exit 1
+            fi
+          done
+          {
+            printf 'source_commit=%s\nsource_tree=%s\ncomparison_arm=%s\n' "$SOURCE_COMMIT" "$(git rev-parse 'HEAD^{tree}')" "$CAPACITY_ARM"
+            go version
+            rustc --version
+            node --version
+          } > "$package/provenance.txt"
+          cd "$package"
+          sha256sum agentflow agentflow-runner agentflow.buildinfo agentflow-runner.buildinfo provenance.txt > SHA256SUMS
+          tar -cf - agentflow agentflow-runner agentflow.buildinfo agentflow-runner.buildinfo provenance.txt SHA256SUMS \
+            | zstd -T2 -q -o "$output/mantis-linux-amd64-capacity.tar.zst"
+          cd "$output"
+          sha256sum mantis-linux-amd64-capacity.tar.zst > ARCHIVE.SHA256
+          zstd -t mantis-linux-amd64-capacity.tar.zst
+          cp "$package/provenance.txt" "$output/provenance.txt"
+      - name: Publish the exact Linux capacity binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-linux-amd64-integrated-rf3-${{ matrix.arm }}-binaries
+          path: ${{ runner.temp }}/mantis-capacity-artifact
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+  scylla-real-integrated-dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [enqueue, http]
+    env:
+      COVERAGE_SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: fc0c6e1c676bebe5960e07edd5a2c151a499312c
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build native adapter web assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Test ordinary dispatch with real ScyllaDB
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = fc0c6e1c676bebe5960e07edd5a2c151a499312c
+          test "$(git rev-parse 'HEAD^{tree}')" = a494e5e867e7dd3dd58385e8d8aaa0e63c0f19c0
+          test "$(go env GOVERSION)" = go1.26.12
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          harness = Path('e2e/mantis/execution-scylladb-coverage-ci.sh')
+          text = harness.read_text()
+          anchor = '        "TestScyllaExecutionFixedAdmissionFIFOSlotAndPendingProof",\n'
+          assert text.count(anchor) == 1
+          additions = '        "TestScyllaExecutionFixedAdmissionEnqueueFillsColdHead",\n        "TestScyllaExecutionFixedAdmissionEnqueueColdFillFallsBack",\n'
+          harness.write_text(text.replace(anchor, anchor + additions))
+          PYTHON
+          folder="$RUNNER_TEMP/scylla-real-authority"
+          bash e2e/mantis/execution-scylladb-coverage-ci.sh "$folder" "$COVERAGE_SHARD"
+          grep -Fqx 'commit=fc0c6e1c676bebe5960e07edd5a2c151a499312c' "$folder/provenance.txt"
+          cmp "$folder/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          if [ "$COVERAGE_SHARD" = enqueue ]; then
+            grep -arFq -- '--- PASS: TestScyllaExecutionFixedAdmissionEnqueueFillsColdHead ' "$folder"
+            grep -arFq -- '--- PASS: TestScyllaExecutionFixedAdmissionEnqueueColdFillFallsBack ' "$folder"
+            go test -race -count=1 -v ./internal/runstore/scylladb -run '^TestFixedAdmissionEnqueueCoalescer' | tee "$folder/coalescer-race.log"
+            grep -Fq -- '--- PASS: TestFixedAdmissionEnqueueCoalescerFillsColdPrefixInArrivalOrder ' "$folder/coalescer-race.log"
+            grep -Fq -- '--- PASS: TestFixedAdmissionEnqueueCoalescerColdFailureDoesNotConsumeLateCaller ' "$folder/coalescer-race.log"
+          else
+            grep -arFq -- '--- PASS: TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput ' "$folder"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: scylla-integrated-dispatch-${{ matrix.shard }}-verdict
+          path: ${{ runner.temp }}/scylla-real-authority/
+          if-no-files-found: error

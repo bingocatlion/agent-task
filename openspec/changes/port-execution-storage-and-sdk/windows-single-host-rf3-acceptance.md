@@ -248,7 +248,7 @@ MongoDB 候选 `bffa7220` 用单条快照聚合读取固定 Runner 与项目成�
 
 四个批次分别收纳 13、7、16 和 4 项。每组后批的准入等待约为 36.6 至 41.1 ms，共有 11 项新建派发达到或超过 100 ms。逐项扣除准入等待后重算 p95 为 80.299 ms。该结果确定了下一轮要验证的准入批次配置，正式门槛仍使用原始样本。
 
-准入候选 `ce3e0c3c` 将兼容批写上限提高到 24。空闲通道仍先按 2.5 ms 收集。只有首批出现多个兼容请求且期限允许时，才延长到首个请求后的 5.5 ms。积压批次直接处理。候选已提交隔离 CI，尚无 Windows 容量结果。
+准入候选 `ce3e0c3c` 将兼容批写上限提高到 24。空闲通道仍先按 2.5 ms 收集。只有首批出现多个兼容请求且期限允许时，才延长到首个请求后的 5.5 ms。积压批次直接处理。真库回归通过，已核对同提交 Linux amd64 制品。 [固定派发回归](https://github.com/bingocatlion/agent-task/actions/runs/52859353495) [Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52859353490)
 
 ScyllaDB 在隔离测试提交 `87caf3b7` 中验证四票分页的 CQL 批次。换页批次最多使用十条条件语句，保留每张票和操作的独立回执。首轮托管 CI 的第三个节点因 Linux AIO 配额不足未启动。隔离测试机调整配额后，三成员试验通过，清理退出码为 0。
 
@@ -257,6 +257,10 @@ ScyllaDB 在隔离测试提交 `87caf3b7` 中验证四票分页的 CQL 批次。
 八票模型需要 3 次提交，但最多保存 32 条精确操作回执。该模型只验证 CQL 语句形状。 [ScyllaDB 三节点试验](https://github.com/bingocatlion/agent-task/actions/runs/52845847494)
 
 ScyllaDB 候选 `8cca56db` 在持久化派发命令期间预读固定 Runner 的首个冷队列头。首批只使用一次，陈旧读由原条件写识别并重新核对。真实 CQL 执行分片通过 7 项，HTTP 分片通过 15 项，并发竞争检查通过 8 项。核对了空队列、并发修改、预读失败、FIFO 和派发回执。 [真库回执](mantis-8cca56db-scylladb-prepared-cold-head-ci-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52855314129)
+
+同提交的 ScyllaDB Windows 短测以并发 20 完成 20 项。新建派发服务端 p95/p99 为 292.543/300.202 ms，重放为 52.621/52.670 ms。入队等待 p95 为 57.341 ms，此前同规模短测为 79.133 ms。新建仍超过 150/200 ms 门槛。 [Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52857240590)
+
+真实 Runner 结算 20 项后正常退出，凭证已撤销。已核对清理本轮 4 个容器、4 个卷和 1 个网络。首轮启动因 Docker 网段重叠终止。该轮部分资源已按归属清理，原有网络保留，随后用单独网段完成短测。 [Windows 短测回执](mantis-8cca56db-windows-scylladb-prepared-cold-head-diagnostic.json)
 
 ## MySQL 运行工作区兼容性
 

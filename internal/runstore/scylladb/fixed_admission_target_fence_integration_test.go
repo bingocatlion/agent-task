@@ -260,6 +260,120 @@ func TestScyllaExecutionFixedAdmissionSubmitOpeningCohort(t *testing.T) {
 	}
 }
 
+func TestScyllaExecutionFixedAdmissionPrefetchedRunnerOpening(t *testing.T) {
+	f := testFixedAdmissionCoordinator(t)
+	cohort := &f.first.submitTargetReads
+	cohort.window = time.Hour
+	// Keep the real submit on the cohort despite the manual collection window.
+	requestCtx, stopRequests := context.WithCancel(context.WithoutCancel(f.ctx))
+	defer stopRequests()
+	setShared := func(t *testing.T, shared bool) {
+		t.Helper()
+		var projects []string
+		if shared {
+			projects = []string{coordinatorProject}
+		}
+		if err := f.peer.runners.SetRunnerSharedProjects(coordinatorRunner, f.owner, projects); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name               string
+		sharedAtOpening    bool
+		sharedBeforeSubmit bool
+	}{
+		{"uses-opening-and-fresh-close", true, true},
+		{"revocation-after-opening", true, false},
+		{"falls-back-after-early-denial", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setShared(t, tc.sharedAtOpening)
+			proposed, dispatch := coordinatorRun("prefetch-"+tc.name, f.actor)
+			snapshot, err := f.first.runners.projects.ReadDispatchProject(f.ctx, coordinatorProject)
+			if err != nil || snapshot == nil {
+				t.Fatalf("could not read the writer snapshot: %v", err)
+			}
+			_, miss, err := f.first.CheckFixedDispatchReplay(f.ctx, dispatch)
+			if !errors.Is(err, runstore.ErrRunDispatchNotFound) || miss == nil {
+				t.Fatalf("could not read the physical replay miss: %v", err)
+			}
+			ctx, cancel := f.first.PrefetchRunnerOpening(requestCtx, dispatch, miss, coordinatorRunner)
+			defer cancel()
+			// Release a real Runner read before invoking SubmitPreparedDispatch.
+			opening := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 1)
+			opening.ready <- struct{}{}
+			prefetched := f.first.prefetchedRunnerOpening(ctx, miss, dispatch, coordinatorRunner)
+			if prefetched == nil || f.first.prefetchedRunnerOpening(ctx, miss, dispatch, "different-runner") != nil ||
+				f.peer.prefetchedRunnerOpening(ctx, miss, dispatch, coordinatorRunner) != nil {
+				t.Fatal("prefetched read escaped its submission scope")
+			}
+			waitForClosedReadSignal(t, prefetched.done)
+			if witness, ok := prefetched.await(ctx); !ok || witness.runner.ID != coordinatorRunner {
+				t.Fatal("prefetch did not return the real Runner witness")
+			}
+			if tc.sharedBeforeSubmit != tc.sharedAtOpening {
+				setShared(t, tc.sharedBeforeSubmit)
+			}
+			type submitted struct {
+				created bool
+				err     error
+			}
+			result := make(chan submitted, 1)
+			go func() {
+				_, created, err := f.first.SubmitPreparedDispatch(ctx, proposed, dispatch, snapshot, miss)
+				result <- submitted{created, err}
+			}()
+			next := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 1)
+			if next == opening {
+				t.Fatal("submit joined its own completed prefetch")
+			}
+			next.ready <- struct{}{}
+			if !tc.sharedAtOpening {
+				// The negative early witness forced a new canonical opening.
+				waitForClosedReadSignal(t, next.done)
+				closing := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 1)
+				if closing == next {
+					t.Fatal("fallback reused its opening as a closing read")
+				}
+				closing.ready <- struct{}{}
+			}
+			got := waitForClosedReadSignal(t, result)
+			if tc.sharedBeforeSubmit {
+				if got.err != nil || !got.created {
+					t.Fatalf("current share did not authorize submit: %+v", got)
+				}
+				return
+			}
+			if !errors.Is(got.err, runstore.ErrRunTargetDenied) || got.created {
+				t.Fatalf("prefetch retained a revoked share: %+v", got)
+			}
+			if _, err := f.peer.ReplayFixedDispatch(f.ctx, dispatch); !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+				t.Fatalf("rejected submit left a durable command: %v", err)
+			}
+		})
+	}
+	t.Run("cancel-before-submit", func(t *testing.T) {
+		_, dispatch := coordinatorRun("prefetch-cancelled", f.actor)
+		_, miss, err := f.first.CheckFixedDispatchReplay(f.ctx, dispatch)
+		if !errors.Is(err, runstore.ErrRunDispatchNotFound) || miss == nil {
+			t.Fatalf("could not read the physical replay miss: %v", err)
+		}
+		ctx, cancel := f.first.PrefetchRunnerOpening(requestCtx, dispatch, miss, coordinatorRunner)
+		defer cancel()
+		opening := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 1)
+		prefetched := f.first.prefetchedRunnerOpening(ctx, miss, dispatch, coordinatorRunner)
+		if prefetched == nil {
+			t.Fatal("missing prefetched read")
+		}
+		cancel()
+		waitForClosedReadSignal(t, prefetched.done)
+		waitForClosedReadSignal(t, opening.done)
+		if _, ok := prefetched.await(ctx); ok || !errors.Is(opening.ctx.Err(), context.Canceled) {
+			t.Fatal("abandoned prefetch left an active Runner read")
+		}
+	})
+}
+
 func TestScyllaExecutionFixedAdmissionSubmitClosesAgainAfterRunnerChange(t *testing.T) {
 	f := testFixedAdmissionCoordinator(t)
 	cohort := &f.first.submitTargetReads

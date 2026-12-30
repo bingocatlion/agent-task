@@ -225,6 +225,11 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 		respondDispatchRun(c, runstore.ErrRunDispatchForbidden)
 		return
 	}
+	if snapshot != nil && miss != nil {
+		var stopPrefetch context.CancelFunc
+		ctx, stopPrefetch = scyllaCommands.coordinator.PrefetchRunnerOpening(ctx, dispatch, miss, runnerID)
+		defer stopPrefetch()
+	}
 	stageStart = timing.markTime()
 	catalog := h.workflowCatalog()
 	var workflow domain.WorkflowDefinition

@@ -97,6 +97,7 @@ func (c *FixedAdmissionCoordinator) SubmitPreparedDispatch(ctx context.Context, 
 	}
 	projectMatches := snapshot == nil
 	if snapshot != nil {
+		reads.prefetched = c.prefetchedRunnerOpening(ctx, miss, dispatch, proposed.ExecutionContext.ExecutionRunnerID)
 		reads.membership = func(ctx context.Context, id string) (domain.Project, bool, error) {
 			row, found, err := projects.readDispatchProjectRecord(ctx, id)
 			if err != nil || !found {
@@ -610,6 +611,7 @@ func (c *FixedAdmissionCoordinator) targetLimit(ctx context.Context, run domain.
 
 type fixedAdmissionTargetReads struct {
 	opening       func(context.Context, string) (fixedAdmissionTargetOpening, error)
+	prefetched    *fixedAdmissionRunnerOpeningRead
 	membership    func(context.Context, string) (domain.Project, bool, error)
 	accountActive func(context.Context, int64) (bool, error)
 	closing       func(context.Context, string) (runnerRow, error)
@@ -685,11 +687,18 @@ func (c *FixedAdmissionCoordinator) targetLimitWithReads(ctx context.Context, ru
 		return 0, runstore.ErrRunTargetDenied
 	}
 	var opening fixedAdmissionTargetOpening
-	for range maxRunnerCASAttempts {
+	for remaining := maxRunnerCASAttempts; remaining > 0; {
 		attemptStarted := timings.start()
+		var speculative bool
 		if opening.version == 0 {
+			if reads.prefetched != nil {
+				opening, speculative = reads.prefetched.await(ctx)
+				reads.prefetched = nil
+			}
 			var err error
-			opening, err = reads.opening(ctx, target.ExecutionRunnerID)
+			if !speculative {
+				opening, err = reads.opening(ctx, target.ExecutionRunnerID)
+			}
 			timings.record(fixedTargetOpeningStage, attemptStarted)
 			if errors.Is(err, runnerstore.ErrNotFound) {
 				return 0, runstore.ErrRunTargetDenied
@@ -706,8 +715,15 @@ func (c *FixedAdmissionCoordinator) targetLimitWithReads(ctx context.Context, ru
 		err := reads.checkProjectAndAccounts(ctx, target.ProjectID, target.ResponsibleUserID, runner)
 		timings.record(fixedTargetProjectAccountsStage, started)
 		if err != nil {
+			if speculative {
+				// An early owner or share must not decide a denial. Retry with
+				// the ordinary opening, keeping its full closing retry budget.
+				opening = fixedAdmissionTargetOpening{}
+				continue
+			}
 			return 0, err
 		}
+		remaining--
 		started = timings.start()
 		latest, err := reads.closing(ctx, runner.ID)
 		timings.record(fixedTargetClosingStage, started)

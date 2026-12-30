@@ -69,10 +69,16 @@ func (p *nativeDispatchSnapshotProjects) ReadProject(ctx context.Context, id str
 
 type nativeDispatchWorkflowCatalog struct {
 	*scylladb.WorkflowsRepo
-	readFails atomic.Bool
+	beforeRead atomic.Pointer[func() error]
+	readFails  atomic.Bool
 }
 
 func (catalog *nativeDispatchWorkflowCatalog) WorkflowContext(ctx context.Context, id string) (domain.WorkflowDefinition, bool, error) {
+	if change := catalog.beforeRead.Swap(nil); change != nil {
+		if err := (*change)(); err != nil {
+			return domain.WorkflowDefinition{}, false, err
+		}
+	}
 	if catalog.readFails.Swap(false) {
 		return domain.WorkflowDefinition{}, false, context.DeadlineExceeded
 	}
@@ -401,6 +407,21 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 	if err := projects.PutProject(restored); err != nil {
 		t.Fatal(err)
 	}
+	const revokedDuringPrepareKey = "runner-share-revoked-during-prepare"
+	revokeDuringPrepare := func() error {
+		return runners.SetRunnerSharedProjects(machine.RunnerID, ownerID, nil)
+	}
+	dispatchWorkflows.beforeRead.Store(&revokeDuringPrepare)
+	var runnerDenied struct{ Code string }
+	request(http.MethodPost, dispatchPath, map[string]string{"workflowId": workflowID, "projectId": projectID,
+		"runnerId": machine.RunnerID, "dispatchKey": revokedDuringPrepareKey}, hub, http.StatusForbidden, &runnerDenied)
+	if runnerDenied.Code != "runner_denied" || dispatchWorkflows.beforeRead.Load() != nil {
+		t.Fatalf("Runner share revoked during preparation did not deny dispatch: %+v", runnerDenied)
+	}
+	request(http.MethodGet, "/api/runs/by-dispatch-key/"+revokedDuringPrepareKey+"?projectId="+projectID, nil, owner, http.StatusNotFound, nil)
+	if err := runners.SetRunnerSharedProjects(machine.RunnerID, ownerID, []string{projectID}); err != nil {
+		t.Fatal(err)
+	}
 	const key = "native-http-linked-run"
 	byKey := "/api/runs/by-dispatch-key/" + key + "?projectId=" + projectID
 	dispatch := map[string]string{"workflowId": workflowID, "projectId": projectID, "runnerId": machine.RunnerID, "dispatchKey": key, "input": "hub input"}
@@ -437,6 +458,12 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 	request(http.MethodPost, dispatchPath, dispatch, hub, http.StatusCreated, &run)
 	if run.ID != expectedRunID || run.ExecutionContext.ResponsibleUserID != memberID || run.Status != "queued" {
 		t.Fatalf("unexpected dispatch receipt: id=%s status=%s actor=%d", run.ID, run.Status, run.ExecutionContext.ResponsibleUserID)
+	}
+	dispatchWorkflows.readFails.Store(true)
+	var exactReplay domain.Run
+	request(http.MethodPost, dispatchPath, dispatch, hub, http.StatusCreated, &exactReplay)
+	if exactReplay.ID != run.ID || exactReplay.Revision != run.Revision || !dispatchWorkflows.readFails.Swap(false) {
+		t.Fatal("exact replay did not return before workflow preparation")
 	}
 	archivedAt := time.Now().UTC()
 	if err := projects.SetProjectArchived(projectID, &archivedAt, ownerID); err != nil {

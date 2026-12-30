@@ -61,7 +61,8 @@ func OpenWorkflowsRepo(ctx context.Context, session *gocql.Session, keyspace str
 		return nil, errors.New("ScyllaDB execution workflow catalog requires explicit upgrade")
 	}
 	repo := &WorkflowsRepo{session: session, authority: qualifiedTable(keyspace, workflowTable),
-		candidates: qualifiedTable(keyspace, workflowBucketTable), lookups: lookups}
+		candidates: qualifiedTable(keyspace, workflowBucketTable), lookups: lookups,
+		currentReads: closedReadCohort[string, workflowHeads]{serializePerKey: true}}
 	if hasWorkflowReferenceCatalogRelease(audit.History[audit.Version-1]) {
 		repo.references = workflowReferenceFence{session: session, table: qualifiedTable(keyspace, workflowReferenceFenceTable)}
 	}

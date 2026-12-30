@@ -148,6 +148,159 @@ func TestClosedReadCohortOverloadUsesDirectRead(t *testing.T) {
 	}
 }
 
+func TestClosedReadCohortSerialReadIsFreshAndIndependentKeysProceed(t *testing.T) {
+	cohort := closedReadCohort[string, int64]{serializePerKey: true, window: time.Hour}
+	var version atomic.Int64
+	version.Store(1)
+	started := make(chan int64, 2)
+	releaseFirst := make(chan struct{})
+	read := func(ctx context.Context, key string) (int64, error) {
+		if key == "other" {
+			return 10, nil
+		}
+		observed := version.Load()
+		started <- observed
+		if observed == 1 {
+			select {
+			case <-releaseFirst:
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+		}
+		return observed, nil
+	}
+	ctx := t.Context()
+	first := cohort.join(ctx, "shared", read)
+	first.ready <- struct{}{}
+	if got := waitForClosedReadSignal(t, started); got != 1 {
+		t.Fatalf("first read observed version %d", got)
+	}
+	version.Store(2)
+	second := cohort.join(ctx, "shared", read)
+	if second == first {
+		t.Fatal("later caller joined the in-flight read")
+	}
+	second.ready <- struct{}{}
+	other := cohort.join(ctx, "other", read)
+	other.ready <- struct{}{}
+	waitForClosedReadSignal(t, other.done)
+	if got, err := cohort.await(ctx, "other", other); err != nil || got != 10 {
+		t.Fatalf("independent key got %d, %v", got, err)
+	}
+	select {
+	case got := <-started:
+		t.Fatalf("same-key read started before its predecessor finished: version %d", got)
+	case <-time.After(20 * time.Millisecond):
+	}
+	if alsoSecond := cohort.join(ctx, "shared", read); alsoSecond != second {
+		t.Fatal("queued batch sealed while its predecessor still ran")
+	}
+	close(releaseFirst)
+	if got := waitForClosedReadSignal(t, started); got != 2 {
+		t.Fatalf("second read observed version %d", got)
+	}
+	if got, err := cohort.await(ctx, "shared", first); err != nil || got != 1 {
+		t.Fatalf("first caller got %d, %v", got, err)
+	}
+	for range 2 {
+		if got, err := cohort.await(ctx, "shared", second); err != nil || got != 2 {
+			t.Fatalf("queued caller got %d, %v", got, err)
+		}
+	}
+}
+
+func TestClosedReadCohortSerialCancellationKeepsPhysicalPredecessor(t *testing.T) {
+	cohort := closedReadCohort[string, int]{serializePerKey: true, window: time.Hour}
+	firstStarted, firstCancelled, releaseFirst := make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
+	firstCtx, cancelFirst := context.WithCancel(t.Context())
+	defer cancelFirst()
+	first := cohort.join(firstCtx, "key", func(ctx context.Context, _ string) (int, error) {
+		close(firstStarted)
+		<-ctx.Done()
+		close(firstCancelled)
+		<-releaseFirst
+		return 0, ctx.Err()
+	})
+	defer close(releaseFirst)
+	first.ready <- struct{}{}
+	waitForClosedReadSignal(t, firstStarted)
+
+	queuedCtx, cancelQueued := context.WithCancel(t.Context())
+	defer cancelQueued()
+	var cancelledReads atomic.Int64
+	queued := cohort.join(queuedCtx, "key", func(context.Context, string) (int, error) {
+		cancelledReads.Add(1)
+		return 1, nil
+	})
+	queued.ready <- struct{}{}
+	cancelQueued()
+	if _, err := cohort.await(queuedCtx, "key", queued); !errors.Is(err, context.Canceled) {
+		t.Fatalf("queued cancellation returned %v", err)
+	}
+	waitForClosedReadSignal(t, queued.done)
+	if cancelledReads.Load() != 0 || first.ctx.Err() != nil {
+		t.Fatal("queued cancellation dispatched a read or cancelled its predecessor")
+	}
+
+	cancelFirst()
+	if _, err := cohort.await(firstCtx, "key", first); !errors.Is(err, context.Canceled) {
+		t.Fatalf("first caller cancellation returned %v", err)
+	}
+	waitForClosedReadSignal(t, firstCancelled)
+	ctx := t.Context()
+	lastStarted := make(chan struct{})
+	last := cohort.join(ctx, "key", func(context.Context, string) (int, error) {
+		close(lastStarted)
+		return 2, nil
+	})
+	last.ready <- struct{}{}
+	select {
+	case <-lastStarted:
+		t.Fatal("cancelling a read allowed premature dispatch of its successor")
+	case <-time.After(20 * time.Millisecond):
+	}
+	// Let the cancelled physical read finish before validating its successor.
+	releaseFirst <- struct{}{}
+	waitForClosedReadSignal(t, last.done)
+	if got, err := cohort.await(ctx, "key", last); err != nil || got != 2 {
+		t.Fatalf("replacement read got %d, %v", got, err)
+	}
+}
+
+func TestClosedReadCohortSerialCapacityUsesDirectReadForOverflow(t *testing.T) {
+	cohort := closedReadCohort[int, int]{serializePerKey: true, window: time.Hour}
+	ctx := t.Context()
+	firstStarted, releaseFirst := make(chan struct{}), make(chan struct{}, 1)
+	defer close(releaseFirst)
+	first := cohort.join(ctx, 7, func(context.Context, int) (int, error) {
+		close(firstStarted)
+		<-releaseFirst
+		return 10, nil
+	})
+	first.ready <- struct{}{}
+	waitForClosedReadSignal(t, firstStarted)
+	read := func(context.Context, int) (int, error) { return 11, nil }
+	queued := cohort.join(ctx, 7, read)
+	for range closedReadSerialMaxRecipients - 1 {
+		if joined := cohort.join(ctx, 7, read); joined != queued {
+			t.Fatal("serial read rejected a caller below its recipient limit")
+		}
+	}
+	got, err := cohort.Do(ctx, 7, func(readCtx context.Context, key int) (int, error) {
+		if ctx != readCtx || key != 7 {
+			t.Fatal("overflow read lost the caller context or key")
+		}
+		return 12, nil
+	})
+	if err != nil || got != 12 {
+		t.Fatalf("overflow caller got %d, %v", got, err)
+	}
+	releaseFirst <- struct{}{}
+	if got, err := cohort.await(ctx, 7, queued); err != nil || got != 11 {
+		t.Fatalf("full serial cohort got %d, %v", got, err)
+	}
+}
+
 func TestFixedAdmissionRunnerReadAttributesWaitToCaller(t *testing.T) {
 	read := fixedAdmissionRunnerReadTiming{started: time.Now().Add(-20 * time.Millisecond), cql: 5 * time.Millisecond}
 	ctx := t.Context()

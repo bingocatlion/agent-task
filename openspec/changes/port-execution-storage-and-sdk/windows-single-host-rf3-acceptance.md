@@ -26,7 +26,9 @@
 - 使用 `scripts/normalize-mantis-windows-rf3-capacity.py` 收集四轮的容量、结算和独立预热原件。旧 MongoDB 归档可核对 400 个正式 Run 与 24 个预热 Run，留下两轮候选仍超门槛的实测记录。
 - 根据 [Windows RF3 故障恢复证据](windows-rf3-recovery-evidence.md) 收集三个成员各阶段的真实快照。两库旧归档分别核对了 400 个原 Run 和 1 个恢复探针的原生结算。最终候选仍须采集本轮的容量、恢复、授权撤销与资源删除回执。
 
-- 三个数据库容器与执行容器结束后，运行 `scripts/cleanup-mantis-windows-rf3-docker.ps1` 生成清理审计。脚本将本轮的容量、恢复、Runner 正常退出与撤权证据绑定到原 Docker 标识。应用审计计划时按精确标识删除，并复查资源已不存在。归属无法证实的挂载单列，仍需处理后才能关闭清理验收。脚本尚待在 Windows 上实际运行。
+- 三个数据库容器与执行容器结束后，运行 `scripts/cleanup-mantis-windows-rf3-docker.ps1` 生成清理审计。脚本将本轮的容量、恢复、Runner 正常退出与撤权证据绑定到原 Docker 标识。应用审计计划时按精确标识删除，并复查资源已不存在。归属无法证实的挂载单列，仍需处理后才能关闭清理验收。Windows PowerShell 5.1 已检查该脚本的语法。按计划删除后的现场回执仍待采集。详见 [拓扑与清理证据](windows-rf3-closure-evidence.md)。
+
+新建正式 MongoDB 夹具时，将未使用的 `/data/configdb` 挂载为 tmpfs。三个成员的 `/data/db` 继续使用独立命名卷。Windows 上使用固定 MongoDB 镜像的独立容器实测确认了 tmpfs 挂载、零匿名卷和该容器删除。
 
 ## 当前实测回执
 
@@ -137,5 +139,11 @@ MongoDB `77c34afc` 在现有快照事务中用一次索引聚合读取 Runner �
 `77c34afc` 的 40 项 Windows 短测中，新派发服务端 p95/p99 为 203.057/204.301 ms。重放为 39.814/40.462 ms。准入等待 p95 为 80.917 ms，事务 p95 为 48.947 ms。40 项由真实 Runner 结算，Runner 正常退出并撤销凭证。
 
 本轮未观察到索引合并查询带来的端到端容量收益。MongoDB 继续以实测最快的 `ca5a9734` 为短测基线。单轮样本中准入排队和事务耗时也出现变化，暂时无法单独归因。
+
+MongoDB `b2eebb15` 仅在支持跨集合批写时将兼容请求组上限设为 16。原有 2.5 ms 收集窗口保留。宽组无法批写时，事务在提交前退出，同一队列顺序分段处理。真实 MongoDB 29 项测试及子场景通过，包含 16 项提交和超额后按两组回退。 [真库回归](https://github.com/bingocatlion/agent-task/actions/runs/52809745984) · [Linux 制品构建](https://github.com/bingocatlion/agent-task/actions/runs/52809962816)
+
+该候选在 Windows 完成并发 20、40 项短测。新派发 p95/p99 为 150.014/162.168 ms，重放为 39.035/42.469 ms。准入等待 p95 为 53.535 ms，事务 p95 为 49.274 ms。两组各 16 项共享批次耗时。新派发 p95 低于先前的 165.991 ms，p50 升至 135.670 ms。40 项由真实 Runner 结算，Runner 正常退出并撤销凭证。
+
+ScyllaDB `85c9b94b` 将普通固定 Runner 的首次权威读取与工作流准备重叠。Runner 权限复核和每批十条语句上限保留。真实 ScyllaDB 权限及 HTTP 专项已通过，Linux 制品已独立核对。 [真库回归与构建](https://github.com/bingocatlion/agent-task/actions/runs/52810625688)
 
 两库的同键重放短测均达标，新派发短测仍超过各自门槛。完整四轮容量、故障恢复和精确归属清理仍待最终候选通过。

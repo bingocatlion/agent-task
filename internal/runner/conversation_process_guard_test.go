@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -111,19 +110,19 @@ func TestConversationProcessPreparesNativeRootUnderWorkspaceRoot(t *testing.T) {
 }
 
 func TestLockConversationWorkspace(t *testing.T) {
-	var gate sync.RWMutex
-	if err := lockConversationWorkspace(context.Background(), &gate); err != nil {
+	gate := newWorkspaceGate()
+	if err := lockConversationWorkspace(context.Background(), gate); err != nil {
 		t.Fatalf("free gate: %v", err)
 	}
 	gate.Unlock()
 
-	// A gate released shortly after the first attempt is acquired by polling.
+	// A gate released shortly after the first attempt wakes the waiter.
 	gate.RLock()
 	go func() {
 		time.Sleep(60 * time.Millisecond)
 		gate.RUnlock()
 	}()
-	if err := lockConversationWorkspace(context.Background(), &gate); err != nil {
+	if err := lockConversationWorkspace(context.Background(), gate); err != nil {
 		t.Fatalf("gate released while waiting: %v", err)
 	}
 	gate.Unlock()
@@ -131,7 +130,7 @@ func TestLockConversationWorkspace(t *testing.T) {
 	// A held gate reports busy after the deadline, never blocks forever.
 	gate.RLock()
 	started := time.Now()
-	err := lockConversationWorkspace(context.Background(), &gate)
+	err := lockConversationWorkspace(context.Background(), gate)
 	if !isWorkspaceBusyError(err) {
 		t.Fatalf("held gate err = %v, want workspace busy", err)
 	}
@@ -142,12 +141,12 @@ func TestLockConversationWorkspace(t *testing.T) {
 	// A cancelled context stops waiting immediately without taking the gate.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := lockConversationWorkspace(ctx, &gate); !errors.Is(err, context.Canceled) {
+	if err := lockConversationWorkspace(ctx, gate); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled ctx err = %v", err)
 	}
 	ctx, cancel = context.WithTimeout(context.Background(), 80*time.Millisecond)
 	defer cancel()
-	if err := lockConversationWorkspace(ctx, &gate); !errors.Is(err, context.DeadlineExceeded) {
+	if err := lockConversationWorkspace(ctx, gate); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expiring ctx err = %v", err)
 	}
 	gate.RUnlock()

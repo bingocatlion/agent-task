@@ -34,7 +34,7 @@ func TestCleanupRunWaitsForReaderAndReleasesGateBeforeReceipt(t *testing.T) {
 	}
 	started, renewed := make(chan struct{}, 1), make(chan struct{}, 1)
 	finished := make(chan completion, 1)
-	var localGate atomic.Pointer[sync.RWMutex]
+	var localGate atomic.Pointer[workspaceGate]
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch filepath.Base(req.URL.Path) {

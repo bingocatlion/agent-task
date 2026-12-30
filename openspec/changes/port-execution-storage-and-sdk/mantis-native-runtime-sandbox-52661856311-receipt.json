@@ -1,0 +1,68 @@
+{
+  "source_commit": "08453c855c3cbfec2699cdabb75d06494acd70a1",
+  "run": 52661856311,
+  "evidence": {
+    "linux": {
+      "source_commit": "08453c855c3cbfec2699cdabb75d06494acd70a1",
+      "wrapper_commit": "76aea72c06d54f7fa0182d0b2baebb2a7d20ab0e",
+      "run": 52661856311,
+      "job": 162971892357,
+      "artifact": 18204410911,
+      "artifact_digest": "sha256:885be4879d167a81d1c0a471e035c69066c9bc76c67d1944672492ac73dc095a",
+      "platform": "linux",
+      "architecture": "amd64",
+      "native_sandbox": "bubblewrap",
+      "tests": [
+        "TestBwrapProvidesWritableRuntimeInfrastructure",
+        "TestConversationProcessBidirectionalAndRootFence",
+        "TestConversationProcessCancelUnblocksUnreadInput",
+        "TestLightweightSandboxSmoke"
+      ],
+      "fixture_only_no_external_provider": true,
+      "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52661856311/job/162971892357"
+    },
+    "darwin": {
+      "source_commit": "08453c855c3cbfec2699cdabb75d06494acd70a1",
+      "wrapper_commit": "76aea72c06d54f7fa0182d0b2baebb2a7d20ab0e",
+      "run": 52661856311,
+      "job": 162971892759,
+      "artifact": 18203821917,
+      "artifact_digest": "sha256:64afaf2b9e4251b49dee702a71046e8a85d4a2cd035dfac72d3e012e79248a98",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "native_sandbox": "seatbelt",
+      "tests": [
+        "TestConfigureProcessConversationSandboxAllowsSeatbeltAndBwrap",
+        "TestConversationProcessSeatbeltExecution",
+        "TestConversationProcessSeatbeltMapsWsInStdinToRunWorkspace",
+        "TestCreateSeatbeltAndBwrapKeepErrorText",
+        "TestLightweightSandboxSmoke",
+        "TestProcessSandboxKeepsHostHome",
+        "TestSeatbeltHidesRepositoryCache",
+        "TestSeatbeltProfileConversationHomeAndGuardOrder",
+        "TestSeatbeltProfileDeniesHostWrites"
+      ],
+      "fixture_only_no_external_provider": true,
+      "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52661856311/job/162971892759"
+    }
+  },
+  "verified_behaviors": [
+    "在真实宿主沙箱中运行脚本，限制宿主文件写入。",
+    "在 macOS 原生 Seatbelt 中复查会话工作区映射、受保护文件与仓库缓存。",
+    "在 Linux Bubblewrap 中复查会话输入取消和根目录访问边界。"
+  ],
+  "additional_unchanged_statements_after_scope_deduplication": 3,
+  "diagnostic": {
+    "formal_baseline": "017ce65f5f0840dfcccac36821c71cad853484ac",
+    "inspected_candidate": "08453c855c3cbfec2699cdabb75d06494acd70a1",
+    "known_current_statements": 172460,
+    "matched_old_formal_hits": 145539,
+    "matched_new_core_hits": 484,
+    "all_scoped_hits_absent_from_old_formal": 580,
+    "projection_if_same_compatible_old_hits_recur": 146119,
+    "percent_if_recur": 84.7263,
+    "additional_statements_if_recur": 128,
+    "formal_gate_measured": false,
+    "source_compatible_static_projection_only": true
+  }
+}

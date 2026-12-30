@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"maps"
 	"path/filepath"
 	"strings"
@@ -215,5 +216,53 @@ func TestReplayReusableNodes(t *testing.T) {
 	}
 	if got := replayReusableNodes(wf, source, map[string]bool{"review": true}, false); len(got) != 1 {
 		t.Fatalf("without repositories the workspace patch is restored from artifacts: %v", got)
+	}
+}
+
+func TestRejectedEvolutionReplayReleasesAcquiredLease(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	e := New(store, runtime.NewManager(t.TempDir()))
+	e.ConfigureExecution("replay-owner", "replay-host", time.Minute, true)
+	role := domain.AgentDefinition{ID: "replay-lease-role", Name: "Replay role", ProjectID: "welcome", ExecutorID: "mock"}
+	node := domain.WorkflowNode{ID: "work", Name: "Work", Type: "agent", AgentID: role.ID, ExecutorID: "mock"}
+	workflow := domain.WorkflowDefinition{ID: "replay-lease-workflow", Name: "Replay workflow", ProjectID: "welcome",
+		SandboxProfileID: repo.TestNativeSandboxID, Nodes: []domain.WorkflowNode{node}}
+	if err := store.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutWorkflow(workflow); err != nil {
+		t.Fatal(err)
+	}
+	// Older replay checkpoints did not store a sealed role catalog. The
+	// worker must recheck the current catalog before resuming them.
+	run := domain.Run{ID: "replay-lease-run", WorkflowID: workflow.ID, WorkflowSnapshot: workflow, Status: "running",
+		ExecutionContext: domain.TelemetryContext{ProjectID: workflow.ProjectID, Purpose: domain.RunPurposeEvolutionReplay},
+		Nodes:            map[string]*domain.NodeRun{node.ID: {NodeID: node.ID, Status: "pending"}}}
+	if err := e.ValidateEvolutionReplay(run); err != nil {
+		t.Fatalf("initial replay was not eligible: %v", err)
+	}
+	if err := store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	owned, err := e.acquireLease(run)
+	if err != nil || !e.ownsRun(owned) {
+		t.Fatalf("worker could not acquire replay: %+v, %v", owned, err)
+	}
+	role.Hooks = []domain.AgentHook{{ID: "late-hook", Name: "Late hook", Event: "Stop", Language: "shell", Script: "exit 0"}}
+	if err := store.PutAgent(role); err != nil {
+		t.Fatal(err)
+	}
+	e.execute(context.Background(), run.ID)
+	settled, ok := store.RunState(run.ID)
+	if !ok || settled.Status != "failed" || settled.Generation != owned.Generation ||
+		settled.Nodes[node.ID] == nil || settled.Nodes[node.ID].Attempt != 0 {
+		t.Fatalf("unsafe replay must fail before the first node attempt: %+v", settled)
+	}
+	if settled.OwnerInstanceID != "" || !settled.LeaseUntil.IsZero() {
+		t.Fatalf("validation failure retained replay lease: owner=%q until=%s", settled.OwnerInstanceID, settled.LeaseUntil)
 	}
 }

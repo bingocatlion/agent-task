@@ -3,7 +3,9 @@ package httpapi
 import (
 	"net/http"
 	"testing"
+	"time"
 
+	"agentflow/internal/accountstore"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 
@@ -156,4 +158,80 @@ func TestEvolutionFindingRunsUsesSelectedStorage(t *testing.T) {
 	}
 	must(selected.DB.Exec("ALTER TABLE runs RENAME TO temporarily_unavailable_runs").Error)
 	requestJSONAuthed[map[string]string](t, router, env.user, http.MethodGet, path, nil, http.StatusServiceUnavailable)
+}
+
+func TestSelectedEvolutionFindingMutationsRequireBothStoreAuthorities(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "")
+	env := newEvoTestEnv(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	user := env.user
+	const projectID = "evo-p"
+	must(selected.PutUser(domain.User{ID: user.ID, StaffID: user.StaffID, LoginName: user.LoginName}))
+	project := domain.Project{ID: projectID, Name: "Evolution", OwnerID: user.ID}
+	must(env.store.PutProject(project))
+	must(selected.PutProject(project))
+	finding := domain.EvoFinding{ID: "selected-write-finding", ProjectID: projectID, AssetKind: domain.EvoAssetAgent,
+		AssetID: env.agent.ID, Status: domain.EvoFindingOpen, SelectedSOPDetection: true}
+	must(env.store.PutEvoFinding(finding))
+
+	routes := func(stores ExecutionHTTPStorage) *gin.Engine {
+		d := &deps{repo: env.store, fixedExecution: true}
+		stores.configure(d)
+		g := gin.New()
+		registerEvolutionRoutes(g, newEvolutionHandlers(d))
+		return g
+	}
+	stores := ExecutionHTTPStorage{Projects: selected.ProjectsRepo, Runs: selected.RunsRepo, Accounts: selected.UsersRepo}
+	g := routes(stores)
+	path := "/api/evolution/findings/" + finding.ID
+	snooze := map[string]int{"days": 90}
+	dismiss := map[string]string{"reason": "reviewed against the original evidence"}
+	requestJSONAuthed[map[string]any](t, routes(ExecutionHTTPStorage{}), user, http.MethodPost,
+		path+"/snooze", snooze, http.StatusServiceUnavailable)
+	withoutEvaluation := stores
+	withoutEvaluation.Accounts = struct{ accountstore.Store }{selected.UsersRepo}
+	requestJSONAuthed[map[string]any](t, routes(withoutEvaluation), user, http.MethodPost,
+		path+"/dismiss", dismiss, http.StatusServiceUnavailable)
+
+	viewer := project
+	viewer.OwnerID = user.ID + 1000
+	viewer.Members = []domain.ProjectMember{{UserID: user.ID, Role: domain.ProjectRoleViewer}}
+	must(selected.PutProject(viewer))
+	requestJSONAuthed[map[string]any](t, g, user, http.MethodPost, path+"/snooze", snooze, http.StatusForbidden)
+	must(selected.PutProject(project))
+	must(env.store.PutProject(viewer))
+	requestJSONAuthed[map[string]any](t, g, user, http.MethodPost, path+"/dismiss", dismiss, http.StatusForbidden)
+	must(env.store.PutProject(project))
+	stored, ok := env.store.EvoFinding(finding.ID)
+	if !ok || stored.Status != domain.EvoFindingOpen || !stored.SnoozedUntil.IsZero() || stored.CloseNote != "" {
+		t.Fatalf("denied mutations changed the finding: %+v", stored)
+	}
+
+	before := time.Now().UTC()
+	snoozed := requestJSONAuthed[domain.EvoFinding](t, g, user, http.MethodPost, path+"/snooze", snooze, http.StatusOK)
+	if snoozed.Status != domain.EvoFindingOpen || snoozed.SnoozedUntil.Before(before.AddDate(0, 0, 30)) ||
+		snoozed.SnoozedUntil.After(time.Now().UTC().AddDate(0, 0, 30)) {
+		t.Fatalf("authorized snooze did not cap the window at 30 days: %+v", snoozed)
+	}
+	woken := requestJSONAuthed[domain.EvoFinding](t, g, user, http.MethodPost, path+"/snooze",
+		map[string]int{"days": 0}, http.StatusOK)
+	if !woken.SnoozedUntil.IsZero() || woken.Status != domain.EvoFindingOpen {
+		t.Fatalf("waking the finding did not return it to the queue: %+v", woken)
+	}
+	closed := requestJSONAuthed[domain.EvoFinding](t, g, user, http.MethodPost, path+"/dismiss", dismiss, http.StatusOK)
+	if closed.Status != domain.EvoFindingDismissed || closed.CloseNote != dismiss["reason"] {
+		t.Fatalf("authorized dismissal was not recorded: %+v", closed)
+	}
+	requestJSONAuthed[map[string]any](t, g, user, http.MethodPost, path+"/snooze", snooze, http.StatusConflict)
 }

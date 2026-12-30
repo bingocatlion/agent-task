@@ -32,20 +32,21 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		e.clearRunning(runID)
 		return
 	}
-	if err := e.validateFixedRunnerWorkflow(wf, r.RepositoryContexts(), r.ExecutionContext); err != nil {
-		e.finishAt(runID, r.Generation, "failed", err.Error())
-		_ = e.runLifecycle.ReleaseRunLease(runID, e.instanceID, r.Generation)
+	generation := r.Generation
+	defer func() {
+		_ = e.runLifecycle.ReleaseRunLease(runID, e.instanceID, generation)
 		e.clearRunning(runID)
+	}()
+	if err := e.validateFixedRunnerWorkflow(wf, r.RepositoryContexts(), r.ExecutionContext); err != nil {
+		e.finishAt(runID, generation, "failed", err.Error())
 		return
 	}
 	if r.ExecutionContext.IsEvolutionReplay() {
 		if err := e.validateEvolutionReplayDefinition(ctx, wf, r.RepositoryContexts(), r.ExecutionContext); err != nil {
-			e.finishAt(runID, r.Generation, "failed", err.Error())
-			e.clearRunning(runID)
+			e.finishAt(runID, generation, "failed", err.Error())
 			return
 		}
 	}
-	generation := r.Generation
 	ctx, cancel := context.WithCancel(ctx)
 	heartbeatDone := make(chan struct{})
 	go func() {
@@ -98,10 +99,6 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		cancel()
 		nodesWG.Wait()
 		<-heartbeatDone
-		_ = e.runLifecycle.ReleaseRunLease(runID, e.instanceID, generation)
-		e.mu.Lock()
-		delete(e.running, runID)
-		e.mu.Unlock()
 	}()
 	for {
 		select {

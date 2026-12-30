@@ -443,6 +443,9 @@ func (h *runsHandlers) runs(c *gin.Context) {
 				ctx = runstore.WithDispatchTiming(ctx, func(stage string, elapsed time.Duration) {
 					timing.addStage("execution_dispatch_"+stage, elapsed)
 				})
+				if c.GetHeader(executionDispatchTimingHeader) == "1" {
+					ctx = runstore.WithDispatchTimingDetails(ctx)
+				}
 			}
 			v, err = h.engine.StartDispatchedRun(ctx, req.WorkflowID, req.Input, repositories, executionContext, dispatch)
 			if timing != nil {

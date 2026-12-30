@@ -4,10 +4,16 @@ package mongodb
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"agentflow/internal/runstore"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/event"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
 func TestMongoExecutionDispatchTimingAggregatesAbandonedAttempts(t *testing.T) {
@@ -46,5 +52,86 @@ func TestMongoExecutionDispatchTimingAggregatesAbandonedAttempts(t *testing.T) {
 				t.Fatalf("the two abandoned attempts and backoffs did not produce one retry duration: %v", spans)
 			}
 		})
+	}
+}
+
+func TestMongoFixedDispatchRetryTimingAttributesRunnerWriteConflict(t *testing.T) {
+	var pause atomic.Bool
+	atRunnerFence, resume := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
+	monitor := &event.CommandMonitor{Started: func(ctx context.Context, cmd *event.CommandStartedEvent) {
+		if cmd.CommandName != "findAndModify" || cmd.Command.Lookup("findAndModify").StringValue() != runnerRegistryEntries ||
+			!pause.CompareAndSwap(true, false) {
+			return
+		}
+		close(atRunnerFence)
+		select {
+		case <-resume:
+		case <-ctx.Done():
+		}
+	}}
+	f := newMongoFixedTargetFixture(t, monitor)
+	const project, runner = "timed-retry-project", "timed-retry-runner"
+	const owner int64 = 30
+	f.project(t, project, owner)
+	f.runner(t, runner, owner, 2)
+	f.share(t, runner, owner, project)
+	peer, err := OpenRunnersRepo(f.ctx, f.runs.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := []*fixedDispatchRequest{
+		testFixedDispatchRequest(f.ctx, project, "quiet", "quiet", runner, owner),
+		testFixedDispatchRequest(runstore.WithDispatchTimingDetails(f.ctx), project, "detailed", "detailed", runner, owner),
+	}
+	pause.Store(true)
+	go f.runs.executeFixedDispatchGroup(runstore.RunnerAdmissionBucketKey(runner), group)
+	waitForFixedDispatchResult(t, atRunnerFence)
+	// The group already established its snapshot. A committed heartbeat
+	// makes the pending Runner fence write conflict on that snapshot.
+	now := time.Now().UTC()
+	if err := peer.RunnerHeartbeat(runner, nil, "", false, now, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	for _, request := range group {
+		outcome := waitForFixedDispatchResult(t, request.done)
+		if outcome.err != nil || !outcome.result.created || outcome.result.run.ID != request.run.ID {
+			t.Fatalf("retry did not create the original run: id=%q created=%t err=%v", outcome.result.run.ID, outcome.result.created, outcome.err)
+		}
+		spans := make(map[string]time.Duration)
+		detailed := runstore.DispatchTimingDetails(request.ctx)
+		outcome.publishTimings(func(stage string, elapsed time.Duration) { spans[stage] = elapsed }, detailed)
+		conflict := spans["mongo_write_conflict_runner"]
+		if outcome.retry <= 0 || detailed && conflict != outcome.retry || !detailed && conflict != 0 {
+			t.Fatalf("unexpected attribution for detailed=%t: retry=%s spans=%v", detailed, outcome.retry, spans)
+		}
+		if spans["mongo_write_conflict_bucket"] > 0 || spans["mongo_retry_runner"] > 0 {
+			t.Fatalf("Runner write conflict was misattributed: %v", spans)
+		}
+	}
+	requireCount(t, f.ctx, f.runs.db.Collection(dispatchCommands), bson.D{}, 2)
+}
+
+func TestMongoDispatchRetryDetailSeparatesNativeConflictFromOtherRetries(t *testing.T) {
+	timing := &dispatchRetryTimings{}
+	ctx := context.WithValue(t.Context(), dispatchRetryTimingsKey{}, timing)
+	first := &mongo.CommandError{Code: 112, Labels: []string{"TransientTransactionError"}}
+	if got := dispatchOperationError(ctx, dispatchRetryCommit, first); got != first {
+		t.Fatal("diagnostics changed the returned error")
+	}
+	timing.identifyConflict(first)
+	timing.recordAbandonedAttempt(3 * time.Millisecond)
+	timing.identifyConflict(errWriteRace)
+	timing.recordAbandonedAttempt(2 * time.Millisecond)
+	dispatchOperationError(ctx, dispatchRetryInsert, errWriteRace)
+	timing.identifyConflict(errWriteRace)
+	timing.recordAbandonedAttempt(4 * time.Millisecond)
+	spans := make(map[string]time.Duration)
+	timing.publish(func(stage string, elapsed time.Duration) { spans[stage] = elapsed })
+	if len(spans) != 3 || spans["mongo_write_conflict_commit"] != 3*time.Millisecond ||
+		spans["mongo_retry_other"] != 2*time.Millisecond || spans["mongo_retry_insert"] != 4*time.Millisecond {
+		t.Fatalf("wrong retry attribution: %v", spans)
 	}
 }

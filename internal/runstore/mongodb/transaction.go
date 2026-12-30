@@ -60,9 +60,13 @@ func transactionWithWriteConcern[T any](ctx context.Context, client *mongo.Clien
 			if err == nil {
 				return result, nil
 			}
+			dispatchOperationError(ctx, dispatchRetryCommit, err)
 		}
 		if !mongoErrorLabel(err, "TransientTransactionError") && !errors.Is(err, errWriteRace) {
 			return zero, err
+		}
+		if timing := dispatchRetryTiming(ctx); timing != nil {
+			timing.identifyConflict(err)
 		}
 		if err := waitForRetry(ctx, &backoff); err != nil {
 			return zero, err
@@ -72,13 +76,21 @@ func transactionWithWriteConcern[T any](ctx context.Context, client *mongo.Clien
 
 func commit(ctx context.Context, session *mongo.Session) error {
 	backoff := 2 * time.Millisecond
+	timing := dispatchRetryTiming(ctx)
 	for {
+		var started time.Time
+		if timing != nil {
+			started = time.Now()
+		}
 		err := session.CommitTransaction(ctx)
 		if !mongoErrorLabel(err, "UnknownTransactionCommitResult") {
 			return err
 		}
 		if err := waitForRetry(ctx, &backoff); err != nil {
 			return err
+		}
+		if timing != nil {
+			timing.commitRetry += time.Since(started)
 		}
 	}
 }

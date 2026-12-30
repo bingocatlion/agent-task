@@ -159,8 +159,12 @@ func TestEvolutionInitialProposalFencesProviderReturn(t *testing.T) {
 				calls++
 				switch name {
 				case "member revoked":
-					project.Members[0].Role = domain.ProjectRoleViewer
-					must(selected.PutProject(project))
+					current, found := selected.Project(projectID)
+					if !found {
+						t.Fatal("selected project is missing")
+					}
+					current.Members[0].Role = domain.ProjectRoleViewer
+					must(selected.PutProject(current))
 				case "workflow removed":
 					must(selected.DeleteWorkflow(env.wf.ID))
 				default:

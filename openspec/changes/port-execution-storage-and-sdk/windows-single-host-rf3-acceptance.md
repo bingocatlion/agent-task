@@ -1,0 +1,92 @@
+# Windows 单机三容器 RF3 正式验收
+
+本轮以一台 Windows 主机上的 Docker Desktop Linux 引擎作为正式验收环境。MongoDB 和 ScyllaDB 各运行三个独立数据库容器，共用同一台宿主机。报告记录 Docker 主机身份、容器 ID、数据库成员身份和副本集或机架。三个容器的独立故障验证范围包括进程退出、选主和多数派失效。此前物理三机回执继续作为对应提交及环境的历史记录。
+
+## 发布候选与试验环境
+
+- 第一轮诊断使用 `132acc88384ae955fa3d97c80ad86c0e5043e96d`。正式验收以最终发布提交及其对应制品为准。该次 Platform 作业 `52684668499` 的 Go 覆盖率为 146,276 / 172,473。采用构建作业 `52684668309` 生成的 Linux amd64 Execution 和 Runner，校验 Git 源码树、压缩包和两个二进制的摘要。A/B 对照沿用已登记的控制制品。
+- 先经授权的 SSH 连接验证 Windows、OpenSSH 和 Docker Server。记录 Linux 引擎、amd64、CPU、内存、可用磁盘、镜像版本与摘要。每个数据库使用独立的 Docker 网络及三个独立卷。容器、卷、网络携带当前验收标识。数据库端口保留在测试网络内。
+- 保持认证 TLS，核对 MongoDB 的副本集与多数派日志设置和 ScyllaDB 的三机架 RF3。Execution、Worker、真实 Runner 和压测客户端运行在 Linux 环境中。压测与故障切换使用可持续观察的 Docker 进程，SSH 断开后接回原试验。
+
+## 两库共用的验收门槛
+
+- 每库按 A/B/B/A 跑四轮，每轮 100 次独立新派发，并发 20。真实 Runner 按原派发键及 Run ID 结算 400 项，另记 24 项预热。每轮保留原始服务端和客户端耗时，同键重放单列。MongoDB 候选两轮新派发与重放的服务端 p95 严格低于 100 ms。ScyllaDB 候选两轮的服务端 p95 严格低于 150 ms，p99 严格低于 200 ms。
+- 停一个容器后验证健康成员和选主，查询原 400 个 Run、派发键与尚不存在的恢复探针。停第二个容器后验证四类请求均在相应期限内被拒绝，逐项核对 HTTP 503 和业务错误码。MongoDB 的多数派观察时限为 45 秒，ScyllaDB 为 8 秒。
+- 启动原容器及卷后核对成员身份。使用同一恢复 Writer 和真实 Runner，验证原 400 个 Run、原派发键及唯一恢复探针，核对 401 项结算。撤销 Runner 凭证，并核对只清理本轮创建的容器、卷、网络及配置文件。
+- 将正式 Platform、两库原始样本、容器拓扑、制品摘要和清理证据绑定同一发布提交。同步 OpenSpec 与 HTML 回执。全部门槛通过后快进 `man/main`，再核对远端 SHA。发布提交和运行时制品变化时重新进行受影响的验收。
+
+## 预热原始证据
+
+每个数据库的正式 `evidence/` 目录保留驱动产生的 `round-N-warm.capacity.json` 与 `round-N-warm.settlement.json`，每轮两份。归一化回执为两份原始字节分别登记 `warmup_capacity_sha256`、`warmup_settlement_sha256`。验证器检查同轮项目、工作流、原生 Runner、批次和拓扑，逐轮核对 6 项创建与原生结算。24 项预热使用独立派发键和 Run ID，不计入 400 项延迟或 401 项故障恢复。
+
+## 当前实测回执
+
+MongoDB 使用 Docker Desktop 的 NVMe 数据盘和三个独立命名卷。认证 TLS 副本集、原发布制品和真实 Runner 已核对。四轮 A/B/B/A 完成 400 项独立派发和 24 项预热。表中的服务端 p95 来自请求处理耗时，客户端往返单独保留。
+
+| 轮次 | 新派发服务端 p95 | 重放服务端 p95 | 新派发准入等待 p95 | 新派发事务 p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 第一轮候选 | 285.294 ms | 33.040 ms | 189.476 ms | 47.057 ms |
+| 第二轮候选 | 326.821 ms | 41.356 ms | 242.776 ms | 58.291 ms |
+
+MongoDB 新派发容量门槛未通过。两轮候选都有约九成请求进入同一固定 Runner 的分组派发通道。服务端准入等待是当前样本中的主要耗时。对照两轮的新派发服务端 p95 为 277.099 ms 和 293.432 ms。
+
+MongoDB 首次故障恢复流程停止在单成员失效后的状态查询。SSH 恢复后通过 Docker Engine 核对，原运行容器及另外两个 MongoDB 成员在同一时刻以 255 退出，未标为内存耗尽。原 Writer 和 Runner 已终止。降级读取、失去多数派、恢复和清理仍无通过回执。
+
+MongoDB 修订候选 `2a5ddfab319d56a8227ececdccaa0a36d7353ddc` 在同一多数派事务中按集合合并全新派发组的写入。三请求组的四类插入命令由 12 次降至 4 次。回归校验逐请求授权、FIFO 名额、提交前无回执、同键跨客户端重放及事务失败语义。MongoDB 8.0.32 专项 5 项全过，无跳过，夹具清理成功。已独立校验 Linux amd64 归档、二进制摘要和未插桩构建信息。同提交 Platform 105 项全部通过，独立重算语句覆盖率为 84.8158%（146,331 / 172,528）。候选制品已在 Windows H 盘核对，四轮复测结果见下文。 [真库回归](https://github.com/bingocatlion/agent-task/actions/runs/52719024574) · [Linux amd64 制品](https://github.com/bingocatlion/agent-task/actions/runs/52719314662) · [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52720858645)
+
+ScyllaDB 固定镜像已在 Windows H 盘独立校验并加载。首次启动时三个容器各自成为单节点环。已保留首次启动日志和卷，为三个容器显式配置同一个 seed，并用新命名卷依次启动。已核对同一个环上的三个成员、三个机架和三个命名卷，认证 TLS 与持久 RF3 已通过。首轮诊断已完成四轮容量和故障恢复。最终同提交发布验收仍开放。 [ScyllaDB Docker 配置](https://docs.scylladb.com/manual/stable/operating-scylla/procedures/tips/best-practices-scylla-on-docker.html)
+
+ScyllaDB 第一轮候选的 100 次新派发中，服务端 p95 为 603.615 ms，p99 为 616.475 ms，均超过门槛。客户端往返 p95 为 613.981 ms。同键重放的服务端 p95 为 98.006 ms，p99 为 111.074 ms。样本中的主要耗时包括 Runner 授权的两次 LOCAL_SERIAL 读取、固定 Runner 准入等待和工作流读取。
+
+该轮在已独立验证的 Windows RF3 夹具上实际运行，原始压测文件沿用了旧物理机拓扑标签。保留原始文件及摘要作为诊断证据，后续同提交正式复测使用 Windows 拓扑标签。
+
+ScyllaDB 四轮诊断共核对 400 项正式派发与 24 项预热。两轮候选的新派发服务端 p95 分别为 603.615 和 658.210 ms，p99 分别为 616.475 和 678.454 ms。两轮对照的新派发 p95 分别为 709.293 和 698.175 ms。
+
+同一 Writer 和 Runner 在副本可用数依次为 3、2、1、3 的情况下通过故障恢复。单副本失效后仍可按 ID 和派发键读取 400 项原任务，失去多数派时四类请求均返回结构化 503，最长客户端往返为 64.920 ms。恢复后按原标识核对 400 项任务及唯一恢复探针，共 401 项真实 Runner 结算。运行容器退出码为 143，Runner 退出与凭证撤销缺少回执，ScyllaDB 清理验收仍开放。测试容器和数据卷已保留以供核对。
+
+MongoDB 修订版 `2a5ddfab` 在并发 20 下完成四轮容量复测。两轮候选新派发服务端 p95 为 282.306 和 270.561 ms，同键重放分别为 33.755 和 36.134 ms。第一轮候选的准入等待 p95 为 202.192 ms，事务 p95 为 47.703 ms。100 ms 门槛仍未通过。
+
+MongoDB 单节点失效后选出新主节点，并核对全部 400 个原任务及派发键。失去多数派时，四类请求均按约定返回 503，最长客户端往返为 10,069.465 ms。恢复后原 Runner 和 Writer 完成 401 项核对，Runner 正常退出，凭证已撤销。测试容器已停止，卷仍保留。
+
+MongoDB 候选 `803f1173` 将同一固定 Runner 的兼容批次上限从 3 提到 8。每项仍使用独立的数据库时间和 Runner 授权围栏，整批以多数派事务提交。真实 MongoDB 七项回归通过，同提交未插桩 Linux amd64 制品已独立校验。先跑 40 项并发 20 的短测，再根据结果决定是否进入四轮正式验收。 [MongoDB 真实回归](https://github.com/bingocatlion/agent-task/actions/runs/52733403284) · [Linux amd64 制品](https://github.com/bingocatlion/agent-task/actions/runs/52733402940)
+
+ScyllaDB 的静态 CPU 试验已在同一 Windows H 盘启动。三个数据库容器各使用四个互不重叠的逻辑 CPU，执行服务与真实 Runner 使用另一组逻辑 CPU。一致性级别、认证和 RF3 门槛保持原样。20 项并发诊断与正式四轮验收分开记录。
+
+ScyllaDB 固定 CPU 的 20 项诊断已完成。新派发服务端 p95 为 591.813 ms，p99 为 615.482 ms。20 项均由真实 Runner 完成，Runner 正常退出并撤销凭证。固定 CPU 后仍未达到门槛。后续将对比不同并发下的串行一致性读取与应用排队耗时。
+
+MongoDB 八项批次诊断在并发 20 下完成 40 项新派发，服务端 p95 为 192.498 ms。准入等待 p95 为 100.524 ms，事务 p95 为 47.789 ms。批次变宽后，阶段数据仍显示显著的准入等待，100 ms 门槛未通过。40 项均由真实 Runner 结算，Runner 正常退出并撤销凭证。
+
+在 Windows H 盘的同一认证三副本上，关闭执行服务和 Runner，使用产品连接配置做了 1,200 次直接读取。单并发 p95 为 4.99 至 8.18 ms，并发 20 下同一分区的 p95 为 87.56 至 100.52 ms。Runner 权威行、工作流双头和普通头都出现并发尾延时。
+
+该诊断隔离了应用队列，读取仍使用 LOCAL_SERIAL。下一轮验证同键合并与新鲜读取排队，保留原一致性与授权检查。单次读取结果用于定位瓶颈，正式门槛继续按端到端派发衡量。
+
+候选 `803f1173` 的整仓 Platform 暴露一个 FIFO 回归用例依赖旧三项上限，非浏览器测试和 MongoDB 仓储分片均被拦住。同一次 CI 的 ScyllaDB rework 用例也失败，归因待核对。修订候选 `4c9c4aae` 已修正 FIFO 测试边界，并合并工作流索引快照读取。真实数据库和整仓 CI 复验已触发。
+
+MongoDB 候选 `4c9c4aae` 的 9 项真实数据库回归全过，包含不同项目的 FIFO、一次索引查询及通用头墓碑优先。Windows H 盘的精确制品在并发 20 下完成 40 项诊断，四类操作均读回原 Run 与派发键。新派发服务端 p95 为 228.523 ms，重放为 34.563 ms。
+
+与上一轮诊断相比，HTTP 准备 p95 由 48.806 降至 40.098 ms，准入等待为 121.631 ms，事务为 66.575 ms，11 项记录到事务重试。100 ms 门槛仍未通过。原生 Runner 结算 40 项，正常退出且凭证已撤销。下一轮从事务冲突和共享写入定位准入队列。 [真实 MongoDB 回归](https://github.com/bingocatlion/agent-task/actions/runs/52742375762) · [Linux amd64 制品](https://github.com/bingocatlion/agent-task/actions/runs/52742375606)
+
+ScyllaDB 候选 `b2753836` 在 Runner 和工作流当前头读取上限制同键物理请求的重叠，后续批次仍发起新的 LOCAL_SERIAL 查询，其他键可并发。已提交候选并发测试和精确 Linux amd64 制品工作流。当前没有该候选的真实容量结果。 [候选验证分支](https://github.com/bingocatlion/agent-task/actions?query=branch%3Acodex%2Fmantis-integrated-rf3-b2753836-build)
+
+`b2753836` 的未插桩 Linux amd64 制品构建作业通过。首个并发测试作业在 Go 加载 `web/embed.go` 前缺少 `native-chat` 嵌入资源，用例本身尚未运行。修正 CI 后，同一产品提交的 Go 1.26.12 竞态测试已通过，精确 Linux amd64 制品的归档与二进制摘要已独立核对。 [制品构建](https://github.com/bingocatlion/agent-task/actions/runs/52745582945) · [修正后的并发测试](https://github.com/bingocatlion/agent-task/actions/runs/52746472673)
+
+
+MongoDB 候选 `7c0db802` 将无任务的 Runner 轮询改为主节点多数派读取，有候选任务时仍在新事务中复核撤权并按 FIFO 取得租约。13 项真实 MongoDB 回归已通过，包含空轮询、撤权竞态、独占 FIFO 和租约恢复。测试环境已清理，具体重试冲突仍待逐操作归因。 [真实 MongoDB 回归](https://github.com/bingocatlion/agent-task/actions/runs/52747707310)
+
+`4c9c4aae` 的 Platform 105 个作业全过。已从同次归档逐块复算 Go 语句覆盖率 84.8220%（146,346 / 172,533），通过 84.8% 门槛。MongoDB 在该提交的 Windows 短测仍超过容量门槛。 [Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/52742376567)
+
+`b2753836` 在 Windows NVMe 上使用认证 TLS、三个独立容器与命名卷，按上一短测的 CPU 分配完成并发 20 的原生诊断。新派发 p95 为 587.844 ms、p99 为 599.754 ms。重放 p95 为 169.513 ms、p99 为 170.011 ms。相比上一短测，工作流读取、Runner 权威读取和入队的尾延时下降，认证和项目账号校验的尾延时上升。新派发仍超标，重放也超过 p95 门槛。
+
+已逐项核对该轮 20 个 Run、派发键及原生结算。Runner 正常退出并撤销凭证，三个数据库容器已停止。该轮以定位瓶颈为目的，正式四轮容量、故障恢复和发布门禁仍开放。
+
+MongoDB `7c0db802` 的 Linux amd64 制品已核对精确提交、未插桩二进制与 Windows H 盘摘要。ScyllaDB 短测关闭后，MongoDB 启动隔离的 TLS RF3 夹具，按同样的并发 20、40 项流程复验。 [Linux amd64 构建](https://github.com/bingocatlion/agent-task/actions/runs/52748815856)
+
+MongoDB `7c0db802` 的 Windows 短测已完成。并发 20 下的 40 项新派发服务端 p95 从上一轮的 228.523 ms 降至 178.356 ms，重放 p95 为 31.654 ms。事务 p95 为 40.532 ms，准入排队 p95 为 87.732 ms，本轮没有记录到事务重试。40 项原 Run 和派发键一致，由真实 Runner 结算。Runner 正常退出，凭证已撤销，三个夹具容器已停止。
+
+100 ms 门槛未通过。逐条从服务端耗时扣除该条准入等待后重算 p95，仍为 107.017 ms。再扣除事务耗时后为 66.486 ms。请求体读取 p95 为 0.013 ms。短测结果指向准入排队与事务前后的多个数据库往返。下一轮会核对减少往返的方案及原有授权、撤权和多数派提交语义。
+
+历史 Windows 归档已补齐两库各 4 轮共 24 项预热的创建及结算原件。每组均核对原派发键、Run ID 与 400 项正式测量互不重复。MongoDB 通过新版预热校验。ScyllaDB 的历史文件保留原物理机标签，新的 Windows 发布校验明确拒绝该标签；这些样本用于历史诊断。21 项验收验证器测试通过。
+
+MongoDB 重试明细专项的 16 个顶层测试、2 个子场景实际全部通过，无跳过，真库夹具正常退出并完成清理。首轮 CI 汇总把通过事件都当成顶层测试，作业因此未通过。汇总已改为分别核对确切顶层和子场景名称，同一产品提交正复验。 [原始专项作业](https://github.com/bingocatlion/agent-task/actions/runs/52753974672)
+
+ScyllaDB `4e597226` 将同账号身份查询，以及派发初始项目读取和执行准入内的项目版本复核纳入新鲜读合并。`LOCAL_SERIAL`、原有复核顺序与权限边界保持约束。已提交真实 ScyllaDB 的账号与项目成员撤权专项及精确 Linux 制品构建，还需实测该候选对延迟的影响。 [候选验证](https://github.com/bingocatlion/agent-task/actions?query=branch%3Acodex%2Fmantis-integrated-rf3-4e597226-build)

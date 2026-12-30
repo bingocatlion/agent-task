@@ -41,9 +41,24 @@ jobs:
           grep -Fq -- '--- PASS: TestSOPWorkspaceRestoresConversationCheckpoint/async ' "$RUNNER_TEMP/workspace-sqlite/test.log"
           output="$RUNNER_TEMP/workspace-mysql"
           bash e2e/mantis/execution-mysql-coverage-ci.sh "$output"
-          cmp "$output/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
-          jq -e '.required_tests_passed | index("TestSOPWorkspaceRestoresConversationCheckpoint/sync") != null and
-            index("TestSOPWorkspaceRestoresConversationCheckpoint/async") != null' "$output/test-summary.json" >/dev/null
+          python3 - "$output" <<'PYTHON'
+          import json
+          from pathlib import Path
+          import sys
+
+          output = Path(sys.argv[1])
+          observed = (output / "status.txt").read_text().splitlines()
+          expected = ["fixture_exit=0", "cleanup_exit=0"]
+          if observed != expected:
+              raise SystemExit(f"MySQL fixture status mismatch: {observed!r}")
+          receipt = json.loads((output / "test-summary.json").read_text())
+          prefix = "TestSOPWorkspaceRestoresConversationCheckpointOnMySQL"
+          required = {prefix, f"{prefix}/sync", f"{prefix}/async"}
+          missing = required.difference(receipt["required_tests_passed"])
+          if missing:
+              raise SystemExit(f"MySQL fixture omitted tests: {sorted(missing)}")
+          print("MySQL workspace tests, fixture exit and cleanup verified.")
+          PYTHON
           printf '%s\n' "$SOURCE_COMMIT" > "$output/candidate-sha.txt"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

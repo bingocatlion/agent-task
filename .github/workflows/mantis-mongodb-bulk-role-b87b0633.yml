@@ -1,0 +1,31 @@
+name: MongoDB authenticated Execution bulk capability probe
+on:
+  push:
+    branches: [codex/mantis-mongodb-b87b0633-bulk-role-qa]
+permissions:
+  contents: read
+jobs:
+  authenticated-mongodb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: b87b063307a2f5463b02787f9a3e13d36a36fdab
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Probe ordinary database role against the fixed MongoDB release
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = b87b063307a2f5463b02787f9a3e13d36a36fdab
+          evidence="$RUNNER_TEMP/mongodb-bulk-role-probe"
+          bash e2e/mantis/execution-mongodb-bulk-role-probe-ci.sh "$evidence"
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mongodb-authenticated-execution-bulk-probe
+          path: ${{ runner.temp }}/mongodb-bulk-role-probe/
+          if-no-files-found: error

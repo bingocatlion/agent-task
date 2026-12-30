@@ -1,0 +1,104 @@
+{
+  "scope": "local native RF3 component test",
+  "probe_commit": "80dbc17b70949501c696a5b603654c78e74d9ee8",
+  "parent_commit": "5662a94fd8233b22cbf92b43a81d92877e67bfa1",
+  "script_sha256": "64cd3586f25bf33875954e04717ecdea8816d3ef95af2a34d74755205df12bc7",
+  "original_receipt_sha256": "bc2eb8e4415c2b660eebd8e4151dfe42375863eda65944e50fdf0819c3a0e7d9",
+  "result": {
+    "mongodb_version": "8.0.32",
+    "replica_voters": 3,
+    "fixture_role": "readWrite",
+    "transaction_read_concern": "snapshot",
+    "commit_write_concern": "majority",
+    "members_per_timed_transaction": 16,
+    "expiry_live_by_member": [
+      true,
+      true,
+      false
+    ],
+    "expiry_abort_restored_runner": true,
+    "logical_expiry_live_by_member": [
+      true,
+      false,
+      false
+    ],
+    "logical_expiry_abort_restored_runner": true,
+    "logical_election": {
+      "primary_changed": true,
+      "committed_cohort_sizes": [
+        16,
+        16,
+        16
+      ],
+      "strict_ordinals_and_fifo": 48,
+      "ordinal_ranges": [
+        [
+          [
+            1798669246,
+            27
+          ],
+          [
+            1798669246,
+            42
+          ]
+        ],
+        [
+          [
+            1798669246,
+            44
+          ],
+          [
+            1798669246,
+            59
+          ]
+        ],
+        [
+          [
+            1798669246,
+            63
+          ],
+          [
+            1798669246,
+            78
+          ]
+        ]
+      ]
+    },
+    "equal_time_reverses_fifo_with_descending_ids": true,
+    "timing": {
+      "serial": {
+        "samples": 20,
+        "wire_commands_including_commit": 17,
+        "median_ms": 11.029,
+        "p95_ms": 12.975,
+        "distinct_times_min": 3,
+        "distinct_times_max": 5,
+        "cohorts_reordered_by_timestamp_and_id": 20,
+        "fifo_inversions_min": 23,
+        "fifo_inversions_max": 39
+      },
+      "bulk": {
+        "samples": 20,
+        "wire_commands_including_commit": 3,
+        "median_ms": 9.93,
+        "p95_ms": 13.057,
+        "distinct_times_min": 1,
+        "distinct_times_max": 2,
+        "cohorts_reordered_by_timestamp_and_id": 20,
+        "fifo_inversions_min": 57,
+        "fifo_inversions_max": 120
+      },
+      "bulk_logical": {
+        "samples": 20,
+        "wire_commands_including_commit": 3,
+        "median_ms": 9.503,
+        "p95_ms": 13.952,
+        "distinct_times_min": 1,
+        "distinct_times_max": 2,
+        "cohorts_reordered_by_timestamp_and_id": 20,
+        "fifo_inversions_min": 56,
+        "fifo_inversions_max": 120
+      }
+    }
+  }
+}

@@ -206,9 +206,9 @@ import (
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	dsn := os.Getenv("MANTIS_EXECUTION_TEST_MYSQL_ISSUE_DISPATCH_DSN")
+	dsn := os.Getenv("MANTIS_MYSQL_CATALOG_FIXTURE_DSN")
 	if dsn == "" {
-		log.Fatal("MySQL issue dispatch fixture DSN is required")
+		log.Fatal("MySQL catalog fixture DSN is required")
 	}
 	db, err := executionstorage.ConnectMySQL(ctx, dsn, true)
 	if err != nil {
@@ -233,7 +233,7 @@ func main() {
 GO
 
 issue_dsn="root:$codec_password@tcp(127.0.0.1:$codec_port)/$issue_db?parseTime=true"
-MANTIS_EXECUTION_TEST_MYSQL_ISSUE_DISPATCH_DSN="$issue_dsn" \
+MANTIS_MYSQL_CATALOG_FIXTURE_DSN="$issue_dsn" \
   go run -mod=readonly "$scratch/mysql-init.go" >> "$evidence/mysql-issue-dispatch-init.log" 2>&1 || {
   status=$?
   print_test_diagnostics mysql-issue-dispatch-init.log || true
@@ -316,8 +316,25 @@ AGENTFLOW_TEST_MYSQL_DSN="root:$codec_password@tcp(127.0.0.1:$codec_port)/$workb
   run_covered_tests workbench-tests agentflow/internal/httpapi workbench-stderr.log -run "^($workbench_pattern)\$"
 require_passes workbench-tests agentflow/internal/httpapi workbench-stderr.log "${workbench_anchors[@]}"
 
+# Exercise ordinary workspace routes against the audited release schema.
+workspace_db=mantis_test_run_workspace_routes
+create_fixture_database "$workspace_db" mysql-workspace-routes-init.log
+workspace_dsn="root:$codec_password@tcp(127.0.0.1:$codec_port)/$workspace_db?parseTime=true"
+MANTIS_MYSQL_CATALOG_FIXTURE_DSN="$workspace_dsn" \
+  go run -mod=readonly "$scratch/mysql-init.go" >> "$evidence/mysql-workspace-routes-init.log" 2>&1 || {
+  status=$?
+  print_test_diagnostics mysql-workspace-routes-init.log || true
+  exit "$status"
+}
+workspace_test=TestSOPWorkspaceRestoresConversationCheckpointOnMySQL
+workspace_anchors=("$workspace_test" "$workspace_test/sync" "$workspace_test/async")
+AGENTFLOW_TEST_MYSQL_DSN="$workspace_dsn" \
+  run_covered_tests workspace-route-tests agentflow/internal/httpapi workspace-route-stderr.log -run "^$workspace_test\$"
+require_passes workspace-route-tests agentflow/internal/httpapi workspace-route-stderr.log "${workspace_anchors[@]}"
+
 passed_tests=("${storage_anchors[@]}" "$issue_anchor" "${batch_anchors[@]}"
-  "${lease_anchors[@]}" "$artifact_anchor" "${pages_anchors[@]}" "${notification_anchors[@]}" "${workbench_anchors[@]}")
+  "${lease_anchors[@]}" "$artifact_anchor" "${pages_anchors[@]}" "${notification_anchors[@]}"
+  "${workbench_anchors[@]}" "${workspace_anchors[@]}")
 
 python3 - "$scratch" "$storage_pkg" "$repo_pkg" "${passed_tests[@]}" <<'PY'
 import json
@@ -339,6 +356,8 @@ for name, *required in (
     ("workbench-tests", "agentflow/internal/httpapi/assistant_workbench.go:",
      "agentflow/internal/httpapi/assistant_subagents.go:", "agentflow/internal/httpapi/issue_routes.go:",
      f"{repo_pkg}/issue_access.go:"),
+    ("workspace-route-tests", "agentflow/internal/httpapi/workspace_restore.go:",
+     "agentflow/internal/httpapi/workspace_preparation.go:", "agentflow/internal/httpapi/run_workspace.go:"),
 ):
     profile = scratch / (name + ".out")
     missing = set(required)

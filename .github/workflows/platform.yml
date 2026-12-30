@@ -1280,6 +1280,8 @@ jobs:
               index("TestCatalogApprovalUsesSelectedMySQL") != null and
               index("TestConversationDeliveryUsesSelectedMySQL") != null and
               index("TestConversationWorkspaceUsesSelectedMySQL") != null and
+              index("TestSOPWorkspaceRestoresConversationCheckpointOnMySQL/sync") != null and
+              index("TestSOPWorkspaceRestoresConversationCheckpointOnMySQL/async") != null and
               index("TestIssueClarifyUsesSelectedMySQL") != null and
               index("TestSOPSelectionUsesSelectedMySQL") != null and
               index("TestTAPDUsesSelectedMySQL") != null and

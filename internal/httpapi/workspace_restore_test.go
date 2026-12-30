@@ -3,9 +3,11 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -318,17 +320,42 @@ func TestWorkspaceRestoreEligibilityUsesWorkspaceEditAccess(t *testing.T) {
 }
 
 func TestSOPWorkspaceRestoresConversationCheckpoint(t *testing.T) {
+	testSOPWorkspaceRestoresConversationCheckpoint(t, nil)
+}
+
+func TestSOPWorkspaceRestoresConversationCheckpointOnMySQL(t *testing.T) {
+	testSOPWorkspaceRestoresConversationCheckpoint(t, openSelectedMySQLFixture(t))
+}
+
+func testSOPWorkspaceRestoresConversationCheckpoint(t *testing.T, selected *repo.Store) {
+	t.Helper()
 	for _, mode := range []string{"sync", "async"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
-			a, owner, _, viewer, _ := sharedWorkbenchFixture(t)
+			a, owner, viewer, outsider, _ := sharedWorkbenchFixture(t)
 			project, _ := a.repo.Project("workbench")
-			project.Members = append(project.Members, domain.ProjectMember{UserID: viewer.ID, Role: "viewer"})
-			if err := a.repo.PutProject(project); err != nil {
+			project.Members = []domain.ProjectMember{{UserID: viewer.ID, Role: "viewer"}}
+			store := a.repo
+			sopID := "borrowing-sop"
+			if selected != nil {
+				store = selected
+				suffix := randomID()
+				project.ID += "-" + suffix
+				sopID += "-" + suffix
+				sandbox, _ := a.repo.Sandbox(repo.TestNativeSandboxID)
+				if err := store.PutSandbox(sandbox); err != nil {
+					t.Fatal(err)
+				}
+				(ExecutionHTTPStorage{Runs: store.RunsRepo, Projects: store.ProjectsRepo, Workspaces: store.RunsRepo}).configure(a.deps)
+			}
+			if err := store.PutProject(project); err != nil {
 				t.Fatal(err)
 			}
 			manager := runtime.NewManager(t.TempDir())
-			en := engine.New(a.repo, manager)
+			en := engine.NewWithExecutionRuntime(a.repo, manager, store.CatalogRepo, store.CatalogRepo,
+				engine.ExecutionConfiguration{Projects: store.ProjectsRepo},
+				engine.ExecutionRuntimeStores{Lifecycle: store.RunsRepo, Admission: store.RunsRepo,
+					Workspaces: store.RunsRepo, Artifacts: store.RunsRepo, Timeline: store.RunsRepo})
 			en.ConfigureExecution("restore-api", "restore-api", time.Minute, false)
 			a.engine = en
 			ctx := domain.TelemetryContext{ProjectID: project.ID, ResponsibleUserID: owner.ID, ExecutionPinned: true}
@@ -350,19 +377,27 @@ func TestSOPWorkspaceRestoresConversationCheckpoint(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := time.Now().UTC()
-			if err := a.repo.SaveWorkspaceCheckpoint(workspace.ID, token, now, snapshot); err != nil {
+			if err := store.SaveWorkspaceCheckpoint(workspace.ID, token, now, snapshot); err != nil {
 				t.Fatal(err)
 			}
-			if err := a.repo.FinishWorkspaceUse(workspace.ID, token, now, nil, ""); err != nil {
+			if err := store.FinishWorkspaceUse(workspace.ID, token, now, nil, ""); err != nil {
 				t.Fatal(err)
+			}
+			archive, err := store.OpenWorkspaceCheckpointArchive(workspace.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			storedSnapshot, err := io.ReadAll(archive)
+			if closeErr := archive.Close(); err != nil || closeErr != nil || !bytes.Equal(storedSnapshot, snapshot) {
+				t.Fatalf("stored workspace archive differs from the original: read %v, close %v", err, closeErr)
 			}
 			workspace.WorkspaceCleanedAt = now
-			if err := a.repo.PutRun(workspace); err != nil {
+			if err := store.PutRun(workspace); err != nil {
 				t.Fatal(err)
 			}
 			ctx.WorkspaceRunID = workspace.ID
-			sop := domain.Run{ID: "borrowing-sop", Status: "succeeded", ExecutionContext: ctx}
-			if err := a.repo.PutRun(sop); err != nil {
+			sop := domain.Run{ID: sopID, Status: "succeeded", ExecutionContext: ctx}
+			if err := store.PutRun(sop); err != nil {
 				t.Fatal(err)
 			}
 
@@ -370,7 +405,9 @@ func TestSOPWorkspaceRestoresConversationCheckpoint(t *testing.T) {
 			router := gin.New()
 			router.Use(h.runWriteGuard())
 			router.GET("/api/runs/:id/workspace", h.runWorkspace)
+			router.GET("/api/runs/:id/workspace/tree", h.runWorkspace)
 			router.GET("/api/runs/:id/workspace/file", h.runWorkspace)
+			router.GET("/api/runs/:id/workspace/preparation", h.workspacePreparation)
 			router.GET("/api/runs/:id/workspace/restore", h.workspaceRestoreStatus)
 			router.POST("/api/runs/:id/workspace/restore", h.workspaceRestore)
 			router.POST("/api/runs/:id/workspace/use", h.workspaceActivity)
@@ -399,12 +436,15 @@ func TestSOPWorkspaceRestoresConversationCheckpoint(t *testing.T) {
 			if rec := request(viewer, http.MethodPost, "/restore"); rec.Code != http.StatusForbidden {
 				t.Fatalf("viewer restore = %d: %s", rec.Code, rec.Body)
 			}
+			if rec := request(outsider, http.MethodPost, "/restore"); rec.Code != http.StatusForbidden {
+				t.Fatalf("outsider restore = %d: %s", rec.Code, rec.Body)
+			}
 			foreign := sop
-			foreign.ID, foreign.ExecutionContext.ProjectID = "foreign-sop", "foreign-project"
-			if err := a.repo.PutProject(domain.Project{ID: foreign.ExecutionContext.ProjectID, Name: "Foreign", OwnerID: owner.ID}); err != nil {
+			foreign.ID, foreign.ExecutionContext.ProjectID = "foreign-"+sop.ID, "foreign-"+project.ID
+			if err := store.PutProject(domain.Project{ID: foreign.ExecutionContext.ProjectID, Name: "Foreign", OwnerID: owner.ID}); err != nil {
 				t.Fatal(err)
 			}
-			if err := a.repo.PutRun(foreign); err != nil {
+			if err := store.PutRun(foreign); err != nil {
 				t.Fatal(err)
 			}
 			for _, action := range []string{"restore", "use"} {
@@ -415,14 +455,14 @@ func TestSOPWorkspaceRestoresConversationCheckpoint(t *testing.T) {
 				}
 			}
 			sop.Status = "running"
-			if err := a.repo.PutRun(sop); err != nil {
+			if err := store.PutRun(sop); err != nil {
 				t.Fatal(err)
 			}
 			if rec := request(owner, http.MethodPost, "/restore"); rec.Code != http.StatusConflict || !bytes.Contains(rec.Body.Bytes(), []byte(repo.ErrWorkspaceInUse.Error())) {
 				t.Fatalf("running LOOP restore = %d: %s", rec.Code, rec.Body)
 			}
 			sop.Status = "succeeded"
-			if err := a.repo.PutRun(sop); err != nil {
+			if err := store.PutRun(sop); err != nil {
 				t.Fatal(err)
 			}
 			rec := request(owner, http.MethodPost, "/restore")
@@ -443,13 +483,44 @@ func TestSOPWorkspaceRestoresConversationCheckpoint(t *testing.T) {
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
-			file := request(owner, http.MethodGet, "/file?path="+name)
-			var result struct{ Content string }
-			if err := json.Unmarshal(file.Body.Bytes(), &result); err != nil || file.Code != http.StatusOK || result.Content != content {
+			view = request(viewer, http.MethodGet, "")
+			var restoredInfo struct{ Available, ReadOnly bool }
+			if err := json.Unmarshal(view.Body.Bytes(), &restoredInfo); err != nil || view.Code != http.StatusOK ||
+				!restoredInfo.Available || !restoredInfo.ReadOnly {
+				t.Fatalf("viewer restored workspace info = %d: %s", view.Code, view.Body)
+			}
+			tree := request(viewer, http.MethodGet, "/tree")
+			var listing struct{ Entries []workspaceEntry }
+			if err := json.Unmarshal(tree.Body.Bytes(), &listing); err != nil || tree.Code != http.StatusOK ||
+				len(listing.Entries) != 1 || listing.Entries[0].Path != name {
+				t.Fatalf("restored workspace tree = %d: %s", tree.Code, tree.Body)
+			}
+			file := request(viewer, http.MethodGet, "/file?path="+name)
+			var result struct{ Content, SHA256 string }
+			if err := json.Unmarshal(file.Body.Bytes(), &result); err != nil || file.Code != http.StatusOK ||
+				result.Content != content || result.SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(content))) {
 				t.Fatalf("restored file = %d: %s", file.Code, file.Body)
 			}
-			if restored, ok := a.repo.RunState(workspace.ID); !ok || !restored.WorkspaceCleanedAt.IsZero() {
+			for _, actor := range []domain.User{owner, viewer} {
+				prep := request(actor, http.MethodGet, "/preparation")
+				var state runtime.WorkspacePreparationStatus
+				if err := json.Unmarshal(prep.Body.Bytes(), &state); err != nil || prep.Code != http.StatusOK ||
+					state.Status != "unprepared" || state.Environment != "" {
+					t.Fatalf("workspace preparation status = %d: %s", prep.Code, prep.Body)
+				}
+			}
+			for _, suffix := range []string{"", "/tree", "/file?path=" + name, "/restore", "/preparation"} {
+				if rec := request(outsider, http.MethodGet, suffix); rec.Code != http.StatusForbidden {
+					t.Fatalf("outsider GET %s = %d: %s", suffix, rec.Code, rec.Body)
+				}
+			}
+			if restored, ok := store.RunState(workspace.ID); !ok || !restored.WorkspaceCleanedAt.IsZero() {
 				t.Fatal("the owning workspace still has a cleanup mark")
+			}
+			if selected != nil {
+				if _, found := a.repo.RunState(workspace.ID); found {
+					t.Fatal("the owning workspace was also written to the primary store")
+				}
 			}
 			if _, err := os.Stat(manager.RunWorkspace(sop.ID)); !os.IsNotExist(err) {
 				t.Fatalf("restore created a separate LOOP workspace: %v", err)

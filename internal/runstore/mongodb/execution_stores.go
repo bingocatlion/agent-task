@@ -42,7 +42,7 @@ func OpenExecutionStores(ctx context.Context, db *mongo.Database, keys *credcryp
 	if len(candidate) > 1 {
 		return nil, executionstorage.Audit{}, errors.New("MongoDB execution accepts a single candidate runtime intent")
 	}
-	audit, err := administerCatalog(ctx, db, false, false, len(candidate) == 1)
+	audit, primary, err := administerCatalogWithPrimary(ctx, db, false, false, len(candidate) == 1)
 	if err != nil {
 		return nil, audit, err
 	}
@@ -66,7 +66,7 @@ func OpenExecutionStores(ctx context.Context, db *mongo.Database, keys *credcryp
 
 	db = executionDatabase(db)
 	stores := &ExecutionStores{
-		Runs: &RunsRepo{db: db}, Instances: &EngineInstancesRepo{db: db}, Runners: &RunnersRepo{db: db},
+		Runs: newRunsRepo(db, primary), Instances: &EngineInstancesRepo{db: db}, Runners: &RunnersRepo{db: db},
 		Projects: &ProjectsRepo{db: db}, Accounts: &AccountsRepo{db: db}, Tokens: &TokensRepo{db: db},
 		Assets: &AssetsRepo{db: db}, Issues: &IssuesRepo{db: db, tapdIndexed: audit.Version >= tapdIssueCatalogVersion && stageVersion == 0}, Repositories: &RepositoriesRepo{db: db},
 		ProjectCredentials: &ProjectCredentialsRepo{db: db}, GitHTTPS: &GitHTTPSRepo{db: db, keys: keys},

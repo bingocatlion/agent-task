@@ -31,7 +31,7 @@ func testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T, batchSi
 	t.Helper()
 	var enabled, firstBucket atomic.Bool
 	var commits, queueReads, reservationReads, groupedReads, reservationGetMores atomic.Int32
-	var runnerFences atomic.Int32
+	var runnerFences, bulkWrites, bulkInserts atomic.Int32
 	var insertsMu sync.Mutex
 	inserts := map[string][]int{}
 	leaderEntered, allowLeader := make(chan struct{}), make(chan struct{})
@@ -45,6 +45,14 @@ func testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T, batchSi
 			return
 		}
 		switch {
+		case cmd.CommandName == "bulkWrite":
+			bulkWrites.Add(1)
+			operations, err := cmd.Command.Lookup("ops").Array().Values()
+			if err != nil {
+				t.Errorf("decode bulk insert operations: %v", err)
+				return
+			}
+			bulkInserts.Add(int32(len(operations)))
 		case cmd.CommandName == "insert":
 			collection := cmd.Command.Lookup("insert").StringValue()
 			array, ok := cmd.Command.Lookup("documents").ArrayOK()
@@ -94,6 +102,7 @@ func testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T, batchSi
 		}
 	}}
 	f := newMongoFixedTargetFixture(t, monitor)
+	useBulk := f.runs.fixedDispatchBulk != nil && f.runs.fixedDispatchBulk.enabled.Load()
 	const project, runner = "dispatch-batch-project", "dispatch-batch-runner"
 	const owner int64 = 30
 	f.project(t, project, owner)
@@ -155,6 +164,13 @@ func testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T, batchSi
 	if got := runnerFences.Load(); got != int32(1+batchSize) {
 		t.Fatalf("leader and group must fence Runner authority for every creation: got %d, want %d", got, 1+batchSize)
 	}
+	if useBulk {
+		if bulkWrites.Load() != 1 || bulkInserts.Load() != int32(7*batchSize) {
+			t.Fatalf("expected one cross-collection group insert: commands=%d inserts=%d", bulkWrites.Load(), bulkInserts.Load())
+		}
+	} else if bulkWrites.Load() != 0 {
+		t.Fatal("an unsupported primary received a bulkWrite command")
+	}
 	insertsMu.Lock()
 	for collection, want := range map[string][]int{
 		dispatchCommands: {1, batchSize},
@@ -162,6 +178,9 @@ func testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T, batchSi
 		runEntries:       {4, 4 * batchSize},
 		dispatchKeys:     {1, batchSize},
 	} {
+		if useBulk {
+			want = want[:1] // Only the singleton leader uses collection inserts.
+		}
 		if got := inserts[collection]; !slices.Equal(got, want) {
 			t.Errorf("%s insert document counts by command: got %v, want %v", collection, got, want)
 		}

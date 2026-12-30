@@ -28,17 +28,23 @@ var (
 type RunsRepo struct {
 	db                 *mongo.Database
 	fixedDispatchLanes fixedDispatchLanes
+	fixedDispatchBulk  *fixedDispatchBulkSupport
 }
 
 func OpenRunsRepo(ctx context.Context, db *mongo.Database) (*RunsRepo, error) {
 	db = executionDatabase(db)
-	if err := requireReplicaPrimary(ctx, db); err != nil {
+	primary, err := readReplicaPrimary(ctx, db)
+	if err != nil {
 		return nil, err
 	}
 	if _, err := auditDispatchSchema(ctx, db); err != nil {
 		return nil, err
 	}
-	return &RunsRepo{db: db}, nil
+	return newRunsRepo(db, primary), nil
+}
+
+func newRunsRepo(db *mongo.Database, primary executionReplicaPrimary) *RunsRepo {
+	return &RunsRepo{db: db, fixedDispatchBulk: dispatchBulkSupport(primary)}
 }
 
 type dispatchID struct {

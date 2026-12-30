@@ -250,6 +250,14 @@ func (r *RunsRepo) applyNewFixedDispatchGroup(tx context.Context, commands *mong
 		admission.recordInsert(run.AdmissionState)
 		results[i] = dispatchResult{command: request.entry, run: run, created: true}
 	}
+	if bulk := r.fixedDispatchBulk; bulk != nil && bulk.enabled.Load() {
+		if command := bulk.command(r.db.Name(), entries, snapshots, history); command != nil {
+			if err := r.insertFixedDispatchBulk(tx, command, len(entries), len(history)); err != nil {
+				return nil, dispatchOperationError(tx, dispatchRetryInsert, err)
+			}
+			return results, nil
+		}
+	}
 	if _, err := commands.InsertMany(tx, entries); err != nil {
 		if mongo.IsDuplicateKeyError(err) {
 			err = errWriteRace

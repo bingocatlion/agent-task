@@ -54,34 +54,40 @@ func ApplyExecutionCatalog(ctx context.Context, db *mongo.Database, initialize b
 }
 
 func administerCatalog(ctx context.Context, db *mongo.Database, apply, initialize, allowMySQLMongoFence bool) (executionstorage.Audit, error) {
+	status, _, err := administerCatalogWithPrimary(ctx, db, apply, initialize, allowMySQLMongoFence)
+	return status, err
+}
+
+func administerCatalogWithPrimary(ctx context.Context, db *mongo.Database, apply, initialize, allowMySQLMongoFence bool) (executionstorage.Audit, executionReplicaPrimary, error) {
 	plans, err := readMigrations()
 	status := mongoExecutionAudit(plans, nil)
 	if err != nil {
-		return status, errors.New("could not read the embedded MongoDB execution catalog")
+		return status, executionReplicaPrimary{}, errors.New("could not read the embedded MongoDB execution catalog")
 	}
 	db = executionDatabase(db)
-	if err := requireReplicaPrimary(ctx, db); err != nil {
-		return status, safeCatalogError(ctx, err, "could not reach the MongoDB execution primary; check replica set, credentials, and TLS")
+	primary, err := readReplicaPrimary(ctx, db)
+	if err != nil {
+		return status, primary, safeCatalogError(ctx, err, "could not reach the MongoDB execution primary; check replica set, credentials, and TLS")
 	}
 	if err := mongoCatalogSnapshotProbe(ctx, db); err != nil {
-		return status, safeCatalogError(ctx, err, "MongoDB execution snapshot read failed; check database privileges and transaction support")
+		return status, primary, safeCatalogError(ctx, err, "MongoDB execution snapshot read failed; check database privileges and transaction support")
 	}
 	status, err = inspectExecutionCatalog(ctx, db, plans, allowMySQLMongoFence)
 	if err != nil || !apply {
-		return status, err
+		return status, primary, err
 	}
 	if status.Version == 0 && !initialize {
-		return status, errors.New("MongoDB execution upgrade requires an initialized catalog; run -db-action init")
+		return status, primary, errors.New("MongoDB execution upgrade requires an initialized catalog; run -db-action init")
 	}
 	if len(status.Pending) == 0 {
-		return status, nil
+		return status, primary, nil
 	}
 	// Refuse an active deployment before applying even the online-capable
 	// prefix of a release that requires an offline migration.
 	for _, plan := range plans[status.Version:] {
 		if name := offlineIssueCatalog(plan.Version); name != "" {
 			if err := requireOfflineIssueCatalog(ctx, db, name); err != nil {
-				return status, safeCatalogError(ctx, err, "could not verify that MongoDB execution is stopped")
+				return status, primary, safeCatalogError(ctx, err, "could not verify that MongoDB execution is stopped")
 			}
 			break
 		}
@@ -92,14 +98,14 @@ func administerCatalog(ctx context.Context, db *mongo.Database, apply, initializ
 			if current, auditErr := inspectExecutionCatalog(ctx, db, plans, allowMySQLMongoFence); auditErr == nil {
 				status = current
 			}
-			return status, applyError
+			return status, primary, applyError
 		}
 	}
 	status, err = inspectExecutionCatalog(ctx, db, plans, allowMySQLMongoFence)
 	if err == nil && len(status.Pending) != 0 {
 		err = errors.New("MongoDB execution catalog remains pending after migration")
 	}
-	return status, err
+	return status, primary, err
 }
 
 func mongoCatalogSnapshotProbe(ctx context.Context, db *mongo.Database) error {

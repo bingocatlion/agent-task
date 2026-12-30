@@ -283,23 +283,33 @@ func installMigration(ctx context.Context, db *mongo.Database, plan migration) e
 // Multi-document dispatch writes require a replica-set primary. Check the
 // connection before advertising readiness or installing a catalog.
 func requireReplicaPrimary(ctx context.Context, db *mongo.Database) error {
-	var hello struct {
-		SetName        string `bson:"setName"`
-		Primary        bool   `bson:"isWritablePrimary"`
-		Message        string `bson:"msg"`
-		SessionMinutes *int   `bson:"logicalSessionTimeoutMinutes"`
-		MaxWireVersion int    `bson:"maxWireVersion"`
-	}
+	_, err := readReplicaPrimary(ctx, db)
+	return err
+}
+
+type executionReplicaPrimary struct {
+	SetName             string `bson:"setName"`
+	Primary             bool   `bson:"isWritablePrimary"`
+	Message             string `bson:"msg"`
+	SessionMinutes      *int   `bson:"logicalSessionTimeoutMinutes"`
+	MaxWireVersion      int    `bson:"maxWireVersion"`
+	MaxBSONObjectSize   int    `bson:"maxBsonObjectSize"`
+	MaxMessageSizeBytes int    `bson:"maxMessageSizeBytes"`
+	MaxWriteBatchSize   int    `bson:"maxWriteBatchSize"`
+}
+
+func readReplicaPrimary(ctx context.Context, db *mongo.Database) (executionReplicaPrimary, error) {
+	var hello executionReplicaPrimary
 	if err := db.RunCommand(ctx, bson.D{{Key: "hello", Value: 1}}).Decode(&hello); err != nil {
-		return fmt.Errorf("check MongoDB execution topology: %w", err)
+		return hello, fmt.Errorf("check MongoDB execution topology: %w", err)
 	}
 	if hello.SetName == "" || !hello.Primary || hello.Message == "isdbgrid" {
-		return catalogFailure("MongoDB execution requires a writable replica-set primary")
+		return hello, catalogFailure("MongoDB execution requires a writable replica-set primary")
 	}
 	if hello.SessionMinutes == nil || *hello.SessionMinutes <= 0 || hello.MaxWireVersion < 8 {
-		return catalogFailure("MongoDB execution requires logical sessions and snapshot transactions")
+		return hello, catalogFailure("MongoDB execution requires logical sessions and snapshot transactions")
 	}
-	return nil
+	return hello, nil
 }
 
 func readHistory(ctx context.Context, db *mongo.Database, migrations []migration) ([]schemaRecord, error) {

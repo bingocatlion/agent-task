@@ -124,8 +124,12 @@ MongoDB `46cdf003` 将兼容的新建派发批次合并为一条跨四集合的�
 
 MongoDB `ca5a9734` 在启用跨集合批写的空闲派发队列上，将首批收集限制在 2.5 ms。批宽为 8。满批、首个不兼容请求或窗口内的截止时间会结束收集。后续积压批次直接处理。15 项顶层回归与 6 项新收集场景通过，已核对原生真库、源码和清理结果。 [首批收集专项](https://github.com/bingocatlion/agent-task/actions/runs/52778122143)
 
-该候选的 Linux amd64 压缩包和两份 ELF 已独立核对精确源码版本、摘要与未插桩构建。同提交 Platform 的 105 个作业全部通过。原始覆盖归档独立复算为 84.8338%（146,547 / 172,746），通过 84.8% 门槛。Windows 容量复测等待恢复 SSH。 [Linux 制品构建](https://github.com/bingocatlion/agent-task/actions/runs/52779256864) · [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52785521220)
+该候选的 Linux amd64 压缩包和两份 ELF 已独立核对精确源码版本、摘要与未插桩构建。同提交 Platform 的 105 个作业全部通过。原始覆盖归档独立复算为 84.8338%（146,547 / 172,746），通过 84.8% 门槛。Windows 短测已完成，实测见下文。 [Linux 制品构建](https://github.com/bingocatlion/agent-task/actions/runs/52779256864) · [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52785521220)
 
 ScyllaDB `1182fcce` 已在 Windows H 盘的三容器 TLS RF3 上完成并发 20 的短测。新派发服务端 p95/p99 从 408.189/408.698 ms 降至 269.546/273.286 ms，仍高于 150/200 ms 门槛。同键重放 p95/p99 为 70.196/71.422 ms。新派发入队等待 p95 为 82.123 ms，目标预检 p95 为 58.987 ms。20 项按原 Run 和派发键由真实 Runner 结算，Runner 正常退出并撤销凭证。
 
 MongoDB `46cdf003` 在 Windows TLS RF3 上完成 40 项并发 20 的短测。新派发服务端 p95/p99 为 191.587/192.866 ms，重放为 31.819/33.191 ms。新派发未通过 100 ms 门槛。准入等待 p95 为 87.750 ms，事务 p95 为 40.759 ms。逐条扣除对应准入等待后重算服务端 p95，结果仍为 114.341 ms。40 项由原 Runner 结算，Runner 正常退出并撤销凭证。
+
+MongoDB `ca5a9734` 在相同 Windows TLS RF3 上完成 40 项并发 20 的短测。首批收集使新派发服务端 p95 从 191.587 ms 降至 165.991 ms，p99 为 166.937 ms。同键重放 p95/p99 为 36.086/36.436 ms。准入等待 p95 降至 62.715 ms，事务 p95 为 40.487 ms。逐条扣除对应准入等待后，服务端 p95 仍为 106.243 ms。40 项由原 Runner 结算，Runner 正常退出并撤销凭证。
+
+两库的同键重放短测均达标，新派发短测仍超过各自门槛。完整四轮容量、故障恢复和精确归属清理仍待最终候选通过。

@@ -1,0 +1,52 @@
+name: MongoDB committed dispatch recovery with native sandbox
+on:
+  push:
+    branches: [codex/mantis-mongo-committed-readback-8176caa1-engine-qa]
+permissions:
+  contents: read
+jobs:
+  engine-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_COMMIT: 8176caa1048757304d38fb32f1fda4389e419203
+      SOURCE_TREE: 6c1a7c1bd613ba38214a2cd41d05edc65abd4036
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Install the Linux native sandbox dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+      - name: Exercise the exact Engine candidate and restore sandbox runner settings
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOVERSION)" = go1.26.12
+          key=kernel.apparmor_restrict_unprivileged_userns
+          before=$(sysctl -n "$key")
+          restore() {
+            sudo sysctl -w "$key=$before"
+            test "$(sysctl -n "$key")" = "$before"
+          }
+          trap restore EXIT
+          sudo sysctl -w "$key=0"
+          evidence="$RUNNER_TEMP/mongodb-committed-readback-engine"
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" engine-recovery
+          grep -Fxq "$SOURCE_COMMIT" "$evidence/provenance.txt"
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.passed and (.packages["agentflow/internal/engine"] | .passed_test_count==8 and (.passed_tests|index("TestMongoEngineRuntimeFixedDispatchDecisionAndInstanceControl")!=null))' "$evidence/test-summary.json" >/dev/null
+          restore
+          trap - EXIT
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongodb-committed-readback-native-engine-verdict
+          path: ${{ runner.temp }}/mongodb-committed-readback-engine/
+          if-no-files-found: error

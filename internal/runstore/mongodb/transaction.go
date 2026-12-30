@@ -18,6 +18,23 @@ var errWriteRace = errors.New("concurrent MongoDB execution write")
 
 const operationTimeout = 15 * time.Second
 
+// MongoDB 8.0 is the verified baseline for nontransactional snapshot
+// commands on the execution replica. Older deployments retain the existing
+// read-only transactions.
+const mongoSnapshotReadWireVersion = 25
+
+func readExecutionSnapshot[T any](ctx context.Context, client *mongo.Client, read func(context.Context) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
+	defer cancel()
+	session, err := client.StartSession(options.Session().SetSnapshot(true))
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	defer session.EndSession(ctx)
+	return read(mongo.NewSessionContext(ctx, session))
+}
+
 // transaction retries a known aborted transaction. An unknown commit result
 // retries the same commit only. If its deadline expires, a caller can reconcile
 // the result by sending the original dispatch key.

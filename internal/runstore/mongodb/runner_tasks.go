@@ -32,20 +32,26 @@ var _ runnertaskstore.Store = (*RunnersRepo)(nil)
 
 // RunnersRepo is the MongoDB execution store for Runner tasks and events.
 type RunnersRepo struct {
-	db *mongo.Database
+	db                   *mongo.Database
+	dispatchSnapshotRead bool
 }
 
 // OpenRunnersRepo verifies the execution catalog and requires an explicitly
 // installed schema. It does not modify the database.
 func OpenRunnersRepo(ctx context.Context, db *mongo.Database) (*RunnersRepo, error) {
 	db = executionDatabase(db)
-	if err := requireReplicaPrimary(ctx, db); err != nil {
+	primary, err := readReplicaPrimary(ctx, db)
+	if err != nil {
 		return nil, err
 	}
 	if _, err := auditDispatchSchema(ctx, db); err != nil {
 		return nil, err
 	}
-	return &RunnersRepo{db: db}, nil
+	return newRunnersRepo(db, primary), nil
+}
+
+func newRunnersRepo(db *mongo.Database, primary executionReplicaPrimary) *RunnersRepo {
+	return &RunnersRepo{db: db, dispatchSnapshotRead: primary.MaxWireVersion == mongoSnapshotReadWireVersion}
 }
 
 // runnerTaskDoc contains the queue, scoped routing, and lease fields. Even

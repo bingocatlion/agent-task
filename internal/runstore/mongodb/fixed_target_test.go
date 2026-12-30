@@ -23,28 +23,43 @@ func TestMongoFixedDispatchTargetPreflightSnapshot(t *testing.T) {
 	var f mongoFixedTargetFixture
 	var armed atomic.Bool
 	var runnerReads, projectReads, snapshotStarts atomic.Int64
+	var aggregateRequest atomic.Int64
 	offlineResult := make(chan error, 1)
-	monitor := &event.CommandMonitor{Started: func(_ context.Context, cmd *event.CommandStartedEvent) {
-		if !armed.Load() || cmd.CommandName != "find" {
-			return
-		}
-		collection, _ := cmd.Command.Lookup("find").StringValueOK()
-		switch collection {
-		case runnerRegistryEntries:
-			runnerReads.Add(1)
-			start, _ := cmd.Command.Lookup("startTransaction").BooleanOK()
+	monitor := &event.CommandMonitor{
+		Started: func(_ context.Context, cmd *event.CommandStartedEvent) {
+			if !armed.Load() {
+				return
+			}
 			concern, _ := cmd.Command.Lookup("readConcern").DocumentOK()
 			level, _ := concern.Lookup("level").StringValueOK()
-			if start && level == "snapshot" {
-				snapshotStarts.Add(1)
+			start, _ := cmd.Command.Lookup("startTransaction").BooleanOK()
+			collection, _ := cmd.Command.Lookup(cmd.CommandName).StringValueOK()
+			switch {
+			case cmd.CommandName == "aggregate" && collection == runnerRegistryEntries:
+				runnerReads.Add(1)
+				if !start && level == "snapshot" {
+					snapshotStarts.Add(1)
+				}
+				aggregateRequest.Store(cmd.RequestID)
+			case cmd.CommandName == "find" && collection == runnerRegistryEntries:
+				runnerReads.Add(1)
+				if start && level == "snapshot" {
+					snapshotStarts.Add(1)
+				}
+			case cmd.CommandName == "find" && collection == projectEntries:
+				if projectReads.Add(1) == 1 {
+					// The fallback has read the Runner before this query.
+					offlineResult <- f.runners.MarkRunnerOffline(runnerID, time.Now())
+				}
 			}
-		case projectEntries:
-			if projectReads.Add(1) == 1 {
-				// The Runner was read before this snapshot's project query.
+		},
+		Succeeded: func(_ context.Context, cmd *event.CommandSucceededEvent) {
+			if armed.Load() && cmd.CommandName == "aggregate" && aggregateRequest.CompareAndSwap(cmd.RequestID, 0) {
+				// The whole read finished before the Runner changed.
 				offlineResult <- f.runners.MarkRunnerOffline(runnerID, time.Now())
 			}
-		}
-	}}
+		},
+	}
 	f = newMongoFixedTargetFixture(t, monitor)
 	f.project(t, project, owner, domain.ProjectMember{UserID: member, Role: domain.ProjectRoleMember})
 	f.runner(t, runnerID, owner, 1)
@@ -59,11 +74,15 @@ func TestMongoFixedDispatchTargetPreflightSnapshot(t *testing.T) {
 			t.Fatal(err)
 		}
 	default:
-		t.Fatal("preflight did not reach the project read")
+		t.Fatal("preflight did not reach the concurrent Runner update")
 	}
-	if runnerReads.Load() != 1 || projectReads.Load() != 1 || snapshotStarts.Load() != 1 {
-		t.Fatalf("preflight should start with one snapshot Runner read and then read the project once: Runner=%d project=%d snapshotStarts=%d",
-			runnerReads.Load(), projectReads.Load(), snapshotStarts.Load())
+	var wantProjectReads int64 = 1
+	if f.runners.dispatchSnapshotRead {
+		wantProjectReads = 0
+	}
+	if runnerReads.Load() != 1 || projectReads.Load() != wantProjectReads || snapshotStarts.Load() != 1 {
+		t.Fatalf("preflight sent %d Runner reads and %d separately read projects in %d snapshots; expected one Runner, %d project and one snapshot",
+			runnerReads.Load(), projectReads.Load(), snapshotStarts.Load(), wantProjectReads)
 	}
 	if !allowed || allowedRunner.ID != runnerID || allowedRunner.Status != domain.RunnerStatusOnline {
 		t.Fatalf("preflight did not return the authorized snapshot state: allowed=%t status=%q", allowed, allowedRunner.Status)

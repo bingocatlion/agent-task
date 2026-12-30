@@ -66,7 +66,7 @@ func OpenExecutionStores(ctx context.Context, db *mongo.Database, keys *credcryp
 
 	db = executionDatabase(db)
 	stores := &ExecutionStores{
-		Runs: newRunsRepo(db, primary), Instances: &EngineInstancesRepo{db: db}, Runners: &RunnersRepo{db: db},
+		Runs: newRunsRepo(db, primary), Instances: &EngineInstancesRepo{db: db}, Runners: newRunnersRepo(db, primary),
 		Projects: &ProjectsRepo{db: db}, Accounts: &AccountsRepo{db: db}, Tokens: &TokensRepo{db: db},
 		Assets: &AssetsRepo{db: db}, Issues: &IssuesRepo{db: db, tapdIndexed: audit.Version >= tapdIssueCatalogVersion && stageVersion == 0}, Repositories: &RepositoriesRepo{db: db},
 		ProjectCredentials: &ProjectCredentialsRepo{db: db}, GitHTTPS: &GitHTTPSRepo{db: db, keys: keys},
@@ -81,11 +81,11 @@ func OpenExecutionStores(ctx context.Context, db *mongo.Database, keys *credcryp
 		stores.Insights = &InsightsRepo{db: db}
 		stores.Deliveries.insights = stores.Insights
 	}
-	stores.Workflows = &WorkflowsRepo{db: db, lookups: WorkflowLookups{
+	stores.Workflows = newWorkflowsRepo(db, primary, WorkflowLookups{
 		Sandbox:             stores.Assets.LookupWorkflowSandbox,
 		NotificationBinding: stores.Notifications.ValidateWorkflowNotificationBindings,
 		AgentScopes:         stores.Assets.ValidateWorkflowAgentScopes,
 		CredentialBindings:  stores.ProjectCredentials.ValidateWorkflowCredentialBindings,
-	}}
+	})
 	return stores, audit, nil
 }

@@ -22,7 +22,7 @@ import (
 )
 
 func TestMongoWorkflowLookupReadsEffectiveEntryOnce(t *testing.T) {
-	var finds, snapshotFinds atomic.Int32
+	var finds, snapshotFinds, transactions atomic.Int32
 	monitor := &event.CommandMonitor{Started: func(_ context.Context, command *event.CommandStartedEvent) {
 		if command.CommandName != "find" || command.Command.Lookup("find").StringValue() != workflowEntries {
 			return
@@ -32,6 +32,9 @@ func TestMongoWorkflowLookupReadsEffectiveEntryOnce(t *testing.T) {
 		if level, _ := concern.Lookup("level").StringValueOK(); level == "snapshot" {
 			snapshotFinds.Add(1)
 		}
+		if started, _ := command.Command.Lookup("startTransaction").BooleanOK(); started {
+			transactions.Add(1)
+		}
 	}}
 	ctx, runs := testRepo(t, monitor)
 	store, err := OpenWorkflowsRepo(ctx, runs.db, WorkflowLookups{})
@@ -40,13 +43,20 @@ func TestMongoWorkflowLookupReadsEffectiveEntryOnce(t *testing.T) {
 	}
 	lookup := func(id, wantName string, wantGeneric bool) {
 		t.Helper()
-		before, beforeSnapshot := finds.Load(), snapshotFinds.Load()
+		before, beforeSnapshot, beforeTransaction := finds.Load(), snapshotFinds.Load(), transactions.Load()
 		workflow, found, err := store.WorkflowContext(ctx, id)
 		if err != nil || found != (wantName != "") || workflow.Name != wantName || workflow.Generic != wantGeneric {
 			t.Fatalf("lookup %q: found=%t name=%q generic=%t err=%v", id, found, workflow.Name, workflow.Generic, err)
 		}
 		if count, snapshots := finds.Load()-before, snapshotFinds.Load()-beforeSnapshot; count != 1 || snapshots != 1 {
 			t.Fatalf("lookup %q sent %d workflow finds and %d snapshot finds, want one of each", id, count, snapshots)
+		}
+		wantTransactions := int32(1)
+		if store.snapshotRead {
+			wantTransactions = 0
+		}
+		if count := transactions.Load() - beforeTransaction; count != wantTransactions {
+			t.Fatalf("lookup %q started %d transactions, want %d", id, count, wantTransactions)
 		}
 	}
 

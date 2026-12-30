@@ -30,19 +30,25 @@ var _ workflowstore.BundleReader = (*WorkflowsRepo)(nil)
 type WorkflowLookups = workflowstore.Lookups
 
 type WorkflowsRepo struct {
-	db      *mongo.Database
-	lookups WorkflowLookups
+	db           *mongo.Database
+	lookups      WorkflowLookups
+	snapshotRead bool
 }
 
 func OpenWorkflowsRepo(ctx context.Context, db *mongo.Database, lookups WorkflowLookups) (*WorkflowsRepo, error) {
 	db = executionDatabase(db)
-	if err := requireReplicaPrimary(ctx, db); err != nil {
+	primary, err := readReplicaPrimary(ctx, db)
+	if err != nil {
 		return nil, err
 	}
 	if _, err := auditDispatchSchema(ctx, db); err != nil {
 		return nil, err
 	}
-	return &WorkflowsRepo{db: db, lookups: lookups}, nil
+	return newWorkflowsRepo(db, primary, lookups), nil
+}
+
+func newWorkflowsRepo(db *mongo.Database, primary executionReplicaPrimary, lookups WorkflowLookups) *WorkflowsRepo {
+	return &WorkflowsRepo{db: db, lookups: lookups, snapshotRead: primary.MaxWireVersion == mongoSnapshotReadWireVersion}
 }
 
 type workflowKey struct {
@@ -123,13 +129,18 @@ func (r *WorkflowsRepo) Workflow(id string) (domain.WorkflowDefinition, bool) {
 }
 
 func (r *WorkflowsRepo) WorkflowContext(ctx context.Context, id string) (domain.WorkflowDefinition, bool, error) {
-	wf, err := transaction(ctx, r.db.Client(), func(ctx context.Context) (domain.WorkflowDefinition, error) {
+	read := func(ctx context.Context) (domain.WorkflowDefinition, error) {
 		doc, err := r.resolveWorkflowDoc(ctx, id)
 		if err != nil {
 			return domain.WorkflowDefinition{}, err
 		}
 		return doc.definition()
-	})
+	}
+	readFromSnapshot := transaction[domain.WorkflowDefinition]
+	if r.snapshotRead {
+		readFromSnapshot = readExecutionSnapshot[domain.WorkflowDefinition]
+	}
+	wf, err := readFromSnapshot(ctx, r.db.Client(), read)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return domain.WorkflowDefinition{}, false, nil
 	}

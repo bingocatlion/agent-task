@@ -5,6 +5,7 @@ package mongodb
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/runnerstore"
@@ -126,7 +127,54 @@ func (r *RunnersRepo) RunnerForDispatch(ctx context.Context, id, projectID strin
 	if projectID == "" {
 		return domain.Runner{}, false
 	}
+	if r.dispatchSnapshotRead {
+		if id == "" || userID <= 0 {
+			return domain.Runner{}, false
+		}
+		runner, err := readExecutionSnapshot(ctx, r.db.Client(), func(ctx context.Context) (domain.Runner, error) {
+			return r.readDispatchTarget(ctx, id, projectID, userID)
+		})
+		return runner, err == nil && runner.ID != ""
+	}
 	return r.currentRunnerUse(ctx, id, projectID, userID, false)
+}
+
+func (r *RunnersRepo) readDispatchTarget(ctx context.Context, id, projectID string, userID int64) (domain.Runner, error) {
+	// Both sides look up a single _id. The literal preserves project IDs
+	// beginning with a dollar sign.
+	filter := append(idFilter(strings.TrimSpace(id)), activeRunnerRegistryEntries())
+	cursor, err := r.db.Collection(runnerRegistryEntries).Aggregate(ctx, mongo.Pipeline{
+		{{Key: "$match", Value: filter}},
+		{{Key: "$addFields", Value: bson.D{{Key: "dispatch_project", Value: bson.D{{Key: "$literal", Value: projectID}}}}}},
+		{{Key: "$lookup", Value: bson.D{
+			{Key: "from", Value: projectEntries},
+			{Key: "localField", Value: "dispatch_project"},
+			{Key: "foreignField", Value: "_id"},
+			{Key: "pipeline", Value: mongo.Pipeline{
+				{{Key: "$project", Value: runnerProjectProjection()}},
+			}},
+			{Key: "as", Value: "project"},
+		}}},
+	})
+	if err != nil {
+		return domain.Runner{}, err
+	}
+	var result []struct {
+		Runner  runnerRegistryDoc `bson:",inline"`
+		Project []projectDoc      `bson:"project"`
+	}
+	if err := cursor.All(ctx, &result); err != nil {
+		return domain.Runner{}, err
+	}
+	if len(result) != 1 || len(result[0].Project) != 1 {
+		return domain.Runner{}, nil
+	}
+	runner := result[0].Runner.runner()
+	project := runnerProject(result[0].Project[0])
+	if !currentRunnerUseAllowed(runner, project, projectID, userID, false) {
+		return domain.Runner{}, nil
+	}
+	return runner, nil
 }
 
 func (r *RunnersRepo) currentRunnerUse(ctx context.Context, id, projectID string, userID int64, conversation bool) (domain.Runner, bool) {

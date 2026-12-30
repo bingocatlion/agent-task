@@ -149,6 +149,17 @@ func TestMongoFixedDispatchLaneGroupCompatibility(t *testing.T) {
 	}
 }
 
+func TestMongoFixedDispatchLaneCapsCompatibleGroup(t *testing.T) {
+	var waiters []*fixedDispatchRequest
+	for i := range 9 {
+		id := strconv.Itoa(i)
+		waiters = append(waiters, testFixedDispatchRequest(t.Context(), "project", id, id, "runner", 1))
+	}
+	if width := fixedDispatchGroupWidth(waiters); width != 8 {
+		t.Fatalf("compatible FIFO prefix width = %d, want 8", width)
+	}
+}
+
 func TestMongoFixedDispatchLaneBoundsUseDirectFallback(t *testing.T) {
 	var lanes fixedDispatchLanes
 	const hot = "runner:full"

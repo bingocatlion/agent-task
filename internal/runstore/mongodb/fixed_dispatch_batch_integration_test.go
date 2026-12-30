@@ -5,6 +5,7 @@ package mongodb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -19,8 +20,18 @@ import (
 )
 
 func TestMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T) {
+	testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t, 3)
+}
+
+func TestMongoFixedDispatchFullBatchCommitsBeforeAcknowledging(t *testing.T) {
+	testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t, 8)
+}
+
+func testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T, batchSize int) {
+	t.Helper()
 	var enabled, firstBucket atomic.Bool
 	var commits, queueReads, reservationReads, groupedReads, reservationGetMores atomic.Int32
+	var runnerFences atomic.Int32
 	var insertsMu sync.Mutex
 	inserts := map[string][]int{}
 	leaderEntered, allowLeader := make(chan struct{}), make(chan struct{})
@@ -52,7 +63,7 @@ func TestMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T) {
 		case cmd.CommandName == "find" && cmd.Command.Lookup("find").StringValue() == dispatchCommands:
 			reservationReads.Add(1)
 			limit, _ := cmd.Command.Lookup("limit").AsInt64OK()
-			if limit == 2*fixedDispatchBatchLimit {
+			if limit == 2*int64(batchSize) {
 				groupedReads.Add(1)
 			}
 		case cmd.CommandName == "getMore" && cmd.Command.Lookup("collection").StringValue() == dispatchCommands:
@@ -62,6 +73,8 @@ func TestMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T) {
 			if _, combined := filter.Lookup("$or").ArrayOK(); combined {
 				queueReads.Add(1)
 			}
+		case cmd.CommandName == "findAndModify" && cmd.Command.Lookup("findAndModify").StringValue() == runnerRegistryEntries:
+			runnerFences.Add(1)
 		case cmd.CommandName == "update" && cmd.Command.Lookup("update").StringValue() == admissionGates && firstBucket.CompareAndSwap(false, true):
 			close(leaderEntered)
 			select {
@@ -69,6 +82,10 @@ func TestMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T) {
 			case <-ctx.Done():
 			}
 		case cmd.CommandName == "commitTransaction" && commits.Add(1) == 2:
+			concern, _ := cmd.Command.Lookup("writeConcern").DocumentOK()
+			if w, _ := concern.Lookup("w").StringValueOK(); w != "majority" {
+				t.Error("group did not request a majority commit")
+			}
 			close(groupCommit)
 			select {
 			case <-allowGroup:
@@ -112,14 +129,15 @@ func TestMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T) {
 
 	cancelCtx, cancel := context.WithCancel(f.ctx)
 	defer cancel()
-	keys := []string{"batch-first", "batch-cancelled-after-admission", "batch-third"}
-	responses := make([]<-chan response, 0, len(keys))
-	for i, key := range keys {
+	keys := make([]string, batchSize)
+	responses := make([]<-chan response, 0, batchSize)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("batch-%02d", i)
 		ctx := f.ctx
 		if i == 1 {
 			ctx = cancelCtx
 		}
-		responses = append(responses, submit(ctx, key))
+		responses = append(responses, submit(ctx, keys[i]))
 		waitForFixedDispatchWaiters(t, &f.runs.fixedDispatchLanes, bucket, i+1)
 	}
 	releaseLeader()
@@ -134,18 +152,25 @@ func TestMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T) {
 		t.Fatalf("leader and new group should each read dispatch reservations once: total=%d grouped=%d getMore=%d",
 			reservationReads.Load(), groupedReads.Load(), reservationGetMores.Load())
 	}
+	if got := runnerFences.Load(); got != int32(1+batchSize) {
+		t.Fatalf("leader and group must fence Runner authority for every creation: got %d, want %d", got, 1+batchSize)
+	}
 	insertsMu.Lock()
 	for collection, want := range map[string][]int{
-		dispatchCommands: {1, 3},
-		runSnapshots:     {1, 3},
-		runEntries:       {4, 12},
-		dispatchKeys:     {1, 3},
+		dispatchCommands: {1, batchSize},
+		runSnapshots:     {1, batchSize},
+		runEntries:       {4, 4 * batchSize},
+		dispatchKeys:     {1, batchSize},
 	} {
 		if got := inserts[collection]; !slices.Equal(got, want) {
 			t.Errorf("%s insert document counts by command: got %v, want %v", collection, got, want)
 		}
 	}
 	insertsMu.Unlock()
+	last := fixtureDispatch(project, keys[batchSize-1])
+	if _, err := peer.RunForDispatch(project, last.DispatchKey, last.Fingerprint); !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+		t.Fatalf("a peer observed an admission before the group committed: %v", err)
+	}
 	cancel()
 	for _, result := range responses {
 		select {
@@ -170,11 +195,11 @@ func TestMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T) {
 			t.Fatalf("independent client did not replay the committed original %q: run=%q created=%t err=%v", keys[i], replay.ID, created, err)
 		}
 	}
-	requireCount(t, f.ctx, f.runs.db.Collection(dispatchCommands), bson.D{}, 4)
-	requireCount(t, f.ctx, f.runs.db.Collection(dispatchKeys), bson.D{}, 4)
+	requireCount(t, f.ctx, f.runs.db.Collection(dispatchCommands), bson.D{}, int64(1+batchSize))
+	requireCount(t, f.ctx, f.runs.db.Collection(dispatchKeys), bson.D{}, int64(1+batchSize))
 	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), admissionFilter(bucket, "held"), 2)
-	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), admissionFilter(bucket, "queued"), 2)
-	requireCount(t, f.ctx, f.runs.db.Collection(runEntries), bson.D{}, 16)
+	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), admissionFilter(bucket, "queued"), int64(batchSize-1))
+	requireCount(t, f.ctx, f.runs.db.Collection(runEntries), bson.D{}, int64(4*(1+batchSize)))
 }
 
 func TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge(t *testing.T) {

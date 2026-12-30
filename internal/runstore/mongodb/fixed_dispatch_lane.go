@@ -15,7 +15,8 @@ import (
 const (
 	fixedDispatchMaxLanes   = 128
 	fixedDispatchMaxWaiters = 64
-	fixedDispatchBatchLimit = 3
+	// Share one majority commit across more of the compatible FIFO prefix.
+	fixedDispatchBatchLimit = 8
 )
 
 // MongoDB's bucket, project and Runner fences still arbitrate across clients.

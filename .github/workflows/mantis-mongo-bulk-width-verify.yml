@@ -1,0 +1,38 @@
+name: MongoDB adaptive majority bulk dispatch width
+on:
+  push:
+    branches: [codex/mantis-mongodb-b2eebb15-width-qa]
+permissions:
+  contents: read
+jobs:
+  real-mongodb-dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SOURCE_COMMIT: b2eebb15ac37ea90400cbcac318da8a3114e133d
+      SOURCE_TREE: 6b8757a955e064d64e18fce0d48506319168957b
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify fixed dispatch on pinned MongoDB 8.0.32
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOVERSION)" = go1.26.12
+          folder="$RUNNER_TEMP/mongodb-fixed-dispatch-bulk"
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$folder" fixed-dispatch
+          grep -Fxq "$SOURCE_COMMIT" "$folder/provenance.txt"
+          cmp "$folder/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.passed and (.passed_tests | index("TestMongoFixedDispatchLaneStartupGather") != null) and (.passed_tests | map(select(startswith("TestMongoFixedDispatchLaneStartupGather/"))) | length == 6) and (.passed_tests | any(endswith("/oversized_bulk_fallback")))' "$folder/test-summary.json" > /dev/null
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mongodb-fixed-dispatch-bounded-width-verdict
+          path: ${{ runner.temp }}/mongodb-fixed-dispatch-bulk/
+          if-no-files-found: error

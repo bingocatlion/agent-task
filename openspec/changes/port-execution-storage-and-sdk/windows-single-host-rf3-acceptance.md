@@ -106,3 +106,5 @@ MongoDB 8.0.32 的认证副本集探针使用 `mantis_execution` 的 `readWrite`
 ScyllaDB 下一轮诊断通过现有可选计时记录拆分命令索引、条件插入、绑定前读取、绑定条件更新和索引清理。18 项压测解析测试和 8 项真实 ScyllaDB 仓储测试通过，已核对源码与夹具清理。 [计时专项](https://github.com/bingocatlion/agent-task/actions/runs/52771208594)
 
 MongoDB `46cdf003` 将兼容的新建派发批次合并为一条跨四集合的有序批写。批写在 MongoDB 8.0 上仍逐项校验 Runner 权限和数据库时间，等原多数派事务提交后才返回成功。14 项顶层回归和 4 项故障子场景通过，核对能力回退、权限拒绝、瞬时失败、提交回执丢失和派生键冲突回滚。真库夹具已清理，Linux amd64 归档与两份 ELF 摘要也已核对。整仓 Platform 在跑，Windows 容量复测等待恢复 SSH。 [真库专项与制品](https://github.com/bingocatlion/agent-task/actions/runs/52774280975) · [整仓 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52774857382)
+
+MongoDB `ca5a9734` 在启用跨集合批写的空闲派发队列上，将首批收集限制在 2.5 ms。批宽为 8。满批、首个不兼容请求或窗口内的截止时间会结束收集。后续积压批次直接处理。15 项顶层回归与 6 项新收集场景通过，已核对原生真库、源码和清理结果。 [首批收集专项](https://github.com/bingocatlion/agent-task/actions/runs/52778122143)

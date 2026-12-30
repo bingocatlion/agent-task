@@ -108,7 +108,10 @@ func (c *FixedAdmissionCoordinator) attachFixedTicket(ctx context.Context, ticke
 		return run, ErrFixedAdmissionConflict
 	}
 	stmt := "DELETE FROM " + c.runs.index + " WHERE scope=? AND shard=? AND month=? AND created_at_ns=? AND command_id=?"
+	timing := fixedAdmissionStorageTiming(ctx, fixedAdmissionAttachTiming)
+	started := timing.start()
 	err = c.runs.query(ctx, stmt, runIndexFixedSubmitPrefix+ticket.RunnerID, shard, runIndexMonth(ns), ns, address).
 		Consistency(gocql.LocalQuorum).Idempotent(true).Exec()
+	timing.record(fixedStorageIndexPrune, started)
 	return run, err
 }

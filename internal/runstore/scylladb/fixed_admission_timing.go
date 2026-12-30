@@ -19,7 +19,7 @@ func WithFixedAdmissionSubmitTiming(ctx context.Context, observe func(stage stri
 }
 
 // WithFixedAdmissionSubmitDetails enables detailed timings for the installed
-// submit observer. Enqueue details separate caller wait from the shared batch.
+// submit observer, including the command, enqueue and attach CQL stages.
 func WithFixedAdmissionSubmitDetails(ctx context.Context) context.Context {
 	return context.WithValue(ctx, fixedAdmissionSubmitDetailsKey{}, true)
 }
@@ -148,6 +148,82 @@ func fixedAdmissionSubmitTimer(ctx context.Context) func(string) {
 		finished := time.Now()
 		observe(stage, finished.Sub(started))
 		started = time.Now()
+	}
+}
+
+type fixedAdmissionStorageTimingKey uint8
+
+const (
+	fixedAdmissionCommandTiming fixedAdmissionStorageTimingKey = iota
+	fixedAdmissionAttachTiming
+)
+
+const (
+	fixedStorageIndexCandidate = iota
+	fixedStorageIndexBucket
+	fixedStorageInsertCAS
+	fixedStorageAttachRead
+	fixedStorageAttachCAS
+	fixedStorageIndexPrune
+	fixedStorageStageCount
+)
+
+type fixedAdmissionStorageTimings [fixedStorageStageCount]time.Duration
+
+func withFixedAdmissionStorageTiming(ctx context.Context, key fixedAdmissionStorageTimingKey) (context.Context, *fixedAdmissionStorageTimings) {
+	if !fixedAdmissionSubmitDetails(ctx) || fixedAdmissionSubmitObserver(ctx) == nil {
+		return ctx, nil
+	}
+	timing := &fixedAdmissionStorageTimings{}
+	return context.WithValue(ctx, key, timing), timing
+}
+
+func fixedAdmissionStorageTiming(ctx context.Context, key fixedAdmissionStorageTimingKey) *fixedAdmissionStorageTimings {
+	timing, _ := ctx.Value(key).(*fixedAdmissionStorageTimings)
+	return timing
+}
+
+func (t *fixedAdmissionStorageTimings) start() time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return time.Now()
+}
+
+func (t *fixedAdmissionStorageTimings) record(stage int, started time.Time) {
+	if t != nil {
+		t[stage] += time.Since(started)
+	}
+}
+
+func (t *fixedAdmissionStorageTimings) recordRunIndex(lanes []fixedAdmissionStorageTimings) {
+	if t == nil {
+		return
+	}
+	// Each shard stages its candidate before its bucket. The shard writes
+	// overlap, so report one pair from the lane with the most CQL time.
+	var slowest fixedAdmissionStorageTimings
+	for _, lane := range lanes {
+		if lane[fixedStorageIndexCandidate]+lane[fixedStorageIndexBucket] > slowest[fixedStorageIndexCandidate]+slowest[fixedStorageIndexBucket] {
+			slowest = lane
+		}
+	}
+	t[fixedStorageIndexCandidate] += slowest[fixedStorageIndexCandidate]
+	t[fixedStorageIndexBucket] += slowest[fixedStorageIndexBucket]
+}
+
+func (t *fixedAdmissionStorageTimings) report(ctx context.Context) {
+	if t == nil {
+		return
+	}
+	observe := fixedAdmissionSubmitObserver(ctx)
+	for i, stage := range [fixedStorageStageCount]string{
+		"command_index_candidate", "command_index_bucket", "command_insert_cas",
+		"attach_command_read", "attach_command_cas", "attach_index_prune",
+	} {
+		if t[i] > 0 {
+			observe(stage, t[i])
+		}
 	}
 }
 

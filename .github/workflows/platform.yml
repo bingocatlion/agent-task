@@ -1282,6 +1282,7 @@ jobs:
               index("TestConversationWorkspaceUsesSelectedMySQL") != null and
               index("TestSOPWorkspaceRestoresConversationCheckpointOnMySQL/sync") != null and
               index("TestSOPWorkspaceRestoresConversationCheckpointOnMySQL/async") != null and
+              index("TestRunListUsesSelectedMySQLAndLegacyScope") != null and
               index("TestIssueClarifyUsesSelectedMySQL") != null and
               index("TestSOPSelectionUsesSelectedMySQL") != null and
               index("TestTAPDUsesSelectedMySQL") != null and

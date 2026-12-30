@@ -332,9 +332,14 @@ AGENTFLOW_TEST_MYSQL_DSN="$workspace_dsn" \
   run_covered_tests workspace-route-tests agentflow/internal/httpapi workspace-route-stderr.log -run "^$workspace_test\$"
 require_passes workspace-route-tests agentflow/internal/httpapi workspace-route-stderr.log "${workspace_anchors[@]}"
 
+run_list_test=TestRunListUsesSelectedMySQLAndLegacyScope
+AGENTFLOW_TEST_MYSQL_DSN="$workspace_dsn" \
+  run_covered_tests run-list-route-tests agentflow/internal/httpapi run-list-route-stderr.log -run "^$run_list_test\$"
+require_passes run-list-route-tests agentflow/internal/httpapi run-list-route-stderr.log "$run_list_test"
+
 passed_tests=("${storage_anchors[@]}" "$issue_anchor" "${batch_anchors[@]}"
   "${lease_anchors[@]}" "$artifact_anchor" "${pages_anchors[@]}" "${notification_anchors[@]}"
-  "${workbench_anchors[@]}" "${workspace_anchors[@]}")
+  "${workbench_anchors[@]}" "${workspace_anchors[@]}" "$run_list_test")
 
 python3 - "$scratch" "$storage_pkg" "$repo_pkg" "${passed_tests[@]}" <<'PY'
 import json
@@ -358,6 +363,7 @@ for name, *required in (
      f"{repo_pkg}/issue_access.go:"),
     ("workspace-route-tests", "agentflow/internal/httpapi/workspace_restore.go:",
      "agentflow/internal/httpapi/workspace_preparation.go:", "agentflow/internal/httpapi/run_workspace.go:"),
+    ("run-list-route-tests", "agentflow/internal/httpapi/runs.go:", f"{repo_pkg}/runs.go:", f"{repo_pkg}/issue_access.go:"),
 ):
     profile = scratch / (name + ".out")
     missing = set(required)

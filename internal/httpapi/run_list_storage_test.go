@@ -42,6 +42,15 @@ func (s selectedRunListIssueStore) IssueProjectIDs(ids []string) (map[string]str
 }
 
 func TestRunListUsesSelectedStorageAndLegacyScope(t *testing.T) {
+	testRunListUsesSelectedStorageAndLegacyScope(t, nil)
+}
+
+func TestRunListUsesSelectedMySQLAndLegacyScope(t *testing.T) {
+	testRunListUsesSelectedStorageAndLegacyScope(t, openSelectedMySQLFixture(t))
+}
+
+func testRunListUsesSelectedStorageAndLegacyScope(t *testing.T, mysql *repo.Store) {
+	t.Helper()
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
 	t.Setenv("AGENTFLOW_SESSION_SECRET", "run-list-storage-fixture")
 	t.Setenv("AGENTFLOW_SCHEDULER_ENABLED", "false")
@@ -58,12 +67,16 @@ func TestRunListUsesSelectedStorageAndLegacyScope(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	selectedStore := store
+	if mysql != nil {
+		selectedStore = mysql
+	}
 	const allowed, foreign = "visible-run-project", "foreign-run-project"
 	for _, project := range []domain.Project{
 		{ID: allowed, Name: "Visible", OwnerID: other.ID, Members: []domain.ProjectMember{{UserID: user.ID, Role: domain.ProjectRoleViewer}}},
 		{ID: foreign, Name: "Foreign", OwnerID: other.ID},
 	} {
-		if err := store.PutProject(project); err != nil {
+		if err := selectedStore.PutProject(project); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -95,7 +108,7 @@ func TestRunListUsesSelectedStorageAndLegacyScope(t *testing.T) {
 	var filters []domain.AnalyticsFilter
 	var issueBatches [][]string
 	issueReadFailed := false
-	selected := selectedRunListReader{HTTPStore: store.RunsRepo, read: func(filter domain.AnalyticsFilter, issueID string) ([]domain.Run, error) {
+	var selected runstore.HTTPStore = selectedRunListReader{HTTPStore: store.RunsRepo, read: func(filter domain.AnalyticsFilter, issueID string) ([]domain.Run, error) {
 		if issueID != "" {
 			t.Fatalf("list passed an issue filter %q", issueID)
 		}
@@ -105,19 +118,51 @@ func TestRunListUsesSelectedStorageAndLegacyScope(t *testing.T) {
 		}
 		return candidates, nil
 	}}
-	issues := selectedRunListIssueStore{ContentStore: store.IssuesRepo, read: func(ids []string) (map[string]string, error) {
+	var issues issuestore.ContentStore = selectedRunListIssueStore{ContentStore: store.IssuesRepo, read: func(ids []string) (map[string]string, error) {
 		issueBatches = append(issueBatches, slices.Clone(ids))
 		if issueReadFailed {
 			return nil, errors.New("fixture issue reader unavailable")
 		}
 		return map[string]string{"visible-issue": allowed, "foreign-issue": foreign}, nil
 	}}
+	const payloadOnlyRun = "legacy-payload-owner"
+	if mysql != nil {
+		selected, issues = mysql.RunsRepo, mysql.IssuesRepo
+		for _, issue := range []domain.Issue{
+			{ID: "visible-issue", ProjectID: allowed},
+			{ID: "foreign-issue", ProjectID: foreign},
+			{ID: "skip-stamped-link", ProjectID: foreign},
+			{ID: "payload-only-issue", ProjectID: allowed},
+			{ID: "foreign-payload-only-issue", ProjectID: foreign},
+		} {
+			issue.Title = issue.ID
+			if err := mysql.PutIssue(issue); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Previous schemas could retain the issue's project only in its payload.
+		legacyIssues := mysql.DB.Table("issues").Where("id IN ?", []string{"payload-only-issue", "foreign-payload-only-issue"}).
+			Update("project_id", "")
+		if legacyIssues.Error != nil || legacyIssues.RowsAffected != 2 {
+			t.Fatalf("seed payload-only issue ownership: updated %d rows, error %v", legacyIssues.RowsAffected, legacyIssues.Error)
+		}
+		payloadRun := makeRun(payloadOnlyRun, "", "payload-only-issue", "", other.ID)
+		payloadRun.CreatedAt = stamped.CreatedAt.Add(-time.Minute)
+		foreignPayloadRun := makeRun("legacy-foreign-payload-owner", "", "foreign-payload-only-issue", "", user.ID)
+		foreignPayloadRun.CreatedAt = payloadRun.CreatedAt.Add(time.Second)
+		candidates = append(candidates, foreignPayloadRun, payloadRun)
+		for i := len(candidates) - 1; i >= 0; i-- {
+			if err := mysql.PutRun(candidates[i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	newRouter := func(runs runstore.HTTPStore) http.Handler {
 		t.Helper()
 		execution := engine.New(store, runtime.NewManager(t.TempDir()))
 		ctx, cancel := context.WithCancel(t.Context())
 		router, bg := NewWithNotificationsAndBackground(ctx, store, execution, nil, "", "", notification.New(store), BackgroundOptions{
-			ExecutionStorage: ExecutionHTTPStorage{Runs: runs, Issues: issues},
+			ExecutionStorage: ExecutionHTTPStorage{Runs: runs, Issues: issues, Projects: selectedStore.ProjectsRepo},
 		})
 		t.Cleanup(func() {
 			cancel()
@@ -135,21 +180,42 @@ func TestRunListUsesSelectedStorageAndLegacyScope(t *testing.T) {
 		}
 		return rec
 	}
+	readIDs := func(response *httptest.ResponseRecorder) []string {
+		t.Helper()
+		var visible []domain.Run
+		if err := json.Unmarshal(response.Body.Bytes(), &visible); err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, run := range visible {
+			ids = append(ids, run.ID)
+		}
+		return ids
+	}
 	router := newRouter(selected)
 	response := get(router, "/api/runs", http.StatusOK)
-	var visible []domain.Run
-	if err := json.Unmarshal(response.Body.Bytes(), &visible); err != nil {
-		t.Fatal(err)
+	want := []string{"legacy-visible-first", "stamped-visible", "legacy-visible-second", "personal-owner", "issue-less-owner", "legacy-missing-owner"}
+	if mysql != nil {
+		want = append(want, payloadOnlyRun)
 	}
-	var ids []string
-	for _, run := range visible {
-		ids = append(ids, run.ID)
-	}
-	if want := []string{"legacy-visible-first", "stamped-visible", "legacy-visible-second", "personal-owner", "issue-less-owner", "legacy-missing-owner"}; !slices.Equal(ids, want) {
+	if ids := readIDs(response); !slices.Equal(ids, want) {
 		t.Fatalf("visible run IDs = %v, want %v", ids, want)
 	}
 	if strings.Contains(response.Body.String(), "detail-only-node-output") || stamped.Nodes["step"].Output != "detail-only-node-output" {
 		t.Fatal("list rendering exposed node detail or changed the selected store's data")
+	}
+	if mysql != nil {
+		if ids := readIDs(get(router, "/api/runs?projectId="+foreign, http.StatusOK)); len(ids) != 0 {
+			t.Fatalf("foreign project filter exposed runs: %v", ids)
+		}
+		ids := readIDs(get(router, "/api/runs?projectId="+allowed, http.StatusOK))
+		if !slices.Contains(ids, payloadOnlyRun) {
+			t.Fatalf("explicit projectId query omitted payload-only legacy Run %q: got %v", payloadOnlyRun, ids)
+		}
+		if want := []string{"legacy-visible-first", "stamped-visible", "legacy-visible-second", payloadOnlyRun}; !slices.Equal(ids, want) {
+			t.Fatalf("visible project run IDs = %v, want %v", ids, want)
+		}
+		return
 	}
 	if want := []string{"visible-issue", "foreign-issue", "missing-issue"}; len(issueBatches) != 1 || !slices.Equal(issueBatches[0], want) {
 		t.Fatalf("queried issue IDs = %v, want one batch of %v", issueBatches, want)

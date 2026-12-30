@@ -16,8 +16,8 @@ const (
 	fixedDispatchMaxLanes      = 128
 	fixedDispatchMaxWaiters    = 64
 	fixedDispatchStartupWindow = 2500 * time.Microsecond
-	// Share one majority commit across more of the compatible FIFO prefix.
-	fixedDispatchBatchLimit = 8
+	fixedDispatchBatchLimit    = 8
+	fixedDispatchBulkLimit     = 16
 )
 
 // MongoDB's bucket, project and Runner fences still arbitrate across clients.
@@ -25,6 +25,14 @@ const (
 type fixedDispatchLanes struct {
 	mu    sync.Mutex
 	lanes map[string]*fixedDispatchLane
+	bulk  *fixedDispatchBulkSupport
+}
+
+func (g *fixedDispatchLanes) batchLimit() int {
+	if g.bulk != nil && g.bulk.enabled.Load() {
+		return fixedDispatchBulkLimit
+	}
+	return fixedDispatchBatchLimit
 }
 
 type fixedDispatchLane struct {
@@ -96,9 +104,10 @@ func (g *fixedDispatchLanes) submit(bucket string, request *fixedDispatchRequest
 	}
 	lane.waiters = append(lane.waiters, request)
 	if lane.startupReady != nil {
-		width := fixedDispatchGroupWidth(lane.waiters)
+		limit := g.batchLimit()
+		width := fixedDispatchGroupWidth(lane.waiters, limit)
 		deadline, hasDeadline := request.ctx.Deadline()
-		if width == fixedDispatchBatchLimit || width < len(lane.waiters) ||
+		if width == limit || width < len(lane.waiters) ||
 			(hasDeadline && !deadline.After(lane.startupUntil)) {
 			lane.finishStartup()
 		}
@@ -164,20 +173,20 @@ func (g *fixedDispatchLanes) next(bucket string, lane *fixedDispatchLane) []*fix
 		delete(g.lanes, bucket)
 		return nil
 	}
-	width := fixedDispatchGroupWidth(lane.waiters)
+	width := fixedDispatchGroupWidth(lane.waiters, g.batchLimit())
 	group := slices.Clone(lane.waiters[:width])
 	clear(lane.waiters[:width])
 	lane.waiters = lane.waiters[width:]
 	return group
 }
 
-func fixedDispatchGroupWidth(waiters []*fixedDispatchRequest) int {
+func fixedDispatchGroupWidth(waiters []*fixedDispatchRequest, limit int) int {
 	first := waiters[0]
 	if !first.batchable {
 		return 1
 	}
 	width := 1
-	for width < min(fixedDispatchBatchLimit, len(waiters)) {
+	for width < min(limit, len(waiters)) {
 		next := waiters[width]
 		if !next.batchable || next.entry.ID.ProjectID != first.entry.ID.ProjectID ||
 			next.run.ExecutionContext.ResponsibleUserID != first.run.ExecutionContext.ResponsibleUserID ||

@@ -55,6 +55,10 @@ func (outcome fixedDispatchOutcome) publishTimings(observe func(string, time.Dur
 // marker, so an uncertain group is never restarted as individual writes.
 type fixedDispatchGroupRejection struct{ error }
 
+// The callback returns this before any commit when an already dequeued
+// group cannot use the wide bulk path.
+var errFixedDispatchNeedsNarrowBatch = errors.New("MongoDB fixed dispatch needs a narrower batch")
+
 func rejectedFixedDispatch(err error) bool {
 	return errors.Is(err, runstore.ErrRunDispatchForbidden) || errors.Is(err, runstore.ErrRunTargetDenied) ||
 		errors.Is(err, runstore.ErrRunTargetUnavailable) || errors.Is(err, runstore.ErrRunDispatchConflict) ||
@@ -88,10 +92,23 @@ func (r *RunsRepo) executeFixedDispatchGroup(_ string, group []*fixedDispatchReq
 	if detailed {
 		ctx = runstore.WithDispatchTimingDetails(ctx)
 	}
+	r.executeFixedDispatchBatch(ctx, started, group)
+}
+
+func (r *RunsRepo) executeFixedDispatchBatch(ctx context.Context, started time.Time, group []*fixedDispatchRequest) {
 	var shared fixedDispatchOutcome
 	results, err := dispatchTransaction(runstore.WithDispatchTiming(ctx, shared.record), r.db.Client(), func(tx context.Context) ([]dispatchResult, error) {
 		return r.applyFixedDispatchGroup(tx, group)
 	})
+	if errors.Is(err, errFixedDispatchNeedsNarrowBatch) {
+		// The wide attempt has been aborted. Drain the accepted FIFO prefix
+		// before the lane can take more waiters, under its original deadline.
+		for offset := 0; offset < len(group); offset += fixedDispatchBatchLimit {
+			end := min(offset+fixedDispatchBatchLimit, len(group))
+			r.executeFixedDispatchBatch(ctx, time.Now(), group[offset:end])
+		}
+		return
+	}
 	var rejected fixedDispatchGroupRejection
 	canRetryIndividually := errors.As(err, &rejected)
 	for i, request := range group {
@@ -173,6 +190,10 @@ func (s fixedDispatchReservations) forEntry(entry dispatchCommand) (dispatchRese
 // insert can satisfy a later member's reservation predicates. Known races
 // still retry the whole callback with a fresh reservation and admission view.
 func (r *RunsRepo) applyFixedDispatchGroup(tx context.Context, group []*fixedDispatchRequest) ([]dispatchResult, error) {
+	wide := len(group) > fixedDispatchBatchLimit
+	if wide && (r.fixedDispatchBulk == nil || !r.fixedDispatchBulk.enabled.Load()) {
+		return nil, errFixedDispatchNeedsNarrowBatch
+	}
 	commands := r.db.Collection(dispatchCommands)
 	reservations, err := readFixedDispatchReservations(tx, commands, group)
 	if err != nil {
@@ -181,6 +202,8 @@ func (r *RunsRepo) applyFixedDispatchGroup(tx context.Context, group []*fixedDis
 	var results []dispatchResult
 	if len(reservations.byKey) == 0 {
 		results, err = r.applyNewFixedDispatchGroup(tx, commands, group)
+	} else if wide {
+		return nil, errFixedDispatchNeedsNarrowBatch
 	} else {
 		results, err = r.applyFixedDispatchGroupWithReservations(tx, commands, group, reservations)
 	}
@@ -257,6 +280,9 @@ func (r *RunsRepo) applyNewFixedDispatchGroup(tx context.Context, commands *mong
 			}
 			return results, nil
 		}
+	}
+	if len(group) > fixedDispatchBatchLimit {
+		return nil, errFixedDispatchNeedsNarrowBatch
 	}
 	if _, err := commands.InsertMany(tx, entries); err != nil {
 		if mongo.IsDuplicateKeyError(err) {

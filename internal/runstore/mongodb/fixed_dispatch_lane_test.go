@@ -147,7 +147,7 @@ func TestMongoFixedDispatchLaneGroupCompatibility(t *testing.T) {
 			next := testFixedDispatchRequest(t.Context(), "project", "next", "next", "runner", 1)
 			last := testFixedDispatchRequest(t.Context(), "project", "last", "last", "runner", 1)
 			change(first, next)
-			if width := fixedDispatchGroupWidth([]*fixedDispatchRequest{first, next, last}); width != 1 {
+			if width := fixedDispatchGroupWidth([]*fixedDispatchRequest{first, next, last}, fixedDispatchBulkLimit); width != 1 {
 				t.Fatalf("group skipped or included an incompatible request: width %d", width)
 			}
 		})
@@ -156,12 +156,32 @@ func TestMongoFixedDispatchLaneGroupCompatibility(t *testing.T) {
 
 func TestMongoFixedDispatchLaneCapsCompatibleGroup(t *testing.T) {
 	var waiters []*fixedDispatchRequest
-	for i := range 9 {
+	for i := range 17 {
 		id := strconv.Itoa(i)
 		waiters = append(waiters, testFixedDispatchRequest(t.Context(), "project", id, id, "runner", 1))
 	}
-	if width := fixedDispatchGroupWidth(waiters); width != 8 {
-		t.Fatalf("compatible FIFO prefix width = %d, want 8", width)
+	bulk := &fixedDispatchBulkSupport{}
+	var lanes fixedDispatchLanes
+	const bucket = "runner:width"
+	for _, tc := range []struct {
+		name    string
+		support *fixedDispatchBulkSupport
+		enabled bool
+		width   int
+	}{
+		{"unsupported", nil, false, 8},
+		{"enabled", bulk, true, 16},
+		{"disabled", bulk, false, 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lanes.bulk = tc.support
+			bulk.enabled.Store(tc.enabled)
+			lane := &fixedDispatchLane{waiters: slices.Clone(waiters)}
+			group := lanes.next(bucket, lane)
+			if !slices.Equal(group, waiters[:tc.width]) || !slices.Equal(lane.waiters, waiters[tc.width:]) {
+				t.Fatalf("got width %d, want first %d requests in FIFO order", len(group), tc.width)
+			}
+		})
 	}
 }
 

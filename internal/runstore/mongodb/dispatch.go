@@ -44,7 +44,8 @@ func OpenRunsRepo(ctx context.Context, db *mongo.Database) (*RunsRepo, error) {
 }
 
 func newRunsRepo(db *mongo.Database, primary executionReplicaPrimary) *RunsRepo {
-	return &RunsRepo{db: db, fixedDispatchBulk: dispatchBulkSupport(primary)}
+	bulk := dispatchBulkSupport(primary)
+	return &RunsRepo{db: db, fixedDispatchBulk: bulk, fixedDispatchLanes: fixedDispatchLanes{bulk: bulk}}
 }
 
 type dispatchID struct {

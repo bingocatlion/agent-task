@@ -24,7 +24,83 @@ func TestMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T) {
 }
 
 func TestMongoFixedDispatchFullBatchCommitsBeforeAcknowledging(t *testing.T) {
-	testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t, 8)
+	testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t, fixedDispatchBulkLimit)
+	t.Run("oversized_bulk_fallback", testMongoWideDispatchFallsBackInFIFOOrder)
+}
+
+func testMongoWideDispatchFallsBackInFIFOOrder(t *testing.T) {
+	var armed atomic.Bool
+	var bulks, aborts, commits atomic.Int32
+	commandSizes := make(chan int, fixedDispatchBulkLimit)
+	monitor := &event.CommandMonitor{Started: func(_ context.Context, cmd *event.CommandStartedEvent) {
+		if !armed.Load() {
+			return
+		}
+		switch cmd.CommandName {
+		case "insert":
+			if cmd.Command.Lookup("insert").StringValue() == dispatchCommands {
+				docs, err := cmd.Command.Lookup("documents").Array().Values()
+				if err != nil {
+					t.Errorf("decode command inserts: %v", err)
+					return
+				}
+				commandSizes <- len(docs)
+			}
+		case "bulkWrite":
+			bulks.Add(1)
+		case "abortTransaction":
+			aborts.Add(1)
+		case "commitTransaction":
+			commits.Add(1)
+		}
+	}}
+	f := newMongoFixedTargetFixture(t, monitor)
+	if f.runs.fixedDispatchBulk == nil {
+		return // The unsupported lane is already bounded at eight before it dequeues.
+	}
+	// Seven operations per fixture dispatch. Use a smaller advertised limit
+	// to exercise the legacy fallback with a small fixture payload.
+	f.runs.fixedDispatchBulk.maxOperations = 7*fixedDispatchBatchLimit - 1
+	const project, runner = "wide-fallback-project", "wide-fallback-runner"
+	const owner int64 = 30
+	f.project(t, project, owner)
+	f.runner(t, runner, owner, 2)
+	f.share(t, runner, owner, project)
+	bucket := runstore.RunnerAdmissionBucketKey(runner)
+	group := make([]*fixedDispatchRequest, 0, fixedDispatchBulkLimit)
+	for i := range fixedDispatchBulkLimit {
+		id := fmt.Sprintf("wide-fallback-%02d", i)
+		group = append(group, testFixedDispatchRequest(f.ctx, project, id, id, runner, owner))
+	}
+
+	armed.Store(true)
+	f.runs.executeFixedDispatchGroup(bucket, group)
+	armed.Store(false)
+	for i, request := range group {
+		result := waitForFixedDispatchResult(t, request.done)
+		state := "queued"
+		if i < 2 {
+			state = "held"
+		}
+		if result.err != nil || !result.result.created || result.result.run.ID != request.run.ID ||
+			result.result.run.AdmissionState != state {
+			t.Fatalf("fallback reordered or rejected member %d: id=%q state=%q created=%t err=%v",
+				i, result.result.run.ID, result.result.run.AdmissionState, result.result.created, result.err)
+		}
+		replay, err := f.runs.RunForDispatch(project, request.entry.ID.Key, request.entry.Fingerprint)
+		if err != nil || replay.ID != request.run.ID {
+			t.Fatalf("fallback changed the durable replay for member %d: id=%q err=%v", i, replay.ID, err)
+		}
+	}
+	if got := len(commandSizes); got != 2 || aborts.Load() != 1 || bulks.Load() != 0 || commits.Load() != 2 {
+		t.Fatalf("expected one aborted wide attempt and two legacy commits: insert commands=%d aborts=%d bulk=%d commits=%d",
+			got, aborts.Load(), bulks.Load(), commits.Load())
+	}
+	if first, second := <-commandSizes, <-commandSizes; first != fixedDispatchBatchLimit || second != fixedDispatchBatchLimit {
+		t.Fatalf("legacy fallback widths = %d and %d, want eight each", first, second)
+	}
+	requireCount(t, f.ctx, f.runs.db.Collection(dispatchCommands), bson.D{}, fixedDispatchBulkLimit)
+	requireCount(t, f.ctx, f.runs.db.Collection(dispatchKeys), bson.D{}, fixedDispatchBulkLimit)
 }
 
 func testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T, batchSize int) {
@@ -103,6 +179,7 @@ func testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T, batchSi
 	}}
 	f := newMongoFixedTargetFixture(t, monitor)
 	useBulk := f.runs.fixedDispatchBulk != nil && f.runs.fixedDispatchBulk.enabled.Load()
+	batchSize = min(batchSize, f.runs.fixedDispatchLanes.batchLimit())
 	const project, runner = "dispatch-batch-project", "dispatch-batch-runner"
 	const owner int64 = 30
 	f.project(t, project, owner)
@@ -310,7 +387,7 @@ func TestMongoFixedDispatchBatchReservationPrecedence(t *testing.T) {
 	replay := testFixedDispatchRequest(f.ctx, project, other.ID, original.ID, runner, owner)
 	sealed := testFixedDispatchRequest(f.ctx, project, original.ID, sealedKey, runner, owner)
 	group := []*fixedDispatchRequest{replay, sealed}
-	if fixedDispatchGroupWidth(group) != len(group) {
+	if fixedDispatchGroupWidth(group, fixedDispatchBatchLimit) != len(group) {
 		t.Fatal("fixture requests are incompatible with a real admission group")
 	}
 	// Both candidates collide with another command's run ID. The first
@@ -375,7 +452,7 @@ func TestMongoFixedDispatchBatchRefreshesStaleReservations(t *testing.T) {
 	first := testFixedDispatchRequest(f.ctx, project, "reservation-race-first", "reservation-race-first", runner, owner)
 	collision := testFixedDispatchRequest(f.ctx, project, "reservation-race-collision", "reservation-race-rejected-key", runner, owner)
 	group := []*fixedDispatchRequest{first, collision}
-	if fixedDispatchGroupWidth(group) != len(group) {
+	if fixedDispatchGroupWidth(group, fixedDispatchBatchLimit) != len(group) {
 		t.Fatal("fixture requests are incompatible with a real admission group")
 	}
 	armed.Store(true)
@@ -469,7 +546,7 @@ func TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry(t *testing.
 		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-replay-candidate", original.ID, runner, member),
 		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-third", "snapshot-admission-third", runner, member),
 	}
-	if width := fixedDispatchGroupWidth(group); width != 3 {
+	if width := fixedDispatchGroupWidth(group, fixedDispatchBatchLimit); width != 3 {
 		t.Fatalf("requests are incompatible with one real admission group: width=%d", width)
 	}
 

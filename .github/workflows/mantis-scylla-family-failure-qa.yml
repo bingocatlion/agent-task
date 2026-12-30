@@ -1,0 +1,102 @@
+name: Mantis ScyllaDB first family failure
+on:
+  push:
+    branches: [codex/mantis-scylla-family-failure-store-2711505e-qa]
+permissions:
+  contents: read
+jobs:
+  scylla-family-failure-store:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SOURCE_SHA: 2711505efcbab3429451992b84d914a3e6c609d7
+      SCYLLA_IMAGE: scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
+      PARENT_SHA: 14d627361a70c816959b8bf6f98d826e57c1ed0e
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded assets for the imported Execution packages
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Verify original family and predecessor in a real ScyllaDB fixture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          proof="$RUNNER_TEMP/scylla-family-failure-store"
+          mkdir -m 700 "$proof"
+          fixture="mantis-scylla-family-failure-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            if docker container inspect "$fixture" >/dev/null 2>&1; then
+              docker rm -f -v "$fixture" >/dev/null || rc=1
+            fi
+            if docker container inspect "$fixture" >/dev/null 2>&1; then
+              rc=1
+            else
+              printf '%s\n' 'isolated ScyllaDB Runner fixture removed' > "$proof/cleanup.txt"
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          docker run --detach --name "$fixture" --platform linux/amd64 --publish 127.0.0.1::9042 "$SCYLLA_IMAGE" \
+            --rpc-address 0.0.0.0 --broadcast-rpc-address 127.0.0.1 --smp 2 --memory 1536M --overprovisioned 1 --developer-mode 1 >/dev/null
+          docker inspect --format '{{.Image}}' "$fixture" > "$proof/image-id.txt"
+          mapping=$(docker port "$fixture" 9042/tcp)
+          [[ $mapping =~ ^127\.0\.0\.1:([0-9]+)$ ]]
+          export MANTIS_EXECUTION_TEST_SCYLLADB_HOST=127.0.0.1
+          export MANTIS_EXECUTION_TEST_SCYLLADB_PORT="${BASH_REMATCH[1]}"
+          export MANTIS_EXECUTION_TEST_SCYLLADB_DATACENTER=datacenter1
+          for _ in $(seq 1 30); do
+            if timeout 5s docker exec "$fixture" cqlsh -e 'SELECT data_center,rpc_address FROM system.local' > "$proof/data-center.txt" 2>&1 &&
+              grep -Eq 'datacenter1[[:space:]]*\|[[:space:]]*127\.0\.0\.1[[:space:]]*$' "$proof/data-center.txt"; then
+              break
+            fi
+            sleep 2
+          done
+          grep -Eq 'datacenter1[[:space:]]*\|[[:space:]]*127\.0\.0\.1[[:space:]]*$' "$proof/data-center.txt"
+          printf 'source_commit=%s\nsource_tree=%s\nrun_id=%s\nscylla_image=%s\n' \
+            "$SOURCE_SHA" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID" "$SCYLLA_IMAGE" > "$proof/provenance.txt"
+          focus='^TestScyllaExecutionWorker(SettlesFirstFailedFamilyScript|SchedulesOriginalFamilyThroughApproval|SettlesRejectedFamilyGate|CancelsOriginalFamily|AutomaticallyPlacesOriginalFamily)$'
+          go test -mod=readonly -p=2 -count=1 -timeout=7m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$proof/scylla-store.cover" -run "$focus" ./internal/runstore/scylladb > "$proof/store.jsonl"
+          for file in internal/runstore/scylladb/run_family_{cleanup,reconcile}.go; do
+            git show "$PARENT_SHA:$file" > "$file"
+          done
+          baseline=0
+          go test -mod=readonly -p=2 -count=1 -timeout=4m -json -run '^TestScyllaExecutionWorkerSettlesFirstFailedFamilyScript$' \
+            ./internal/runstore/scylladb > "$proof/baseline.jsonl" || baseline=$?
+          git restore -- internal/runstore/scylladb/run_family_{cleanup,reconcile}.go
+          test "$baseline" -eq 1
+          jq -es '
+            all(.[]; .Action != "fail" and .Action != "skip") and
+            ([.[] | select(.Action=="pass" and .Test != null and (.Test | contains("/") | not))] | length) == 5' "$proof/store.jsonl" >/dev/null
+          jq -es '
+            ([.[] | select(.Action=="fail" and .Test!=null) | .Test]|sort) == [
+              "TestScyllaExecutionWorkerSettlesFirstFailedFamilyScript",
+              "TestScyllaExecutionWorkerSettlesFirstFailedFamilyScript/first-failure",
+              "TestScyllaExecutionWorkerSettlesFirstFailedFamilyScript/first-failure-legacy"] and
+            any(.[]; .Test=="TestScyllaExecutionWorkerSettlesFirstFailedFamilyScript/first-failure" and ((.Output // "")|contains("first failure did not bind the original workspace"))) and
+            any(.[]; .Test=="TestScyllaExecutionWorkerSettlesFirstFailedFamilyScript/first-failure-legacy" and ((.Output // "")|contains("a terminal family must wait for cleanup evidence")))' \
+            "$proof/baseline.jsonl" >/dev/null
+          printf 'predecessor_commit=%s\n' "$PARENT_SHA" >> "$proof/provenance.txt"
+          (cd "$proof"; sha256sum provenance.txt scylla-store.cover {store,baseline}.jsonl image-id.txt data-center.txt >SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-scylla-family-failure-store
+          path: ${{ runner.temp }}/scylla-family-failure-store/
+          if-no-files-found: ignore
+          retention-days: 14

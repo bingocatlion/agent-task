@@ -49,8 +49,11 @@ jobs:
           cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
           jq -e --slurpfile plan "$evidence/test-plan.json" '
             .passed and .go_test_exit == 0 and .package == "agentflow/internal/runstore/mongodb" and
-            (.passed_tests | length == 16) and
-            (.passed_tests | index("TestMongoRunnerTaskEmptyClaimSkipsFenceAndPositiveProbeRechecksRevocation") != null) and (.passed_tests | sort) == ($plan[0].selected_tests | sort) and
+            (.passed_tests | map(select(contains("/") | not)) | length == 16) and
+            (.passed_tests | map(select(contains("/"))) | sort) == [
+              "TestMongoExecutionDispatchTimingAggregatesAbandonedAttempts/first-attempt",
+              "TestMongoExecutionDispatchTimingAggregatesAbandonedAttempts/known-aborted-attempts"] and
+            (.passed_tests | index("TestMongoRunnerTaskEmptyClaimSkipsFenceAndPositiveProbeRechecksRevocation") != null) and (.passed_tests | map(select(contains("/") | not)) | sort) == ($plan[0].selected_tests | sort) and
             ([.failed_tests, .declared_topology_skips, .unexpected_skips, .unexpected_tests, .incomplete_tests,
               .required_tests_not_passed] | all(length == 0))' "$evidence/test-summary.json" >/dev/null
       - uses: actions/upload-artifact@v7

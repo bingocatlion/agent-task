@@ -199,7 +199,7 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"f
 			defer server.Close()
 			d := &Daemon{cfg: Config{DefaultWorkspaceRoot: root, DisableRunSandboxReuse: true},
 				client: NewClient(server.URL), executor: runtime.NewExecutorRunner(), running: 1,
-				controls: map[string]chan string{}, pendingControls: map[string]string{}}
+				controls: map[string]runnerTaskControl{}, pendingControls: map[string]string{}}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			d.executeTask(ctx, task)

@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -140,24 +139,14 @@ func (d *Daemon) conversationProcess(ctx context.Context, request domain.RunnerW
 
 // A cancelled background export may have been queued when the API preempted
 // it. Wait for that gate here, before any CLI is created; never replay start.
-func lockConversationWorkspace(ctx context.Context, gate *sync.RWMutex) error {
-	deadline := time.NewTimer(2 * time.Second)
-	defer deadline.Stop()
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if gate.TryLock() {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
+func lockConversationWorkspace(ctx context.Context, gate *workspaceGate) error {
+	wait, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if _, err := gate.acquire(wait, true); err != nil {
+		if ctx.Err() != nil {
 			return ctx.Err()
-		case <-deadline.C:
-			return newWorkspaceBusyError("workspace is in use")
-		case <-ticker.C:
 		}
+		return newWorkspaceBusyError("workspace is in use")
 	}
+	return nil
 }

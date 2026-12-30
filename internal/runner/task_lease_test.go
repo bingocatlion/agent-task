@@ -124,7 +124,7 @@ func TestTaskLeaseStopsAtLastAcknowledgedExpiry(t *testing.T) {
 }
 
 func TestCanceledTaskWaitingForWorkspaceDoesNotPrepareIt(t *testing.T) {
-	for _, cancellation := range []string{"runner shutdown", "already expired", "platform cancellation while queued"} {
+	for _, cancellation := range []string{"runner shutdown", "already expired", "platform cancellation while queued", "exclusive family cancellation", "lease lost while waiting"} {
 		t.Run(cancellation, func(t *testing.T) {
 			root := t.TempDir()
 			renewing := make(chan struct{}, 1)
@@ -141,6 +141,11 @@ func TestCanceledTaskWaitingForWorkspaceDoesNotPrepareIt(t *testing.T) {
 					case renewing <- struct{}{}:
 					default:
 					}
+					if cancellation == "lease lost while waiting" {
+						w.WriteHeader(http.StatusConflict)
+						_, _ = w.Write([]byte(`{"error":"task lease lost"}`))
+						return
+					}
 					_ = json.NewEncoder(w).Encode(RenewResponse{LeaseUntil: time.Now().Add(time.Minute)})
 				case "complete":
 					var completion CompleteRequest
@@ -150,6 +155,10 @@ func TestCanceledTaskWaitingForWorkspaceDoesNotPrepareIt(t *testing.T) {
 						return
 					}
 					completions <- completion
+					if cancellation == "lease lost while waiting" {
+						w.WriteHeader(http.StatusConflict)
+						_, _ = w.Write([]byte(`{"error":"task lease lost"}`))
+					}
 				default:
 					t.Errorf("canceled task called %s", r.URL.Path)
 					w.WriteHeader(http.StatusBadRequest)
@@ -173,6 +182,9 @@ func TestCanceledTaskWaitingForWorkspaceDoesNotPrepareIt(t *testing.T) {
 			}
 			task := domain.RunnerTask{ID: "task-queued", RunID: "run-queued", Provider: "terminal", Command: "printf ran > started",
 				Workspace: "runs/run-queued/workspace", Attempt: 2, LeaseUntil: &until}
+			if cancellation == "exclusive family cancellation" {
+				task.ID = domain.RunnerFamilyScriptTaskPrefix + "queued"
+			}
 			done := make(chan struct{})
 			d.running = 1
 			go func() {
@@ -185,22 +197,40 @@ func TestCanceledTaskWaitingForWorkspaceDoesNotPrepareIt(t *testing.T) {
 				case <-time.After(2 * time.Second):
 					t.Fatal("queued task did not renew its lease")
 				}
-				if cancellation == "runner shutdown" {
+				switch cancellation {
+				case "runner shutdown":
 					stop()
-				} else {
+				case "platform cancellation while queued", "exclusive family cancellation":
 					d.signalTaskControl(task.ID, domain.RunnerTaskDesiredCancel)
 				}
 			}
-			unlock()
 			select {
 			case <-done:
 			case <-time.After(2 * time.Second):
-				t.Fatal("canceled task did not finish")
+				unlock()
+				<-done
+				t.Fatal("canceled task retained its Runner slot until the active workspace writer released the gate")
 			}
+			if gate.TryRLock() {
+				gate.RUnlock()
+				t.Fatal("canceled attempt released the active writer's gate")
+			}
+			unlock()
+			if !gate.TryLock() {
+				t.Fatal("canceled attempt still blocked the next owner")
+			}
+			gate.Unlock()
 			select {
 			case completion := <-completions:
-				if completion.Status != domain.RunnerTaskCanceled || completion.ExitCode != nil || completion.Outputs != nil {
-					t.Errorf("expected canceled attempt without output, got %+v", completion)
+				if completion.Status != domain.RunnerTaskCanceled || completion.ExitCode != nil {
+					t.Errorf("expected canceled attempt, got %+v", completion)
+				}
+				if cancellation == "exclusive family cancellation" {
+					if completion.Outputs == nil || !completion.Outputs.WorkspaceNotPrepared {
+						t.Errorf("family lease needs proof no workspace was prepared: %+v", completion.Outputs)
+					}
+				} else if completion.Outputs != nil {
+					t.Errorf("canceled attempt published output: %+v", completion.Outputs)
 				}
 			default:
 				t.Error("missing terminal receipt")

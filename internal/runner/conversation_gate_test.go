@@ -3,19 +3,18 @@ package runner
 import (
 	"context"
 	"errors"
-	"sync"
 	"testing"
 	"time"
 )
 
 func TestConversationWaitsForPreemptedExportBeforeStarting(t *testing.T) {
-	var gate sync.RWMutex
+	gate := newWorkspaceGate()
 	gate.Lock() // a previously queued export acquired the gate after the API probe
 	ready := make(chan error, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	go func() {
-		err := lockConversationWorkspace(ctx, &gate)
+		err := lockConversationWorkspace(ctx, gate)
 		if err == nil {
 			gate.Unlock()
 		}
@@ -33,12 +32,12 @@ func TestConversationWaitsForPreemptedExportBeforeStarting(t *testing.T) {
 }
 
 func TestConversationGateWaitHonorsCancellation(t *testing.T) {
-	var gate sync.RWMutex
+	gate := newWorkspaceGate()
 	gate.Lock()
 	defer gate.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan error, 1)
-	go func() { ready <- lockConversationWorkspace(ctx, &gate) }()
+	go func() { ready <- lockConversationWorkspace(ctx, gate) }()
 	cancel()
 	select {
 	case err := <-ready:

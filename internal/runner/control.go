@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -220,16 +221,32 @@ func waitContext(ctx context.Context, duration time.Duration) bool {
 	}
 }
 
-func (d *Daemon) registerTaskControl(taskID string) chan string {
+type runnerTaskControl struct {
+	desired    chan string
+	cancelWait context.CancelFunc
+}
+
+func (d *Daemon) registerTaskControl(taskID string, cancelWait context.CancelFunc) chan string {
 	d.controlMu.Lock()
 	defer d.controlMu.Unlock()
 	ch := make(chan string, 1)
-	d.controls[taskID] = ch
+	d.controls[taskID] = runnerTaskControl{desired: ch, cancelWait: cancelWait}
 	if desiredState := d.pendingControls[taskID]; desiredState != "" {
 		ch <- desiredState
+		if cancelWait != nil && strings.EqualFold(desiredState, domain.RunnerTaskDesiredCancel) {
+			cancelWait()
+		}
 		delete(d.pendingControls, taskID)
 	}
 	return ch
+}
+
+func (d *Daemon) finishTaskWorkspaceWait(taskID string) {
+	d.controlMu.Lock()
+	defer d.controlMu.Unlock()
+	control := d.controls[taskID]
+	control.cancelWait = nil
+	d.controls[taskID] = control
 }
 
 func (d *Daemon) unregisterTaskControl(taskID string) {
@@ -242,21 +259,23 @@ func (d *Daemon) unregisterTaskControl(taskID string) {
 func (d *Daemon) taskControl(taskID string) <-chan string {
 	d.controlMu.RLock()
 	defer d.controlMu.RUnlock()
-	return d.controls[taskID]
+	return d.controls[taskID].desired
 }
 
 func (d *Daemon) signalTaskControl(taskID, desiredState string) {
 	d.controlMu.Lock()
-	ch := d.controls[taskID]
-	if ch == nil {
+	defer d.controlMu.Unlock()
+	control, ok := d.controls[taskID]
+	if !ok {
 		d.pendingControls[taskID] = desiredState
-		d.controlMu.Unlock()
 		return
 	}
-	d.controlMu.Unlock()
 	select {
-	case ch <- desiredState:
+	case control.desired <- desiredState:
 	default:
+	}
+	if control.cancelWait != nil && strings.EqualFold(desiredState, domain.RunnerTaskDesiredCancel) {
+		control.cancelWait()
 	}
 }
 

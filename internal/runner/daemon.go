@@ -43,7 +43,7 @@ type Daemon struct {
 	running              int32
 	registerMu           sync.Mutex
 	controlMu            sync.RWMutex
-	controls             map[string]chan string
+	controls             map[string]runnerTaskControl
 	pendingControls      map[string]string
 	wsOnline             atomic.Bool
 	updateMu             sync.RWMutex
@@ -60,7 +60,7 @@ type Daemon struct {
 	workspacePreparation sync.Map
 	workspaceTerminals   runtime.TerminalPool
 	checkpointTransfers  runtime.CheckpointTransfers
-	workspaceGates       sync.Map // run ID -> *sync.RWMutex; fences manual writes locally
+	workspaceGates       sync.Map // run ID -> *workspaceGate; fences manual writes locally
 }
 
 type Config struct {
@@ -134,7 +134,7 @@ func New(cfg Config) (*Daemon, error) {
 		cfg.Name = host
 	}
 	daemon := &Daemon{cfg: cfg, client: NewClient(cfg.ServerURL), executor: runtime.NewExecutorRunner(),
-		controls: map[string]chan string{}, pendingControls: map[string]string{}, heartbeatWake: make(chan struct{}, 1)}
+		controls: map[string]runnerTaskControl{}, pendingControls: map[string]string{}, heartbeatWake: make(chan struct{}, 1)}
 	if cfg.BootstrapToken == "" {
 		state, err := daemon.loadState()
 		if err != nil || !state.usableSession(time.Now()) {
@@ -571,27 +571,28 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	// The workspace fence ends before the completion report: once the control plane
 	// sees this task terminal (and lets a paused run continue), a follow-up
 	// preparation or snapshot must not still find the gate held.
+	waitCtx, cancelWait := context.WithCancel(ctx)
+	defer cancelWait()
+	control := d.registerTaskControl(task.ID, cancelWait)
+	defer d.unregisterTaskControl(task.ID)
 	releaseGate := func() {}
 	if task.RunID != "" {
 		gate := d.workspaceGate(d.taskGateKey(task))
-		if task.Action == domain.RunnerTaskActionCleanupRun || task.RequiresExistingWorkspace() ||
-			strings.HasPrefix(task.ID, domain.RunnerFamilyScriptTaskPrefix) {
-			gate.Lock()
-			releaseGate = onceRelease(gate.Unlock)
-		} else {
-			gate.RLock()
-			releaseGate = onceRelease(gate.RUnlock)
+		exclusive := task.Action == domain.RunnerTaskActionCleanupRun || task.RequiresExistingWorkspace() ||
+			strings.HasPrefix(task.ID, domain.RunnerFamilyScriptTaskPrefix)
+		if release, err := gate.acquire(waitCtx, exclusive); err == nil {
+			releaseGate = onceRelease(release)
 		}
 	}
 	defer releaseGate()
-	control := d.registerTaskControl(task.ID)
-	defer d.unregisterTaskControl(task.ID)
-	// A queued attempt may have lost its lease or received a cancel while
-	// waiting for the workspace. Preparation itself can write files.
-	var cancelRequested bool
+	d.finishTaskWorkspaceWait(task.ID)
+	cancelRequested := waitCtx.Err() != nil
+	cancelWait()
+	// Controls received during the handoff from waiting to execution still
+	// prevent any workspace preparation.
 	select {
 	case desired := <-control:
-		cancelRequested = strings.EqualFold(desired, domain.RunnerTaskDesiredCancel)
+		cancelRequested = cancelRequested || strings.EqualFold(desired, domain.RunnerTaskDesiredCancel)
 	default:
 	}
 	log.Printf("task %s claimed (provider=%s attempt=%d)", task.ID, task.Provider, task.Attempt)

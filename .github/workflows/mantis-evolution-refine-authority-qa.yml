@@ -1,0 +1,102 @@
+name: Mantis SOP refinement authority
+on:
+  push:
+    branches: [codex/mantis-evolution-refine-authority-f444cab6-qa]
+permissions:
+  contents: read
+jobs:
+  evolution:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      CANDIDATE: f444cab6af5003daa346ecb00948859dfa33dc10
+      PREDECESSOR: 6c1eda8343ac957ef316e2e0ed90e44d475cd1e7
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: f444cab6af5003daa346ecb00948859dfa33dc10
+          fetch-depth: 4
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build Execution frontend assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Install the native test sandbox
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap
+      - name: Exercise proposal lifecycle with selected SQLite stores
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/evolution"
+          mkdir -m 700 "$evidence"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          git merge-base --is-ancestor "$PREDECESSOR" "$CANDIDATE"
+          {
+            printf '%s\n%s\n' "$CANDIDATE" "$PREDECESSOR"
+            go version
+          } >"$evidence/provenance.txt"
+          knob=kernel.apparmor_restrict_unprivileged_userns
+          before=$(sysctl -n "$knob")
+          finalize() {
+            status=$?
+            sudo sysctl -qw "$knob=$before" || status=1
+            test "$(sysctl -n "$knob")" = "$before" || status=1
+            printf 'original=%s\nrestored=%s\n' "$before" "$(sysctl -n "$knob")" >"$evidence/userns.txt"
+            (cd "$evidence"; sha256sum ./*.jsonl ./*.txt ./*.cover >SHA256SUMS) || true
+            exit "$status"
+          }
+          trap finalize EXIT
+          sudo sysctl -qw "$knob=0"
+          focus='^TestEvolution(RefinementKeepsQueuedAuthority|P0ToolTraceAndReflectRefineLoop|InitialProposalFencesProviderReturn|InitialProposalRechecksAuthorityAfterQueue|ProposalUsesSelectedAccountAuthority|ProposalReplayReleaseRollback|RefinementUsesCurrentSelectedWorkflow|RefinementPreservesOriginalSampleSet|ReplayPlanAndMonitorUseSelectedStorage)$'
+          if ! go test -mod=readonly -p=2 ./internal/httpapi -count=1 -timeout=7m -json -run "$focus" \
+             -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$evidence/candidate.cover" >"$evidence/candidate.jsonl"; then
+            jq -rc 'select(.Action=="output" and (.Output|test("test.go:|build failed")))|.Output' "$evidence/candidate.jsonl"
+            exit 1
+          fi
+          file=internal/httpapi/evolution_jobs.go
+          git show "$PREDECESSOR:$file" >"$file"
+          if go test -mod=readonly -p=2 ./internal/httpapi -count=1 -timeout=5m -json \
+             -run '^TestEvolutionRefinementKeepsQueuedAuthority$' >"$evidence/predecessor.jsonl"; then
+            exit 1
+          fi
+          git restore -- "$file"
+          python3 - "$evidence" <<'PY'
+          import collections, json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          def events(arm):
+              return [json.loads(line) for line in (root / (arm + ".jsonl")).read_text().splitlines()]
+          root_case = "TestEvolutionRefinementKeepsQueuedAuthority"
+          checks = {
+              "newer_draft_before_admission": "stale queue started or changed a newer draft",
+              "asset_shared_before_admission": "shared asset was used by refinement",
+              "asset_shared_during_model_call": "shared asset was used by refinement",
+          }
+          cases = {root_case + "/" + case: reason for case, reason in checks.items()}
+          candidate = events("candidate")
+          passed = collections.Counter(row["Test"] for row in candidate if row["Action"] == "pass" and row.get("Test"))
+          assert all(passed[test] == 1 for test in cases)
+          assert len([test for test in passed if "/" not in test]) == 9
+          assert not any(row["Action"] in {"fail", "skip"} for row in candidate)
+          previous = events("predecessor")
+          failed = {row["Test"] for row in previous if row["Action"] == "fail" and row.get("Test")}
+          assert failed == set(cases) | {root_case}, failed
+          for case, cause in cases.items():
+              assert any(row.get("Test") == case and cause in row.get("Output", "") for row in previous), case
+          print(json.dumps({"evolution_pass_events": len(passed), "verified_regressions": sorted(cases)}))
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-evolution-refine-authority
+          path: ${{ runner.temp }}/evolution/
+          if-no-files-found: ignore
+          retention-days: 14

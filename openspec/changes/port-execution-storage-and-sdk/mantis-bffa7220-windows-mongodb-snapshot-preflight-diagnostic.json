@@ -1,0 +1,145 @@
+{
+  "scope": "40_run_concurrency_20_capacity_diagnostic",
+  "verified_package": {
+    "artifact": 18284007014,
+    "source_commit": "bffa722071e69666d09f6f82d5146f40542c0a96",
+    "source_tree": "ec3bd5500f9c771db8ff231c6a075fb29a9022be",
+    "zip_sha256": "738221be6a7fdfe8603e8f69adcdc911cf9550f4d832eab27b540f2d4ecb8096",
+    "linux_amd64_archive_sha256": "8bc16fdecb4e0dce515312c3499b29cfd15228d1742c5eadb330be4e82f20faf",
+    "execution_sha256": "a56b061e51ae31804c737f18631527c57334a433c2d3bacb4f6f990b2604dea1",
+    "runner_sha256": "3a4d73eedcd6ffd3462a3feb8dea6764ec500ac7ee6c1652bd7b4a068e901a39",
+    "binary_headers_and_build_metadata_verified": true
+  },
+  "test_topology": "windows-docker-rf3-tls-majority",
+  "backend_version": "8.0.32",
+  "sample_count": 40,
+  "concurrency": 20,
+  "dispatch_create_service": {
+    "samples": 40,
+    "p50_ms": 78.666,
+    "p95_ms": 110.911,
+    "p99_ms": 111.669,
+    "max_ms": 111.669
+  },
+  "dispatch_replay_service": {
+    "samples": 40,
+    "p50_ms": 25.87,
+    "p95_ms": 35.45,
+    "p99_ms": 35.884,
+    "max_ms": 35.884
+  },
+  "dispatch_create_stage_timings": {
+    "execution_authentication": {
+      "samples": 40,
+      "p50_ms": 3.111,
+      "p95_ms": 5.662,
+      "p99_ms": 5.974,
+      "max_ms": 5.974
+    },
+    "execution_dispatch_prepare": {
+      "samples": 40,
+      "p50_ms": 13.445,
+      "p95_ms": 23.726,
+      "p99_ms": 23.874,
+      "max_ms": 23.874
+    },
+    "execution_dispatch_writer": {
+      "samples": 40,
+      "p50_ms": 3.092,
+      "p95_ms": 5.86,
+      "p99_ms": 6.344,
+      "max_ms": 6.344
+    },
+    "execution_dispatch_replay_lookup": {
+      "samples": 40,
+      "p50_ms": 4.275,
+      "p95_ms": 7.903,
+      "p99_ms": 9.561,
+      "max_ms": 9.561
+    },
+    "execution_dispatch_project": {
+      "samples": 40,
+      "p50_ms": 1.503,
+      "p95_ms": 4.264,
+      "p99_ms": 5.048,
+      "max_ms": 5.048
+    },
+    "execution_dispatch_workflow": {
+      "samples": 40,
+      "p50_ms": 2.517,
+      "p95_ms": 4.46,
+      "p99_ms": 4.901,
+      "max_ms": 4.901
+    },
+    "execution_dispatch_target": {
+      "samples": 40,
+      "p50_ms": 3.334,
+      "p95_ms": 4.632,
+      "p99_ms": 5.591,
+      "max_ms": 5.591
+    },
+    "execution_dispatch_engine": {
+      "samples": 40,
+      "p50_ms": 57.187,
+      "p95_ms": 85.199,
+      "p99_ms": 86.138,
+      "max_ms": 86.138
+    },
+    "execution_dispatch_engine_prepare": {
+      "samples": 40,
+      "p50_ms": 2.645,
+      "p95_ms": 4.47,
+      "p99_ms": 5.206,
+      "max_ms": 5.206
+    },
+    "execution_dispatch_engine_finalize": {
+      "samples": 40,
+      "p50_ms": 10.993,
+      "p95_ms": 13.113,
+      "p99_ms": 16.121,
+      "max_ms": 16.121
+    },
+    "execution_dispatch_mongo_admission_wait": {
+      "samples": 40,
+      "p50_ms": 1.555,
+      "p95_ms": 40.006,
+      "p99_ms": 41.144,
+      "max_ms": 41.144
+    },
+    "execution_dispatch_mongo_admission_batch": {
+      "samples": 40,
+      "p50_ms": 37.051,
+      "p95_ms": 41.032,
+      "p99_ms": 41.032,
+      "max_ms": 41.032
+    },
+    "execution_dispatch_mongo_transaction": {
+      "samples": 40,
+      "p50_ms": 37.051,
+      "p95_ms": 41.032,
+      "p99_ms": 41.032,
+      "max_ms": 41.032
+    }
+  },
+  "same_original_run_and_dispatch_key_verified_for_all_operations": true,
+  "original_runs_with_native_runner_proof": 40,
+  "native_runner_shutdown": {
+    "runnerExit": "exited (0)",
+    "credentialRevoked": true
+  },
+  "capacity_sha256": "534b6e8d9d4a6078a4c77877b04e4d60e758e8766d318836aa2b8b1c9467fc2f",
+  "settlement_sha256": "322085d7325ed4ad2712a9ffdf05cc3336ebb53b551dde1240de49ced1d4e904",
+  "latency_gate_passed": false,
+  "formal_capacity_complete": false,
+  "docker_cleanup": {
+    "owned_resources_remaining": 0,
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1,
+    "raw_cleanup_sha256": "50bdc192d60eff0eaf53480f222063e66f3841ac6fb4b3f15af27e837480fa97"
+  },
+  "under_100_ms_new_dispatch_samples": 29,
+  "diagnostic_p95_after_subtracting_actual_admission_wait_ms": 80.299,
+  "evidence_archive": "mantis-bffa7220-windows-mongodb-snapshot-preflight-diagnostic-evidence.zip",
+  "evidence_archive_sha256": "4869371d09b87a3083d9696339feb4df9c7aa16fa76811bc376f266e08347094"
+}

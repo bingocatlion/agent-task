@@ -94,5 +94,15 @@
     "runner_sha256": "3a4d73eedcd6ffd3462a3feb8dea6764ec500ac7ee6c1652bd7b4a068e901a39",
     "binary_headers_and_build_metadata_verified": true
   },
-  "formal_windows_capacity_complete": false
+  "formal_windows_capacity_complete": false,
+  "linux_http_mongodb_qa": {
+    "run": 52857578065,
+    "wrapper_commit": "e17dfecf3673854069d018ffd8ace29556cb0c81",
+    "artifact": 18283848957,
+    "artifact_digest": "sha256:ca0539433c8ab4ec4df153ee67ee4678eb83ff19a85dc000ae6540387a105b9d",
+    "test_summary_sha256": "1ca6690f89a3d048cf0d398bad081701c3b1fc45c25848fd14826bc6e119624a",
+    "passed_required_tests": 24,
+    "fixture_exit": 0,
+    "cleanup_exit": 0
+  }
 }

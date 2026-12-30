@@ -436,7 +436,7 @@ if [[ -n $relational_contract ]]; then
     phase=continuity-schemas
     packages=(./internal/httpapi ./cmd/agentflow ./internal/repo ./internal/engine)
     tests=(TestRelationalExecutionContinuity TestMySQLRunnerRejectsExpiredAndPriorLeaseWrites TestMySQLExecutionReleaseLifecycle)
-    tests+=(TestPostgresArtifactBlobInterruptedUpload TestPostgresExecutionRunPages TestPostgresWorkspaceCheckpointChunks)
+    tests+=(TestPostgresArtifactBlobInterruptedUpload TestPostgresDeliveryRecoveryCommit TestPostgresExecutionRunPages TestPostgresWorkspaceCheckpointChunks)
     tests+=(TestIssueHistoryUsesSelectedPostgres TestCatalogApprovalUsesSelectedPostgres
       TestSOPSelectionUsesSelectedPostgres TestTAPDUsesSelectedPostgres TestTaskViewsUseSelectedPostgres
       TestIssueDispatchUsesSelectedPostgres TestConversationDeliveryUsesSelectedPostgres
@@ -472,7 +472,7 @@ SQL
     done
     export MANTIS_EXECUTION_TEST_MYSQL_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$lease_db?parseTime=true"
     export MANTIS_EXECUTION_TEST_MYSQL_AUDIT_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$audit_db?parseTime=true"
-    for kind in ARTIFACT PAGES WORKSPACE; do
+    for kind in ARTIFACT DELIVERY_RECOVERY PAGES WORKSPACE; do
       database="mantis_test_retained_${kind,,}"
       docker_local 20s exec "$postgres" createdb -h "$postgres_home/socket" -p "$pg_port" \
         -U fixture_admin "$database" >>"$scratch/continuity-postgres-databases.log" 2>&1

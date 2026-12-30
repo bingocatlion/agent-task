@@ -4,6 +4,7 @@ package repo
 
 import (
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -20,6 +21,12 @@ func newDeliveryRecoveryFixture(t *testing.T, linkOnly bool) (*Store, domain.Iss
 		t.Fatal(err)
 	}
 	t.Cleanup(store.Close)
+	issue, task, run := seedDeliveryRecoveryFixture(t, store, linkOnly)
+	return store, issue, task, run
+}
+
+func seedDeliveryRecoveryFixture(t *testing.T, store *Store, linkOnly bool) (domain.Issue, domain.Task, domain.Run) {
+	t.Helper()
 	issue := domain.Issue{
 		ID: "delivery-recovery-issue", ProjectID: "platform", Status: "in_progress",
 		LatestTaskID: "delivery-recovery-task", Title: "Initial title",
@@ -41,7 +48,7 @@ func newDeliveryRecoveryFixture(t *testing.T, linkOnly bool) (*Store, domain.Iss
 			t.Fatal(err)
 		}
 	}
-	return store, issue, task, run
+	return issue, task, run
 }
 
 func TestDeliveryRecoveryDoesNotCommitStaleRun(t *testing.T) {
@@ -156,5 +163,99 @@ func TestDeliveryRecoveryRollsBackMRRegistration(t *testing.T) {
 				t.Fatalf("retry did not commit one original delivery: issue=%+v mr=%+v", got, mr)
 			}
 		})
+	}
+}
+
+func TestMySQLDeliveryRecoveryCommit(t *testing.T) {
+	dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("set AGENTFLOW_TEST_MYSQL_DSN to an isolated MySQL fixture")
+	}
+	store, err := Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	exerciseDeliveryRecoveryCommit(t, store, false)
+}
+
+func TestPostgresDeliveryRecoveryCommit(t *testing.T) {
+	dsn := os.Getenv("MANTIS_EXECUTION_TEST_POSTGRES_DELIVERY_RECOVERY_DSN")
+	if dsn == "" {
+		t.Skip("set MANTIS_EXECUTION_TEST_POSTGRES_DELIVERY_RECOVERY_DSN to a fresh TLS PostgreSQL fixture")
+	}
+	store, err := OpenPostgresTest(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	exerciseDeliveryRecoveryCommit(t, store, true)
+}
+
+func exerciseDeliveryRecoveryCommit(t *testing.T, store *Store, linkOnly bool) {
+	t.Helper()
+	original, _, run := seedDeliveryRecoveryFixture(t, store, linkOnly)
+	recover := store.ReconcileCompletedDeliveries
+	if linkOnly {
+		recover = store.ReconcileUnlinkedDeliveryMRs
+	}
+	const rebase = "test:advance_delivered_run_generation"
+	var advanced bool
+	queries := store.DB.Callback().Query()
+	if err := queries.After("gorm:query").Register(rebase, func(tx *gorm.DB) {
+		if !advanced && tx.Statement.Table == "runs" && tx.Error == nil {
+			advanced = true
+			if err := store.DB.Model(&runRow{}).Where("id = ?", run.ID).
+				Update("execution_generation", run.Generation+1).Error; err != nil {
+				tx.AddError(err)
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recover(); err != nil {
+		t.Fatal(err)
+	}
+	if err := queries.Remove(rebase); err != nil {
+		t.Fatal(err)
+	}
+	assertOriginal := func() {
+		t.Helper()
+		got, ok := store.Issue(original.ID)
+		if _, exists := store.mrDeliveryState("org/recovery", 24); exists || !ok ||
+			got.DeliveryState != original.DeliveryState || len(got.DeliveryMRList()) != 0 {
+			t.Fatalf("recovery committed without current authority: %+v", got)
+		}
+	}
+	if !advanced {
+		t.Fatal("concurrent generation update did not run")
+	}
+	assertOriginal()
+
+	const reject = "test:reject_delivery_commit"
+	forced := errors.New("fixture rejected issue write")
+	updates := store.DB.Callback().Update()
+	if err := updates.Before("gorm:update").Register(reject, func(tx *gorm.DB) {
+		if tx.Statement.Table == "issues" {
+			tx.AddError(forced)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recover(); !errors.Is(err, forced) {
+		t.Fatalf("final write returned %v", err)
+	}
+	if err := updates.Remove(reject); err != nil {
+		t.Fatal(err)
+	}
+	assertOriginal()
+
+	if err := recover(); err != nil {
+		t.Fatal(err)
+	}
+	got, exists := store.Issue(original.ID)
+	mr, mrExists := store.mrDeliveryState("org/recovery", 24)
+	if !exists || !mrExists || mr.IssueID != original.ID || !got.DeliveryLocked() || got.DeliveryMRURL != recoveredMR {
+		t.Fatalf("current run did not commit delivery and MR together: issue=%+v mr=%+v", got, mr)
 	}
 }

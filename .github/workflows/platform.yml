@@ -1128,6 +1128,7 @@ jobs:
               "TestPostgresAssistantWorkbenchUsesSelectedAccountStorage",
               "TestPostgresBotDraftUsesSelectedExecutionCatalog",
               "TestPostgresClarificationWriteBackUsesSelectedAuthority",
+              "TestPostgresDeliveryRecoveryCommit",
               "TestPostgresExecutionRunPages",
               "TestPostgresPersonalGitCredentialsUseSelectedStorage",
               "TestPostgresRepositoryCommandsUseSelectedStorage",

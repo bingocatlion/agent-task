@@ -15,6 +15,7 @@ import (
 )
 
 var _ runnerstore.TeamAccess = (*RunnersRepo)(nil)
+var _ runnerstore.DispatchTargetReader = (*RunnersRepo)(nil)
 
 func runnerProjectProjection() bson.D {
 	return append(projectMembershipProjection(), bson.E{Key: "archived_at_ns", Value: 1})
@@ -112,29 +113,38 @@ func (r *RunnersRepo) RunnersForUser(userID int64, projectID string) []runnersto
 }
 
 func (r *RunnersRepo) CanUseRunner(runner domain.Runner, projectID string, userID int64) bool {
-	return r.canUseCurrentRunner(runner.ID, projectID, userID, false)
+	_, allowed := r.currentRunnerUse(context.Background(), runner.ID, projectID, userID, false)
+	return allowed
 }
 
 func (r *RunnersRepo) CanUseConversationRunner(runner domain.Runner, projectID string, userID int64) bool {
-	return r.canUseCurrentRunner(runner.ID, projectID, userID, true)
+	_, allowed := r.currentRunnerUse(context.Background(), runner.ID, projectID, userID, true)
+	return allowed
 }
 
-func (r *RunnersRepo) canUseCurrentRunner(id, projectID string, userID int64, conversation bool) bool {
-	if id == "" || userID <= 0 {
-		return false
+func (r *RunnersRepo) RunnerForDispatch(ctx context.Context, id, projectID string, userID int64) (domain.Runner, bool) {
+	if projectID == "" {
+		return domain.Runner{}, false
 	}
-	allowed, err := transaction(context.Background(), r.db.Client(), func(ctx context.Context) (bool, error) {
+	return r.currentRunnerUse(ctx, id, projectID, userID, false)
+}
+
+func (r *RunnersRepo) currentRunnerUse(ctx context.Context, id, projectID string, userID int64, conversation bool) (domain.Runner, bool) {
+	if id == "" || userID <= 0 {
+		return domain.Runner{}, false
+	}
+	runner, err := transaction(ctx, r.db.Client(), func(ctx context.Context) (domain.Runner, error) {
 		runner, err := r.findActiveRunner(ctx, id)
 		if err != nil {
-			return false, err
+			return domain.Runner{}, err
 		}
 		project, err := r.readRunnerProject(ctx, projectID)
-		if err != nil {
-			return false, err
+		if err != nil || !currentRunnerUseAllowed(runner, project, projectID, userID, conversation) {
+			return domain.Runner{}, err
 		}
-		return currentRunnerUseAllowed(runner, project, projectID, userID, conversation), nil
+		return runner, nil
 	})
-	return err == nil && allowed
+	return runner, err == nil && runner.ID != ""
 }
 
 func currentRunnerUseAllowed(runner domain.Runner, project domain.Project, projectID string, userID int64, conversation bool) bool {

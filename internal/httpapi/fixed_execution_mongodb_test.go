@@ -442,6 +442,49 @@ func TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview(t *testing.T) {
 	if len(summaries) != 1 || summaries[0].ID != run.ID {
 		t.Fatal("the project run listing omitted its dispatch or included a denied dispatch")
 	}
+	t.Run("dispatch_target_preflight", func(t *testing.T) {
+		const path = "/api/runs/dispatch"
+		current, found := stores.Runners.Runner(runner.ID)
+		if !found || current.Status != domain.RunnerStatusOnline || current.SessionExpiresAt == nil {
+			t.Fatal("fixture Runner must have an online session")
+		}
+		t.Cleanup(func() {
+			if err := stores.Runners.SetRunnerSharedProjects(current.ID, owner.ID, current.SharedProjectIDs); err != nil {
+				t.Error("restore fixture Runner share:", err)
+			}
+			if err := stores.Runners.RunnerHeartbeat(current.ID, current.Runtimes, current.RunnerVersion,
+				current.NativeSandboxAvailable, time.Now(), *current.SessionExpiresAt); err != nil {
+				t.Error("restore fixture Runner presence:", err)
+			}
+		})
+		if err := stores.Runners.MarkRunnerOffline(runner.ID, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		var replay domain.Run
+		decodeResponse(call(http.MethodPost, path, dispatch, ownerCookie, http.StatusCreated), &replay)
+		if replay.ID != run.ID {
+			t.Fatalf("replay with an offline Runner returned %q, want %q", replay.ID, run.ID)
+		}
+		fresh := map[string]string{"workflowId": workflowID, "projectId": projectID,
+			"dispatchKey": "fixed-http-target-preflight", "runnerId": runner.ID}
+		assertTargetCode := func(status int, code string) {
+			t.Helper()
+			var response struct {
+				Code string `json:"code"`
+			}
+			decodeResponse(call(http.MethodPost, path, fresh, ownerCookie, status), &response)
+			if response.Code != code {
+				t.Fatalf("target preflight returned code %q, want %q", response.Code, code)
+			}
+		}
+		assertTargetCode(http.StatusConflict, "runner_offline")
+		if err := stores.Runners.SetRunnerSharedProjects(runner.ID, owner.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		assertTargetCode(http.StatusForbidden, "runner_denied")
+		fresh["runnerId"] = "missing-preflight-runner"
+		assertTargetCode(http.StatusForbidden, "runner_denied")
+	})
 	t.Run("workflow_metrics", func(t *testing.T) {
 		const path = "/api/workflow-metrics"
 		call(http.MethodGet, path, nil, nil, http.StatusUnauthorized)

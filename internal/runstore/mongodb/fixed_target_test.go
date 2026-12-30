@@ -17,6 +17,74 @@ import (
 	"go.mongodb.org/mongo-driver/v2/event"
 )
 
+func TestMongoFixedDispatchTargetPreflightSnapshot(t *testing.T) {
+	const project, runnerID = "preflight-project", "preflight-runner"
+	const owner, member int64 = 101, 102
+	var f mongoFixedTargetFixture
+	var armed atomic.Bool
+	var runnerReads, projectReads, snapshotStarts atomic.Int64
+	offlineResult := make(chan error, 1)
+	monitor := &event.CommandMonitor{Started: func(_ context.Context, cmd *event.CommandStartedEvent) {
+		if !armed.Load() || cmd.CommandName != "find" {
+			return
+		}
+		collection, _ := cmd.Command.Lookup("find").StringValueOK()
+		switch collection {
+		case runnerRegistryEntries:
+			runnerReads.Add(1)
+			start, _ := cmd.Command.Lookup("startTransaction").BooleanOK()
+			concern, _ := cmd.Command.Lookup("readConcern").DocumentOK()
+			level, _ := concern.Lookup("level").StringValueOK()
+			if start && level == "snapshot" {
+				snapshotStarts.Add(1)
+			}
+		case projectEntries:
+			if projectReads.Add(1) == 1 {
+				// The Runner was read before this snapshot's project query.
+				offlineResult <- f.runners.MarkRunnerOffline(runnerID, time.Now())
+			}
+		}
+	}}
+	f = newMongoFixedTargetFixture(t, monitor)
+	f.project(t, project, owner, domain.ProjectMember{UserID: member, Role: domain.ProjectRoleMember})
+	f.runner(t, runnerID, owner, 1)
+	f.share(t, runnerID, owner, project)
+
+	armed.Store(true)
+	allowedRunner, allowed := f.runners.RunnerForDispatch(f.ctx, runnerID, project, member)
+	armed.Store(false)
+	select {
+	case err := <-offlineResult:
+		if err != nil {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatal("preflight did not reach the project read")
+	}
+	if runnerReads.Load() != 1 || projectReads.Load() != 1 || snapshotStarts.Load() != 1 {
+		t.Fatalf("preflight should start with one snapshot Runner read and then read the project once: Runner=%d project=%d snapshotStarts=%d",
+			runnerReads.Load(), projectReads.Load(), snapshotStarts.Load())
+	}
+	if !allowed || allowedRunner.ID != runnerID || allowedRunner.Status != domain.RunnerStatusOnline {
+		t.Fatalf("preflight did not return the authorized snapshot state: allowed=%t status=%q", allowed, allowedRunner.Status)
+	}
+	if offline, allowed := f.runners.RunnerForDispatch(f.ctx, runnerID, project, member); !allowed || offline.Status != domain.RunnerStatusOffline {
+		t.Fatalf("fresh preflight did not see authorized offline state: allowed=%t status=%q", allowed, offline.Status)
+	}
+	f.share(t, runnerID, owner)
+	if denied, allowed := f.runners.RunnerForDispatch(f.ctx, runnerID, project, member); allowed || denied.ID != "" {
+		t.Fatalf("revoked share returned a Runner: allowed=%t id=%q", allowed, denied.ID)
+	}
+	run := fixedTargetRun("preflight-revoked", project, allowedRunner.ID, member)
+	if saved, created, err := f.runs.CreateDispatchedRun(f.ctx, run, fixtureDispatch(project, run.ID), FixedTargetSettings{}); created ||
+		saved.ID != "" || !errors.Is(err, runstore.ErrRunTargetDenied) {
+		t.Fatalf("admission reused an earlier preflight after revocation: id=%q created=%t err=%v", saved.ID, created, err)
+	}
+	for _, name := range []string{dispatchCommands, dispatchKeys, runSnapshots, admissionGates} {
+		requireCount(t, f.ctx, f.runs.db.Collection(name), bson.D{}, 0)
+	}
+}
+
 func TestMongoFixedTargetDispatchAuthorizationAndReplay(t *testing.T) {
 	f := newMongoFixedTargetFixture(t, nil)
 	const project, private, platform = "dispatch-scope", "dispatch-private", "dispatch-platform"

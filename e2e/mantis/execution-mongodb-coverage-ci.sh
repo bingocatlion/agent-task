@@ -270,6 +270,7 @@ if shard == "fixed-dispatch":
         "TestMongoFixedDispatchFullBatchCommitsBeforeAcknowledging",
         "TestMongoFixedDispatchLaneCapsCompatibleGroup",
         "TestMongoFixedDispatchLaneFIFOAndCancellation",
+        "TestMongoFixedDispatchTargetPreflightSnapshot",
         "TestMongoWorkflowLookupReadsEffectiveEntryOnce",
     })
 elif shard == "issue-dispatch-recovery":
@@ -508,6 +509,7 @@ if suite == "http":
         "TestMongoHTTPFixtureCleanupChecksAmbiguousDrop/drop_applied_before_timeout",
         "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing/issue_calendar",
         "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing/project_schedule",
+        "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/dispatch_target_preflight",
         "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_defaults",
         "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_maintenance_route",
         "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_model_catalog",
@@ -582,6 +584,7 @@ required = {
     "TestMongoFixedDispatchBatchReservationPrecedence",
     "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry",
     "TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge",
+    "TestMongoFixedDispatchTargetPreflightSnapshot",
     "TestMongoIssueDispatchAtomicallyReplaysOriginalTaskAndRun",
     "TestMongoIssueDispatchFencesTitleAuthorityAndRollsBackReceiptFailure",
     "TestMongoIssueDispatchTakeoverRechecksCurrentActorAndProject",

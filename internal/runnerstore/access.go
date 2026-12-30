@@ -3,6 +3,7 @@
 package runnerstore
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -28,6 +29,12 @@ type ProjectExecutionAccess interface {
 	CanUseConversationRunner(runner domain.Runner, projectID string, userID int64) bool
 	SetRunnerSharedProjects(id string, userID int64, projectIDs []string) error
 	ProjectWritableBy(projectID string, userID int64) bool
+}
+
+// DispatchTargetReader returns a Runner and its state from the same snapshot
+// that authorized project use. Admission must still fence current authority.
+type DispatchTargetReader interface {
+	RunnerForDispatch(ctx context.Context, id, projectID string, userID int64) (domain.Runner, bool)
 }
 
 // Preferences stores an account's default selections. Choosing a Runner

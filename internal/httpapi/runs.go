@@ -14,6 +14,7 @@ import (
 	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/observability"
+	"agentflow/internal/runnerstore"
 	"agentflow/internal/runnertaskstore"
 	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
@@ -377,8 +378,15 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			id := strings.TrimSpace(*req.RunnerID)
 			team := h.runnerTeamAccess()
 			stageStart = timing.markTime()
-			runner, found := team.Runner(id)
-			allowed := req.ProjectID != "" && id != "" && found && team.CanUseRunner(runner, req.ProjectID, executionContext.ResponsibleUserID)
+			var runner domain.Runner
+			var allowed bool
+			if targets, ok := team.(runnerstore.DispatchTargetReader); h.fixedExecution && ok {
+				runner, allowed = targets.RunnerForDispatch(r.Context(), id, req.ProjectID, executionContext.ResponsibleUserID)
+			} else {
+				var found bool
+				runner, found = team.Runner(id)
+				allowed = req.ProjectID != "" && id != "" && found && team.CanUseRunner(runner, req.ProjectID, executionContext.ResponsibleUserID)
+			}
 			timing.recordElapsed("execution_dispatch_target", stageStart)
 			if !allowed {
 				c.JSON(http.StatusForbidden, gin.H{"error": "项目无权使用指定的执行机器", "code": "runner_denied"})

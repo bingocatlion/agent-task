@@ -1,0 +1,25 @@
+{
+  "run": 52642755163,
+  "job": 162908365385,
+  "artifact": 18196651014,
+  "artifact_digest": "sha256:d0f72e159c8c0a56d92d0ddaba44cf5ed70d3eb70b1774c8b988d16df0eb01f0",
+  "source_commit": "65b29366397450f7a302cc2274fb3ba1acfcfacb",
+  "predecessor_commit": "b07556b826b2c71f23aea06c7c7e7ffd6c226ba1",
+  "wrapper_commit": "84c020f754eaad84a77efcebfb5d936bd8e97a28",
+  "candidate_pass_events": 17,
+  "candidate_skipped": [],
+  "verified_regressions": [
+    "TestEvolutionInitialProposalFencesProviderReturn/member_revoked",
+    "TestEvolutionInitialProposalFencesProviderReturn/newer_draft_with_old_failure",
+    "TestEvolutionInitialProposalFencesProviderReturn/newer_draft_with_old_success",
+    "TestEvolutionInitialProposalFencesProviderReturn/workflow_removed"
+  ],
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52642755163/job/162908365385",
+  "scope": "Execution HTTP and replay lifecycle in separately selected SQLite stores with a deterministic model response and native Linux sandbox.",
+  "linux_userns_restored": true,
+  "checks": [
+    "A provider response cannot start replay after project write access is revoked or the selected workflow is removed.",
+    "Both success and failure from the old provider invocation preserve the newer draft and do not create replay rows.",
+    "Existing successful generation, replay, release and rollback still pass under the same workflow."
+  ]
+}

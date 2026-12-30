@@ -1,0 +1,98 @@
+{
+  "source_commit": "bffa722071e69666d09f6f82d5146f40542c0a96",
+  "native_local_go_rf3": {
+    "topology": [
+      "PRIMARY",
+      "SECONDARY",
+      "SECONDARY"
+    ],
+    "mongo_version": "8.0.32",
+    "database_fixture_count_after": 0,
+    "go_test_exit": 0,
+    "replica_processes_stopped": true,
+    "data_directory_removed": true
+  },
+  "test_runs": {
+    "TestMongoExecutionIndexedDispatchReplay": 2,
+    "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry": 2,
+    "TestMongoFixedDispatchBulkTransactionFailures": 2,
+    "TestMongoFixedDispatchTargetPreflightSnapshot": 2,
+    "TestMongoFixedTargetDispatchAuthorizationAndReplay": 2,
+    "TestMongoWorkflowLookupReadsEffectiveEntryOnce": 2
+  },
+  "go_test_log_sha256": "6f9c57e90a75ee3e9a9b0952e25355fd49565956c447abf9aece34669fa944fe",
+  "authenticated_read_only_shape": {
+    "scope": "authenticated native MongoDB RF3 read-only operation shapes",
+    "source_commit": "bffa722071e69666d09f6f82d5146f40542c0a96",
+    "mongo_version": "8.0.32",
+    "members": 3,
+    "role": "readWrite",
+    "lookup_documents_examined": 1,
+    "lookup_collection_scans": 0,
+    "rounds": [
+      {
+        "arm": "control",
+        "samples": 80,
+        "concurrency": 20,
+        "commands": {
+          "find": 240,
+          "aggregate": 0,
+          "commitTransaction": 160
+        },
+        "p50_ms": 41.81,
+        "p95_ms": 81.802,
+        "p99_ms": 112.963
+      },
+      {
+        "arm": "candidate",
+        "samples": 80,
+        "concurrency": 20,
+        "commands": {
+          "find": 80,
+          "aggregate": 80,
+          "commitTransaction": 0
+        },
+        "p50_ms": 5.176,
+        "p95_ms": 6.998,
+        "p99_ms": 8.345
+      },
+      {
+        "arm": "candidate",
+        "samples": 80,
+        "concurrency": 20,
+        "commands": {
+          "find": 80,
+          "aggregate": 80,
+          "commitTransaction": 0
+        },
+        "p50_ms": 4.945,
+        "p95_ms": 6.61,
+        "p99_ms": 7.814
+      },
+      {
+        "arm": "control",
+        "samples": 80,
+        "concurrency": 20,
+        "commands": {
+          "find": 240,
+          "aggregate": 0,
+          "commitTransaction": 160
+        },
+        "p50_ms": 34.047,
+        "p95_ms": 37.72,
+        "p99_ms": 38.374
+      }
+    ]
+  },
+  "verified_linux_amd64_build": {
+    "artifact": 18284007014,
+    "source_commit": "bffa722071e69666d09f6f82d5146f40542c0a96",
+    "source_tree": "ec3bd5500f9c771db8ff231c6a075fb29a9022be",
+    "zip_sha256": "738221be6a7fdfe8603e8f69adcdc911cf9550f4d832eab27b540f2d4ecb8096",
+    "linux_amd64_archive_sha256": "8bc16fdecb4e0dce515312c3499b29cfd15228d1742c5eadb330be4e82f20faf",
+    "execution_sha256": "a56b061e51ae31804c737f18631527c57334a433c2d3bacb4f6f990b2604dea1",
+    "runner_sha256": "3a4d73eedcd6ffd3462a3feb8dea6764ec500ac7ee6c1652bd7b4a068e901a39",
+    "binary_headers_and_build_metadata_verified": true
+  },
+  "formal_windows_capacity_complete": false
+}

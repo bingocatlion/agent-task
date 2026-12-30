@@ -1,0 +1,25 @@
+{
+  "source_commit": "8cca56dba922d373004830c1f4b5e7615631f208",
+  "qa_commit": "28cf06277be2d4bbb9dd7a69935a497c5b154eb6",
+  "run": 52855314129,
+  "shards": {
+    "enqueue": {
+      "artifact_id": 18285055939,
+      "artifact_digest": "sha256:564adb7272f912523fb3061373f6b3d9be35789825ea5c009dc21e83442e90d1",
+      "test_summary_sha256": "9f4af68b89510f9726831d63cc31d8b1550881edf38edff98006715e7a5a1ee3",
+      "passed": 7,
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "coalescer_race_passed": 8
+    },
+    "http": {
+      "artifact_id": 18284266881,
+      "artifact_digest": "sha256:377f3464177a8a630edadd922e606e6747545e3599d3fe0be460fad9d79cf352",
+      "test_summary_sha256": "4fda5088b652144f8ee50801cc556f435633f6591b4e8be8f4617cc017c23c12",
+      "passed": 15,
+      "fixture_exit": 0,
+      "cleanup_exit": 0
+    }
+  },
+  "formal_windows_capacity_complete": false
+}

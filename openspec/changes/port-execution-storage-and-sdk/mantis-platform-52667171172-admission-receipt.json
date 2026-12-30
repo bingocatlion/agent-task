@@ -1,0 +1,39 @@
+{
+  "source_commit": "467be3ac3dc30aff8702cea3334c14e320b1915d",
+  "run": 52667171172,
+  "platform_status": "completed",
+  "platform_conclusion": "failure",
+  "jobs": {
+    "success": 103,
+    "failure": 2
+  },
+  "failed_jobs": [
+    {
+      "name": "Go statement coverage",
+      "id": 163005453092,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52667171172/job/163005453092"
+    },
+    {
+      "name": "platform-required",
+      "id": 163005995271,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52667171172/job/163005995271"
+    }
+  ],
+  "coverage_verified": false,
+  "evidence_scope": "canonical_workflow_terminal_and_mysql_coverage_admission",
+  "mysql_adapter_archive": "sha256:3987c81b195e09c710878559b0f497480052e59946860155ceec9fae5fbd53f8",
+  "mysql_admission": {
+    "prior_run": 52667171172,
+    "artifact": 18206748101,
+    "observed_mysql_cases": 49,
+    "new_required_test": "TestMySQLDeliveryRecoveryCommit",
+    "previous_predicate_rejected": true,
+    "corrected_predicate_accepted": true,
+    "rejects_wrong_source_profile_missing_case_and_duplicates": true
+  },
+  "previous_expected_case_count": 48,
+  "merged_coverage_upload_absent": true,
+  "merged_coverage_percent": null,
+  "physical_run_started": false,
+  "replay_run": 52673770586
+}

@@ -1,0 +1,15 @@
+{
+  "source_commit": "467be3ac3dc30aff8702cea3334c14e320b1915d",
+  "original_run": 52667171172,
+  "replay_run": 52673770586,
+  "replay_job": 163011027129,
+  "artifact": 18209571296,
+  "archive_digest": "sha256:2d58b06094548e67c389a7cff92726b4b00d94f062b8255fc3baaf9046f71727",
+  "scope": "replayed_exact_source_profiles_with_corrected_aggregator",
+  "covered_statements": 146115,
+  "total_statements": 172477,
+  "coverage_percent": 84.7156,
+  "required_coverage_percent": 84.8,
+  "additional_statements_required": 146,
+  "canonical_platform_pass": false
+}

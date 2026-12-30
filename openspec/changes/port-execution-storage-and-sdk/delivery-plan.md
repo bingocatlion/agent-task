@@ -1499,7 +1499,11 @@ ScyllaDB 的角色列表、规则删除、附件目录及个人 Git HTTPS 凭据
 
 `c7151d9f` 在查询企业信息后重新核对项目权限与配置版本。SQLite HTTP 专项通过 9 个测试事件，MongoDB 真库的目录事务通过。轮换凭据前后的三个异常场景在前一版本复现。验证使用受控渠道响应。 [通知企业信息回执](mantis-notification-tenant-metadata-52666155264-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52666155264/job/162986136774)
 
-`467be3ac` 的 Linux amd64 Execution 和 Runner 发布制品通过独立校验。已核对 Git 源码树、归档摘要、实际 ELF 和无覆盖率插桩的 Go 构建信息。MongoDB、ScyllaDB 的六张 TLS 节点证书及四个 WireGuard SSH 别名已在本机核对。两套派发前置脚本在离线演练中接收同提交制品，并拒绝错误提交或源码树。本轮完整 Platform 已启动，2.1、4.3 及最终物理复验子项仍待验收。完整 Platform 通过后，才启动该提交的物理复验。 [Linux 制品及离线预检回执](mantis-linux-amd64-build-52667170693-receipt.json) [Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52667170693) [整仓 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52667171172)
+`467be3ac` 的 Linux amd64 Execution 和 Runner 发布制品通过独立校验。已核对 Git 源码树、归档摘要、实际 ELF 和无覆盖率插桩的 Go 构建信息。MongoDB、ScyllaDB 的六张 TLS 节点证书及四个 WireGuard SSH 别名已在本机核对。两套派发前置脚本在离线演练中接收同提交制品，并拒绝错误提交或源码树。本轮完整 Platform 已结束。2.1、4.3 及最终物理复验子项仍待验收。完整 Platform 通过后，才启动该提交的物理复验。 [Linux 制品及离线预检回执](mantis-linux-amd64-build-52667170693-receipt.json) [Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52667170693) [整仓 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52667171172)
+
+`467be3ac` 整仓 CI 的 103 项前置作业通过。MySQL 真库专项提交了 49 项用例的回执，整仓汇总仍要求 48 项，导致 Go 汇总和最终放行作业退出。本轮没有生成合并覆盖率制品。修复后，运行端与汇总端共用同一份用例清单。已验证此次真实回执可通过新断言，错误来源、遗漏、替换及重复用例仍被拒绝。 [汇总失败回执](mantis-platform-52667171172-admission-receipt.json) [失败作业](https://github.com/bingocatlion/agent-task/actions/runs/52667171172/job/163005453092) [同批产物重放](https://github.com/bingocatlion/agent-task/actions/runs/52673770586)
+
+重放 `467be3ac` 同一轮整仓 CI 的全部覆盖率输入。独立复算为 **84.7156%**（146,115 / 172,477），距 84.8% 还差 146 条语句。正式 Platform 仍待新候选通过。 [覆盖率重放回执](mantis-platform-52673770586-coverage-replay-receipt.json) [重放作业](https://github.com/bingocatlion/agent-task/actions/runs/52673770586/job/163011027129)
 
 `32307f28` 的完整 MySQL 8.4.13 适配器复验通过。核对 48 项既有合同、21 项应用仓储、21 项应用 HTTP 和 4 项引擎测试。已独立重算 12 份覆盖配置并确认两套隔离夹具已清理与主机设置已恢复。 [MySQL 适配器回执](mantis-mysql-adapter-52568446851-receipt.json)
 

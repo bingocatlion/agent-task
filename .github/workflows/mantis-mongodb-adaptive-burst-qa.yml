@@ -1,0 +1,47 @@
+name: MongoDB adaptive dispatch burst regression
+on:
+  push:
+    branches: [codex/mantis-mongodb-adaptive-burst-ce3e0c3c-qa]
+permissions:
+  contents: read
+jobs:
+  snapshot-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [fixed-dispatch]
+    env:
+      SHARD: ${{ matrix.shard }}
+      SOURCE_COMMIT: ce3e0c3c9db3fd0acae67478d493167d48e767ad
+      SOURCE_TREE: 51643893a297b9d7094dffa683a8101eb2dd641c
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify fixed dispatch and authorization using the pinned MongoDB replica
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOVERSION)" = go1.26.12
+          evidence="$RUNNER_TEMP/mongodb-adaptive-burst"
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" "$SHARD"
+          grep -Fxq "$SOURCE_COMMIT" "$evidence/provenance.txt"
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          if [ "$SHARD" = fixed-dispatch ]; then
+            jq -e '.passed and (.passed_tests|index("TestMongoFixedDispatchTargetPreflightSnapshot")!=null and index("TestMongoWorkflowLookupReadsEffectiveEntryOnce")!=null and index("TestMongoExecutionIndexedDispatchReplay")!=null and index("TestMongoFixedDispatchFullBatchCommitsBeforeAcknowledging")!=null and index("TestMongoFixedDispatchLaneStartupGather")!=null)' "$evidence/test-summary.json" >/dev/null
+          else
+            jq -e '.passed and (.passed_tests|index("TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview")!=null)' "$evidence/test-summary.json" >/dev/null
+          fi
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongodb-adaptive-burst-${{ matrix.shard }}-verdict
+          path: ${{ runner.temp }}/mongodb-adaptive-burst/
+          if-no-files-found: error

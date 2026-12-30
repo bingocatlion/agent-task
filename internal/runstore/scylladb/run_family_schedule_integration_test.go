@@ -294,9 +294,21 @@ func exerciseScyllaFamilyLifecycle(t *testing.T, scenario string) {
 			t.Fatal(err)
 		}
 		failed, err := other.families.readGraph(ctx, head, childID)
-		if err != nil || failed.Status != "failed" || failed.Nodes["shell"].Error != failure || failed.Nodes["shell"].Output != output ||
-			failed.Nodes["review"].Attempt != 0 || len(failed.Events) != 1 {
+		if err != nil || failed.Status != "failed" || failed.Nodes["shell"].Attempt != 2 ||
+			failed.Nodes["shell"].Error != failure || failed.Nodes["shell"].Output != output || failed.Nodes["review"].Attempt != 0 {
 			t.Fatalf("failed child lost its original result or entered approval: %q, %v", failed.Status, err)
+		}
+		var failureEvents, expiredEvents int
+		for _, event := range failed.Events {
+			if event.ID == "node.failed:"+current.TaskID && event.Type == "node.failed" {
+				failureEvents++
+			}
+			if event.ID == "runner-lease-expired:"+offer.TaskID && event.Type == "runner.lease_expired" {
+				expiredEvents++
+			}
+		}
+		if failureEvents != 1 || expiredEvents != 1 {
+			t.Fatalf("expected exact failure and preceding expired lease events, got %d and %d", failureEvents, expiredEvents)
 		}
 		if scenario == "first-failure" {
 			stored, err := other.families.payload(ctx, root.ID, runFamilyWorkspaceKind, runFamilyWorkspaceKey)

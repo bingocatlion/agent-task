@@ -55,11 +55,11 @@ func (a *scyllaFixedRunCommands) ProjectAutoAvailable() bool {
 }
 
 func (a *scyllaFixedRunCommands) Submit(ctx context.Context, run domain.Run, dispatch runstore.Dispatch) (domain.Run, error) {
-	return a.submit(ctx, run, dispatch, nil)
+	return a.submit(ctx, run, dispatch, nil, nil)
 }
 
 func (a *scyllaFixedRunCommands) submit(ctx context.Context, run domain.Run, dispatch runstore.Dispatch,
-	snapshot *scylladb.DispatchProjectSnapshot,
+	snapshot *scylladb.DispatchProjectSnapshot, miss *scylladb.FixedDispatchMiss,
 ) (domain.Run, error) {
 	id, err := scylladb.RunIDForDispatch(dispatch.ProjectID, dispatch.DispatchKey)
 	if err != nil {
@@ -75,7 +75,7 @@ func (a *scyllaFixedRunCommands) submit(ctx context.Context, run domain.Run, dis
 		}
 		return domain.Run{}, err
 	}
-	stored, _, err := a.coordinator.SubmitWithProjectSnapshot(ctx, run, dispatch, snapshot)
+	stored, _, err := a.coordinator.SubmitPreparedDispatch(ctx, run, dispatch, snapshot, miss)
 	return stored, err
 }
 
@@ -181,7 +181,13 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 	}
 	dispatch := runstore.Dispatch{ProjectID: projectID, DispatchKey: input.DispatchKey, Fingerprint: fingerprint}
 	stageStart = timing.markTime()
-	existing, err := h.native.ReplayDispatch(ctx, dispatch)
+	var existing domain.Run
+	var miss *scylladb.FixedDispatchMiss
+	if scylla && !auto {
+		existing, miss, err = scyllaCommands.coordinator.CheckFixedDispatchReplay(ctx, dispatch)
+	} else {
+		existing, err = h.native.ReplayDispatch(ctx, dispatch)
+	}
 	timing.recordElapsed("execution_dispatch_replay_lookup", stageStart)
 	if err == nil {
 		if timing != nil {
@@ -298,8 +304,8 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 			ctx = scylladb.WithFixedAdmissionSubmitDetails(ctx)
 		}
 	}
-	if snapshot != nil {
-		run, err = scyllaCommands.submit(ctx, run, dispatch, snapshot)
+	if snapshot != nil || miss != nil {
+		run, err = scyllaCommands.submit(ctx, run, dispatch, snapshot, miss)
 	} else {
 		run, err = h.native.Submit(ctx, run, dispatch)
 	}

@@ -163,6 +163,10 @@ func validSettledRunTicket(e fixedRunAdmissionEvidence, run domain.Run) bool {
 // coordinator. A pre-v9 or explicitly unmanaged command cannot be adopted
 // through this path, even if its original dispatch key and input match.
 func (r *RunsRepo) CreateFixedAdmissionRun(ctx context.Context, run domain.Run, dispatch runstore.Dispatch) (domain.Run, bool, error) {
+	return r.createFixedAdmissionRun(ctx, run, dispatch, nil)
+}
+
+func (r *RunsRepo) createFixedAdmissionRun(ctx context.Context, run domain.Run, dispatch runstore.Dispatch, miss *FixedDispatchMiss) (domain.Run, bool, error) {
 	if !r.fixedAdmission || !validRunnerID(run.ExecutionContext.ExecutionRunnerID) ||
 		strings.TrimSpace(dispatch.Fingerprint) != dispatch.Fingerprint || dispatch.Fingerprint == "" || len(dispatch.Fingerprint) > 191 {
 		return domain.Run{}, false, runstore.ErrRunDispatchRequired
@@ -170,7 +174,8 @@ func (r *RunsRepo) CreateFixedAdmissionRun(ctx context.Context, run domain.Run, 
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	proposed := &fixedRunAdmissionEvidence{RunnerID: run.ExecutionContext.ExecutionRunnerID}
-	command, created, err := r.reserveCommand(ctx, dispatch, &run, proposed)
+	physicalMiss := miss != nil && miss.runs == r && miss.dispatch == dispatch && r.supportsFixedDispatchMiss()
+	command, created, err := r.reserveCommandWithMiss(ctx, dispatch, &run, proposed, physicalMiss)
 	if err != nil {
 		return domain.Run{}, false, err
 	}

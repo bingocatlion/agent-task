@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"agentflow/internal/analyticsreport"
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/issuestore"
@@ -268,8 +269,7 @@ func (r *RunsRepo) runSummariesFor(db *gorm.DB, filter domain.AnalyticsFilter, i
 	}
 	if projectID := strings.TrimSpace(filter.ProjectID); projectID != "" {
 		expr := r.sqlExecutionContextJSONText("projectId")
-		// Keep legacy rows with an empty project stamp; FilterRunsByProject
-		// still resolves those through the linked issue.
+		// Keep legacy rows with an empty project stamp for linked issue resolution.
 		q = q.Where(expr+" = ? OR "+expr+" IS NULL OR "+expr+" = ''", projectID)
 	}
 	if !filter.From.IsZero() {
@@ -327,9 +327,18 @@ func (r *RunsRepo) runSummariesFor(db *gorm.DB, filter domain.AnalyticsFilter, i
 		}
 		candidates = append(candidates, run)
 	}
-	candidates = r.FilterRunsByProject(candidates, filter.ProjectID)
+	var err error
+	if projectID := strings.TrimSpace(filter.ProjectID); projectID != "" {
+		candidates, err = r.filterRunsByProjects(db, candidates, []string{projectID})
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	if filter.ProjectIDs != nil {
-		candidates = r.filterRunsByProjects(candidates, filter.ProjectIDs)
+		candidates, err = r.filterRunsByProjects(db, candidates, filter.ProjectIDs)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	if strings.TrimSpace(filter.UserID) != "" {
 		candidates = r.filterRunsByResponsibleUser(candidates, filter.UserID)
@@ -1169,10 +1178,11 @@ func (r *RunsRepo) FilterRunsByProject(runs []domain.Run, projectID string) []do
 	if projectID == "" {
 		return runs
 	}
-	return r.filterRunsByProjects(runs, []string{projectID})
+	filtered, _ := r.filterRunsByProjects(r.DB, runs, []string{projectID})
+	return filtered
 }
 
-func (r *RunsRepo) filterRunsByProjects(runs []domain.Run, projectIDs []string) []domain.Run {
+func (r *RunsRepo) filterRunsByProjects(db *gorm.DB, runs []domain.Run, projectIDs []string) ([]domain.Run, error) {
 	allowed := make(map[string]bool, len(projectIDs))
 	for _, id := range projectIDs {
 		allowed[id] = true
@@ -1188,21 +1198,17 @@ func (r *RunsRepo) filterRunsByProjects(runs []domain.Run, projectIDs []string) 
 	for id := range issueIDs {
 		ids = append(ids, id)
 	}
-	issueProject := make(map[string]string, len(ids))
-	for start := 0; start < len(ids); start += 500 {
-		var issues []issueRow
-		_ = r.DB.Select("id", "project_id").Where("id IN ?", ids[start:min(start+500, len(ids))]).Find(&issues).Error
-		for _, issue := range issues {
-			issueProject[issue.ID] = issue.ProjectID
-		}
-	}
+	issueProject, err := r.issues.issueProjectIDs(db, ids)
 	out := make([]domain.Run, 0, len(runs))
 	for _, run := range runs {
 		if allowed[domain.RunProjectID(run, issueProject[run.ExecutionContext.IssueID])] {
 			out = append(out, run)
 		}
 	}
-	return out
+	if err != nil {
+		return out, fmt.Errorf("%w: %w", apperr.New(apperr.Unavailable, "run project scopes are unavailable"), err)
+	}
+	return out, nil
 }
 
 // filterRunsByResponsibleUser keeps runs whose executor or linked issue assignee matches.

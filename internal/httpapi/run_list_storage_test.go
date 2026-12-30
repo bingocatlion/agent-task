@@ -21,6 +21,8 @@ import (
 	"agentflow/internal/repo"
 	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
+
+	"gorm.io/gorm"
 )
 
 type selectedRunListReader struct {
@@ -214,6 +216,19 @@ func testRunListUsesSelectedStorageAndLegacyScope(t *testing.T, mysql *repo.Stor
 		}
 		if want := []string{"legacy-visible-first", "stamped-visible", "legacy-visible-second", payloadOnlyRun}; !slices.Equal(ids, want) {
 			t.Fatalf("visible project run IDs = %v, want %v", ids, want)
+		}
+		const lookupFault = "fixture issue project read failed"
+		callbacks := mysql.DB.Callback().Row()
+		if err := callbacks.Before("gorm:row").Register("test:run-list-issue-projects", func(tx *gorm.DB) {
+			if tx.Statement.Table == "issues" {
+				_ = tx.AddError(errors.New(lookupFault))
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = callbacks.Remove("test:run-list-issue-projects") })
+		if response := get(router, "/api/runs?projectId="+allowed, http.StatusServiceUnavailable); strings.Contains(response.Body.String(), lookupFault) {
+			t.Fatalf("project-scope failure exposed database details: %s", response.Body)
 		}
 		return
 	}

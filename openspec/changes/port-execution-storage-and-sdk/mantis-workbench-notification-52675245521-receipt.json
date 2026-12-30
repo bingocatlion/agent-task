@@ -1,0 +1,30 @@
+{
+  "source_commit": "c910a281e9fcd33ef89541a584559a02e4874fea",
+  "source_tree": "ec20e7cd9aae267706564c97e53f02f5ce9a707f",
+  "run": 52675245521,
+  "job": 163015890806,
+  "artifact": 18208678908,
+  "archive_digest": "sha256:42e7a78c50bed716c203cde4ec1ddb77a64e9df32b66852057e11812d8e2d00f",
+  "passed_events": [
+    "TestDingTalkBotSaveRequiresCorpIdAndVerifiesCredentials",
+    "TestNotificationBotAPIAuthBindingAndSecrets",
+    "TestNotificationBotAPIAuthBindingAndSecrets/invalid_settings_preserve_the_bound_delivery_target",
+    "TestNotificationBotAPIAuthBindingAndSecrets/invalid_settings_preserve_the_bound_delivery_target/change_channel",
+    "TestNotificationBotAPIAuthBindingAndSecrets/invalid_settings_preserve_the_bound_delivery_target/change_identity_without_rotating_secret",
+    "TestNotificationBotAPIAuthBindingAndSecrets/invalid_settings_preserve_the_bound_delivery_target/invalid_DingTalk_card",
+    "TestNotificationBotAPIAuthBindingAndSecrets/invalid_settings_preserve_the_bound_delivery_target/invalid_DingTalk_tenant",
+    "TestNotificationBotAPIAuthBindingAndSecrets/invalid_settings_preserve_the_bound_delivery_target/unattended_DingTalk_writes",
+    "TestNotificationBotAPIAuthBindingAndSecrets/invalid_settings_preserve_the_bound_delivery_target/unsupported_channel",
+    "TestNotificationBotAPIAuthBindingAndSecrets/maintenance_refuses_a_configuration_write",
+    "TestResolveMentionedKnowledgeRefsForAgentAndSOP",
+    "TestWorkbenchCatalogMountsOnlyAvailableOwnedKnowledge"
+  ],
+  "skipped": 0,
+  "baseline_run": 52673770586,
+  "newly_hit_unchanged_statements": 28,
+  "newly_hit_statements_by_file": {
+    "internal/httpapi/agent_tool_catalog.go": 20,
+    "internal/httpapi/notifications.go": 8
+  },
+  "canonical_platform_pass": false
+}

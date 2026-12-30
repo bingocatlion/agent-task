@@ -13,8 +13,9 @@ import (
 )
 
 const (
-	fixedDispatchMaxLanes   = 128
-	fixedDispatchMaxWaiters = 64
+	fixedDispatchMaxLanes      = 128
+	fixedDispatchMaxWaiters    = 64
+	fixedDispatchStartupWindow = 2500 * time.Microsecond
 	// Share one majority commit across more of the compatible FIFO prefix.
 	fixedDispatchBatchLimit = 8
 )
@@ -27,7 +28,17 @@ type fixedDispatchLanes struct {
 }
 
 type fixedDispatchLane struct {
-	waiters []*fixedDispatchRequest
+	waiters      []*fixedDispatchRequest
+	startupUntil time.Time
+	startupReady chan struct{}
+}
+
+// Release the one-shot startup latch under the lane table mutex.
+func (l *fixedDispatchLane) finishStartup() {
+	if l.startupReady != nil {
+		close(l.startupReady)
+		l.startupReady = nil
+	}
 }
 
 type fixedDispatchRequest struct {
@@ -50,7 +61,7 @@ type fixedDispatchOutcome struct {
 
 // submit returns false at the local bounds, so overload still goes through
 // the original transaction. FIFO applies to callers admitted into the lane.
-func (g *fixedDispatchLanes) submit(bucket string, request *fixedDispatchRequest,
+func (g *fixedDispatchLanes) submit(bucket string, request *fixedDispatchRequest, startupWindow time.Duration,
 	execute func(string, []*fixedDispatchRequest),
 ) (fixedDispatchOutcome, bool) {
 	g.mu.Lock()
@@ -68,14 +79,30 @@ func (g *fixedDispatchLanes) submit(bucket string, request *fixedDispatchRequest
 			g.lanes = make(map[string]*fixedDispatchLane)
 		}
 		lane = &fixedDispatchLane{}
+		if startupWindow > 0 && request.batchable {
+			until := request.queuedAt.Add(startupWindow)
+			deadline, hasDeadline := request.ctx.Deadline()
+			if time.Now().Before(until) && (!hasDeadline || deadline.After(until)) {
+				lane.startupUntil = until
+				lane.startupReady = make(chan struct{})
+			}
+		}
 		g.lanes[bucket] = lane
-		go g.flush(bucket, lane, execute)
+		go g.flush(bucket, lane, lane.startupReady, execute)
 	}
 	if len(lane.waiters) >= fixedDispatchMaxWaiters {
 		g.mu.Unlock()
 		return fixedDispatchOutcome{}, false
 	}
 	lane.waiters = append(lane.waiters, request)
+	if lane.startupReady != nil {
+		width := fixedDispatchGroupWidth(lane.waiters)
+		deadline, hasDeadline := request.ctx.Deadline()
+		if width == fixedDispatchBatchLimit || width < len(lane.waiters) ||
+			(hasDeadline && !deadline.After(lane.startupUntil)) {
+			lane.finishStartup()
+		}
+	}
 	g.mu.Unlock()
 
 	select {
@@ -86,6 +113,9 @@ func (g *fixedDispatchLanes) submit(bucket string, request *fixedDispatchRequest
 		index := slices.Index(lane.waiters, request)
 		if index >= 0 {
 			lane.waiters = slices.Delete(lane.waiters, index, index+1)
+			if len(lane.waiters) == 0 {
+				lane.finishStartup()
+			}
 		}
 		g.mu.Unlock()
 		if index >= 0 {
@@ -97,7 +127,19 @@ func (g *fixedDispatchLanes) submit(bucket string, request *fixedDispatchRequest
 	}
 }
 
-func (g *fixedDispatchLanes) flush(bucket string, lane *fixedDispatchLane, execute func(string, []*fixedDispatchRequest)) {
+func (g *fixedDispatchLanes) flush(bucket string, lane *fixedDispatchLane, startupReady <-chan struct{},
+	execute func(string, []*fixedDispatchRequest),
+) {
+	// Only an idle lane gets a collection window. Once its first group is
+	// ready, the existing FIFO drain runs without waiting for another batch.
+	if startupReady != nil {
+		timer := time.NewTimer(time.Until(lane.startupUntil))
+		select {
+		case <-timer.C:
+		case <-startupReady:
+		}
+		timer.Stop()
+	}
 	for {
 		group := g.next(bucket, lane)
 		if len(group) == 0 {
@@ -110,6 +152,7 @@ func (g *fixedDispatchLanes) flush(bucket string, lane *fixedDispatchLane, execu
 func (g *fixedDispatchLanes) next(bucket string, lane *fixedDispatchLane) []*fixedDispatchRequest {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	lane.finishStartup()
 	lane.waiters = slices.DeleteFunc(lane.waiters, func(request *fixedDispatchRequest) bool {
 		if err := request.ctx.Err(); err != nil {
 			request.done <- fixedDispatchOutcome{err: err, wait: time.Since(request.queuedAt)}

@@ -274,6 +274,7 @@ if shard == "fixed-dispatch":
         "TestMongoFixedDispatchFullBatchCommitsBeforeAcknowledging",
         "TestMongoFixedDispatchLaneCapsCompatibleGroup",
         "TestMongoFixedDispatchLaneFIFOAndCancellation",
+        "TestMongoFixedDispatchLaneStartupGather",
         "TestMongoFixedDispatchTargetPreflightSnapshot",
         "TestMongoWorkflowLookupReadsEffectiveEntryOnce",
     })
@@ -592,6 +593,7 @@ required = {
     "TestMongoFixedDispatchBulkDerivedKeyDuplicateRollsBack",
     "TestMongoFixedDispatchBulkErrorSemantics",
     "TestMongoFixedDispatchBulkTransactionFailures",
+    "TestMongoFixedDispatchLaneStartupGather",
     "TestMongoFixedDispatchTargetPreflightSnapshot",
     "TestMongoIssueDispatchAtomicallyReplaysOriginalTaskAndRun",
     "TestMongoIssueDispatchFencesTitleAuthorityAndRollsBackReceiptFailure",

@@ -81,7 +81,7 @@ func TestMongoFixedDispatchLaneFIFOAndCancellation(t *testing.T) {
 	submit := func(ctx context.Context, bucket, project, id string) <-chan fixedDispatchOutcome {
 		out := make(chan fixedDispatchOutcome, 1)
 		go func() {
-			outcome, admitted := lanes.submit(bucket, testFixedDispatchRequest(ctx, project, id, id, bucket, 1), execute)
+			outcome, admitted := lanes.submit(bucket, testFixedDispatchRequest(ctx, project, id, id, bucket, 1), 0, execute)
 			if !admitted {
 				outcome.err = errors.New("unexpected dispatch lane overload")
 			}
@@ -174,11 +174,183 @@ func TestMongoFixedDispatchLaneBoundsUseDirectFallback(t *testing.T) {
 	}
 	for _, bucket := range []string{hot, "runner:new"} {
 		request := testFixedDispatchRequest(t.Context(), "project", "candidate", "key", "runner", 1)
-		if _, admitted := lanes.submit(bucket, request, nil); admitted {
+		if _, admitted := lanes.submit(bucket, request, 0, nil); admitted {
 			t.Fatalf("overflow of %q did not select the original direct path", bucket)
 		}
 	}
 	if len(lanes.lanes) != fixedDispatchMaxLanes || len(lanes.lanes[hot].waiters) != fixedDispatchMaxWaiters {
 		t.Fatal("fallback grew an already saturated lane")
 	}
+}
+
+func TestMongoFixedDispatchLaneStartupGather(t *testing.T) {
+	const bucket, project, runner = "runner:startup", "project", "startup"
+	// A long test window makes a missed wake fail the test rather than race a
+	// short wall-clock timeout. Only the timer case relies on natural expiry.
+	const blockedWindow = time.Hour
+	type execution struct {
+		ids     []string
+		proceed chan struct{}
+	}
+	setup := func(t *testing.T, window time.Duration) (*fixedDispatchLanes, <-chan execution, func(context.Context, string, string, bool) <-chan fixedDispatchOutcome) {
+		t.Helper()
+		lanes := &fixedDispatchLanes{}
+		executions := make(chan execution, 2)
+		execute := func(_ string, group []*fixedDispatchRequest) {
+			batch := execution{ids: make([]string, 0, len(group)), proceed: make(chan struct{})}
+			for _, request := range group {
+				batch.ids = append(batch.ids, request.run.ID)
+			}
+			select {
+			case executions <- batch:
+			case <-t.Context().Done():
+			}
+			select {
+			case <-batch.proceed:
+			case <-t.Context().Done():
+			}
+			for _, request := range group {
+				request.done <- fixedDispatchOutcome{}
+			}
+		}
+		submit := func(ctx context.Context, project, id string, batchable bool) <-chan fixedDispatchOutcome {
+			out := make(chan fixedDispatchOutcome, 1)
+			request := testFixedDispatchRequest(ctx, project, id, id, runner, 1)
+			request.batchable = batchable
+			go func() {
+				outcome, admitted := lanes.submit(bucket, request, window, execute)
+				if !admitted {
+					outcome.err = errors.New("unexpected dispatch lane overload")
+				}
+				out <- outcome
+			}()
+			return out
+		}
+		return lanes, executions, submit
+	}
+	expect := func(t *testing.T, batches <-chan execution, ids ...string) execution {
+		t.Helper()
+		batch := waitForFixedDispatchResult(t, batches)
+		if !slices.Equal(batch.ids, ids) {
+			t.Fatalf("group = %v, want %v", batch.ids, ids)
+		}
+		return batch
+	}
+	complete := func(t *testing.T, responses ...<-chan fixedDispatchOutcome) {
+		t.Helper()
+		for _, response := range responses {
+			if got := waitForFixedDispatchResult(t, response); got.err != nil {
+				t.Fatal(got.err)
+			}
+		}
+	}
+
+	t.Run("full_batch_wakes_and_backlog_does_not_wait", func(t *testing.T) {
+		lanes, batches, submit := setup(t, blockedWindow)
+		var firstIDs []string
+		var responses []<-chan fixedDispatchOutcome
+		for i := range fixedDispatchBatchLimit {
+			id := strconv.Itoa(i)
+			firstIDs = append(firstIDs, id)
+			responses = append(responses, submit(t.Context(), project, id, true))
+			if i+1 < fixedDispatchBatchLimit {
+				waitForFixedDispatchWaiters(t, lanes, bucket, i+1)
+			}
+		}
+		first := expect(t, batches, firstIDs...)
+		responses = append(responses, submit(t.Context(), project, "older", true))
+		waitForFixedDispatchWaiters(t, lanes, bucket, 1)
+		responses = append(responses, submit(t.Context(), project, "newer", true))
+		waitForFixedDispatchWaiters(t, lanes, bucket, 2)
+		close(first.proceed)
+		second := expect(t, batches, "older", "newer")
+		close(second.proceed)
+		complete(t, responses...)
+		waitForFixedDispatchWaiters(t, lanes, bucket, 0)
+	})
+
+	t.Run("incompatible_request_flushes_prefix_in_fifo_order", func(t *testing.T) {
+		lanes, batches, submit := setup(t, blockedWindow)
+		first := submit(t.Context(), project, "first", true)
+		waitForFixedDispatchWaiters(t, lanes, bucket, 1)
+		second := submit(t.Context(), project, "second", true)
+		waitForFixedDispatchWaiters(t, lanes, bucket, 2)
+		barrier := submit(t.Context(), "other-project", "barrier", true)
+		// A request arriving beyond an incompatible waiter stays in the backlog.
+		prefix := expect(t, batches, "first", "second")
+		tail := submit(t.Context(), project, "tail", true)
+		waitForFixedDispatchWaiters(t, lanes, bucket, 2)
+		close(prefix.proceed)
+		close(expect(t, batches, "barrier").proceed)
+		close(expect(t, batches, "tail").proceed)
+		complete(t, first, second, barrier, tail)
+	})
+
+	t.Run("cancelled_head_preserves_live_fifo_prefix", func(t *testing.T) {
+		lanes, batches, submit := setup(t, blockedWindow)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		head := submit(ctx, project, "cancelled-head", true)
+		waitForFixedDispatchWaiters(t, lanes, bucket, 1)
+		lanes.mu.Lock()
+		startupUntil := lanes.lanes[bucket].startupUntil
+		lanes.mu.Unlock()
+		first := submit(t.Context(), project, "first", true)
+		waitForFixedDispatchWaiters(t, lanes, bucket, 2)
+		second := submit(t.Context(), project, "second", true)
+		waitForFixedDispatchWaiters(t, lanes, bucket, 3)
+		cancel()
+		if outcome := waitForFixedDispatchResult(t, head); !errors.Is(outcome.err, context.Canceled) {
+			t.Fatalf("cancelled head reached execution: %v", outcome.err)
+		}
+		waitForFixedDispatchWaiters(t, lanes, bucket, 2)
+		lanes.mu.Lock()
+		sameCutoff := startupUntil.Equal(lanes.lanes[bucket].startupUntil)
+		lanes.mu.Unlock()
+		if !sameCutoff {
+			t.Fatal("cancelling the head extended the startup window")
+		}
+		barrier := submit(t.Context(), "other-project", "barrier", true)
+		close(expect(t, batches, "first", "second").proceed)
+		close(expect(t, batches, "barrier").proceed)
+		complete(t, first, second, barrier)
+	})
+
+	t.Run("cancelled_only_waiter_releases_lane", func(t *testing.T) {
+		lanes, batches, submit := setup(t, blockedWindow)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		head := submit(ctx, project, "cancelled", true)
+		waitForFixedDispatchWaiters(t, lanes, bucket, 1)
+		cancel()
+		if outcome := waitForFixedDispatchResult(t, head); !errors.Is(outcome.err, context.Canceled) {
+			t.Fatalf("cancelled waiter reached execution: %v", outcome.err)
+		}
+		waitForFixedDispatchWaiters(t, lanes, bucket, 0)
+		next := submit(t.Context(), project, "ineligible", false)
+		close(expect(t, batches, "ineligible").proceed)
+		complete(t, next)
+	})
+
+	t.Run("earlier_deadline_wakes_startup", func(t *testing.T) {
+		lanes, batches, submit := setup(t, blockedWindow)
+		head := submit(t.Context(), project, "head", true)
+		waitForFixedDispatchWaiters(t, lanes, bucket, 1)
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		earlier := submit(ctx, project, "earlier-deadline", true)
+		close(expect(t, batches, "head", "earlier-deadline").proceed)
+		complete(t, head, earlier)
+		waitForFixedDispatchWaiters(t, lanes, bucket, 0)
+		singleton := submit(ctx, "another-project", "early-head", true)
+		close(expect(t, batches, "early-head").proceed)
+		complete(t, singleton)
+	})
+
+	t.Run("singleton_flushes_at_window_expiry", func(t *testing.T) {
+		_, batches, submit := setup(t, fixedDispatchStartupWindow)
+		singleton := submit(t.Context(), project, "singleton", true)
+		close(expect(t, batches, "singleton").proceed)
+		complete(t, singleton)
+	})
 }

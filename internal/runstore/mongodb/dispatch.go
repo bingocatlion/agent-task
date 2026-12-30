@@ -188,7 +188,11 @@ func (r *RunsRepo) CreateDispatchedRun(ctx context.Context, run domain.Run, disp
 		request.done = make(chan fixedDispatchOutcome, 1)
 		request.batchable = dispatch.ProjectID != "" && dispatch.DispatchKey != "" && settings.validate() == nil && checkInitialRun(run, dispatch) == nil
 		observe := runstore.DispatchTimingObserver(ctx)
-		outcome, admitted := r.fixedDispatchLanes.submit(settings.bucket(target.ExecutionRunnerID), &request, r.executeFixedDispatchGroup)
+		var startupWindow time.Duration
+		if bulk := r.fixedDispatchBulk; bulk != nil && bulk.enabled.Load() {
+			startupWindow = fixedDispatchStartupWindow
+		}
+		outcome, admitted := r.fixedDispatchLanes.submit(settings.bucket(target.ExecutionRunnerID), &request, startupWindow, r.executeFixedDispatchGroup)
 		if admitted {
 			if observe != nil {
 				outcome.publishTimings(observe, runstore.DispatchTimingDetails(ctx))

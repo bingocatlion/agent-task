@@ -3,7 +3,6 @@
 package scylladb
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"maps"

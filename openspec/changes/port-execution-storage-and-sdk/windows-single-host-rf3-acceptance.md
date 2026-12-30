@@ -124,4 +124,4 @@ MongoDB `46cdf003` 将兼容的新建派发批次合并为一条跨四集合的�
 
 MongoDB `ca5a9734` 在启用跨集合批写的空闲派发队列上，将首批收集限制在 2.5 ms。批宽为 8。满批、首个不兼容请求或窗口内的截止时间会结束收集。后续积压批次直接处理。15 项顶层回归与 6 项新收集场景通过，已核对原生真库、源码和清理结果。 [首批收集专项](https://github.com/bingocatlion/agent-task/actions/runs/52778122143)
 
-该候选的 Linux amd64 压缩包和两份 ELF 已独立核对精确源码版本、摘要与未插桩构建。Windows 容量复测等待恢复 SSH。 [Linux 制品构建](https://github.com/bingocatlion/agent-task/actions/runs/52779256864) · [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52785521220)
+该候选的 Linux amd64 压缩包和两份 ELF 已独立核对精确源码版本、摘要与未插桩构建。同提交 Platform 的 105 个作业全部通过。原始覆盖归档独立复算为 84.8338%（146,547 / 172,746），通过 84.8% 门槛。Windows 容量复测等待恢复 SSH。 [Linux 制品构建](https://github.com/bingocatlion/agent-task/actions/runs/52779256864) · [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52785521220)

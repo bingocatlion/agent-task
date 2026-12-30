@@ -95,7 +95,7 @@ if (-not (Test-Path -LiteralPath $settingsPath -PathType Leaf)) {
 }
 $settings = Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json
 $storageSettings = @(
-    foreach ($name in @('diskImageLocation', 'dataFolder', 'diskImagePath')) {
+    foreach ($name in @('CustomWslDistroDir', 'diskImageLocation', 'dataFolder', 'diskImagePath')) {
         $property = $settings.PSObject.Properties[$name]
         if ($null -eq $property -or [string]::IsNullOrWhiteSpace([string]$property.Value)) {
             continue

@@ -74,7 +74,7 @@ func (r *RunsRepo) reserveWorkflowRunReference(ctx context.Context, next runComm
 func (r *WorkflowsRepo) workflowReferenceTarget(ctx context.Context, id, project string,
 	expected *domain.WorkflowDefinition,
 ) (workflowReferencePartition, int64, error) {
-	heads, err := r.heads(ctx, id)
+	heads, controlRow, err := r.readWorkflowReferenceRows(ctx, id)
 	if err != nil {
 		return workflowReferencePartition{}, 0, err
 	}
@@ -92,9 +92,16 @@ func (r *WorkflowsRepo) workflowReferenceTarget(ctx context.Context, id, project
 	if current.ProjectID != "" && current.ProjectID != project && !current.Shared {
 		return workflowReferencePartition{}, 0, runstore.ErrRunDispatchForbidden
 	}
-	control, err := r.readWorkflowDeletion(ctx, head.id, workflowDeleteControlKey)
-	if err != nil {
-		return workflowReferencePartition{}, 0, err
+	var control workflowDeletionRecord
+	if controlRow != nil {
+		control, err = decodeWorkflowDeletionRecord(workflowDeletionRecord{
+			workflowDeletionTicket: workflowDeletionTicket{id: id, operation: controlRow.op,
+				generation: controlRow.generation, revision: controlRow.revision, project: controlRow.project},
+			version: controlRow.version,
+		}, workflowDeleteControlKey, controlRow.payload)
+		if err != nil {
+			return workflowReferencePartition{}, 0, err
+		}
 	}
 	var epoch int64
 	if control.generation == head.generation && control.phase == workflowDeleteAborted {
@@ -103,6 +110,39 @@ func (r *WorkflowsRepo) workflowReferenceTarget(ctx context.Context, id, project
 		return workflowReferencePartition{}, 0, errWorkflowReferenceStale
 	}
 	return workflowReferencePartition{workflow: head.id, generation: head.generation}, epoch, nil
+}
+
+func (r *WorkflowsRepo) readWorkflowReferenceRows(ctx context.Context, id string) (workflowHeads, *workflowRow, error) {
+	// workflow_id is the partition key. Read the two heads and deletion
+	// control in one Paxos read, excluding revision history and receipts.
+	stmt := "SELECT generic,revision_key," + workflowColumns + " FROM " + r.authority +
+		" WHERE workflow_id=? AND (generic,revision_key) IN ((true,0),(false,0),(false,?))"
+	iter := r.session.QueryWithContext(ctx, stmt, id, workflowDeleteControlKey).
+		Consistency(gocql.LocalSerial).PageSize(4).Iter()
+	var heads workflowHeads
+	var control *workflowRow
+	for {
+		row := workflowRow{id: id}
+		if !iter.Scan(&row.generic, &row.key, &row.version, &row.generation, &row.revision, &row.project,
+			&row.deleted, &row.op, &row.updatedNS, &row.payload) {
+			break
+		}
+		if !row.generic && row.key == workflowDeleteControlKey && control == nil {
+			control = &row
+			continue
+		}
+		if row.key != 0 || row.check() != nil {
+			return workflowHeads{}, nil, errors.Join(errWorkflowRowInvalid, iter.Close())
+		}
+		if row.generic && !heads.generic.exists() {
+			heads.generic = row
+		} else if !row.generic && !heads.regular.exists() {
+			heads.regular = row
+		} else {
+			return workflowHeads{}, nil, errors.Join(errWorkflowRowInvalid, iter.Close())
+		}
+	}
+	return heads, control, iter.Close()
 }
 
 func (f workflowReferenceFence) reserveOpenWorkflowReference(ctx context.Context, part workflowReferencePartition,

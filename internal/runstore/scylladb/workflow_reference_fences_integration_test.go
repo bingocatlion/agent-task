@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -176,6 +177,18 @@ func installTestWorkflowReferenceCatalog(t *testing.T, ctx context.Context, sess
 	return installed
 }
 
+type workflowReferenceReadObserver struct {
+	selects atomic.Int32
+	rows    atomic.Int32
+}
+
+func (o *workflowReferenceReadObserver) ObserveQuery(_ context.Context, query gocql.ObservedQuery) {
+	if strings.HasPrefix(query.Statement, "SELECT ") && strings.Contains(query.Statement, "."+workflowTable+" ") {
+		o.selects.Add(1)
+		o.rows.Add(int32(query.Rows))
+	}
+}
+
 func testWorkflowDeletionCoordinator(t *testing.T, ctx context.Context, session, peer *gocql.Session,
 	keyspace string, runs *RunsRepo,
 ) {
@@ -221,6 +234,10 @@ func testWorkflowDeletionCoordinator(t *testing.T, ctx context.Context, session,
 	if err != nil || !created {
 		t.Fatalf("could not publish the real Run reference: %v", err)
 	}
+	stalePart, staleEpoch, err := first.workflowReferenceTarget(ctx, definition.ID, project.ID, &definition)
+	if err != nil || stalePart.generation == 0 || staleEpoch != 0 {
+		t.Fatalf("initial reference snapshot did not see the open workflow: %+v %d %v", stalePart, staleEpoch, err)
+	}
 	initial, err := first.beginWorkflowDeletion(ctx, definition)
 	if err != nil || initial.phase != workflowDeleteFrozen {
 		t.Fatalf("could not persist the workflow freeze: %+v %v", initial, err)
@@ -257,6 +274,9 @@ func testWorkflowDeletionCoordinator(t *testing.T, ctx context.Context, session,
 	if record, err := second.resumeWorkflowDeletion(ctx, initial.workflowDeletionTicket, peerRuns, issues); !errors.Is(err, errWorkflowDeletePending) || record != initial {
 		t.Fatalf("pending work did not preserve the original freeze: %+v %v", record, err)
 	}
+	if _, err := first.references.reserveOpenWorkflowReference(ctx, stalePart, staleEpoch, referenceFenceCommand("after-freeze", 0)); !errors.Is(err, errWorkflowReferenceStale) {
+		t.Fatalf("a reference target read before the freeze bypassed the closed shard: %v", err)
+	}
 	if err := second.references.settleConfirmed(ctx, part, command); err != nil {
 		t.Fatal(err)
 	}
@@ -266,6 +286,77 @@ func testWorkflowDeletionCoordinator(t *testing.T, ctx context.Context, session,
 	if err := first.references.freezeWorkflowShard(ctx, initial.workflowDeletionTicket, part); !errors.Is(err, errWorkflowDeleteStale) {
 		t.Fatalf("a delayed first attempt re-froze the restored shard: %v", err)
 	}
+	t.Run("one-serial-fetch-for-heads-and-reopened-control", func(t *testing.T) {
+		cluster, err := testScyllaConnection(t, keyspace).cluster()
+		if err != nil {
+			t.Fatal(err)
+		}
+		observer := &workflowReferenceReadObserver{}
+		cluster.QueryObserver = observer
+		reader, err := cluster.CreateSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(reader.Close)
+		catalog := &WorkflowsRepo{session: reader, authority: first.authority}
+		target, epoch, err := catalog.workflowReferenceTarget(ctx, definition.ID, project.ID, &definition)
+		if err != nil || target != stalePart || epoch != 2 {
+			t.Fatalf("reference after abort lost the ordinary head or reopened epoch: %+v %d %v", target, epoch, err)
+		}
+		// The partition has a regular head, generic tombstone, control row
+		// and a terminal receipt. Only the first three belong to this read.
+		if selects, rows := observer.selects.Load(), observer.rows.Load(); selects != 1 || rows != 3 {
+			t.Fatalf("reference targeting performed %d CQL selects and read %d rows, want one select for three rows", selects, rows)
+		}
+	})
+	t.Run("reference-target-preserves-generic-precedence-and-rejects-corrupt-control", func(t *testing.T) {
+		const id = "reference-head-precedence"
+		ordinary := saveScyllaWorkflow(t, first, domain.WorkflowDefinition{ID: id, Name: "Regular", ProjectID: project.ID, AutoSelectSandbox: true})
+		if err := first.PutGenericTemplate(workflowstore.GenericTemplate{Workflow: domain.WorkflowDefinition{
+			ID: id, Name: "Generic", AutoSelectSandbox: true,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		control, err := first.readWorkflowDeletion(ctx, id, workflowDeleteControlKey)
+		if err != nil || control.phase != workflowDeleteOpen {
+			t.Fatalf("fixture has no open control row: %v", err)
+		}
+		applied, err := session.QueryWithContext(ctx, "UPDATE "+first.authority+
+			" SET payload=? WHERE workflow_id=? AND generic=false AND revision_key=? IF row_version=?",
+			[]byte("invalid json"), id, workflowDeleteControlKey, control.version).
+			Consistency(gocql.LocalQuorum).SerialConsistency(gocql.LocalSerial).DefaultTimestamp(false).MapScanCAS(make(map[string]any))
+		if err != nil || !applied {
+			t.Fatalf("fixture could not install malformed control payload: %v", err)
+		}
+		generic, found := second.GenericWorkflowByID(id)
+		if !found {
+			t.Fatal("fixture has no generic head")
+		}
+		if target, epoch, err := second.workflowReferenceTarget(ctx, id, project.ID, &generic); err != nil || target.generation != 0 || epoch != 0 {
+			t.Fatalf("generic head entered the ordinary deletion coordinator: %+v %d %v", target, epoch, err)
+		}
+		_, _, err = second.workflowReferenceTarget(ctx, id, project.ID, &ordinary)
+		requireScyllaWorkflowError(t, err, apperr.Conflict)
+
+		row, err := first.row(ctx, id, true, 0)
+		if err != nil || !row.live() {
+			t.Fatalf("fixture generic head is unavailable: %v", err)
+		}
+		batch := first.workflowWriteBatch(ctx)
+		first.updateWorkflowHead(batch, row, workflowRow{
+			id: id, generic: true, deleted: true, version: row.version + 1, op: gocql.TimeUUID(), updatedNS: time.Now().UnixNano(),
+		})
+		applied, iter, err := session.MapExecuteBatchCAS(batch, make(map[string]any))
+		if iter != nil {
+			err = errors.Join(err, iter.Close())
+		}
+		if err != nil || !applied {
+			t.Fatalf("fixture could not replace the generic head with a tombstone: %v", err)
+		}
+		if _, _, err := second.workflowReferenceTarget(ctx, id, project.ID, &ordinary); !errors.Is(err, errWorkflowRowInvalid) {
+			t.Fatalf("ordinary reference accepted malformed deletion control after seeing the generic tombstone: %v", err)
+		}
+	})
 	if err := runs.TryAcquireRunLease(active.ID, "workflow-delete-runner", 0, 30*time.Second); err != nil {
 		t.Fatal(err)
 	}

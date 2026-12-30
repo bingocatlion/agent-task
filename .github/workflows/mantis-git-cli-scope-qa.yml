@@ -1,0 +1,56 @@
+name: Mantis workspace Git CLI host scope
+'on':
+  push:
+    branches:
+    - codex/mantis-git-cli-scope-3411b338-qa
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      CANDIDATE: 3411b33824e144cb15fbc0fa5feab2affbe5e193
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        ref: 3411b33824e144cb15fbc0fa5feab2affbe5e193
+        persist-credentials: false
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: go.mod
+    - name: Exercise the workspace Git CLI shim
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$CANDIDATE"
+        proof="$RUNNER_TEMP/git-cli-scope"
+        mkdir -m 700 "$proof"
+        {
+          printf 'source=%s\nsource_tree=%s\nrun_id=%s\n' "$CANDIDATE" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID"
+          go version
+        } > "$proof/provenance.txt"
+        pattern='^(TestGitCLIShimInjectsOnlyTheRequestedHostCredential|TestGitCredentialHelperAsksTheSessionGateway|TestCLIShimHost|TestCLIShimEnv)$'
+        status=0
+        go test -mod=readonly -p=2 -count=1 -timeout=4m -json ./internal/runtime -run "$pattern" \
+          -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$proof/coverage.out" > "$proof/tests.jsonl" || status=$?
+        if (( status != 0 )); then
+          jq -rc 'select(.Action=="fail" or .Action=="build-output" or (.Action=="output" and (.Output|test("_test\\.go:[0-9]+:"))))|{Test,Output}' "$proof/tests.jsonl"
+          exit "$status"
+        fi
+        python3 -B - "$proof" <<'CHECK'
+        from pathlib import Path
+        import json,sys
+        root=Path(sys.argv[1]); events=[json.loads(line) for line in (root/'tests.jsonl').read_text().splitlines()]
+        assert not any(e['Action'] in {'skip','fail'} for e in events)
+        expected={'TestGitCLIShimInjectsOnlyTheRequestedHostCredential','TestGitCredentialHelperAsksTheSessionGateway','TestCLIShimHost','TestCLIShimEnv'}
+        assert {e['Test'] for e in events if e['Action']=='pass' and 'Test' in e} == expected
+        print(json.dumps({'passed':sorted(expected)}))
+        CHECK
+        (cd "$proof"; sha256sum provenance.txt coverage.out tests.jsonl >SHA256SUMS)
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: mantis-git-cli-scope
+        path: ${{ runner.temp }}/git-cli-scope/
+        if-no-files-found: ignore
+        retention-days: 14

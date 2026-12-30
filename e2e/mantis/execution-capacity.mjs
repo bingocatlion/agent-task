@@ -62,6 +62,8 @@ const nativeDispatchMetrics = [
   'execution_dispatch_mongo_transaction',
   'execution_dispatch_mongo_retry',
   'execution_dispatch_mongo_commit_result_retry',
+  ...['reservation', 'bucket', 'project', 'runner', 'workflow', 'admission', 'insert', 'commit']
+    .map(phase => `execution_dispatch_mongo_phase_${phase}`),
   ...['other', 'reservation', 'bucket', 'project', 'runner', 'workflow', 'admission', 'insert', 'commit'].flatMap(operation => [
     `execution_dispatch_mongo_retry_${operation}`,
     `execution_dispatch_mongo_write_conflict_${operation}`,

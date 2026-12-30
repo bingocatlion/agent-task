@@ -1485,6 +1485,8 @@ ScyllaDB 的角色列表、规则删除、附件目录及个人 Git HTTPS 凭据
 
 `17de8932` 将实时 MR 回调和 SOP 交付写入同一事务。旧 SOP 结果不能撤销人工重开，需求写入失败会回滚 MR 登记。SQLite 有 101 个通过事件并复现三个旧版失败，同源码的 MySQL 与 TLS PostgreSQL 交付恢复复验也通过。 [实时交付验收回执](mantis-delivery-callback-52647110277-receipt.json)
 
+`cc23187c` 的原生 Linux Runner 在任务排队期间收到取消后释放执行槽位。产物准备取消时保留当前输入和审批回执。新候选通过 29 个测试事件，占用与取消路径的竞态检测通过 12 个事件，另在前一版本复现全部 7 个问题。结果接收和模型使用测试夹具。 [Runner 验收回执](mantis-runner-workspace-cancel-52650765177-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52650765177/job/162935193947)
+
 `32307f28` 的完整 MySQL 8.4.13 适配器复验通过。核对 48 项既有合同、21 项应用仓储、21 项应用 HTTP 和 4 项引擎测试。已独立重算 12 份覆盖配置并确认两套隔离夹具已清理与主机设置已恢复。 [MySQL 适配器回执](mantis-mysql-adapter-52568446851-receipt.json)
 
 共享计划在工作区准备之后、脚本或命令执行之前复核选定执行库的授权。原生 Linux 沙箱与双 SQLite 专项通过，核对合法脚本执行、共享授权撤销后停止、目录故障后停止，旧实现已复现撤权后执行。两批专项与 `4386c6ed` 对照新增命中 4 条未改动语句。正式整仓上次结果为 84.6183%。 [共享计划执行回执](mantis-shared-schedule-script-52549635833-receipt.json)

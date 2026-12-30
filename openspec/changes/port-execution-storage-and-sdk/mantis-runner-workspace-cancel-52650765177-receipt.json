@@ -1,0 +1,27 @@
+{
+  "run": 52650765177,
+  "job": 162935193947,
+  "artifact": 18199264415,
+  "artifact_digest": "sha256:a9efaf9b60c9718dcd5f6ae9d389dad938ea946ae84f18e2e21cf7fa0595b116",
+  "source_commit": "cc23187c572153792d9311ae5d822e647dad6dda",
+  "predecessor_commit": "f62f6108b06c00d0e581da83550f65f0beafcb8e",
+  "wrapper_commit": "d99b53890b31f7e290b2742c55c42067b4abd5d3",
+  "candidate_pass_events": 29,
+  "race_pass_events": 12,
+  "verified_regressions": [
+    "TestCanceledTaskWaitingForWorkspaceDoesNotPrepareIt/already_expired",
+    "TestCanceledTaskWaitingForWorkspaceDoesNotPrepareIt/exclusive_family_cancellation",
+    "TestCanceledTaskWaitingForWorkspaceDoesNotPrepareIt/lease_lost_while_waiting",
+    "TestCanceledTaskWaitingForWorkspaceDoesNotPrepareIt/platform_cancellation_while_queued",
+    "TestCanceledTaskWaitingForWorkspaceDoesNotPrepareIt/runner_shutdown",
+    "TestInvocationPreparationCancellationPreservesCurrentWorkspace/already_canceled",
+    "TestInvocationPreparationCancellationPreservesCurrentWorkspace/waiting_for_input_transfer"
+  ],
+  "linux_userns_restored": true,
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52650765177/job/162935193947",
+  "evidence_scope": "原生 Linux 沙箱与 Runner 工作区及产物路径。结果接收和模型使用测试夹具。",
+  "verification_cases": [
+    "工作区锁仍被持有时，等待的已取消尝试结束并释放执行槽位，持有者继续持锁。",
+    "产物准备已取消或在等待时被取消时，保留当前任务输入和审批回执。"
+  ]
+}

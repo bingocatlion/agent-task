@@ -1,0 +1,95 @@
+name: Mantis native runtime sandbox coverage diagnostic
+on:
+  push:
+    branches: [codex/mantis-runtime-native-sandbox-08453c85-qa]
+permissions:
+  contents: read
+jobs:
+  native-sandbox:
+    name: Native runtime (${{ matrix.platform }})
+    runs-on: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            image: ubuntu-24.04
+            tests: '^(TestLightweightSandboxSmoke|TestConversationProcessBidirectionalAndRootFence|TestConversationProcessCancelUnblocksUnreadInput|TestBwrapProvidesWritableRuntimeInfrastructure)$'
+          - platform: darwin
+            image: macos-15
+            tests: '^(TestLightweightSandboxSmoke|TestConversationProcessSeatbeltExecution|TestConversationProcessSeatbeltMapsWsInStdinToRunWorkspace|TestProcessSandboxKeepsHostHome|TestSeatbeltHidesRepositoryCache|TestCreateSeatbeltAndBwrapKeepErrorText|TestConfigureProcessConversationSandboxAllowsSeatbeltAndBwrap|TestSeatbeltProfileConversationHomeAndGuardOrder|TestSeatbeltProfileDeniesHostWrites)$'
+    timeout-minutes: 18
+    env:
+      CANDIDATE: 08453c855c3cbfec2699cdabb75d06494acd70a1
+      TEST_PLATFORM: ${{ matrix.platform }}
+      TESTS: ${{ matrix.tests }}
+      AGENTFLOW_SANDBOX_SMOKE: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Install Bubblewrap on Linux
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y bubblewrap
+      - name: Exercise the real platform sandbox
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(go env GOOS)" = "$TEST_PLATFORM"
+          evidence="$RUNNER_TEMP/mantis-native-sandbox"
+          mkdir -m 700 "$evidence"
+          {
+            printf 'source=%s\nsource_tree=%s\nrun_id=%s\n' "$CANDIDATE" "$(git rev-parse 'HEAD^{tree}')" "$GITHUB_RUN_ID"
+            go version
+            printf 'os=%s\narch=%s\nselector=%s\n' "$(go env GOOS)" "$(go env GOARCH)" "$TESTS"
+          } > "$evidence/provenance.txt"
+          if [[ "$TEST_PLATFORM" == linux ]]; then
+            knob=kernel.apparmor_restrict_unprivileged_userns
+            before=$(sysctl -n "$knob")
+            cleanup() {
+              status=$?
+              sudo sysctl -qw "$knob=$before" || status=1
+              test "$(sysctl -n "$knob")" = "$before" || status=1
+              printf 'original=%s\nrestored=%s\n' "$before" "$(sysctl -n "$knob")" > "$evidence/userns.txt"
+              exit "$status"
+            }
+            trap cleanup EXIT
+            sudo sysctl -qw "$knob=0"
+            bwrap --unshare-user --ro-bind / / /usr/bin/true
+            printf '%s\n' bubblewrap > "$evidence/sandbox.txt"
+          else
+            /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true
+            printf '%s\n' seatbelt > "$evidence/sandbox.txt"
+          fi
+          result=0
+          go test -mod=readonly -p=2 -count=1 -timeout=6m -json ./internal/runtime -run "$TESTS" \
+            -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$evidence/native.cover" > "$evidence/tests.jsonl" || result=$?
+          if [[ "$result" != 0 ]]; then
+            jq -rc 'select(.Action=="fail" or .Action=="build-output" or (.Action=="output" and (.Output|test("_test\\.go:[0-9]+:"))))|{Test,Output}' "$evidence/tests.jsonl"
+            exit "$result"
+          fi
+          python3 - "$evidence/tests.jsonl" "$TESTS" <<'PY'
+          from collections import Counter
+          import json
+          import sys
+          records = [json.loads(line) for line in open(sys.argv[1])]
+          names = sys.argv[2][2:-2].split('|')
+          assert not any(record['Action'] in {'fail', 'skip'} for record in records)
+          assert Counter(record['Test'] for record in records if record['Action']=='pass' and record.get('Test') and '/' not in record['Test']) == Counter(dict.fromkeys(names,1))
+          assert sum(record['Action']=='pass' and not record.get('Test') for record in records) == 1
+          PY
+          (cd "$evidence"; shasum -a 256 provenance.txt sandbox.txt native.cover tests.jsonl > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-runtime-native-sandbox-${{ matrix.platform }}
+          path: ${{ runner.temp }}/mantis-native-sandbox/
+          if-no-files-found: ignore
+          retention-days: 14

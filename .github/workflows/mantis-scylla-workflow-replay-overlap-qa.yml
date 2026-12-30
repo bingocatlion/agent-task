@@ -1,0 +1,54 @@
+name: Mantis ScyllaDB workflow and replay overlap QA
+
+on:
+  push:
+    branches: [codex/mantis-scylla-workflow-replay-overlap-35838ec4-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  scylla-real-integrated-dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [http]
+    env:
+      COVERAGE_SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 35838ec4a286277ddd5b88cd1a2ccf8561d37098
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build native adapter web assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Test ordinary dispatch with real ScyllaDB
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 35838ec4a286277ddd5b88cd1a2ccf8561d37098
+          test "$(git rev-parse 'HEAD^{tree}')" = 021d6a2d5691505e093b047254b46ac3bd2a346e
+          test "$(go env GOVERSION)" = go1.26.12
+          folder="$RUNNER_TEMP/scylla-real-authority"
+          bash e2e/mantis/execution-scylladb-coverage-ci.sh "$folder" "$COVERAGE_SHARD"
+          grep -Fqx 'commit=35838ec4a286277ddd5b88cd1a2ccf8561d37098' "$folder/provenance.txt"
+          cmp "$folder/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          grep -arFq -- '--- PASS: TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput ' "$folder"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: scylla-integrated-dispatch-${{ matrix.shard }}-verdict
+          path: ${{ runner.temp }}/scylla-real-authority/
+          if-no-files-found: error

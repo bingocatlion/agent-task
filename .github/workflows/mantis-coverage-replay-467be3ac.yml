@@ -1,0 +1,1235 @@
+name: Mantis exact-source coverage replay
+'on':
+  push:
+    branches:
+    - codex/mantis-coverage-replay-467be3ac-mysql-proof
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    name: Replay existing Platform evidence
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        ref: 467be3ac3dc30aff8702cea3334c14e320b1915d
+        persist-credentials: false
+    - name: Verify the frozen source and originating Platform attempt
+      env:
+        GH_TOKEN: ${{ github.token }}
+        FROZEN_SOURCE: 467be3ac3dc30aff8702cea3334c14e320b1915d
+        ORIGIN_RUN: '52667171172'
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$FROZEN_SOURCE"
+        gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGIN_RUN" | jq -e --arg sha "$FROZEN_SOURCE" '.head_sha == $sha and .status == "completed" and .run_attempt == 1 and .conclusion == "failure"' >/dev/null
+        gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGIN_RUN/attempts/1/jobs?per_page=100" | jq -e '
+          [.[].jobs[]] as $j | ($j | length) == 105 and ($j | map(select(.conclusion == "success")) | length) == 103 and
+          ($j | map(select(.conclusion == "failure") | .name) | sort) == ["Go statement coverage", "platform-required"]' >/dev/null
+    - name: Download core Go coverage inputs
+      uses: actions/download-artifact@v8
+      with:
+        name: platform-go-core-coverage
+        path: ${{ runner.temp }}
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download this run's platform browser process coverage
+      uses: actions/download-artifact@v8
+      with:
+        name: platform-browser-go-coverage
+        path: ${{ runner.temp }}/platform-browser-go-coverage
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download real execution database coverage
+      uses: actions/download-artifact@v8
+      with:
+        pattern: execution-storage-go-coverage-*
+        path: ${{ runner.temp }}/execution-storage-coverage
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download this run's ARM64 reconciliation coverage
+      uses: actions/download-artifact@v8
+      with:
+        name: execution-scylla-reconciliation-go-coverage-arm64
+        path: ${{ runner.temp }}/execution-scylla-reconciliation-coverage
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download this run's ARM64 native return coverage
+      uses: actions/download-artifact@v8
+      with:
+        name: execution-scylla-native-return-go-coverage-arm64
+        path: ${{ runner.temp }}/execution-scylla-native-return-coverage
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download this run's ARM64 combined return coverage
+      uses: actions/download-artifact@v8
+      with:
+        pattern: execution-scylla-combined-return-*-arm64
+        path: ${{ runner.temp }}/execution-scylla-combined-return-coverage
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download this run's ARM64 SQL 065 coverage
+      uses: actions/download-artifact@v8
+      with:
+        name: execution-sql065-history-go-coverage-arm64
+        path: ${{ runner.temp }}/execution-sql065-history-coverage
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download this run's native ScyllaDB recovery profiles
+      uses: actions/download-artifact@v8
+      with:
+        pattern: execution-recovery-go-coverage-*
+        path: ${{ runner.temp }}/execution-recovery-coverage
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download this run's MySQL execution adapter profile
+      uses: actions/download-artifact@v8
+      with:
+        name: mantis-mysql-execution-adapter-coverage
+        path: ${{ runner.temp }}/mysql-adapter-coverage
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download this run's Docker workspace profile
+      uses: actions/download-artifact@v8
+      with:
+        name: mantis-docker-workspace-coverage
+        path: ${{ runner.temp }}/docker-workspace-coverage
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download this run's relational repository profile
+      uses: actions/download-artifact@v8
+      with:
+        name: mantis-relational-repository-coverage
+        path: ${{ runner.temp }}/relational-repository-coverage
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download this run's relational transaction profile
+      uses: actions/download-artifact@v8
+      with:
+        name: mantis-relational-transaction-evidence
+        path: ${{ runner.temp }}/relational-transaction-evidence
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download this run's relational continuity profile
+      uses: actions/download-artifact@v8
+      with:
+        name: mantis-relational-continuity-evidence
+        path: ${{ runner.temp }}/relational-continuity
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download this run's PostgreSQL Runner profile
+      uses: actions/download-artifact@v8
+      with:
+        name: mantis-postgres-runner-coverage
+        path: ${{ runner.temp }}/postgres-runner-coverage
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download this run's MongoDB Engine profile
+      uses: actions/download-artifact@v8
+      with:
+        name: mantis-mongodb-engine-recovery-coverage
+        path: ${{ runner.temp }}/mongodb-engine-coverage
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download this run's MongoDB browser profile
+      uses: actions/download-artifact@v8
+      with:
+        name: mantis-mongodb-native-browser-coverage
+        path: ${{ runner.temp }}/mongodb-native-browser-coverage
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download this run's ScyllaDB workspace continuity profiles
+      uses: actions/download-artifact@v8
+      with:
+        name: mantis-scylladb-workspace-continuity
+        path: ${{ runner.temp }}/scylla-workspace-continuity-coverage
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download the postgres-http-contract coverage evidence
+      uses: actions/download-artifact@v8
+      with:
+        name: mantis-postgres-execution-run-contract
+        path: ${{ runner.temp }}/postgres-http-contract
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download this run's MySQL artifact coverage
+      uses: actions/download-artifact@v8
+      with:
+        name: mantis-mysql-artifact-contract
+        path: ${{ runner.temp }}/mysql-artifact-contract
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download the mongodb-runner-contract coverage evidence
+      uses: actions/download-artifact@v8
+      with:
+        name: mantis-mongodb-runner-daemon-contract
+        path: ${{ runner.temp }}/mongodb-runner-contract
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download the mui-runner-modes coverage evidence
+      uses: actions/download-artifact@v8
+      with:
+        name: mantis-mui-runner-mode-coverage
+        path: ${{ runner.temp }}/mui-runner-modes
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Download the live notification relay profiles
+      uses: actions/download-artifact@v8
+      with:
+        pattern: mantis-notification-relay-coverage-*
+        path: ${{ runner.temp }}/notification-relay-coverage
+        run-id: '52667171172'
+        github-token: ${{ github.token }}
+    - name: Recompute the frozen source with the corrected admission check
+      run: |
+        export GITHUB_SHA=467be3ac3dc30aff8702cea3334c14e320b1915d
+        export GITHUB_RUN_ID=52667171172
+        min=$(tr -d '[:space:]' < scripts/coverage-go.min)
+        test -n "$min"
+        python3 -B scripts/check-scylladb-coverage-plans.py "$RUNNER_TEMP/execution-storage-coverage"
+        mongo="$RUNNER_TEMP/execution-storage-coverage"
+        python3 -B scripts/check-mongodb-coverage-plans.py "$mongo"
+        python3 -B scripts/verify-native-cli-coverage.py "$RUNNER_TEMP/go-native-cli.cover" \
+          "$RUNNER_TEMP/go-native-cli-proof.json" --source "$GITHUB_SHA"
+        mysql_adapter="$RUNNER_TEMP/mysql-adapter-coverage"
+        mysql_profile_sha=$(sha256sum "$mysql_adapter/mysql-adapter.cover" | cut -d ' ' -f 1)
+        mysql_migration_sha=$(sha256sum migrations/001_run_obs_generated_columns.sql | cut -d ' ' -f 1)
+        grep -Fxq 'isolated MySQL fixture removed' "$mysql_adapter/fixture-cleanup.txt"
+        grep -Fxq 'isolated MySQL family authority fixture removed' "$mysql_adapter/fixture-cleanup.txt"
+        test -s "$mysql_adapter/native-userns-before.txt"
+        cmp -s "$mysql_adapter/native-userns-before.txt" "$mysql_adapter/native-userns-after.txt"
+        if ! jq -e --arg source "$GITHUB_SHA" --arg profile "$mysql_profile_sha" --arg migration "$mysql_migration_sha" '
+          .status == "passed" and .source_commit == $source and .coverage_sha256 == $profile and
+          .schema_migration_sha256 == $migration and .mysql_version == "8.4.13" and
+          .independent_admission_schemas == 5 and .isolated_notification_claim_schema and .isolated_stage_g_schema and
+          .isolated_family_authority.tests == [
+            "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate",
+            "TestScyllaFamilyMySQLAuthorityOnIsolatedCandidate/archive_stage_and_rollback"
+          ] and .isolated_family_authority.markers == ["isolated_authority", "typed_apply_readback_and_rollback"] and
+          .application_contracts == {
+            repository: [
+              "TestAnalyticsMultiRepositoryMRCounts", "TestAssistantMessageSendPreference", "TestBotCharsetMySQLMigration",
+              "TestBusinessDeliveryMetrics", "TestBusinessDomainDeliveryBatchesAndGormColumns",
+              "TestConversationWorkspaceRunsInAnalytics", "TestDeleteIssue", "TestIssueDeletionStatesHistory",
+              "TestMRMergeAnalytics", "TestMySQLConcurrentAssistantSessionCreation", "TestMySQLEvolutionRefinementReplayResetIsAtomic",
+              "TestMySQLSOPWakeCommitsWithProposalAdmission", "TestMySQLSandboxMigrationAllocatesUnusedIDs",
+              "TestMySQLSkillBodyMigrationPreflight", "TestProjectCredentialStorageAndRotation", "TestProjectTriggerConfigSingleton",
+              "TestProviderUserCredentials", "TestPutSyncedIssuePreservesCurrentLifecycle",
+              "TestScheduleJobDispatchLimitPersistence", "TestScheduleJobExecutionsPruneAndFollowJobDelete",
+              "TestSharedScheduleImmutableVersions"
+            ],
+            http: [
+              "TestAssistantCancelledGenerationDoesNotWaitForCheckpoint", "TestAssistantEffortMySQLRoundTrip",
+              "TestAssistantWorkspaceTurnCheckpointsOnlyOnSwitchAndEnd", "TestAssistantWorkspaceTurnClosedRefusesSwitch",
+              "TestAssistantWorkspaceTurnGenerationAlwaysCheckpoints", "TestAssistantWorkspaceTurnGenerationDoesNotWaitForCheckpoint",
+              "TestAssistantWorkspaceTurnRestoresIdleWorkspaceBeforeNativeExecution", "TestAssistantWorkspaceTurnSwitchesDespiteFailedCheckpoint",
+              "TestBusinessDomainsPermissionsAndCurrentAttribution",
+              "TestMySQLAntigravityRunnerModelProbeUsesSelectedAccount", "TestMySQLAssistantPreferencesUseSelectedAccountStorage",
+              "TestMySQLAssistantWorkbenchUsesSelectedAccountStorage", "TestMySQLBotDraftUsesSelectedExecutionCatalog",
+              "TestMySQLClarificationWriteBackUsesSelectedAuthority",
+              "TestMySQLHTTPPinnedDispatchUsesBatch", "TestMySQLImportTAPDRepositoryBranches",
+              "TestMySQLPersonalGitCredentialsUseSelectedStorage", "TestMySQLPreviewDownloadAPI",
+              "TestMySQLRepositoryCommandsUseSelectedStorage", "TestMySQLTrackerPublishUsesSelectedExecutionStores",
+              "TestTaskViewsUseSelectedMySQL"
+            ],
+            engine: ["TestMySQLExecutionCredentialsRespectSelectedAccountAuthority", "TestMySQLLoopRetroUsesSelectedExecutionStorage",
+              "TestMySQLRunControlsUseSelectedWorkflowCatalog", "TestMySQLRunRelationsUseSelectedExecutionStores"]
+          } and
+          (.cases | length == 49 and (unique | length == 49) and contains([
+            "TestBotBindingMySQLConcurrentConfirmation",
+            "TestBotInteractionMySQLLeaseCompetition",
+            "TestDBNowUSMatchesWallClockOnMySQL",
+            "TestEvolutionQueueMySQLConcurrentAdmission",
+            "TestMySQLChatOriginsAndClarifySessions",
+            "TestMySQLConcurrentRunEvalStartsKeepOne",
+            "TestMySQLConcurrentSavesKeepOneReceiver",
+            "TestMySQLDeleteRacesSendResultWithoutDeadlock",
+            "TestMySQLDeliveryRecoveryCommit",
+            "TestMySQLNotificationTargetReceipt",
+            "TestMySQLRunnerLoginCatalogSurvivesReregistration",
+            "TestMySQLStageGPushAndDrafts",
+            "TestMySQLUserOwnershipRelations",
+            "TestStore_UserMySQL"
+          ]))
+        ' "$mysql_adapter/mysql-adapter-proof.json" >/dev/null; then
+          echo '::error title=MySQL execution coverage evidence::The attested source, coverage, fixture, or required MySQL cases did not match the Platform contract.' >&2
+          exit 1
+        fi
+        docker_workspace="$RUNNER_TEMP/docker-workspace-coverage"
+        docker_workspace_sha=$(sha256sum "$docker_workspace/docker-workspace.cover" | cut -d ' ' -f 1)
+        grep -Fxq 'workspace fixture containers removed' "$docker_workspace/cleanup.txt"
+        grep -Fxq 2 "$docker_workspace/cgroup-version.txt"
+        cmp -s "$docker_workspace/containers-before.txt" "$docker_workspace/containers-clean.txt"
+        test -s "$docker_workspace/native-userns-before.txt"
+        cmp -s "$docker_workspace/native-userns-before.txt" "$docker_workspace/native-userns-after.txt"
+        jq -e --arg source "$GITHUB_SHA" --arg profile "$docker_workspace_sha" '
+          .status == "passed" and .source_commit == $source and .coverage_sha256 == $profile and
+          .cases == [
+            "TestAntigravityRunnerLoginReusesAgentPrivateHome", "TestConversationWorkspaceOpenPreparesRunnerBeforeListing",
+            "TestConversationWorkspaceOpensBindsAndIsReused", "TestDeletingConversationRemovesItsWorkspace",
+            "TestDockerGitToolsRefreshAfterLegacyContainerBecomesIdle",
+            "TestDockerSOPUsesCLIExecutableByTaskUser", "TestDockerSandboxNativeOwner", "TestDockerSandboxResourceLimitsOnLiveDaemon",
+            "TestDockerScriptWithGitCredentialOnImageWithoutGit",
+            "TestDockerWorkspacePreviewServiceOutlivesConversation", "TestDockerWorkspaceRecoversExternallyStoppedOrRemovedContainer",
+            "TestDockerWorkspaceRecreatesLegacyMaskedContainer", "TestDockerWorkspaceScriptPreservesNonRootUser",
+            "TestDockerWorkspaceScriptsAndAgentsShareEnvironment", "TestManagedLoginRuntimePaths", "TestPersonalWorkspaceDockerWritesAndPublishes",
+            "TestPrepareRepositoryRetainsCreatedWorkBranch", "TestRoleDeliverablesAreCollectedWhenTheDispatchEnds",
+            "TestRunnerConversationWorkspaceCLIAuthentication", "TestRunnerDockerWorkspaceControlsPreviewService", "TestRunnerSOPCLIAuthentication",
+            "TestRunnerWorkspacePreparationRefreshesLegacyDockerGitMount",
+            "TestRunnerWorkspacePreviewRequiresReusableFrozenSandbox", "TestSOPReusesConversationCheckoutInDocker",
+            "TestSOPReusesRunnerConversationCheckoutInDocker", "TestSharedWorkspaceGitHelpersReadOnly", "TestWorkspacePreparationRefreshesIdleLegacyDocker",
+            "TestWorkspaceTerminalDockerBashPromptAndTabCompletion", "TestWorkspaceTerminalDockerRealPTY"] and
+          .git_helper_paths == ["TestSharedWorkspaceGitHelpersReadOnly/docker", "TestSharedWorkspaceGitHelpersReadOnly/native"] and
+          .runner_cli_paths == ([
+            ("TestRunnerConversationWorkspaceCLIAuthentication", "TestRunnerSOPCLIAuthentication") as $case |
+            ("docker", "native") as $driver | ("agy", "claude-code", "codex", "cursor") as $provider |
+            "\($case)/\($driver)/\($provider)"
+          ] | sort) and
+          .managed_login_paths == [
+            "TestManagedLoginRuntimePaths/claude-code/docker/conversation", "TestManagedLoginRuntimePaths/claude-code/docker/sop",
+            "TestManagedLoginRuntimePaths/claude-code/native/conversation", "TestManagedLoginRuntimePaths/claude-code/native/sop",
+            "TestManagedLoginRuntimePaths/codex/docker/conversation", "TestManagedLoginRuntimePaths/codex/docker/sop",
+            "TestManagedLoginRuntimePaths/codex/native/conversation", "TestManagedLoginRuntimePaths/codex/native/sop"]
+        ' "$docker_workspace/docker-workspace-proof.json"
+        hub_runner_sha=$(sha256sum "$RUNNER_TEMP/go-hub-runner.cover" | cut -d ' ' -f 1)
+        cmp -s "$RUNNER_TEMP/go-hub-runner-proof.txt" <(printf '%s\n%s\n%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$hub_runner_sha")
+        profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover"
+          --profile "$RUNNER_TEMP/go-binary.cover" --profile "$RUNNER_TEMP/go-native-cli.cover"
+          --profile "$RUNNER_TEMP/go-hub-runner.cover"
+          --profile "$mysql_adapter/mysql-adapter.cover" --profile "$docker_workspace/docker-workspace.cover")
+        for backend in relational mongodb scylladb; do
+          relay="$RUNNER_TEMP/notification-relay-coverage/mantis-notification-relay-coverage-$backend"
+          python3 -B scripts/verify-notification-relay-coverage.py "$relay" "$backend" "$GITHUB_SHA" "$GITHUB_RUN_ID"
+          profiles+=(--profile "$relay/coverage.out")
+        done
+        for profile in mongodb-runstore-{0..2} mongodb-http mongodb-http-notifications mongodb-http-native-recovery mongodb-runner-election mongodb-child-authority scylladb-store-{0..4} scylladb-http scylladb-workspace scylladb-insight-boundary scylladb-native-mr-{discovery,report,tracker} scylladb-business-{run-catalog,report-evidence}; do
+          evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
+          if [[ ! -s "$evidence/candidate-sha.txt" || "$(<"$evidence/candidate-sha.txt")" != "$GITHUB_SHA" ]]; then
+            echo "Required coverage is missing matching candidate provenance for $profile." >&2
+            exit 1
+          fi
+          profiles+=(--profile "$evidence/coverage.out")
+        done
+        go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+        mysql_artifacts="$RUNNER_TEMP/mysql-artifact-contract"
+        cmp -s "$mysql_artifacts/provenance.txt" <(printf '%s\ngo version go%s linux/amd64\nrun_id=%s\n' \
+          "$GITHUB_SHA" "$go_version" "$GITHUB_RUN_ID")
+        cmp -s "$mysql_artifacts/status.txt" <(printf 'fixture_removed=true\ntest_exit=0\n')
+        grep -Fxq '8.4.13' "$mysql_artifacts/mysql-version.txt"
+        jq -e '. == true' "$mysql_artifacts/test-pass.json" >/dev/null
+        sha256sum migrations/042_run_artifacts_content_mediumtext.sql | cut -d ' ' -f 1 | cmp -s "$mysql_artifacts/migration.sha256" -
+        sha256sum "$mysql_artifacts/coverage.out" | cut -d ' ' -f 1 | cmp -s "$mysql_artifacts/coverage.sha256" -
+        awk '$1 ~ /^agentflow\/internal\/repo\/run_artifact_blobs[.]go:/ && $2 > 0 && $3 > 0 {hit=1} END {exit !hit}' "$mysql_artifacts/coverage.out"
+        profiles+=(--profile "$mysql_artifacts/coverage.out")
+        mongo_browser="$RUNNER_TEMP/mongodb-native-browser-coverage"
+        scylla_continuity="$RUNNER_TEMP/scylla-workspace-continuity-coverage"
+        python3 -B scripts/verify-native-workflow-coverage.py mongodb "$mongo_browser" "$GITHUB_SHA" "$go_version"
+        python3 -B scripts/verify-native-workflow-coverage.py scylladb "$scylla_continuity" "$GITHUB_SHA" "$go_version"
+        profiles+=(--profile "$mongo_browser/coverage.out")
+        for scenario in script-chain agent-chain git-checkout-chain gate-rework cleanup-recovery hub-approval project-auto; do
+          profiles+=(--profile "$scylla_continuity/$scenario/coverage.out")
+        done
+        postgres_http="$RUNNER_TEMP/postgres-http-contract"
+        mongo_runner="$RUNNER_TEMP/mongodb-runner-contract"
+        mui_runner="$RUNNER_TEMP/mui-runner-modes"
+        test "$(head -n1 "$postgres_http/provenance.txt")" = "$GITHUB_SHA"
+        grep -Fxq "go version go$go_version linux/amd64" "$postgres_http/provenance.txt"
+        cmp -s "$postgres_http/fixtures-before.txt" "$postgres_http/fixtures-after.txt"
+        postgres_http_sha=$(sha256sum "$postgres_http/coverage.out" | cut -d ' ' -f 1)
+        jq -e --arg source "$GITHUB_SHA" --arg profile "$postgres_http_sha" '
+          .source_commit == $source and .passed == true and .test_exit == 0 and .fixture_cleaned == true and
+          .tls_cases == ["approval", "dispatch", "lease"] and .coverage_sha256 == $profile and
+          .passed_cases == ["TestPostgresConcurrentPlatformDispatch", "TestPostgresRunnerRejectsExpiredAndPriorLeaseWrites",
+            "TestPostgresWorkbenchDecisionRejectsStaleAttempt"]' "$postgres_http/receipt.json" >/dev/null
+        # Go race detection emits atomic counters. The statement gate unions boolean hits.
+        awk 'NR == 1 { if ($0 != "mode: atomic") exit 1; print "mode: set"; next }
+          { print $1, $2, ($3 > 0 ? 1 : 0) }' "$postgres_http/coverage.out" > "$postgres_http/coverage-set.out"
+        profiles+=(--profile "$postgres_http/coverage-set.out")
+
+        test "$(head -n1 "$mongo_runner/provenance.txt")" = "$GITHUB_SHA"
+        grep -Fxq "go version go$go_version linux/amd64" "$mongo_runner/provenance.txt"
+        grep -Fxq "candidate_build=hub go$go_version $GITHUB_SHA" "$mongo_runner/provenance.txt"
+        cmp -s "$mongo_runner/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+        grep -Fxq 'mongod_wait_exit=0' "$mongo_runner/fixture-resources.txt"
+        sha256sum "$mongo_runner/coverage.out" | cut -d ' ' -f1 | cmp -s "$mongo_runner/coverage.sha256" -
+        jq -e '.suite == "http-runner-daemon" and (.fixed_http |
+          .passed == true and .go_test_exit == 0 and .package_result == "pass" and .files_without_hits == [] and
+          .test_results == {TestMongoRunnerDaemonTerminalAndOutput:"pass",
+            TestMongoWorkbenchActualRunnerDispatchAndApproval:"pass", TestMongoHubDispatchActualRunnerApprovalAndTasksWriteback:"pass"} and
+          .test_runs == {TestMongoRunnerDaemonTerminalAndOutput:1,
+            TestMongoWorkbenchActualRunnerDispatchAndApproval:1, TestMongoHubDispatchActualRunnerApprovalAndTasksWriteback:1})' \
+          "$mongo_runner/test-summary.json" >/dev/null
+        profiles+=(--profile "$mongo_runner/coverage.out")
+
+        cmp -s <(head -n3 "$mui_runner/provenance.txt") <(printf 'commit=%s\nrun_id=%s\ngo version go%s linux/amd64\n' \
+          "$GITHUB_SHA" "$GITHUB_RUN_ID" "$go_version")
+        grep -Eq '^Google Chrome [0-9]+\.' "$mui_runner/provenance.txt"
+        for mode in administration workbench rollout; do
+          mui_sha=$(sha256sum "$mui_runner/$mode/coverage.out" | cut -d ' ' -f 1)
+          jq -e --arg mode "$mode" --arg profile "$mui_sha" '
+            .mode == $mode and .test == "TestMantisExecutionUIWithRunner" and .go_test_exit == 0 and
+            .passed == true and .coverage_sha256 == $profile' "$mui_runner/$mode/summary.json" >/dev/null
+          profiles+=(--profile "$mui_runner/$mode/coverage.out")
+        done
+
+        relational="$RUNNER_TEMP/relational-repository-coverage"
+        grep -Fxq "commit=$GITHUB_SHA" "$relational/provenance.txt"
+        grep -Fxq 'mode=execution-repository-contracts' "$relational/provenance.txt"
+        cmp -s "$relational/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+        grep -Fxq 'postgres_verify_full_roles=5' "$relational/bootstrap.txt"
+        grep -Fxq 'postgres_cleartext_and_bad_password_denied=1' "$relational/bootstrap.txt"
+        jq -e '.verified and (.passed | length == 33 and (unique | length == 33)) and .failed == [] and .skipped == []' \
+          "$relational/test-summary.json" >/dev/null
+
+        transactions="$RUNNER_TEMP/relational-transaction-evidence"
+        grep -Fxq "commit=$GITHUB_SHA" "$transactions/provenance.txt"
+        grep -Fxq "run_id=$GITHUB_RUN_ID" "$transactions/provenance.txt"
+        grep -Fxq "go version go$go_version linux/amd64" "$transactions/provenance.txt"
+        grep -Fxq 'mode=execution-repository-transactions' "$transactions/provenance.txt"
+        cmp -s "$transactions/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+        cmp -s "$transactions/bootstrap.txt" <(printf '%s\n' \
+          postgres_version_num=160015 postgres_verify_full_roles=5 postgres_cleartext_and_bad_password_denied=1)
+        grep -Fxq "$(sha256sum "$transactions/coverage.out" | cut -d ' ' -f1)" "$transactions/coverage.sha256"
+        jq -e '
+          .verified == true and .failed == [] and .skipped == [] and .missing_subtests == [] and
+          .passed == [
+            "TestAssistantGenerationCoordinatesSteering",
+            "TestAssistantGenerationReplyRejectsCancelledAndReplacedWriters",
+            "TestAssistantHistoryStoreSQLContract",
+            "TestAssistantScheduledTaskSQLContract",
+            "TestConversationMRStorageContract",
+            "TestGitHostTrustStorageContract",
+            "TestPostgresExecutionAnalytics",
+            "TestPostgresIntegrationLockBetweenPools",
+            "TestProjectScheduleSQLContract"
+          ] and (.subtests | length >= 21)
+        ' "$transactions/test-summary.json" >/dev/null
+        profiles+=(--profile "$transactions/coverage.out")
+
+        continuity="$RUNNER_TEMP/relational-continuity"
+        grep -Fxq "commit=$GITHUB_SHA" "$continuity/provenance.txt"
+        grep -Fxq "run_id=$GITHUB_RUN_ID" "$continuity/provenance.txt"
+        grep -Fxq "go version go$go_version linux/amd64" "$continuity/provenance.txt"
+        grep -Fxq 'mode=execution-continuity' "$continuity/provenance.txt"
+        cmp -s "$continuity/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+        cmp -s "$continuity/bootstrap.txt" <(printf '%s\n' \
+          postgres_version_num=160015 postgres_verify_full_roles=5 postgres_cleartext_and_bad_password_denied=1)
+        grep -Fxq "$(sha256sum "$continuity/coverage.out" | cut -d ' ' -f1)" "$continuity/coverage.sha256"
+        jq -e '
+          .verified == true and .failed == [] and .skipped == [] and .missing_subtests == [] and
+          .replay_failures == {} and .passed == [
+            "TestCatalogApprovalUsesSelectedPostgres",
+            "TestConversationDeliveryUsesSelectedPostgres",
+            "TestConversationWorkspaceUsesSelectedPostgres",
+            "TestIssueClarifyUsesSelectedPostgres",
+            "TestIssueDispatchUsesSelectedPostgres",
+            "TestIssueHistoryUsesSelectedPostgres",
+            "TestMySQLExecutionReleaseLifecycle",
+            "TestMySQLRunnerRejectsExpiredAndPriorLeaseWrites",
+            "TestPostgresAntigravityRunnerModelProbeUsesSelectedAccount",
+            "TestPostgresArtifactBlobInterruptedUpload",
+            "TestPostgresAssistantPreferencesUseSelectedAccountStorage",
+            "TestPostgresAssistantWorkbenchUsesSelectedAccountStorage",
+            "TestPostgresBotDraftUsesSelectedExecutionCatalog",
+            "TestPostgresClarificationWriteBackUsesSelectedAuthority",
+            "TestPostgresDeliveryRecoveryCommit",
+            "TestPostgresExecutionRunPages",
+            "TestPostgresPersonalGitCredentialsUseSelectedStorage",
+            "TestPostgresRepositoryCommandsUseSelectedStorage",
+            "TestPostgresRunRelationsUseSelectedExecutionStores",
+            "TestPostgresTrackerPublishUsesSelectedExecutionStores",
+            "TestPostgresWorkspaceCheckpointChunks",
+            "TestRelationalExecutionContinuity",
+            "TestSOPSelectionUsesSelectedPostgres",
+            "TestTAPDUsesSelectedPostgres",
+            "TestTaskViewsUseSelectedPostgres"
+          ] and (.subtests | length >= 8)
+        ' "$continuity/test-summary.json" >/dev/null
+        profiles+=(--profile "$continuity/coverage.out")
+
+        postgres_runner="$RUNNER_TEMP/postgres-runner-coverage"
+        cmp -s "$postgres_runner/fixtures-before.txt" "$postgres_runner/fixtures-after.txt"
+        cmp -s "$postgres_runner/exit-status.tsv" <(printf 'notification\t0\ncontrol\t0\nrecovery\t0\n')
+        pg_runner_sha=$(sha256sum "$postgres_runner/coverage.out" | cut -d' ' -f1)
+        jq -e --arg source "$GITHUB_SHA" --arg profile "$pg_runner_sha" '
+          .source_commit == $source and .coverage_sha256 == $profile and
+          (.suites.notification.cases | length == 2) and
+          (.suites.control.cases | length == 4) and
+          (.suites.recovery.cases | length == 9) and
+          ([.suites[].cases[]] | unique | length == 15)' "$postgres_runner/receipt.json" >/dev/null
+
+        mongodb_engine="$RUNNER_TEMP/mongodb-engine-coverage"
+        grep -Fxq "$GITHUB_SHA" "$mongodb_engine/provenance.txt"
+        grep -Fxq 'suite=engine-recovery' "$mongodb_engine/provenance.txt"
+        cmp -s "$mongodb_engine/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+        grep -Fxq 'mongod_wait_exit=0' "$mongodb_engine/fixture-resources.txt"
+        jq -e '.passed and (.packages["agentflow/internal/engine"] |
+          .expected_test_count == 8 and .passed_test_count == 8 and
+          .skipped_test_count == 0 and .unexpected_test_count == 0)' "$mongodb_engine/test-summary.json" >/dev/null
+        for evidence in "$relational" "$postgres_runner" "$mongodb_engine"; do
+          grep -Fxq "go version go$go_version linux/amd64" "$evidence/provenance.txt"
+          profiles+=(--profile "$evidence/coverage.out")
+        done
+        for evidence in "$relational" "$mongodb_engine"; do
+          sha256sum "$evidence/coverage.out" | cut -d' ' -f1 | cmp -s "$evidence/coverage.sha256" -
+        done
+        for shard in runstore-{0..2} http; do
+          evidence="$mongo/execution-storage-go-coverage-mongodb-$shard"
+          grep -Fxq "$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq "suite=${shard%%-*}" "$evidence/provenance.txt"
+          grep -Fxq "shard=$shard" "$evidence/provenance.txt"
+          grep -Fxq "go version go$go_version linux/amd64" "$evidence/provenance.txt"
+          grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
+        done
+        jq -e '.suite == "http" and .fixed_http.passed == true and
+          .fixed_http.test_results["TestMongoHTTPFixtureCleanupChecksAmbiguousDrop/drop_did_not_apply"] == "pass" and
+          .fixed_http.test_results["TestMongoHTTPFixtureCleanupChecksAmbiguousDrop/drop_applied_before_timeout"] == "pass"' \
+          "$mongo/execution-storage-go-coverage-mongodb-http/test-summary.json"
+        for suite in http-notifications http-native-recovery; do
+          evidence="$mongo/execution-storage-go-coverage-mongodb-$suite"
+          grep -Fxq "$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq "candidate_build=runner go$go_version $GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq "candidate_build=hub go$go_version $GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq "shard=$suite" "$evidence/provenance.txt"
+          grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
+        done
+        jq -e '.suite == "http-notifications" and .fixed_http.passed and
+          .fixed_http.test_results == {"TestMongoFixedExecutionBindsDingTalkAndDeliversWorkflow":"pass"} and
+          .fixed_http.files_without_hits == []' "$mongo/execution-storage-go-coverage-mongodb-http-notifications/test-summary.json"
+        recovery="$mongo/execution-storage-go-coverage-mongodb-http-native-recovery"
+        grep -Fxq "candidate_build=execution go$go_version $GITHUB_SHA" "$recovery/provenance.txt"
+        jq -e '.suite == "http-native-recovery" and .fixed_http.passed and
+          .native_processes.builds_with_counters >= 2 and .native_processes.counter_files >= 4 and
+          .fixed_http.test_results == {
+            "TestMongoExecutionBinarySeparateAPIAndWorker":"pass",
+            "TestMongoExecutionBinaryProjectAutoAssignsAndRecoversQueue":"pass",
+            "TestMongoExecutionBinaryRestoresRunnerCheckpointThroughPeerAPI":"pass",
+            "TestMongoExecutionBinaryCalendarWithTwoWorkers":"pass",
+            "TestMongoExecutionBinaryProjectScheduleWithTwoWorkers":"pass",
+            "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt":"pass",
+            "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt/automatic":"pass",
+            "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt/fixed":"pass"
+          } and .fixed_http.files_without_hits == []' "$recovery/test-summary.json"
+        child="$mongo/execution-storage-go-coverage-mongodb-child-authority"
+        grep -Fxq "$GITHUB_SHA" "$child/provenance.txt"
+        grep -Fxq 'suite=child-authority' "$child/provenance.txt"
+        grep -Fxq 'shard=child-authority' "$child/provenance.txt"
+        grep -Fxq "go version go$go_version linux/amd64" "$child/provenance.txt"
+        grep -Fxq 'fixture_exit=0' "$child/status.txt"
+        grep -Fxq 'cleanup_exit=0' "$child/status.txt"
+        jq -e '.passed and .shard == "child-authority" and
+          .packages["agentflow/internal/runstore/mongodb"].passed_test_count == 7 and
+          .packages["agentflow/internal/engine"].passed_test_count == 1 and
+          .packages["agentflow/internal/engine"].passed_tests == ["TestMongoFixedRunnerNestedWorkflowSurvivesWorkerRestart"] and
+          (.packages | to_entries | all(.value.skipped_test_count == 0 and .value.unexpected_test_count == 0))' \
+          "$child/test-summary.json"
+        insight="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-insight-boundary"
+        grep -Fxq "candidate_build=agentflow/cmd/agentflow go$go_version $GITHUB_SHA" "$insight/provenance.txt"
+        jq -e '.passed and .scenario == "insight-boundary" and
+          .catalog_cases.ordinary == {"run": 1, "pass": 1} and
+          .catalog_cases.with_project_history == {"run": 1, "pass": 1} and
+          .catalog_cases.with_management == {"run": 1, "pass": 1} and
+          .catalog_cases.with_native_mr_observations == {"run": 1, "pass": 1} and
+          .catalog_cases.with_native_mr_discovery == {"run": 1, "pass": 1}' "$insight/test-summary.json"
+        native_mr="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-native-mr-discovery"
+        grep -Fxq "commit=$GITHUB_SHA" "$native_mr/provenance.txt"
+        grep -Fxq 'shard=native-mr-discovery' "$native_mr/provenance.txt"
+        grep -Fxq 'fixture_exit=0' "$native_mr/status.txt"
+        grep -Fxq 'cleanup_exit=0' "$native_mr/status.txt"
+        jq -e '.required_test_passed and .passed == 2 and .optional_skip_events == 0 and
+          .failed_tests == [] and .missing_results == [] and
+          .native_mr_lineages.ordinary == {"run": 1, "pass": 1} and
+          .native_mr_lineages["issue-import"] == {"run": 1, "pass": 1} and
+          .native_mr_auxiliary_tests.TestDirectMRObserverChecksProviderAndLiveCredential.pass and
+          .native_mr_auxiliary_tests.TestFixedRunnerWorkerCannotStartNativeMRDiscovery.pass' "$native_mr/test-summary.json"
+        native_mr_report="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-native-mr-report"
+        grep -Fxq "commit=$GITHUB_SHA" "$native_mr_report/provenance.txt"
+        grep -Fxq 'shard=native-mr-report' "$native_mr_report/provenance.txt"
+        grep -Fxq "go version go$go_version linux/amd64" "$native_mr_report/provenance.txt"
+        grep -Fxq 'fixture_exit=0' "$native_mr_report/status.txt"
+        grep -Fxq 'cleanup_exit=0' "$native_mr_report/status.txt"
+        jq -e '.required_test_passed and
+          .required_test == "TestScyllaExecutionBusinessNativeMRRequiresCompleteDeliveryEvidence" and
+          .passed == 1 and .optional_skip_events == 0 and .failed_tests == [] and .missing_results == []' "$native_mr_report/test-summary.json"
+        for shard in business-run-catalog business-report-evidence native-mr-tracker; do
+          contract="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-$shard"
+          grep -Fxq "commit=$GITHUB_SHA" "$contract/provenance.txt"
+          grep -Fxq "shard=$shard" "$contract/provenance.txt"
+          grep -Fxq "go version go$go_version linux/amd64" "$contract/provenance.txt"
+          grep -Fxq 'fixture_exit=0' "$contract/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$contract/status.txt"
+          jq -e --arg shard "$shard" '.shard == $shard and .required_test_passed and .passed == 1 and
+            .optional_skip_events == 0 and .failed_tests == [] and .missing_results == [] and
+            (if $shard == "business-run-catalog" then
+               .required_test == "TestScyllaExecutionBusinessReportRunCatalogProvesNativeMembership" and
+               .catalog_lineages == {ordinary:{"run":1,"pass":1},"issue-import":{"run":1,"pass":1}}
+             elif $shard == "business-report-evidence" then
+               .required_test == "TestScyllaExecutionBusinessReportEvidenceSealsRunMRAndInsight"
+             else .required_test == "TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority" end)' "$contract/test-summary.json"
+        done
+        mysql_execution="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql"
+        test "$(<"$mysql_execution/candidate-sha.txt")" = "$GITHUB_SHA"
+        cmp -s "$mysql_execution/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+        jq -e '.required_tests_passed | index("TestMySQLRetainedRunEvidenceLive") != null and
+            index("TestWorkbenchReferencesAndAssetsUseSelectedMySQL") != null and
+            index("TestIssueHistoryUsesSelectedMySQL") != null and
+            index("TestIssueDispatchUsesSelectedMySQL") != null and
+            index("TestCatalogApprovalUsesSelectedMySQL") != null and
+            index("TestConversationDeliveryUsesSelectedMySQL") != null and
+            index("TestConversationWorkspaceUsesSelectedMySQL") != null and
+            index("TestIssueClarifyUsesSelectedMySQL") != null and
+            index("TestSOPSelectionUsesSelectedMySQL") != null and
+            index("TestTAPDUsesSelectedMySQL") != null and
+            index("TestTaskViewsUseSelectedMySQL") != null' \
+          "$mysql_execution/test-summary.json" >/dev/null
+        profiles+=(--profile "$mysql_execution/coverage.out")
+        for contract in workbench space-timeline space-registration insight-replay; do
+          workbench="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-relational-$contract"
+          mode="$contract-contract"
+          test_count=5
+          if [[ "$contract" == workbench ]]; then
+            mode=space-artifact-contract
+            test_count=7
+          fi
+          test "$(<"$workbench/candidate-sha.txt")" = "$GITHUB_SHA"
+          grep -Fxq "commit=$GITHUB_SHA" "$workbench/provenance.txt"
+          grep -Fxq "run_id=$GITHUB_RUN_ID" "$workbench/provenance.txt"
+          grep -Fxq "mode=$mode" "$workbench/provenance.txt"
+          grep -Fxq "go version go$go_version linux/amd64" "$workbench/provenance.txt"
+          cmp -s "$workbench/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          printf 'Verify relational coverage: %s\n' "$contract"
+          if [[ "$contract" == space-registration ]]; then
+            jq -e '
+              .verified == true and .failed == [] and .skipped == [] and (.expected | sort) == .passed and
+              .passed == [
+                "TestCollaborationUsesSelectedMySQL", "TestCollaborationUsesSelectedPostgres", "TestCollaborationUsesSelectedStorage",
+                "TestConversationLifecycle", "TestConversationMessageAttachments", "TestConversationRequirementIsExplicit",
+                "TestMySQLSpaceRegistrationContract", "TestPostgresSpaceRegistrationContract", "TestSQLiteSpaceRegistrationContract",
+                "TestSpaceAIPromptAndPureHelpers", "TestSpaceFeaturesLanesCatalogFlowAndUsage",
+                "TestSpaceFeaturesLifecycleAndAuthorization", "TestSpaceFeaturesThreadsMessagesAndDefaults",
+                "TestSpaceRegistrationRoutesLegacyAndRollback", "TestSpaceValidationAndArtifactBranches"
+              ]
+            ' "$workbench/test-summary.json"
+          else
+            jq -e --argjson count "$test_count" '
+              .verified == true and (.expected | sort) == .passed and (.passed | length == $count) and .failed == [] and .skipped == []
+            ' "$workbench/test-summary.json"
+          fi
+          profiles+=(--profile "$workbench/coverage.out")
+        done
+        for scenario in rework worker-recovery git-checkout issue-dispatch issue-calendar issue-deletion; do
+          if [[ $scenario == git-checkout ]]; then
+            evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-git-checkout"
+          else
+            evidence="$RUNNER_TEMP/execution-recovery-coverage/execution-recovery-go-coverage-$scenario"
+          fi
+          if [[ $scenario == git-checkout || $scenario == issue-* ]]; then
+            for package in agentflow/cmd/agentflow agentflow/cmd/agentflow-runner; do
+              grep -Fxq "candidate_build=$package go$go_version $GITHUB_SHA" "$evidence/provenance.txt"
+            done
+          fi
+          test "$(<"$evidence/candidate-sha.txt")" = "$GITHUB_SHA"
+          grep -Fxq 'phase=complete' "$evidence/status.txt"
+          grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
+          grep -Fxq "go version go$go_version linux/amd64" "$evidence/provenance.txt"
+          python3 -B - "$scenario" "$evidence" <<'PY'
+        import json
+        from pathlib import Path
+        import sys
+
+        scenario, evidence = sys.argv[1], Path(sys.argv[2])
+        required = {
+            "rework": ("TestScyllaExecutionBinaryReworksNativeRunnerCheckpoint", (
+                "agentflow/internal/httpapi/fixed_execution_workspace.go",
+                "agentflow/internal/runstore/scylladb/fixed_native_rework.go",
+            )),
+            "worker-recovery": ("TestScyllaExecutionWorkerBinaryRecoversNativeRunnerAndReleasesFIFO", (
+                "agentflow/internal/scyllaworker/service.go",
+                "agentflow/internal/runstore/scylladb/fixed_admission_queue_writes.go",
+            )),
+            "git-checkout": ("TestScyllaExecutionBinaryChecksOutProtectedGitHTTPS", (
+                "agentflow/internal/httpapi/fixed_native_git_checkout.go",
+                "agentflow/internal/httpapi/runner_git_checkout.go",
+                "agentflow/internal/runner/verified_git_checkout.go",
+                "agentflow/internal/runstore/scylladb/fixed_native_git_checkout.go",
+            )),
+            "issue-dispatch": ("TestScyllaExecutionBinaryDispatchesAndApprovesOriginalIssueTask", (
+                "agentflow/internal/httpapi/issue_fixed_dispatch.go",
+                "agentflow/internal/runstore/scylladb/issue_dispatch.go",
+            )),
+            "issue-calendar": ("TestScyllaExecutionBinaryCalendarResumesOriginalScheduledIssue", (
+                "agentflow/internal/httpapi/fixed_issue_calendar.go",
+                "agentflow/internal/runstore/scylladb/issue_calendar_dispatch.go",
+            )),
+            "issue-deletion": ("TestScyllaExecutionBinaryDeletesOnlyVerifiedOriginalIssueHistory", (
+                "agentflow/internal/httpapi/issue_fixed_deletion.go",
+                "agentflow/internal/runstore/scylladb/issue_deletion_service.go",
+            )),
+        }
+        test, sources = required[scenario]
+        verdict = json.loads((evidence / "test-summary.json").read_text())
+        if (verdict.get("scenario") != scenario or verdict.get("test") != test
+                or verdict.get("passed") is not True or verdict.get("go_test_exit") != 0
+                or verdict.get("test_events") != {"run": 1, "pass": 1}
+                or verdict.get("package_events") != {"pass": 1}
+                or verdict.get("unexpected_test_count") != 0):
+            sys.exit(f"Native ScyllaDB {scenario} did not pass the exact candidate test.")
+        if scenario == "git-checkout" and verdict.get("authenticated_checkouts") != 1:
+            sys.exit("ScyllaDB Git checkout did not fetch from the authenticated HTTPS origin.")
+        if scenario == "issue-dispatch" and verdict.get("concurrent_api_cases") != {
+            name: {"run": 1, "pass": 1}
+            for name in ("concurrent_same_key", "concurrent_same_key/source", "concurrent_same_key/peer")
+        }:
+            sys.exit("Native ScyllaDB dispatch did not verify both APIs and the original request key.")
+        if scenario == "issue-dispatch" and verdict.get("preflight_rejections_preserve_key") != {"run": 1, "pass": 1}:
+            sys.exit("Native ScyllaDB dispatch did not verify rejected requests preserved the original request key.")
+        if scenario.startswith("issue-"):
+            metrics = json.loads((evidence / "coverage-summary.json").read_text())
+            if (metrics.get("scenario") != scenario or metrics.get("builds_with_counters", 0) < 2
+                    or metrics.get("counter_files", 0) < 4):
+                sys.exit(f"Native ScyllaDB {scenario} did not measure both candidate processes.")
+        with (evidence / "coverage.out").open() as profile:
+            if profile.readline().strip() != "mode: set":
+                sys.exit(f"Native ScyllaDB {scenario} coverage must be in set mode.")
+            observed = set()
+            for row in profile:
+                block, statements, count = row.split()
+                if int(statements) > 0 and int(count) > 0:
+                    observed.add(block.split(":", 1)[0])
+            if set(sources) - observed:
+                sys.exit(f"Native ScyllaDB {scenario} profile omitted a required runtime path.")
+        PY
+          profiles+=(--profile "$evidence/coverage.out")
+        done
+        migration_profiles=(mysql-mongodb-offline mysql-mongodb-settled-families-test mysql-mongodb-settled-families-cli
+          mysql-mongodb-offline-family-return-test mysql-mongodb-offline-family-return-cli
+          mysql-mongodb-native-family-return-test mysql-mongodb-native-family-return-cli
+          mysql-mongodb-native-family-handoff-test mysql-mongodb-native-family-handoff-cli
+          mysql-mongodb-legacy-insight-handoff-test mysql-mongodb-legacy-insight-handoff-cli
+          mysql-mongodb-approved-insight-handoff-test mysql-mongodb-approved-insight-handoff-cli
+          mysql-mongodb-approved-insight-provision-test mysql-mongodb-approved-insight-provision-cli
+          mysql-mongodb-insight-alias-verify-test mysql-mongodb-insight-alias-verify-cli
+          mysql-mongodb-insight-alias-approve-test mysql-mongodb-insight-alias-approve-cli
+          mysql-mongodb-reverse-test mysql-mongodb-reverse-cli
+          mysql-mongodb-reverse-native-issue-test mysql-mongodb-reverse-native-issue-cli
+          mysql-mongodb-reverse-native-issue-authorize-test mysql-mongodb-reverse-native-issue-authorize-cli)
+        for profile in "${migration_profiles[@]}"; do
+          artifact="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
+          filename=coverage.out
+          mode=reverse
+          case "$profile" in
+            mysql-mongodb-offline) mode=forward ;;
+            mysql-mongodb-settled-families-*) mode=forward-settled-families ;;
+            mysql-mongodb-offline-family-return-*) mode=offline-settled-family-return ;;
+            mysql-mongodb-native-family-return-*) mode=offline-native-family-return ;;
+            mysql-mongodb-native-family-handoff-*) mode=offline-native-family-handoff ;;
+            mysql-mongodb-legacy-insight-handoff-*) mode=legacy-insight-handoff ;;
+            mysql-mongodb-approved-insight-handoff-*) mode=approved-insight-handoff ;;
+            mysql-mongodb-approved-insight-provision-*) mode=approved-insight-provision ;;
+            mysql-mongodb-insight-alias-verify-*) mode=insight-alias-verify ;;
+            mysql-mongodb-insight-alias-approve-*) mode=insight-alias-approve ;;
+            mysql-mongodb-reverse-native-issue-authorize-*) mode=reverse-native-issue-authorize ;;
+            mysql-mongodb-reverse-native-issue-*) mode=reverse-native-issue ;;
+          esac
+          if [[ "$profile" == *-cli ]]; then
+            filename=cli-coverage.out
+          fi
+          test -s "$artifact/$filename"
+          grep -Fxq "commit=$GITHUB_SHA" "$artifact/provenance.txt"
+          grep -Fxq "mode=$mode" "$artifact/provenance.txt"
+          grep -Fxq 'phase=complete' "$artifact/status.txt"
+          grep -Fxq 'fixture_exit=0' "$artifact/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$artifact/status.txt"
+          case "$profile" in
+            mysql-mongodb-settled-families-cli|mysql-mongodb-offline-family-return-cli|mysql-mongodb-legacy-insight-handoff-cli|mysql-mongodb-approved-insight-handoff-cli)
+              grep -Fxq "candidate_build=agentflow/cmd/agentflow go$go_version $GITHUB_SHA" "$artifact/provenance.txt"
+              jq -e --arg mode "$mode" '.verified and .test_events == {"run": 1, "pass": 1} and .package_events == {"pass": 1} and
+                (if $mode == "forward-settled-families" then .settled_family_stage_verified_and_replayed
+                 elif $mode == "offline-settled-family-return" then .offline_settled_family_return_verified_and_replayed and
+                      .settled_family_handoff_preflight_without_authorization
+                 elif $mode == "legacy-insight-handoff" then .forward_handoff_mode == "legacy" and
+                      .legacy_insight_handoff_witnesses == 1 and .approved_insight_handoff_witnesses == 0
+                 else .forward_handoff_mode == "approved-insight" and
+                      .approved_insight_handoff_witnesses == 1 and .legacy_insight_handoff_witnesses == 0 end)' "$artifact/test-summary.json"
+              ;;
+            mysql-mongodb-approved-insight-provision-cli|mysql-mongodb-insight-alias-verify-cli|mysql-mongodb-insight-alias-approve-cli)
+              grep -Fxq "candidate_build=agentflow/cmd/agentflow go$go_version $GITHUB_SHA" "$artifact/provenance.txt"
+              jq -e --arg mode "$mode" '.verified and .test_events == {"run": 1, "pass": 1} and .package_events == {"pass": 1} and
+                (if $mode == "approved-insight-provision" then .forward_handoff_mode == "insight-provision" and
+                   .insight_source_provision_witnesses == 1 and .insight_source_provision_concurrent ==
+                     [{"worker1": "receipt", "worker2": "receipt", "receipt": "exact"}]
+                 elif $mode == "insight-alias-approve" then .forward_handoff_mode == "insight-alias-approval" and
+                   .insight_alias_witnesses == 1 and .insight_reconciliation_witnesses == 1 and .insight_alias_approval_witnesses == 1 and
+                   .insight_alias_approval_concurrent == [{"worker1": "receipt", "worker2": "receipt", "receipt": "exact", "journal": "one_added"}]
+                 else .forward_handoff_mode == "insight-alias" and .insight_alias_witnesses == 1 and
+                   .insight_reconciliation_witnesses == 1 end)' "$artifact/test-summary.json"
+              ;;
+            mysql-mongodb-native-family-return-cli)
+              grep -Fxq "candidate_build=agentflow/cmd/agentflow go$go_version $GITHUB_SHA" "$artifact/provenance.txt"
+              jq -e '.verified and .test_events == {"run": 1, "pass": 1} and .package_events == {"pass": 1} and
+                .settled_family_handoff_preflight_without_authorization and
+                .fenced_native_family_return_verified_and_replayed and .native_family_mysql_readback_without_authorization and
+                .native_family_sql_child_publication_without_authorization and
+                .native_family_sql_grandchild_publication_without_authorization and
+                .native_family_sql_child_leases_fenced_without_authorization and
+                .native_family_sql_child_writes_fenced_without_authorization and
+                .native_family_sql_runner_enqueue_fenced_without_authorization and
+                .native_family_sql_runner_claim_fenced_without_authorization and
+                .native_family_sql_worker_restart_without_authorization and
+                .native_family_sql_runner_daemon_without_authorization and
+                .fenced_native_family_return_plan_failure == null and
+                .fenced_native_family_return_phases == ["frozen-plan","typed-cli-plan","late-source-rollback","candidate-stage","source-free-replay","independent-sql-readback"]' "$artifact/test-summary.json"
+              ;;
+            mysql-mongodb-native-family-handoff-cli)
+              grep -Fxq "candidate_build=agentflow/cmd/agentflow go$go_version $GITHUB_SHA" "$artifact/provenance.txt"
+              jq -e '.verified and .test_events == {"run": 1, "pass": 1} and .package_events == {"pass": 1} and
+                .fenced_native_family_return_verified_and_replayed and .native_family_mysql_readback_without_authorization and
+                .native_family_sql_handoff_authorized_with_runtime_locked and
+                .native_family_sql_api_authority_verified and
+                .native_family_sql_api_runtime_verified and
+                (.cli_files["agentflow/internal/executionstorage/mysql_mongodb_family_api_authority.go"].covered > 0) and
+                .native_family_sql_dedicated_runtime_session_verified and
+                .native_family_sql_dedicated_worker_process_verified and
+                .native_family_sql_dedicated_worker_business_verified and
+                (.cli_files["agentflow/internal/repo/mysql_mongodb_family_child_approval.go"].covered > 0) and
+                (.cli_files["agentflow/cmd/agentflow/execution_mysql_native_family_runtime.go"].covered > 0) and
+                (.cli_files["agentflow/cmd/agentflow/execution_migration_mongodb_native_family_handoff.go"].covered > 0) and
+                (.cli_files["agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_handoff.go"].covered > 0) and
+                (.native_family_sql_runner_daemon_without_authorization == false) and .fenced_native_family_return_plan_failure == null' "$artifact/test-summary.json"
+              ;;
+          esac
+          if [[ "$profile" == mysql-mongodb-reverse-native-issue-cli ]]; then
+            for file in mysql_migration_reverse_issue_rows.go mysql_migration_reverse_native_issues.go; do
+              awk -v file="agentflow/internal/runstore/mongodb/$file" '
+                index($1, file ":") == 1 && $2 > 0 && $3 > 0 { covered = 1 }
+                END { exit !covered }
+              ' "$artifact/$filename"
+            done
+          fi
+          if [[ "$mode" == reverse-native-issue-authorize ]]; then
+            grep -Fxq 'handoff_mode=authorize' "$artifact/provenance.txt"
+            if [[ "$profile" == *-cli ]]; then
+              python3 -B - "$artifact/test-summary.json" "$artifact/$filename" <<'PYTHON'
+        import json
+        from pathlib import Path
+        import sys
+
+        verdict = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+        if (verdict.get("verified") is not True or verdict.get("go_test_exit") != 0
+                or verdict.get("test") != "TestMySQLMongoReverseCandidateCLI"
+                or verdict.get("test_events") != {"run": 1, "pass": 1}
+                or verdict.get("package_events") != {"pass": 1}
+                or verdict.get("unexpected_test_count") != 0 or verdict.get("failure_locations") != []
+                or verdict.get("reverse_stage") != "native-issue-dispatch"
+                or verdict.get("handoff_mode") != "authorize" or verdict.get("guarded_worker_witnesses") != 1):
+            sys.exit("Required MongoDB reverse guarded Worker evidence is incomplete.")
+        required = (
+            "agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_handoff.go",
+            "agentflow/internal/executionstorage/mysql_migration_reverse_runtime.go",
+            "agentflow/internal/runstore/mongodb/mysql_migration_reverse_handoff.go",
+        )
+        coverage = {name: {"covered": 0, "statements": 0} for name in required}
+        with Path(sys.argv[2]).open(encoding="utf-8") as profile:
+            if profile.readline().strip() != "mode: set":
+                sys.exit("Expected a set-mode MongoDB reverse handoff CLI profile.")
+            for row in profile:
+                block, statements, hits = row.split()
+                name = block.split(":", 1)[0]
+                if name in coverage:
+                    count = int(statements)
+                    coverage[name]["statements"] += count
+                    if int(hits) > 0:
+                        coverage[name]["covered"] += count
+        claimed = verdict.get("cli_files", {})
+        if any(entry["covered"] <= 0 or claimed.get(name) != entry for name, entry in coverage.items()):
+            sys.exit("Required MongoDB reverse handoff files lack matching CLI statement coverage.")
+        PYTHON
+            fi
+          fi
+          profiles+=(--profile "$artifact/$filename")
+        done
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+        history_profiles=$(python3 -B scripts/verify-mantis-mongodb-history-coverage.py \
+          "$RUNNER_TEMP/execution-storage-coverage" --sha "$GITHUB_SHA" \
+          --version "go$go_version" --run "$GITHUB_RUN_ID")
+        while IFS= read -r filename; do
+          profiles+=(--profile "$filename")
+        done <<< "$history_profiles"
+        postgres_base="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql-postgres-v2"
+        for handoff in stage authorize abort; do
+          postgres="$postgres_base"
+          if [[ "$handoff" != stage ]]; then
+            postgres="$postgres_base-$handoff"
+            grep -Fxq "run_id=$GITHUB_RUN_ID" "$postgres/provenance.txt"
+            grep -Fxq "handoff=$handoff" "$postgres/provenance.txt"
+            grep -Fxq "cli_commit=$GITHUB_SHA" "$postgres/provenance.txt"
+          fi
+          grep -Fxq "commit=$GITHUB_SHA" "$postgres/provenance.txt"
+          grep -Fxq 'mode=postgres-issue-dispatch-v2' "$postgres/provenance.txt"
+          grep -Fxq 'postgres_autovacuum=off' "$postgres/provenance.txt"
+          grep -Fxq "go version go$go_version linux/amd64" "$postgres/provenance.txt"
+          cmp -s "$postgres/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          cmp -s "$postgres/bootstrap.txt" <(printf '%s\n' \
+            postgres_version_num=160015 postgres_verify_full_roles=5 postgres_cleartext_and_bad_password_denied=1)
+          python3 -B - "$postgres" "$handoff" <<'PY'
+        import json
+        from pathlib import Path
+        import sys
+
+        directory = Path(sys.argv[1])
+        handoff = sys.argv[2]
+        verdict = json.loads((directory / "test-summary.json").read_text(encoding="utf-8"))
+        test = "TestMySQLPostgresMigrationBatchIssueDispatch"
+        cutover = test + "/cutover_activate"
+        reverse = cutover + "/reverse_plan"
+        candidate = reverse + "/reverse_candidate"
+        expected = {name: {"run": 1, "pass": 1} for name in (test, cutover, reverse, candidate)}
+        if handoff != "stage":
+            expected[candidate + "/reverse_handoff_" + handoff] = {"run": 1, "pass": 1}
+            if (verdict.get("handoff") != handoff or type(verdict.get("handoff_witnesses")) is not int
+                    or verdict["handoff_witnesses"] != 1 or verdict.get("reverse_failures") != []):
+                sys.exit(f"Required PostgreSQL v2 {handoff} handoff witness is incomplete.")
+        if (verdict.get("verified") is not True or verdict.get("go_test_exit") != 0
+                or verdict.get("test_events") != expected or verdict.get("package_events") != {"pass": 1}
+                or verdict.get("unexpected_test_count") != 0 or verdict.get("failure_locations") != []):
+            sys.exit(f"Required PostgreSQL v2 {handoff} test evidence is incomplete.")
+
+        def require_profile(filename, names, receipt, cli=False):
+            files = {name: {"covered": 0, "statements": 0} for name in names}
+            prefix = "agentflow/internal/executionstorage/"
+            command = "agentflow/cmd/agentflow/execution_migration_reverse_candidate.go"
+            reached = set()
+            command_covered = False
+            with (directory / filename).open(encoding="utf-8") as profile:
+                if profile.readline().strip() != "mode: set":
+                    sys.exit(f"Expected a set-mode PostgreSQL v2 {handoff} profile in {filename}.")
+                for row in profile:
+                    block, raw_statements, hits = row.split()
+                    source = block.split(":", 1)[0]
+                    statements = int(raw_statements)
+                    covered = int(hits) > 0
+                    # The CLI harness reports counts by basename. Require a
+                    # hit at the PostgreSQL path as well as matching totals.
+                    name = source.rsplit("/", 1)[-1]
+                    canonical = source == prefix + name
+                    if name in files and (canonical or cli):
+                        files[name]["statements"] += statements
+                        if covered:
+                            files[name]["covered"] += statements
+                            if canonical and statements > 0:
+                                reached.add(name)
+                    if source == command and covered and statements > 0:
+                        command_covered = True
+            if files != verdict.get(receipt) or reached != files.keys():
+                sys.exit(f"Required PostgreSQL v2 {handoff} files lack matching statement coverage in {filename}.")
+            if cli and not command_covered:
+                sys.exit(f"The native PostgreSQL v2 {handoff} CLI command was not covered.")
+
+        require_profile("coverage.out", (
+            "mysql_migration_reverse_candidate.go", "postgres_migration_batch.go", "postgres_migration_cutover.go",
+            "postgres_migration_issue_dispatch.go", "postgres_migration_reverse_stage_input.go",
+        ), "files")
+        if handoff != "stage":
+            cli_sources = ["mysql_migration_reverse_handoff.go"]
+            if handoff == "authorize":
+                cli_sources.append("mysql_migration_reverse_runtime.go")
+            require_profile("cli-coverage.out", cli_sources, "cli_files", cli=True)
+        PY
+          profiles+=(--profile "$postgres/coverage.out")
+          if [[ "$handoff" != stage ]]; then
+            profiles+=(--profile "$postgres/cli-coverage.out")
+          fi
+        done
+
+        postgres_forward="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql-postgres-forward-evidence"
+        grep -Fxq "commit=$GITHUB_SHA" "$postgres_forward/provenance.txt"
+        grep -Fxq "run_id=$GITHUB_RUN_ID" "$postgres_forward/provenance.txt"
+        grep -Fxq 'mode=forward-evidence' "$postgres_forward/provenance.txt"
+        grep -Fxq "go version go$go_version linux/amd64" "$postgres_forward/provenance.txt"
+        cmp -s "$postgres_forward/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+        cmp -s "$postgres_forward/bootstrap.txt" <(printf '%s\n' \
+          postgres_version_num=160015 postgres_verify_full_roles=5 postgres_cleartext_and_bad_password_denied=1)
+        python3 -B - "$postgres_forward" <<'PY'
+        import json
+        from pathlib import Path
+        import sys
+
+        directory = Path(sys.argv[1])
+        report = json.loads((directory / "test-summary.json").read_text(encoding="utf-8"))
+        root = "TestMySQLMigrationSourceEvidence"
+        settled = root + "/settled_root"
+        stage = settled + "/postgres_stage"
+        families = stage + "/nested_run_families"
+        expected = sorted((root, settled, stage, stage + "/frozen_project", families, families + "/migration_plan"))
+        if (report.get("verified") is not True or report.get("test_exit") != 0
+                or report.get("passed") != expected or report.get("expected") != expected
+                or any(report.get(field) != [] for field in ("failed", "skipped", "locations"))):
+            sys.exit("PostgreSQL historical staging evidence is incomplete.")
+
+        prefix = "agentflow/internal/executionstorage/"
+        missing = {prefix + name + ".go" for name in (
+            "mysql_migration_source_evidence", "mysql_migration_settled_root",
+            "postgres_migration_stage", "postgres_migration_project_stage",
+        )}
+        with (directory / "coverage.out").open(encoding="utf-8") as profile:
+            if next(profile, "").strip() != "mode: set":
+                sys.exit("Expected set-mode coverage for PostgreSQL historical staging.")
+            for row in profile:
+                block, statements, hit = row.split()
+                if hit == "1" and int(statements) > 0:
+                    missing.discard(block.split(":", 1)[0])
+        if missing:
+            sys.exit("Missing PostgreSQL historical staging statements in " + ", ".join(sorted(missing)))
+        PY
+        profiles+=(--profile "$postgres_forward/coverage.out")
+
+        legacy_dispatch="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-legacy-dispatch"
+        grep -Fxq "commit=$GITHUB_SHA" "$legacy_dispatch/provenance.txt"
+        grep -Fxq "run_id=$GITHUB_RUN_ID" "$legacy_dispatch/provenance.txt"
+        grep -Fxq "go version go$go_version linux/amd64" "$legacy_dispatch/provenance.txt"
+        grep -Fxq 'mode=legacy-dispatch' "$legacy_dispatch/provenance.txt"
+        cmp -s "$legacy_dispatch/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+        cmp -s "$legacy_dispatch/bootstrap.txt" <(printf '%s\n' \
+          postgres_version_num=160015 postgres_verify_full_roles=5 postgres_cleartext_and_bad_password_denied=1)
+        jq -e '
+          .verified == true and .batch_exit == 0 and .mysql_exit == 0 and
+          (.suites["legacy-batch"] | .verified == true and .failed_or_skipped == [] and
+            .passed == ["TestMySQLPostgresMigrationBatchRecovery"]) and
+          (.suites["legacy-mysql"] | .verified == true and .failed_or_skipped == [] and
+            .passed == ["TestMySQLDispatchMigrationAudit", "TestMySQLMantisDispatchMigrationPreservesExistingRun"])
+        ' "$legacy_dispatch/test-summary.json" >/dev/null
+        awk 'NR == 1 && $0 != "mode: set" { exit 1 }
+          index($1, "agentflow/internal/executionstorage/postgres_migration_batch.go:") == 1 && $2 > 0 && $3 == 1 { reached = 1 }
+          END { if (!reached) exit 1 }' "$legacy_dispatch/coverage.out"
+        awk 'NR == 1 && $0 != "mode: set" { exit 1 }
+          index($1, "agentflow/internal/executionstorage/mysql_dispatch_migration_audit.go:") == 1 && $2 > 0 && $3 == 1 { audit = 1 }
+          index($1, "agentflow/internal/repo/run_dispatch.go:") == 1 && $2 > 0 && $3 == 1 { ledger = 1 }
+          END { if (!audit || !ledger) exit 1 }' "$legacy_dispatch/mysql-coverage.out"
+        profiles+=(--profile "$legacy_dispatch/coverage.out" --profile "$legacy_dispatch/mysql-coverage.out")
+
+        arm="$RUNNER_TEMP/execution-scylla-reconciliation-coverage"
+        grep -Fxq "commit=$GITHUB_SHA" "$arm/evidence/provenance.txt"
+        grep -Fxq "go version go$go_version linux/arm64" "$arm/evidence/provenance.txt"
+        grep -Fxq 'test=TestMySQLScyllaProjectReverseRows' "$arm/evidence/verdict.txt"
+        grep -Fxq 'test_exit=0 harness_exit=0 cleanup_exit=0' "$arm/evidence/verdict.txt"
+        reconciliation_file=agentflow/internal/runstore/scylladb/mysql_project_reverse_reconciliation.go
+        for profile in "$arm/test.cover" "$arm/cli.cover"; do
+          awk -v file="$reconciliation_file" '
+            index($1, file ":") == 1 && $2 > 0 && $3 > 0 { covered = 1 }
+            END { exit !covered }
+          ' "$profile"
+        done
+        amd64=()
+        for ((index = 1; index < ${#profiles[@]}; index += 2)); do
+          amd64+=(--amd64-profile "${profiles[index]}")
+        done
+        arm_profile="$RUNNER_TEMP/go-scylla-reconciliation-arm64.cover"
+        python3 -B scripts/admit-go-cross-arch.py "${amd64[@]}" \
+          --arm64-profile "$arm/test.cover" --arm64-profile "$arm/cli.cover" \
+          --require-covered-file "$reconciliation_file" --out "$arm_profile" > "$RUNNER_TEMP/go-arm64-admission.json"
+        if grep -qv '^mode:' "$arm_profile"; then
+          profiles+=(--profile "$arm_profile")
+          amd64+=(--amd64-profile "$arm_profile")
+        fi
+
+        native_return="$RUNNER_TEMP/execution-scylla-native-return-coverage"
+        grep -Fxq "commit=$GITHUB_SHA" "$native_return/evidence/provenance.txt"
+        grep -Fxq "go version go$go_version linux/arm64" "$native_return/evidence/provenance.txt"
+        python3 -B - "$native_return/evidence/verdict.json" <<'PY'
+        import json
+        from pathlib import Path
+        import sys
+
+        verdict = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+        test = "TestMySQLScyllaReverseNativeIssueDispatch"
+        cutover = test + "/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority"
+        expected_tests = sorted((test, cutover, cutover + "/overgrant_refusal", cutover + "/ordinary_runtime"))
+        expected_checks = {"runner_http", "cutover_authority", "cutover_overgrant", "cutover_restart"}
+        checks = verdict.get("checks", {})
+        cleanup = sorted(("test_exit=0 harness_exit=0 cleanup_exit=0", "scylla_cleanup=0",
+                          "owned_mysql_containers_remaining=0", "owned_mysql_networks_remaining=0"))
+        if (verdict.get("test") != test or verdict.get("passed") is not True or verdict.get("cleaned_up") is not True
+                or type(verdict.get("fixture_exit")) is not int or verdict["fixture_exit"] != 0
+                or type(verdict.get("skipped")) is not int or verdict["skipped"] != 0
+                or verdict.get("required_passes") != expected_tests or set(checks) != expected_checks
+                or not all(checks[name] is True for name in expected_checks)
+                or verdict.get("cleanup_receipts") != cleanup):
+            sys.exit("Required native return PASS, restart and cleanup evidence is incomplete.")
+        PY
+        jq -e '.test == "TestMySQLScyllaIssueDispatchReportHistory" and .fixture_exit == 0 and
+          .skipped == 0 and .failed == 0 and .cleaned_up and .owned_resources_removed and
+          .failed_maintenance_transitions == [] and .passed and
+          .checks == {"historical_insight":true,"same_runner":true,"ordinary_runtime":true,
+            "report_directory":true,"report_scope":true,"insight":true,"native_report":true,
+            "scoped_run_census":true,"original_runs":true,"mixed_insight":true,"business_report":true,
+            "family_plan":true,"family_runtime":true,"family_return_plan":true,
+            "family_return_archive":true,"family_mysql_projection":true}' \
+          "$native_return/evidence/report-verdict.json"
+        grep -Fq 'SCYLLA_REPORT_HISTORY verified original Issue, MR repository anchor and Insight rows through source-free CLI and Make replay' \
+          "$native_return/evidence/report-history-test.log"
+        grep -Fq 'SCYLLA_REPORT_HISTORY_ABORT verified terminal offline abort, original writer resumption and candidate writer refusal' \
+          "$native_return/evidence/report-history-v2-test.log"
+        grep -Fq 'REVERSE_CANCELLED_UNCLAIMED verified original cancellation and source-free MySQL candidate' \
+          "$native_return/evidence/cancelled-unclaimed-test.log"
+        grep -Fq 'REVERSE_CANCELLED_UNCLAIMED verified SQL 055 history and guarded 056 Worker readback' \
+          "$native_return/evidence/cancelled-unclaimed-test.log"
+        reverse_rows_modes=(settled unsettled wrong-index changed-prior-task shell-chain)
+        for mode in "${reverse_rows_modes[@]}"; do
+          log="$native_return/evidence/reverse-rows-$mode-test.log"
+          grep -Fq -- '--- PASS: TestMySQLScyllaProjectReverseRows (' "$log"
+          grep -Fxq "REVERSE_ROWS verified scenario=$mode" "$log"
+          if grep -Fq -- '--- SKIP:' "$log"; then exit 1; fi
+        done
+        grep -Fq 'SCYLLA_RECONCILIATION replay and independent readback reproduced the exact stage receipt' \
+          "$native_return/evidence/reverse-rows-settled-test.log"
+        grep -Fq 'SCYLLA_SHELL_CHAIN_REVERSE verified original Run' \
+          "$native_return/evidence/reverse-rows-shell-chain-test.log"
+        for mode in report-history report-history-v2 cancelled-unclaimed "${reverse_rows_modes[@]/#/reverse-rows-}"; do
+          for witness in 'test_exit=0 harness_exit=0 cleanup_exit=0' scylla_cleanup=0 \
+            owned_mysql_containers_remaining=0 owned_mysql_networks_remaining=0; do
+            grep -Fxq "$witness" "$native_return/evidence/$mode-cleanup.log"
+          done
+        done
+        awk '/^agentflow\/internal\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$native_return/test.cover"
+        awk '/^agentflow\/internal\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$native_return/report-test.cover"
+        awk '/^agentflow\/cmd\/agentflow-runner\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$native_return/process.cover"
+        native_return_required=()
+        for source in \
+          internal/executionstorage/mysql_migration_scylla_return_post_write.go \
+          internal/runstore/scylladb/mysql_project_stage.go \
+          internal/runstore/scylladb/mysql_project_handoff.go \
+          internal/runstore/scylladb/mysql_project_reverse_reconciliation.go \
+          internal/runstore/scylladb/mysql_project_reverse_runs.go \
+          internal/runstore/scylladb/mysql_project_reverse_chain.go \
+          internal/runstore/scylladb/mysql_project_reverse_indexes.go \
+          internal/runstore/scylladb/mysql_project_reverse_tasks.go \
+          internal/runstore/scylladb/mysql_project_restore.go \
+          internal/runstore/scylladb/mysql_project_cutover_runtime.go \
+          internal/runstore/scylladb/catalog_cutover_business_domains.go \
+          internal/runstore/scylladb/mysql_project_cutover_business_domains.go \
+          internal/runstore/scylladb/catalog_business_report_projects.go \
+          internal/runstore/scylladb/catalog_business_report_issues.go \
+          internal/runstore/scylladb/insight_management.go \
+          internal/runstore/scylladb/insight_execution_write.go \
+          internal/runstore/scylladb/cutover_report_run_partition.go \
+          internal/runstore/scylladb/catalog_business_report_runs.go \
+          internal/runstore/scylladb/business_frozen_historical_mr.go \
+          internal/httpapi/business_historical_mr.go \
+          internal/runstore/scylladb/business_report.go \
+          internal/runstore/scylladb/business_report_evidence.go \
+          internal/runstore/scylladb/cutover_business_report_archive.go \
+          internal/runstore/scylladb/cutover_business_insight.go \
+          internal/runstore/scylladb/cutover_report_original_runs.go \
+          internal/runstore/scylladb/mysql_project_report_reverse.go \
+          internal/executionstorage/mysql_migration_scylla_reverse_insight.go; do
+          git ls-files --error-unmatch -- "$source" >/dev/null
+          file="agentflow/$source"
+          awk -v file="$file" '
+            index($1, file ":") == 1 && $2 > 0 && $3 > 0 { covered = 1 }
+            END { exit !covered }
+          ' "$native_return/process.cover"
+          native_return_required+=(--require-covered-file "$file")
+        done
+        native_return_inputs=(
+          --arm64-profile "$native_return/test.cover" --arm64-profile "$native_return/report-test.cover" \
+          --arm64-profile "$native_return/process.cover"
+        )
+        for proof in rollback live-processes; do
+          combined="$RUNNER_TEMP/execution-scylla-combined-return-coverage/execution-scylla-combined-return-$proof-arm64"
+          grep -Fxq "commit=$GITHUB_SHA" "$combined/evidence/provenance.txt"
+          grep -Fxq "go version go$go_version linux/arm64" "$combined/evidence/provenance.txt"
+          jq -e --arg proof "$proof" '
+            .test == "TestMySQLScyllaIssueDispatchReportHistory" and .proof == $proof and
+            .fixture_exit == 0 and .test_passes == 1 and .skipped == 0 and .failed == 0 and
+            .unexpected_terminal == false and .cleaned_up == true and .removed_mysql_containers == 3 and
+            (.cleanup_receipts | sort) == ["owned_mysql_containers_remaining=0", "owned_mysql_networks_remaining=0", "scylla_cleanup=0", "test_exit=0 harness_exit=0 cleanup_exit=0"] and
+            .failure_categories == [] and .passed == true and
+            (.checks | keys) == (["combined_authority", "family_readback", "native_deletion", "native_family", "ordinary_runner_history", "retained_history", "source_fence"] +
+              (if $proof == "rollback" then ["archive_abort", "protected_rollback"] else ["runtime_authority", "runtime_processes"] end) | sort) and
+            all(.checks[]; . == true)' "$combined/evidence/combined-verdict.json"
+          awk '/^agentflow\/internal\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$combined/report-test.cover"
+          awk '/^agentflow\/cmd\/agentflow-runner\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$combined/process.cover"
+          native_return_inputs+=(--arm64-profile "$combined/report-test.cover" --arm64-profile "$combined/process.cover")
+        done
+        native_return_profile="$RUNNER_TEMP/go-scylla-native-return-arm64.cover"
+        python3 -B scripts/admit-go-cross-arch.py "${amd64[@]}" "${native_return_inputs[@]}" \
+          "${native_return_required[@]}" --out "$native_return_profile" > "$RUNNER_TEMP/go-native-return-arm64-admission.json"
+        if grep -qv '^mode:' "$native_return_profile"; then
+          profiles+=(--profile "$native_return_profile")
+          amd64+=(--amd64-profile "$native_return_profile")
+        fi
+
+        sql065="$RUNNER_TEMP/execution-sql065-history-coverage"
+        grep -Fxq "commit=$GITHUB_SHA" "$sql065/evidence/provenance.txt"
+        grep -Fxq "go version go$go_version linux/arm64" "$sql065/evidence/provenance.txt"
+        python3 -B - "$sql065/evidence/verdict.json" <<'PY'
+        import json
+        from pathlib import Path
+        import sys
+
+        verdict = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+        expected_checks = {"ordinary_runtime", "post_write_audit", "history_applied", "independent_readback", "publication"}
+        checks = verdict.get("checks", {})
+        cleanup = sorted(("test_exit=0 harness_exit=0 cleanup_exit=0", "scylla_cleanup=0",
+                          "owned_mysql_containers_remaining=0", "owned_mysql_networks_remaining=0"))
+        if (verdict.get("test") != "TestMySQLScyllaProjectReverseRows"
+                or verdict.get("passed") is not True or verdict.get("cleaned_up") is not True
+                or type(verdict.get("fixture_exit")) is not int or verdict["fixture_exit"] != 0
+                or type(verdict.get("test_passes")) is not int or verdict["test_passes"] != 1
+                or type(verdict.get("skipped")) is not int or verdict["skipped"] != 0
+                or set(checks) != expected_checks or not all(checks[name] is True for name in expected_checks)
+                or verdict.get("cleanup_receipts") != cleanup):
+            sys.exit("Required SQL 065 PASS, publication and cleanup evidence is incomplete.")
+        PY
+        awk '/^agentflow\/internal\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$sql065/test.cover"
+        awk '/^agentflow\/cmd\/agentflow-runner\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$sql065/process.cover"
+        sql065_required=()
+        for source in \
+          internal/executionstorage/mysql_migration_scylla_runtime_session.go \
+          internal/executionstorage/mysql_migration_scylla_runtime_post_write.go \
+          internal/runstore/scylladb/mysql_project_runtime_restore_publication.go; do
+          git ls-files --error-unmatch -- "$source" >/dev/null
+          file="agentflow/$source"
+          awk -v file="$file" '
+            index($1, file ":") == 1 && $2 > 0 && $3 > 0 { covered = 1 }
+            END { exit !covered }
+          ' "$sql065/process.cover"
+          sql065_required+=(--require-covered-file "$file")
+        done
+        sql065_profile="$RUNNER_TEMP/go-sql065-history-arm64.cover"
+        python3 -B scripts/admit-go-cross-arch.py "${amd64[@]}" \
+          --arm64-profile "$sql065/test.cover" --arm64-profile "$sql065/process.cover" \
+          "${sql065_required[@]}" --out "$sql065_profile" > "$RUNNER_TEMP/go-sql065-history-arm64-admission.json"
+        if grep -qv '^mode:' "$sql065_profile"; then
+          profiles+=(--profile "$sql065_profile")
+        fi
+
+        browser_evidence="$RUNNER_TEMP/platform-browser-go-coverage"
+        cmp -s "$browser_evidence/provenance.txt" <(printf 'commit=%s\nrun_id=%s\ngo version go%s linux/amd64\n' \
+          "$GITHUB_SHA" "$GITHUB_RUN_ID" "$go_version")
+        jq -e '.total > 0 and .covered <= .total and .covered * 100 >= .total * 85' \
+          "$browser_evidence/routes.json" >/dev/null
+        awk '/^agentflow\/internal\/httpapi\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' \
+          "$browser_evidence/browser-process.cover"
+        profiles+=(--profile "$browser_evidence/browser-process.cover")
+        bash scripts/coverage-go.sh "${profiles[@]}" --min "$min" \
+          --file-report "$RUNNER_TEMP/go-file-coverage.tsv" \
+          --merged-profile "$RUNNER_TEMP/go-merged.cover.gz"
+    - name: Preserve per-file Go coverage and compact merged profile
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: mantis-replay-go-file-coverage
+        path: '${{ runner.temp }}/go-file-coverage.tsv
+
+          ${{ runner.temp }}/go-merged.cover.gz
+
+          '
+        if-no-files-found: ignore
+        overwrite: true

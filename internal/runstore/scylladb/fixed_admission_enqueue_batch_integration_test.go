@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -195,6 +196,98 @@ func TestScyllaExecutionFixedAdmissionEnqueueBatchReusesConfirmedHead(t *testing
 		t.Fatalf("reconciliation lost the initial receipt of the held ticket: %+v", results)
 	}
 	assertFixedAdmissionLoad(t, ctx, peer, runnerID, 3, 1)
+}
+
+type fixedAdmissionColdHeadObserver struct {
+	query string
+	reads atomic.Int32
+}
+
+func (o *fixedAdmissionColdHeadObserver) ObserveQuery(_ context.Context, query gocql.ObservedQuery) {
+	if query.Statement == o.query {
+		o.reads.Add(1)
+	}
+}
+
+func TestScyllaExecutionFixedAdmissionPreparedColdHeadPreservesFIFO(t *testing.T) {
+	ctx, admin, keyspace := testScyllaCatalog(t)
+	if _, err := ApplyCatalog(ctx, admin, keyspace, true); err != nil {
+		t.Fatal(err)
+	}
+	cluster, err := testScyllaConnection(t, keyspace).cluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	observer := &fixedAdmissionColdHeadObserver{query: "SELECT version,next_seq,occupied,receipt FROM " +
+		qualifiedTable(keyspace, fixedAdmissionQueueTable) + " WHERE runner_id=? AND kind=? AND sequence=0 AND run_id=''"}
+	cluster.QueryObserver = observer
+	session, err := cluster.CreateSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(session.Close)
+	writer, err := OpenFixedAdmissionQueue(ctx, session, keyspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := OpenFixedAdmissionQueue(ctx, admin, keyspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"absent-head", "stale-head", "failed-preparation"} {
+		t.Run(name, func(t *testing.T) {
+			const readFailure = "cold pre-read failed"
+			runner := "prepared-" + name
+			lane := newFixedAdmissionEnqueueCoalescer(writer.enqueueBatchWithConfirmedHead)
+			read := writer.readHead
+			if name == "failed-preparation" {
+				read = func(context.Context, string) (fixedAdmissionHead, error) {
+					return fixedAdmissionHead{}, errors.New(readFailure)
+				}
+			}
+			before := observer.reads.Load()
+			stop := lane.prepareColdHead(ctx, runner, read)
+			if stop == nil {
+				t.Fatal("idle Runner did not prepare a head")
+			}
+			defer stop()
+			lane.mu.Lock()
+			prepared := lane.coldHeads[runner]
+			lane.mu.Unlock()
+			waitForClosedReadSignal(t, prepared.ready)
+			if name == "failed-preparation" {
+				if prepared.err == nil || prepared.err.Error() != readFailure {
+					t.Fatalf("did not inject the failed pre-read: %v", prepared.err)
+				}
+			} else if prepared.err != nil || prepared.head != (fixedAdmissionHead{}) {
+				t.Fatalf("cold read did not observe an absent head: %+v err=%v", prepared.head, prepared.err)
+			}
+			var prior FixedAdmissionTicket
+			if name == "stale-head" {
+				first := testFixedAdmissionEnqueueEntry(t, "prepared-stale-peer")
+				stored, peerErr := peer.Enqueue(ctx, runner, first.runID, first.op)
+				if peerErr != nil || stored.Sequence != 1 {
+					t.Fatalf("peer could not publish first: %+v err=%v", stored, peerErr)
+				}
+				prior = stored
+			}
+			stages := make(map[string]time.Duration)
+			timed := WithFixedAdmissionSubmitDetails(WithFixedAdmissionSubmitTiming(ctx, func(stage string, elapsed time.Duration) {
+				stages[stage] += elapsed
+			}))
+			entry := testFixedAdmissionEnqueueEntry(t, "prepared-"+name)
+			ticket, err := lane.enqueue(timed, runner, entry)
+			if err != nil || ticket.Sequence != prior.Sequence+1 || ticket.RunID != entry.runID || ticket.OperationID != entry.op {
+				t.Fatalf("prepared head changed original FIFO or exact receipt: %+v err=%v", ticket, err)
+			}
+			if got := observer.reads.Load() - before; got != 1 || (stages["enqueue_reconcile_conflict"] > 0) != (name == "stale-head") {
+				t.Fatalf("unexpected cold read or reconciliation: reads=%d stages=%v", got, stages)
+			}
+			if proof, found, err := peer.ReadOperation(ctx, runner, entry.op); err != nil || !found || proof != ticket {
+				t.Fatalf("peer could not replay original operation: found=%t err=%v", found, err)
+			}
+		})
+	}
 }
 
 const fixedEnqueueBatchChildKeyspace = "MANTIS_EXECUTION_TEST_FIXED_ENQUEUE_BATCH_PEER_KEYSPACE"

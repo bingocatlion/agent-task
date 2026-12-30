@@ -22,14 +22,25 @@ var errFixedAdmissionEnqueueBusy = errors.New("ScyllaDB fixed admission enqueue 
 // fixedAdmissionEnqueueCoalescer batches submissions after their run commands
 // are durable. The Runner partition still assigns the authoritative FIFO order.
 type fixedAdmissionEnqueueCoalescer struct {
-	mu      sync.Mutex
-	runners map[string]*fixedAdmissionEnqueueLane
-	write   func(context.Context, string, []fixedAdmissionEnqueueEntry, *fixedAdmissionHead) []fixedAdmissionEnqueueResult
+	mu        sync.Mutex
+	runners   map[string]*fixedAdmissionEnqueueLane
+	coldHeads map[string]*fixedAdmissionColdHead
+	write     func(context.Context, string, []fixedAdmissionEnqueueEntry, *fixedAdmissionHead) []fixedAdmissionEnqueueResult
 }
 
 type fixedAdmissionEnqueueLane struct {
 	pending []fixedAdmissionEnqueueWaiter
 	ready   chan struct{}
+	cold    *fixedAdmissionColdHead
+}
+
+type fixedAdmissionColdHeadKey struct{}
+
+type fixedAdmissionColdHead struct {
+	ready  chan struct{}
+	cancel context.CancelFunc
+	head   fixedAdmissionHead
+	err    error
 }
 
 type fixedAdmissionEnqueueWaiter struct {
@@ -52,6 +63,42 @@ func newFixedAdmissionEnqueueCoalescer(
 	return &fixedAdmissionEnqueueCoalescer{runners: make(map[string]*fixedAdmissionEnqueueLane), write: write}
 }
 
+// prepareColdHead overlaps one read-only queue proposal with command creation.
+// The caller must release an unused read. Only the next actual lane can take
+// ownership; the read never allocates a FIFO position or a lane by itself.
+func (c *fixedAdmissionEnqueueCoalescer) prepareColdHead(ctx context.Context, runnerID string,
+	read func(context.Context, string) (fixedAdmissionHead, error),
+) func() {
+	if ctx.Err() != nil {
+		return nil
+	}
+	c.mu.Lock()
+	if c.runners[runnerID] != nil || c.coldHeads[runnerID] != nil || len(c.coldHeads) >= fixedAdmissionEnqueueMaxActiveRunners {
+		c.mu.Unlock()
+		return nil
+	}
+	readCtx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	cold := &fixedAdmissionColdHead{ready: make(chan struct{}), cancel: cancel}
+	if c.coldHeads == nil {
+		c.coldHeads = make(map[string]*fixedAdmissionColdHead)
+	}
+	c.coldHeads[runnerID] = cold
+	c.mu.Unlock()
+	go func() {
+		defer close(cold.ready)
+		defer cancel()
+		cold.head, cold.err = read(readCtx, runnerID)
+	}()
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.coldHeads[runnerID] == cold {
+			delete(c.coldHeads, runnerID)
+			cancel()
+		}
+	}
+}
+
 func (c *fixedAdmissionEnqueueCoalescer) enqueue(ctx context.Context, runnerID string, entry fixedAdmissionEnqueueEntry) (FixedAdmissionTicket, error) {
 	if err := ctx.Err(); err != nil {
 		return FixedAdmissionTicket{}, err
@@ -71,7 +118,8 @@ func (c *fixedAdmissionEnqueueCoalescer) enqueue(ctx context.Context, runnerID s
 			c.mu.Unlock()
 			return FixedAdmissionTicket{}, errFixedAdmissionEnqueueBusy
 		}
-		lane = &fixedAdmissionEnqueueLane{}
+		lane = &fixedAdmissionEnqueueLane{cold: c.coldHeads[runnerID]}
+		delete(c.coldHeads, runnerID)
 		c.runners[runnerID] = lane
 		go c.flushRunner(runnerID, lane)
 	}
@@ -134,6 +182,11 @@ func (c *fixedAdmissionEnqueueCoalescer) nextBatch(runnerID string, lane *fixedA
 
 func (c *fixedAdmissionEnqueueCoalescer) flushRunner(runnerID string, lane *fixedAdmissionEnqueueLane) {
 	var confirmedHead fixedAdmissionHead
+	defer func() {
+		if lane.cold != nil {
+			lane.cold.cancel()
+		}
+	}()
 	for {
 		batch := c.nextBatch(runnerID, lane)
 		if len(batch) == 0 {
@@ -161,6 +214,18 @@ func (c *fixedAdmissionEnqueueCoalescer) flushRunner(runnerID string, lane *fixe
 			ctx = context.WithValue(ctx, fixedAdmissionEnqueueTimingKey{}, timings)
 		}
 		started := timings.start()
+		if cold := lane.cold; cold != nil {
+			select {
+			case <-cold.ready:
+				if cold.err == nil {
+					ctx = context.WithValue(ctx, fixedAdmissionColdHeadKey{}, cold.head)
+				}
+			case <-ctx.Done():
+			}
+			timings.record(fixedEnqueueHeadStage, started)
+			cold.cancel()
+			lane.cold = nil
+		}
 		results := c.write(ctx, runnerID, entries, &confirmedHead)
 		timings.record(fixedEnqueueBatchStage, started)
 		cancel()

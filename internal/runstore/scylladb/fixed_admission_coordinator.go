@@ -115,6 +115,12 @@ func (c *FixedAdmissionCoordinator) SubmitPreparedDispatch(ctx context.Context, 
 	if !projectMatches {
 		return domain.Run{}, false, ErrDispatchProjectChanged
 	}
+	if snapshot != nil && miss != nil && miss.runs == c.runs && miss.dispatch == dispatch && c.runs.supportsFixedDispatchMiss() {
+		stop := c.coalescer.prepareColdHead(ctx, proposed.ExecutionContext.ExecutionRunnerID, c.queue.readHead)
+		if stop != nil {
+			defer stop()
+		}
+	}
 	run, created, err := c.runs.createFixedAdmissionRun(ctx, proposed, dispatch, miss)
 	mark("command")
 	if errors.Is(err, ErrRunFamilyOwnsExecution) {

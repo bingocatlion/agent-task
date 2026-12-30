@@ -1,0 +1,84 @@
+name: Mantis Runner maintenance and application recovery
+permissions:
+  contents: read
+jobs:
+  guards:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    env:
+      CANDIDATE: 647ee2671ec19700e41569c12d87c11f3abc641f
+      PREDECESSOR: cea5f364dcd5f0b8e79f5951566a2d037a6f0a12
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        ref: ${{ env.CANDIDATE }}
+        fetch-depth: 2
+        persist-credentials: false
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: go.mod
+    - uses: actions/setup-node@v7.1.0
+      with:
+        node-version: '22'
+    - name: Build embedded assets
+      run: |
+        bash scripts/install-ci-wasm-toolchain.sh
+        export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+        bash scripts/build-chatbot.sh
+        make mantis-execution-web
+    - name: Verify CLI maintenance, schedule recovery, chat and selected authority
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$CANDIDATE"
+        proof="$RUNNER_TEMP/runner-recovery"
+        mkdir -m 700 "$proof"
+        {
+          printf 'source=%s\nsource_tree=%s\npredecessor=%s\nrun_id=%s\n' "$CANDIDATE" "$(git rev-parse 'HEAD^{tree}')" "$PREDECESSOR" "$GITHUB_RUN_ID"
+          go version
+        } > "$proof/provenance.txt"
+        pattern='^(TestRejectedEvolutionReplayReleasesAcquiredLease|TestStartEvolutionReplayUsesSelectedWorkflowAndAssets|TestStaleOwnerCannotFailAfterGenerationTakeover|TestSelectedEvolutionFindingMutationsRequireBothStoreAuthorities|TestEvolutionFindingRunsUsesSelectedStorage|TestManagedCLIMaintenancePublishesOnlyValidatedUpdate|TestScheduleRecoverySettlesStaleExecutionsExactlyOnce|TestDirectChatRejectsStaleOrForgedTranscriptBeforeGeneration)$'
+        status=0
+        go test -mod=readonly -p=2 -count=1 -timeout=6m -json ./internal/engine ./internal/httpapi ./internal/repo ./internal/runner -run "$pattern" \
+          -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$proof/coverage.out" > "$proof/tests.jsonl" || status=$?
+        if (( status != 0 )); then
+          jq -rc 'select(.Action=="fail" or .Action=="build-output" or (.Action=="output" and (.Output|test("_test\\.go:[0-9]+:"))))|{Test,Output}' "$proof/tests.jsonl"
+          exit "$status"
+        fi
+        engine=internal/engine/node_execute.go
+        git show "$PREDECESSOR:$engine" > "$engine"
+        previous=0
+        go test -mod=readonly -p=2 -count=1 -timeout=4m -json ./internal/engine -run '^TestRejectedEvolutionReplayReleasesAcquiredLease$' \
+          > "$proof/predecessor.jsonl" || previous=$?
+        git restore -- "$engine"
+        test "$previous" -eq 1
+        python3 -B - "$proof" <<'PROOF'
+        import json, sys
+        from pathlib import Path
+        proof=Path(sys.argv[1])
+        events=[json.loads(line) for line in (proof/'tests.jsonl').read_text().splitlines()]
+        assert not any(e['Action'] in {'fail','skip'} for e in events)
+        case='TestRejectedEvolutionReplayReleasesAcquiredLease'
+        required={case,'TestStartEvolutionReplayUsesSelectedWorkflowAndAssets','TestStaleOwnerCannotFailAfterGenerationTakeover',
+                  'TestSelectedEvolutionFindingMutationsRequireBothStoreAuthorities','TestEvolutionFindingRunsUsesSelectedStorage',
+                  'TestManagedCLIMaintenancePublishesOnlyValidatedUpdate','TestScheduleRecoverySettlesStaleExecutionsExactlyOnce','TestDirectChatRejectsStaleOrForgedTranscriptBeforeGeneration'}
+        passed={e['Test'] for e in events if e['Action']=='pass' and 'Test' in e}
+        assert {case for case in passed if '/' not in case}==required
+        assert sum(case.startswith('TestDirectChatRejectsStaleOrForgedTranscriptBeforeGeneration/') for case in passed)==4
+        assert {e['Package'] for e in events if e['Action']=='pass' and 'Test' not in e}=={'agentflow/internal/engine','agentflow/internal/httpapi','agentflow/internal/repo','agentflow/internal/runner'}
+        prior=[json.loads(line) for line in (proof/'predecessor.jsonl').read_text().splitlines()]
+        assert {e['Test'] for e in prior if e['Action']=='fail' and 'Test' in e}=={case}
+        assert any(e.get('Test')==case and 'validation failure retained replay lease' in e.get('Output','') for e in prior)
+        print(json.dumps({'passed':sorted(required),'predecessor_reproduced':case}))
+        PROOF
+        (cd "$proof"; sha256sum provenance.txt coverage.out tests.jsonl predecessor.jsonl >SHA256SUMS)
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: mantis-runner-recovery
+        path: ${{ runner.temp }}/runner-recovery/
+        if-no-files-found: ignore
+        retention-days: 14
+'on':
+  push:
+    branches:
+    - codex/mantis-runner-recovery-647ee267-qa

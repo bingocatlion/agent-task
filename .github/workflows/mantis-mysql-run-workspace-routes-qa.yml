@@ -1,0 +1,55 @@
+name: Mantis migrated MySQL Run workspace routes QA
+on:
+  push:
+    branches: [codex/mantis-mysql-run-workspace-7255e7e7-qa]
+permissions:
+  contents: read
+jobs:
+  mysql-run-workspace-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SOURCE_COMMIT: 7255e7e75b73c5eef90b645d13ac07a13934d27d
+      SOURCE_TREE: 5a0878b188e0d1e4bc88db0aec4a6eb11e8634d5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build Execution web assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Run existing SQLite contract and migrated MySQL coverage shard
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOVERSION)" = go1.26.12
+          mkdir "$RUNNER_TEMP/workspace-sqlite"
+          go test -mod=readonly -count=1 -v ./internal/httpapi -run '^TestSOPWorkspaceRestoresConversationCheckpoint$'             | tee "$RUNNER_TEMP/workspace-sqlite/test.log"
+          grep -Fq -- '--- PASS: TestSOPWorkspaceRestoresConversationCheckpoint/sync ' "$RUNNER_TEMP/workspace-sqlite/test.log"
+          grep -Fq -- '--- PASS: TestSOPWorkspaceRestoresConversationCheckpoint/async ' "$RUNNER_TEMP/workspace-sqlite/test.log"
+          output="$RUNNER_TEMP/workspace-mysql"
+          bash e2e/mantis/execution-mysql-coverage-ci.sh "$output"
+          cmp "$output/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.required_tests_passed | index("TestSOPWorkspaceRestoresConversationCheckpoint/sync") != null and
+            index("TestSOPWorkspaceRestoresConversationCheckpoint/async") != null' "$output/test-summary.json" >/dev/null
+          printf '%s\n' "$SOURCE_COMMIT" > "$output/candidate-sha.txt"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-7255e7e7-run-workspace-routes-verdict
+          path: |
+            ${{ runner.temp }}/workspace-mysql/
+            ${{ runner.temp }}/workspace-sqlite/
+          if-no-files-found: error

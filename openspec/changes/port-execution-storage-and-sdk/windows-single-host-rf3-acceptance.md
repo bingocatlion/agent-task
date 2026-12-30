@@ -226,9 +226,13 @@ MongoDB 8.0.32 的本机三节点副本集实测了每批 16 次 Runner 授权�
 
 MongoDB 的派发键查询实验在原主节点快照事务内保留派生索引优先级，索引未命中时查询原命令。两次索引查询合为一次聚合。两个索引均使用 `_id`，查询计划没有集合扫描。
 
-预热后的并发 20 未命中测试中，对照 p95 为 13.088 ms，两轮候选为 8.375 和 8.883 ms。带建连的首轮对照 p95 为 35.446 ms，原始回执保留该轮。已提交 Go 候选 `9a6ff3ca`，真库回归已启动。 [MongoDB 真库回归](https://github.com/bingocatlion/agent-task/actions/runs/52845848143)
+预热后的并发 20 未命中测试中，对照 p95 为 13.088 ms，两轮候选为 8.375 和 8.883 ms。带建连的首轮对照 p95 为 35.446 ms，原始回执保留该轮。
 
-ScyllaDB 在隔离测试提交 `87caf3b7` 中验证四票分页的 CQL 批次。换页批次最多使用十条条件语句，保留每张票和操作的独立回执。首轮托管 CI 的第三个节点因 Linux AIO 配额不足未启动。修正测试机配额后已重新执行。 [ScyllaDB 三节点试验](https://github.com/bingocatlion/agent-task/actions/runs/52845847494)
+Go 候选 `9a6ff3ca` 的 17 项真库回归全部通过。已核对同提交未插桩的 Linux amd64 构建。Windows 诊断按原来的 40 项、并发 20 执行。 [MongoDB 真库回归](https://github.com/bingocatlion/agent-task/actions/runs/52845848143)
+
+ScyllaDB 在隔离测试提交 `87caf3b7` 中验证四票分页的 CQL 批次。换页批次最多使用十条条件语句，保留每张票和操作的独立回执。首轮托管 CI 的第三个节点因 Linux AIO 配额不足未启动。隔离测试机调整配额后，三成员试验通过，清理退出码为 0。
+
+24 张就绪票的三票对照需要 8 次提交，用时 26.401 和 26.039 ms。四票分页需要 6 次提交，用时 21.802 和 62.737 ms。四票方案在真实换页提交的确认丢失后保留精确重放。它也通过了独立会话取消非队首票并预留队首的检查。八票模型需要 3 次提交，但最多保存 32 条精确操作回执。该模型只验证 CQL 语句形状。 [ScyllaDB 三节点试验](https://github.com/bingocatlion/agent-task/actions/runs/52845847494)
 
 ## MySQL 运行工作区兼容性
 
@@ -242,4 +246,6 @@ Platform 的覆盖汇总已新增两项工作区恢复合同校验，当前回�
 
 已独立核对同提交的 MySQL 适配器归档。MySQL 8.4.13 完成 49 项适配器用例和 46 项应用合同。迁移文件、覆盖率文件的 SHA-256 及清理回执均吻合。 [MySQL 适配器验证](https://github.com/bingocatlion/agent-task/actions/runs/52841660107/job/163576588852)
 
-工作区与运行列表两项合同已纳入测试候选 `d7b3193d`，该提交的正式 Platform 验证已启动。 [集成验证](https://github.com/bingocatlion/agent-task/actions/runs/52841660107)
+工作区与运行列表两项合同已纳入测试候选 `d7b3193d`。同提交的迁移后 MySQL 执行分片完成 37 项，经归档核对包含同步、异步恢复与运行列表筛选。夹具和清理退出码均为 0。 [迁移后 MySQL 执行分片](https://github.com/bingocatlion/agent-task/actions/runs/52841660107/job/163576589740)
+
+正式 Platform 的 Hub MongoDB 作业达到 10 分钟上限，连带存储汇总检查失败。待当前尝试结束后，复跑同提交的超时作业与依赖检查。 [集成验证](https://github.com/bingocatlion/agent-task/actions/runs/52841660107)

@@ -1,0 +1,57 @@
+{
+  "source_commit": "8176caa1048757304d38fb32f1fda4389e419203",
+  "source_tree": "6c1a7c1bd613ba38214a2cd41d05edc65abd4036",
+  "initial_qa_run": 52863903997,
+  "initial_engine_job_failure": "workspace_bind:missing_bubblewrap",
+  "engine_rerun": 52864893986,
+  "engine_wrapper": "0dd231a8b17ecf2fd0044704d61789a8f13ba7bc",
+  "build_run": 52863904438,
+  "verified_linux_amd64_build": {
+    "artifact": 18287776429,
+    "source_commit": "8176caa1048757304d38fb32f1fda4389e419203",
+    "source_tree": "6c1a7c1bd613ba38214a2cd41d05edc65abd4036",
+    "zip_sha256": "f61a874880225292a14d73a4b880de9135078e17566e60fb1ffc67e5bed41ba4",
+    "linux_amd64_archive_sha256": "cb33bfbed4b11cdcd6a420e155255fe6e3f8af238d2d16e35128316109fe998e",
+    "execution_sha256": "332bba5cb9cf8b8fede68d2ed8a01053e594b921d0488fe55a2837f742cacd68",
+    "runner_sha256": "aaad443e46e7e55fdbaaa9c488f7131571ecdcb7abd79a62b3a19c7fe914d3cd",
+    "binary_headers_and_build_metadata_verified": true
+  },
+  "shards": {
+    "fixed-dispatch": {
+      "passed": 36,
+      "test_summary_sha256": "97e8677161ee4be668e2511b0366c056e807996e2a2da70b2ae19db45d468aca",
+      "fixture_exit": 0,
+      "cleanup_exit": 0
+    },
+    "http": {
+      "passed": 24,
+      "test_summary_sha256": "f2b326168680a625dad4eac41e29ae559c50a80331be207c936a6dfb103616e2",
+      "fixture_exit": 0,
+      "cleanup_exit": 0
+    },
+    "engine": {
+      "passed": 8,
+      "test_summary_sha256": "def79c3ffdc9f5ea24dd1ed341492962c51bdd547d37322759e99859cced7f7b",
+      "fixture_exit": 0,
+      "cleanup_exit": 0
+    }
+  },
+  "local_protocol_probe": {
+    "version": "8.0.32",
+    "replica_voters": 3,
+    "read_role": "readWrite",
+    "header_timestamp": [
+      1798673797,
+      8
+    ],
+    "subsequent_reads_at_header_timestamp": [
+      "execution_run_entries",
+      "execution_run_artifact_blobs",
+      "execution_run_artifact_chunks"
+    ],
+    "majority_delete_between_header_and_entries": true,
+    "reader_commits": 0,
+    "fresh_snapshot_saw_delete": true
+  },
+  "local_protocol_probe_sha256": "2de9662a1d06fd5aa031b8bc79cdf4dbcb3d6323ff921e54a4981a5c67683bc9"
+}

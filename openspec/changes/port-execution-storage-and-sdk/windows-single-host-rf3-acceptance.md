@@ -254,6 +254,10 @@ MongoDB 候选 `bffa7220` 用单条快照聚合读取固定 Runner 与项目成�
 
 本轮事务 p95 为 48.570 ms。提交后完成阶段 p95 为 19.645 ms，其中包含回读 Run。后续尝试用 MongoDB 8.0 的快照会话回读 Run 状态。需要验证多个集合保持同一读时点，并保持原有多数派写入与确认语义。
 
+候选 `8176caa1` 仅在 MongoDB 8.0 固定派发成功后使用快照会话回读。Run 头、条目和附件使用同一读时点。旧版本和低于已确认版本的读取继续使用原事务。真实 MongoDB 验证了并发多数派删除后的跨集合一致性。 [真库及制品回执](mantis-8176caa1-mongodb-committed-readback-qa-receipt.json)
+
+同提交的固定派发分片通过 36 个测试事件，HTTP 通过 24 项。Engine 首轮缺少 Bubblewrap，恢复原生沙箱环境后 8 项全部通过。三套夹具已清理，Linux amd64 制品已核对。 [Engine 复验](https://github.com/bingocatlion/agent-task/actions/runs/52864893986) [Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52863904438)
+
 ScyllaDB 在隔离测试提交 `87caf3b7` 中验证四票分页的 CQL 批次。换页批次最多使用十条条件语句，保留每张票和操作的独立回执。首轮托管 CI 的第三个节点因 Linux AIO 配额不足未启动。隔离测试机调整配额后，三成员试验通过，清理退出码为 0。
 
 24 张就绪票的三票对照需要 8 次提交，用时 26.401 和 26.039 ms。四票分页需要 6 次提交，用时 21.802 和 62.737 ms。四票方案在真实换页提交的确认丢失后保留精确重放。它也通过了独立会话取消非队首票并预留队首的检查。
@@ -270,7 +274,11 @@ ScyllaDB 三成员真库实验验证了 6 种成功的条件写回执。另一�
 
 候选 `35838ec4` 在项目写权限通过后，并行执行固定 Runner 派发的工作流读取与重放查找。精确重放可直接返回并取消工作流读取。未命中的请求仍执行工作流、沙箱和 Runner 校验。真实 HTTP 回归通过，已复核 Linux amd64 制品。 [真库及制品回执](mantis-35838ec4-scylladb-overlapping-workflow-qa-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52861690543)
 
-Windows 静态 CPU 核对显示，原 ScyllaDB 各容器的 4 个逻辑核来自 2 个物理核。后续重新绑定 4 个独立物理核，运行端使用另 16 个独立物理核。同一 `8cca56db` 制品、TLS 与多数派配置复跑 20 项。新建派发 p95/p99 为 279.088/287.041 ms，重放为 53.501/54.644 ms。该轮超过 150/200 ms 门槛，20 项均由真实 Runner 结算。凭证已撤销，测试容器、卷和网络已清理。 [CPU 对照短测回执](mantis-8cca56db-windows-scylladb-exclusive-core-diagnostic.json)
+Windows CPU 核对显示，原 ScyllaDB 各容器的 4 个逻辑核来自 2 个物理核。后续重新绑定 4 个不同物理核，运行端使用另 16 个物理核。用同一 `8cca56db` 制品、TLS 与多数派配置复跑 20 项。
+
+新建派发 p95/p99 为 279.088/287.041 ms，重放为 53.501/54.644 ms。该轮超过 150/200 ms 门槛，20 项均由真实 Runner 结算。凭证已撤销，测试容器、卷和网络已清理。 [CPU 对照短测回执](mantis-8cca56db-windows-scylladb-exclusive-core-diagnostic.json)
+
+按这一轮的逐请求样本估算，把工作流读取与重放查找重叠，p95 为 263.993 ms。在同一计算中，再扣除 Runner 首次读取和全部入队等待，p95 仍为 183.752 ms。该估算用于区分各阶段的改造空间，容量门槛继续使用原始服务端耗时。
 
 ## MySQL 运行工作区兼容性
 

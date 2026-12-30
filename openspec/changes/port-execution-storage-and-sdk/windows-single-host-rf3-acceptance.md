@@ -226,4 +226,8 @@ ScyllaDB 的候选 `fc0c6e1c` 复用第一次队列头读取耗时，在原首�
 
 Platform 的覆盖汇总已新增两项工作区恢复合同校验，当前回执来自独立的测试候选。最初专项 CI 在读取已生成回执的步骤退出，原件显示两种数据库的用例通过。改用逐项核对回执字段后复验通过。2.1 继续等待该合同进入集成候选后的验证。 [MySQL 与 SQLite 专项验收](https://github.com/bingocatlion/agent-task/actions/runs/52835936464)
 
-普通运行列表补充了迁移后 MySQL 的真实回归。旧需求仅在 JSON 中记录项目时，原总列表显示了所属项目的运行，但是加上项目筛选会遗漏同一条运行。复现提交 `c8f1b6dd` 命中该失败。修复提交 `d7b3193d` 复用需求归属查询，保留显式归属、项目隔离和原有排序。查归属失败时返回 503。MySQL 两轮均核对夹具清理为 0，SQLite 原用例也通过。 [修复前后真库验证](https://github.com/bingocatlion/agent-task/actions/runs/52840396426)
+普通运行列表补充了迁移后 MySQL 的真实回归。旧需求仅在 JSON 中记录项目时，原总列表显示了所属项目的运行。加入项目筛选会遗漏同一条运行。复现提交 `c8f1b6dd` 命中该失败。
+
+修复提交 `d7b3193d` 复用需求归属查询，保留显式归属、项目隔离和原有排序。查归属失败时返回 503。MySQL 两轮均核对夹具清理为 0，SQLite 原用例也通过。 [修复前后真库验证](https://github.com/bingocatlion/agent-task/actions/runs/52840396426)
+
+工作区与运行列表两项合同已纳入测试候选 `d7b3193d`，该提交的正式 Platform 验证已启动。 [集成验证](https://github.com/bingocatlion/agent-task/actions/runs/52841660107)

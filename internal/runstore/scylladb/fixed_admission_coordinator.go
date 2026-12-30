@@ -61,6 +61,14 @@ func (c *FixedAdmissionCoordinator) Submit(ctx context.Context, proposed domain.
 func (c *FixedAdmissionCoordinator) SubmitWithProjectSnapshot(ctx context.Context, proposed domain.Run, dispatch runstore.Dispatch,
 	snapshot *DispatchProjectSnapshot,
 ) (domain.Run, bool, error) {
+	return c.SubmitPreparedDispatch(ctx, proposed, dispatch, snapshot, nil)
+}
+
+// SubmitPreparedDispatch still validates the live project and Runner before
+// attempting a command insert. The replay miss only affects that insertion.
+func (c *FixedAdmissionCoordinator) SubmitPreparedDispatch(ctx context.Context, proposed domain.Run, dispatch runstore.Dispatch,
+	snapshot *DispatchProjectSnapshot, miss *FixedDispatchMiss,
+) (domain.Run, bool, error) {
 	if proposed.ExecutionContext.ProjectID != dispatch.ProjectID {
 		return domain.Run{}, false, runstore.ErrRunDispatchForbidden
 	}
@@ -107,7 +115,7 @@ func (c *FixedAdmissionCoordinator) SubmitWithProjectSnapshot(ctx context.Contex
 	if !projectMatches {
 		return domain.Run{}, false, ErrDispatchProjectChanged
 	}
-	run, created, err := c.runs.CreateFixedAdmissionRun(ctx, proposed, dispatch)
+	run, created, err := c.runs.createFixedAdmissionRun(ctx, proposed, dispatch, miss)
 	mark("command")
 	if errors.Is(err, ErrRunFamilyOwnsExecution) {
 		stored, replayErr := c.runs.replayFamilyDispatch(ctx, dispatch, proposed.ExecutionContext.ExecutionRunnerID)

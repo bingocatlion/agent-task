@@ -5,6 +5,8 @@ package scylladb
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +15,178 @@ import (
 
 	"github.com/gocql/gocql"
 )
+
+type fixedDispatchCommandReadObserver struct {
+	reads atomic.Int32
+}
+
+func (o *fixedDispatchCommandReadObserver) ObserveQuery(_ context.Context, query gocql.ObservedQuery) {
+	if strings.HasPrefix(query.Statement, "SELECT ") && strings.Contains(query.Statement, "."+runCommandTable+" WHERE command_id = ?") {
+		o.reads.Add(1)
+	}
+}
+
+func TestScyllaExecutionFixedAdmissionCommandMissPreservesAuthority(t *testing.T) {
+	ctx, writerSession, keyspace := testScyllaCatalog(t)
+	if _, err := ApplyCatalog(ctx, writerSession, keyspace, true); err != nil {
+		t.Fatal(err)
+	}
+	cluster, err := testScyllaConnection(t, keyspace).cluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	observer := &fixedDispatchCommandReadObserver{}
+	cluster.QueryObserver = observer
+	readerSession, err := cluster.CreateSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(readerSession.Close)
+	writer, err := OpenRunsRepo(ctx, writerSession, keyspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := OpenRunsRepo(ctx, readerSession, keyspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, right := &FixedAdmissionCoordinator{runs: reader}, &FixedAdmissionCoordinator{runs: writer}
+	const projectID, runnerID = "miss-command-project", "miss-command-runner"
+	proposal := initialFixedProposal(projectID, runnerID)
+	makeDispatch := func(key string) runstore.Dispatch {
+		return runstore.Dispatch{ProjectID: projectID, DispatchKey: key, Fingerprint: "original-fingerprint"}
+	}
+	checkMiss := func(t *testing.T, coordinator *FixedAdmissionCoordinator, dispatch runstore.Dispatch) *FixedDispatchMiss {
+		t.Helper()
+		_, miss, err := coordinator.CheckFixedDispatchReplay(ctx, dispatch)
+		if !errors.Is(err, runstore.ErrRunDispatchNotFound) || miss == nil {
+			t.Fatalf("no physical command miss was issued: %v", err)
+		}
+		return miss
+	}
+
+	t.Run("one-select-and-durable-recovery-index", func(t *testing.T) {
+		dispatch := makeDispatch("missing-fixed-row")
+		before := observer.reads.Load()
+		miss := checkMiss(t, left, dispatch)
+		run, created, err := reader.createFixedAdmissionRun(ctx, proposal, dispatch, miss)
+		if err != nil || !created || run.ID == "" {
+			t.Fatalf("initial conditional insert failed: created=%t err=%v", created, err)
+		}
+		if reads := observer.reads.Load() - before; reads != 1 {
+			t.Fatalf("fresh command used %d serial selects, want only the original miss", reads)
+		}
+		indexed, err := writer.listRunIndex(ctx, addRunIndexPartitions(nil, runIndexFixedSubmitPrefix+runnerID, runIndexProjectShards), 0)
+		if err != nil || len(indexed) != 1 || indexed[0].ID != run.ID {
+			t.Fatalf("fresh command was not durable in Runner recovery index: %v", err)
+		}
+	})
+
+	t.Run("key-sealed-between-miss-and-insert", func(t *testing.T) {
+		dispatch := makeDispatch("sealed-between-miss-and-insert")
+		miss := checkMiss(t, left, dispatch)
+		if _, err := writer.SealRunDispatch(projectID, dispatch.DispatchKey); !errors.Is(err, runstore.ErrRunDispatchSealed) {
+			t.Fatalf("failed to seal the exact key: %v", err)
+		}
+		if _, created, err := reader.createFixedAdmissionRun(ctx, proposal, dispatch, miss); !errors.Is(err, runstore.ErrRunDispatchSealed) || created {
+			t.Fatalf("conditional insert bypassed the seal: created=%t err=%v", created, err)
+		}
+	})
+
+	t.Run("abandoned-marker-does-not-authorize-skipping-a-read", func(t *testing.T) {
+		dispatch := makeDispatch("abandoned-marker-is-a-real-row")
+		id, err := RunIDForDispatch(projectID, dispatch.DispatchKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		address, err := commandAddress(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		queued := time.Now().Add(-time.Minute).UnixNano()
+		applied, err := writer.fenceProjectAutoCandidate(ctx, address, runCommand{},
+			projectAutoCandidate{projectID: projectID, dispatchKey: dispatch.DispatchKey, queuedNS: queued}, queued)
+		if err != nil || !applied {
+			t.Fatalf("could not write the abandoned command: %v", err)
+		}
+		if _, miss, err := left.CheckFixedDispatchReplay(ctx, dispatch); !errors.Is(err, runstore.ErrRunDispatchNotFound) || miss != nil {
+			t.Fatalf("logical replay miss for an abandoned row emitted a physical miss: %v", err)
+		}
+	})
+
+	t.Run("miss-from-another-session-does-not-skip-a-read", func(t *testing.T) {
+		dispatch := makeDispatch("miss-from-another-session")
+		miss := checkMiss(t, right, dispatch)
+		before := observer.reads.Load()
+		if _, created, err := reader.createFixedAdmissionRun(ctx, proposal, dispatch, miss); err != nil || !created {
+			t.Fatalf("wrong-session proof broke the normal dispatch path: created=%t err=%v", created, err)
+		}
+		if reads := observer.reads.Load() - before; reads != 1 {
+			t.Fatalf("different session unexpectedly skipped its own command read: reads=%d", reads)
+		}
+	})
+
+	for _, sameFingerprint := range []bool{true, false} {
+		name := "concurrent-conflicting-fingerprints"
+		if sameFingerprint {
+			name = "concurrent-exact-retries"
+		}
+		t.Run(name, func(t *testing.T) {
+			first, second := makeDispatch(name), makeDispatch(name)
+			if !sameFingerprint {
+				second.Fingerprint = "different-fingerprint"
+			}
+			firstMiss, secondMiss := checkMiss(t, left, first), checkMiss(t, right, second)
+			type outcome struct {
+				run     domain.Run
+				created bool
+				err     error
+			}
+			start, outcomes := make(chan struct{}), make(chan outcome, 2)
+			submit := func(store *RunsRepo, dispatch runstore.Dispatch, miss *FixedDispatchMiss) {
+				<-start
+				run, created, err := store.createFixedAdmissionRun(ctx, proposal, dispatch, miss)
+				outcomes <- outcome{run, created, err}
+			}
+			go submit(reader, first, firstMiss)
+			go submit(writer, second, secondMiss)
+			close(start)
+			one, two := waitForClosedReadSignal(t, outcomes), waitForClosedReadSignal(t, outcomes)
+			if two.created {
+				one, two = two, one
+			}
+			if one.err != nil || !one.created || two.created {
+				t.Fatalf("contenders did not yield one durable winner: created=%t,%t err=%v,%v", one.created, two.created, one.err, two.err)
+			}
+			if sameFingerprint && (two.err != nil || two.run.ID != one.run.ID || !two.run.CreatedAt.Equal(one.run.CreatedAt)) ||
+				!sameFingerprint && !errors.Is(two.err, runstore.ErrRunDispatchConflict) {
+				t.Fatalf("losing reservation did not honor the original fingerprint: %v", two.err)
+			}
+		})
+	}
+
+	t.Run("preparation-error-still-resolves-a-concurrent-winner", func(t *testing.T) {
+		dispatch := makeDispatch("winner-before-index-preparation-error")
+		miss := checkMiss(t, left, dispatch)
+		original, created, err := writer.CreateFixedAdmissionRun(ctx, proposal, dispatch)
+		if err != nil || !created {
+			t.Fatalf("could not persist the concurrent winner: %v", err)
+		}
+		indexBuckets := reader.indexBuckets
+		reader.indexBuckets = qualifiedTable(keyspace, "missing_index_bucket_fixture")
+		t.Cleanup(func() { reader.indexBuckets = indexBuckets })
+		stored, created, err := reader.createFixedAdmissionRun(ctx, proposal, dispatch, miss)
+		if err != nil || created || stored.ID != original.ID || !stored.CreatedAt.Equal(original.CreatedAt) {
+			t.Fatalf("index-preparation failure obscured the existing command: created=%t err=%v", created, err)
+		}
+		missing := makeDispatch("index-preparation-must-precede-publication")
+		miss = checkMiss(t, left, missing)
+		if _, created, err := reader.createFixedAdmissionRun(ctx, proposal, missing, miss); err == nil || created {
+			t.Fatalf("failed index staging allowed primary command creation: created=%t err=%v", created, err)
+		}
+		checkMiss(t, right, missing)
+	})
+}
 
 func TestScyllaExecutionFixedRunAdmissionOwnsExactReceipt(t *testing.T) {
 	ctx, writer, reader, queue := openFixedAdmissionRunPair(t)

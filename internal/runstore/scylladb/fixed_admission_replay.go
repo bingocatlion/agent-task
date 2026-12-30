@@ -10,30 +10,57 @@ import (
 	"agentflow/internal/runstore"
 )
 
+// FixedDispatchMiss records the absence of the exact command row during this
+// request's authorized replay lookup. It grants no permission to create a run.
+type FixedDispatchMiss struct {
+	runs     *RunsRepo
+	dispatch runstore.Dispatch
+}
+
 // ReplayFixedDispatch completes an interrupted submission before acknowledging
 // a POST retry. A read by dispatch key can still observe the canonical run
 // while the original queue ticket is being committed.
 func (c *FixedAdmissionCoordinator) ReplayFixedDispatch(ctx context.Context, dispatch runstore.Dispatch) (domain.Run, error) {
+	run, _, err := c.checkFixedDispatchReplay(ctx, dispatch, false)
+	return run, err
+}
+
+// CheckFixedDispatchReplay checks exact replay and can prepare an ordinary
+// pinned submit to attempt conditional insertion after a physical row miss.
+func (c *FixedAdmissionCoordinator) CheckFixedDispatchReplay(ctx context.Context, dispatch runstore.Dispatch) (domain.Run, *FixedDispatchMiss, error) {
+	return c.checkFixedDispatchReplay(ctx, dispatch, true)
+}
+
+func (c *FixedAdmissionCoordinator) checkFixedDispatchReplay(ctx context.Context, dispatch runstore.Dispatch, acceptMiss bool) (domain.Run, *FixedDispatchMiss, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	command, err := c.runs.readDispatchCommand(ctx, dispatch.ProjectID, dispatch.DispatchKey)
 	if errors.Is(err, ErrRunFamilyOwnsExecution) {
-		return c.runs.replayFamilyDispatch(ctx, dispatch, "")
+		run, err := c.runs.replayFamilyDispatch(ctx, dispatch, "")
+		return run, nil, err
 	}
 	if err != nil {
-		return domain.Run{}, err
+		if acceptMiss && c.runs.supportsFixedDispatchMiss() && command.address == "" && errors.Is(err, runstore.ErrRunDispatchNotFound) {
+			return domain.Run{}, &FixedDispatchMiss{runs: c.runs, dispatch: dispatch}, err
+		}
+		return domain.Run{}, nil, err
 	}
 	run, err := command.resolve(dispatch.ProjectID, dispatch.DispatchKey, dispatch.Fingerprint)
 	if err != nil || command.fixedAdmission == nil || command.fixedAdmission.Auto != nil || command.fixedAdmission.Queued != nil {
-		return run, err
+		return run, nil, err
 	}
 	ticket, err := c.enqueueFixedRun(ctx, run)
 	if err != nil {
-		return domain.Run{}, err
+		return domain.Run{}, nil, err
 	}
 	if ticket.State == FixedAdmissionQueued {
-		return c.attachFixedTicket(ctx, ticket)
+		run, err := c.attachFixedTicket(ctx, ticket)
+		return run, nil, err
 	}
 	run, _, err = c.applyFixedAdmissionTicket(ctx, ticket)
-	return run, err
+	return run, nil, err
+}
+
+func (r *RunsRepo) supportsFixedDispatchMiss() bool {
+	return r.fixedAdmission && r.workflowReferences == nil && r.reportRuns == nil && r.families.table == ""
 }

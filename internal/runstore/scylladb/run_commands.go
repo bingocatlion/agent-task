@@ -485,11 +485,17 @@ func (r *RunsRepo) CreateDispatchedRunContext(ctx context.Context, run domain.Ru
 func (r *RunsRepo) reserveCommand(ctx context.Context, dispatch runstore.Dispatch, proposed *domain.Run,
 	admission *fixedRunAdmissionEvidence,
 ) (runCommand, bool, error) {
+	return r.reserveCommandWithMiss(ctx, dispatch, proposed, admission, false)
+}
+
+func (r *RunsRepo) reserveCommandWithMiss(ctx context.Context, dispatch runstore.Dispatch, proposed *domain.Run,
+	admission *fixedRunAdmissionEvidence, physicalMiss bool,
+) (runCommand, bool, error) {
 	if !dispatchKeyPattern.MatchString(dispatch.DispatchKey) ||
 		r.issueExecutionFence && proposed != nil && (proposed.ExecutionContext.IssueID != "" || proposed.ExecutionContext.TaskID != "") {
 		return runCommand{}, false, runstore.ErrRunDispatchRequired
 	}
-	return r.reserveAuthorizedCommand(ctx, dispatch, proposed, admission)
+	return r.reserveAuthorizedCommandWithMiss(ctx, dispatch, proposed, admission, physicalMiss)
 }
 
 // reserveAuthorizedCommand is shared with the private Issue allocator after
@@ -497,11 +503,18 @@ func (r *RunsRepo) reserveCommand(ctx context.Context, dispatch runstore.Dispatc
 func (r *RunsRepo) reserveAuthorizedCommand(ctx context.Context, dispatch runstore.Dispatch, proposed *domain.Run,
 	admission *fixedRunAdmissionEvidence,
 ) (runCommand, bool, error) {
+	return r.reserveAuthorizedCommandWithMiss(ctx, dispatch, proposed, admission, false)
+}
+
+func (r *RunsRepo) reserveAuthorizedCommandWithMiss(ctx context.Context, dispatch runstore.Dispatch, proposed *domain.Run,
+	admission *fixedRunAdmissionEvidence, physicalMiss bool,
+) (runCommand, bool, error) {
 	for range 4 {
-		command, created, err := r.reserveAuthorizedCommandOnce(ctx, dispatch, proposed, admission, 0)
+		command, created, err := r.reserveAuthorizedCommandAttempt(ctx, dispatch, proposed, admission, 0, physicalMiss)
 		if err != nil || command.state != commandAbandoned {
 			return command, created, err
 		}
+		physicalMiss = false
 	}
 	return runCommand{}, false, ErrRunCommitUnknown
 }
@@ -509,19 +522,43 @@ func (r *RunsRepo) reserveAuthorizedCommand(ctx context.Context, dispatch runsto
 func (r *RunsRepo) reserveAuthorizedCommandOnce(ctx context.Context, dispatch runstore.Dispatch, proposed *domain.Run,
 	admission *fixedRunAdmissionEvidence, sealVersion int64,
 ) (runCommand, bool, error) {
+	return r.reserveAuthorizedCommandAttempt(ctx, dispatch, proposed, admission, sealVersion, false)
+}
+
+func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch runstore.Dispatch, proposed *domain.Run,
+	admission *fixedRunAdmissionEvidence, sealVersion int64, physicalMiss bool,
+) (result runCommand, created bool, resultErr error) {
 	id, err := runIDForCommand(dispatch.ProjectID, dispatch.DispatchKey)
 	if err != nil {
 		return runCommand{}, false, err
 	}
 	address := id[len(runIDPrefix):]
-	current, err := r.readCommand(ctx, address)
-	replaceAbandoned := err == nil && current.state == commandAbandoned
-	if !replaceAbandoned && !errors.Is(err, runstore.ErrRunDispatchNotFound) {
-		if err == nil {
-			err = r.requireMySQLDispatchVisibility(ctx, current)
+	var current runCommand
+	var replaceAbandoned bool
+	if !physicalMiss {
+		current, err = r.readCommand(ctx, address)
+		replaceAbandoned = err == nil && current.state == commandAbandoned
+		if !replaceAbandoned && !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+			if err == nil {
+				err = r.requireMySQLDispatchVisibility(ctx, current)
+			}
+			return current, false, err
 		}
-		return current, false, err
 	}
+	checkConcurrentCommand := physicalMiss
+	defer func() {
+		if checkConcurrentCommand && resultErr != nil {
+			// The old extra read could have already observed a concurrent
+			// winner. Keep its precedence over local/index preparation errors.
+			observed, readErr := r.readCommand(ctx, address)
+			if !errors.Is(readErr, runstore.ErrRunDispatchNotFound) {
+				result, resultErr = observed, readErr
+				if readErr == nil {
+					resultErr = r.requireMySQLDispatchVisibility(ctx, observed)
+				}
+			}
+		}
+	}()
 	operation, err := gocql.RandomUUID()
 	if err != nil {
 		return runCommand{}, false, err
@@ -618,6 +655,7 @@ func (r *RunsRepo) reserveAuthorizedCommandOnce(ctx context.Context, dispatch ru
 			return observed, false, r.requireMySQLDispatchVisibility(ctx, observed)
 		}
 	}
+	checkConcurrentCommand = false
 	applied, err := r.cas(ctx, query, values...)
 	if err != nil {
 		if recovered := r.confirmOperation(ctx, next, err); recovered != nil {

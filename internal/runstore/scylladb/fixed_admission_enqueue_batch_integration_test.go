@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"slices"
@@ -159,7 +160,7 @@ func TestScyllaExecutionFixedAdmissionEnqueueBatchReusesConfirmedHead(t *testing
 		var timings fixedAdmissionEnqueueTimings
 		entries := []fixedAdmissionEnqueueEntry{entry}
 		timed := context.WithValue(ctx, fixedAdmissionEnqueueTimingKey{}, &timings)
-		results := first.enqueueBatchWithConfirmedHead(timed, runnerID, entries, &confirmedHead)
+		results := first.enqueueBatchWithConfirmedHead(timed, runnerID, entries, &confirmedHead, nil)
 		return assertFixedEnqueueBatchTickets(t, runnerID, entries, results)[0], timings
 	}
 	firstTicket, cold := enqueue(testFixedAdmissionEnqueueEntry(t, "confirmed-head-first"))
@@ -195,6 +196,108 @@ func TestScyllaExecutionFixedAdmissionEnqueueBatchReusesConfirmedHead(t *testing
 		t.Fatalf("reconciliation lost the initial receipt of the held ticket: %+v", results)
 	}
 	assertFixedAdmissionLoad(t, ctx, peer, runnerID, 3, 1)
+}
+
+func TestScyllaExecutionFixedAdmissionEnqueueFillsColdHead(t *testing.T) {
+	ctx, first, peer := testScyllaFixedAdmissionQueue(t)
+	for _, withPeer := range []bool{false, true} {
+		name := "absent-head"
+		if withPeer {
+			name = "peer-commits-before-filled-cas"
+		}
+		t.Run(name, func(t *testing.T) {
+			runnerID := "fixed-cold-fill-" + name
+			entries := []fixedAdmissionEnqueueEntry{
+				testFixedAdmissionEnqueueEntry(t, name+"-first"),
+				testFixedAdmissionEnqueueEntry(t, name+"-second"),
+				testFixedAdmissionEnqueueEntry(t, name+"-third"),
+			}
+			var confirmedHead fixedAdmissionHead
+			var timings fixedAdmissionEnqueueTimings
+			timed := context.WithValue(ctx, fixedAdmissionEnqueueTimingKey{}, &timings)
+			fills := 0
+			var preceding int64
+			fill := func(prefix []fixedAdmissionEnqueueEntry, _ time.Time, elapsed time.Duration) ([]fixedAdmissionEnqueueEntry, *fixedAdmissionEnqueueTimings) {
+				fills++
+				if !slices.Equal(prefix, entries[:1]) || elapsed <= 0 {
+					t.Fatal("fill did not follow the real cold head read")
+				}
+				if withPeer {
+					entry := testFixedAdmissionEnqueueEntry(t, name+"-peer")
+					ticket, err := peer.Enqueue(ctx, runnerID, entry.runID, entry.op)
+					if err != nil || ticket.Sequence != 1 {
+						t.Fatalf("peer did not win the empty head before the filled CAS: %+v, %v", ticket, err)
+					}
+					preceding = ticket.Sequence
+				}
+				return entries, &timings
+			}
+			results := first.enqueueBatchWithConfirmedHead(timed, runnerID, entries[:1], &confirmedHead, fill)
+			tickets := assertFixedEnqueueBatchTickets(t, runnerID, entries, results)
+			if len(tickets) != fixedAdmissionEnqueueBatchLimit || fills != 1 || timings[fixedEnqueueCASStage] <= 0 ||
+				(timings[fixedEnqueueConflictStage] > 0) != withPeer {
+				t.Fatalf("unexpected filled batch or retry: fills=%d timing=%v", fills, timings)
+			}
+			shape := first.admissionBatch(ctx)
+			if err := first.writeAdmissionHead(shape, runnerID, fixedAdmissionHead{}, confirmedHead); err != nil {
+				t.Fatal(err)
+			}
+			for i, ticket := range tickets {
+				if ticket.Sequence != preceding+int64(i+1) {
+					t.Fatalf("filled tickets did not follow the confirmed FIFO head: %+v", tickets)
+				}
+				if stored, found, err := peer.ReadOperation(ctx, runnerID, entries[i].op); err != nil || !found || stored != ticket {
+					t.Fatalf("late ticket %d did not store its exact operation: found=%t err=%v", i, found, err)
+				}
+				if err := first.writeQueuedAdmission(shape, fixedAdmissionEvidence{Ticket: ticket}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if fixedAdmissionEnqueueStatementLimit != 10 || len(shape.Entries) != fixedAdmissionEnqueueStatementLimit {
+				t.Fatalf("three filled tickets require %d conditional statements, want 10", len(shape.Entries))
+			}
+			assertFixedAdmissionLoad(t, ctx, peer, runnerID, int(preceding)+len(entries), 0)
+		})
+	}
+}
+
+func TestScyllaExecutionFixedAdmissionEnqueueColdFillFallsBack(t *testing.T) {
+	ctx, queue, _ := testScyllaFixedAdmissionQueue(t)
+	unexpectedFill := func(t *testing.T) fixedAdmissionEnqueueFill {
+		return func([]fixedAdmissionEnqueueEntry, time.Time, time.Duration) ([]fixedAdmissionEnqueueEntry, *fixedAdmissionEnqueueTimings) {
+			t.Fatal("cold head was unable to accept late callers")
+			return nil, nil
+		}
+	}
+	t.Run("head-counters-can-only-fit-original-prefix", func(t *testing.T) {
+		const runnerID = "cold-fill-near-head-limit"
+		batch := queue.admissionBatch(ctx)
+		head := fixedAdmissionHead{version: math.MaxInt64 - 1, sequence: 7}
+		if err := queue.writeAdmissionHead(batch, runnerID, fixedAdmissionHead{}, head); err != nil {
+			t.Fatal(err)
+		}
+		if applied, err := queue.executeAdmissionBatchCAS(batch); !applied || err != nil {
+			t.Fatalf("could not set the boundary head: applied=%t err=%v", applied, err)
+		}
+		entries := []fixedAdmissionEnqueueEntry{testFixedAdmissionEnqueueEntry(t, "cold-fill-near-head-limit")}
+		results := queue.enqueueBatchWithConfirmedHead(ctx, runnerID, entries, nil, unexpectedFill(t))
+		tickets := assertFixedEnqueueBatchTickets(t, runnerID, entries, results)
+		if tickets[0].Sequence != head.sequence+1 {
+			t.Fatalf("bounded cold fill changed the original enqueue: %+v", tickets)
+		}
+	})
+	t.Run("head-read-failure-stays-with-original-prefix", func(t *testing.T) {
+		const runnerID = "cold-fill-corrupt-head"
+		stmt := "INSERT INTO " + queue.table + " (runner_id,kind,sequence,run_id,version,next_seq,occupied,receipt) VALUES (?,?,0,'',1,1,0,?)"
+		if err := queue.query(ctx, stmt, runnerID, fixedAdmissionHeadKind, []byte("unreadable")).Consistency(gocql.LocalQuorum).Exec(); err != nil {
+			t.Fatal(err)
+		}
+		entries := []fixedAdmissionEnqueueEntry{testFixedAdmissionEnqueueEntry(t, "cold-fill-corrupt-head")}
+		results := queue.enqueueBatchWithConfirmedHead(ctx, runnerID, entries, nil, unexpectedFill(t))
+		if len(results) != 1 || !errors.Is(results[0].err, errFixedAdmissionCorrupt) || results[0].ticket != (FixedAdmissionTicket{}) {
+			t.Fatalf("failed cold head changed the original error: %+v", results)
+		}
+	})
 }
 
 const fixedEnqueueBatchChildKeyspace = "MANTIS_EXECUTION_TEST_FIXED_ENQUEUE_BATCH_PEER_KEYSPACE"

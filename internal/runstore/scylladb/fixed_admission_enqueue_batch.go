@@ -7,13 +7,17 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gocql/gocql"
 )
 
 // One head statement and three statements per queued ticket fit in ten
 // conditional statements. Every row belongs to the same Runner partition.
-const fixedAdmissionEnqueueBatchLimit = 3
+const (
+	fixedAdmissionEnqueueBatchLimit     = 3
+	fixedAdmissionEnqueueStatementLimit = 10
+)
 
 type fixedAdmissionEnqueueEntry struct {
 	runID string
@@ -25,17 +29,19 @@ type fixedAdmissionEnqueueResult struct {
 	err    error
 }
 
+type fixedAdmissionEnqueueFill func([]fixedAdmissionEnqueueEntry, time.Time, time.Duration) ([]fixedAdmissionEnqueueEntry, *fixedAdmissionEnqueueTimings)
+
 // enqueueBatch returns the immutable initial receipt or error for every entry
 // in input order. A successful conditional batch makes the new tickets visible
 // together, with consecutive FIFO sequence numbers.
 func (q *FixedAdmissionQueue) enqueueBatch(ctx context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry) []fixedAdmissionEnqueueResult {
-	return q.enqueueBatchWithConfirmedHead(ctx, runnerID, entries, nil)
+	return q.enqueueBatchWithConfirmedHead(ctx, runnerID, entries, nil, nil)
 }
 
 // The lane may offer its last acknowledged head as a proposal. The conditional
 // write still checks its version in the Runner partition before publishing.
 func (q *FixedAdmissionQueue) enqueueBatchWithConfirmedHead(ctx context.Context, runnerID string,
-	entries []fixedAdmissionEnqueueEntry, confirmedHead *fixedAdmissionHead,
+	entries []fixedAdmissionEnqueueEntry, confirmedHead *fixedAdmissionHead, fill fixedAdmissionEnqueueFill,
 ) []fixedAdmissionEnqueueResult {
 	var proposal fixedAdmissionHead
 	if confirmedHead != nil {
@@ -69,12 +75,42 @@ func (q *FixedAdmissionQueue) enqueueBatchWithConfirmedHead(ctx context.Context,
 			}
 			attempts++
 			started := timings.start()
+			if fill != nil && started.IsZero() {
+				started = time.Now()
+			}
 			var err error
 			current, err = q.readHead(ctx, runnerID)
-			timings.record(fixedEnqueueHeadStage, started)
+			var elapsed time.Duration
+			if !started.IsZero() {
+				elapsed = time.Since(started)
+				if timings != nil {
+					timings[fixedEnqueueHeadStage] += elapsed
+				}
+			}
 			if err != nil {
 				return fail(err)
 			}
+			// The initial lane prefix can have arrived before the other
+			// commands finish. Use only the time already spent reading the
+			// cold head to collect more durable commands in arrival order.
+			if fill != nil && attempts == 1 && ctx.Err() == nil && !fixedEnqueueHeadAtLimit(current, fixedAdmissionEnqueueBatchLimit) {
+				original := len(entries)
+				var filledTimings *fixedAdmissionEnqueueTimings
+				entries, filledTimings = fill(entries, started, elapsed)
+				if timings == nil && filledTimings != nil {
+					timings = filledTimings
+					timings[fixedEnqueueHeadStage] += elapsed
+				}
+				results = append(results, make([]fixedAdmissionEnqueueResult, len(entries)-original)...)
+				for i := original; i < len(entries); i++ {
+					pending = append(pending, i)
+				}
+				if len(entries) != original {
+					candidates = distinctFixedAdmissionEnqueues(entries, pending)
+					width = int64(len(candidates))
+				}
+			}
+			fill = nil
 		}
 		if fixedEnqueueHeadAtLimit(current, width) {
 			started := timings.start()
@@ -101,6 +137,9 @@ func (q *FixedAdmissionQueue) enqueueBatchWithConfirmedHead(ctx context.Context,
 			if err := q.writeQueuedAdmission(batch, proofs[i]); err != nil {
 				return fail(err)
 			}
+		}
+		if len(batch.Entries) > fixedAdmissionEnqueueStatementLimit {
+			return fail(errFixedAdmissionInvalid)
 		}
 		started := timings.start()
 		applied, err := q.executeAdmissionBatchCAS(batch)

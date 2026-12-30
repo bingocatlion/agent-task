@@ -24,7 +24,7 @@ var errFixedAdmissionEnqueueBusy = errors.New("ScyllaDB fixed admission enqueue 
 type fixedAdmissionEnqueueCoalescer struct {
 	mu      sync.Mutex
 	runners map[string]*fixedAdmissionEnqueueLane
-	write   func(context.Context, string, []fixedAdmissionEnqueueEntry, *fixedAdmissionHead) []fixedAdmissionEnqueueResult
+	write   func(context.Context, string, []fixedAdmissionEnqueueEntry, *fixedAdmissionHead, fixedAdmissionEnqueueFill) []fixedAdmissionEnqueueResult
 }
 
 type fixedAdmissionEnqueueLane struct {
@@ -47,7 +47,7 @@ type fixedAdmissionEnqueueCompletion struct {
 }
 
 func newFixedAdmissionEnqueueCoalescer(
-	write func(context.Context, string, []fixedAdmissionEnqueueEntry, *fixedAdmissionHead) []fixedAdmissionEnqueueResult,
+	write func(context.Context, string, []fixedAdmissionEnqueueEntry, *fixedAdmissionHead, fixedAdmissionEnqueueFill) []fixedAdmissionEnqueueResult,
 ) *fixedAdmissionEnqueueCoalescer {
 	return &fixedAdmissionEnqueueCoalescer{runners: make(map[string]*fixedAdmissionEnqueueLane), write: write}
 }
@@ -134,6 +134,7 @@ func (c *fixedAdmissionEnqueueCoalescer) nextBatch(runnerID string, lane *fixedA
 
 func (c *fixedAdmissionEnqueueCoalescer) flushRunner(runnerID string, lane *fixedAdmissionEnqueueLane) {
 	var confirmedHead fixedAdmissionHead
+	firstBatch := true
 	for {
 		batch := c.nextBatch(runnerID, lane)
 		if len(batch) == 0 {
@@ -156,12 +157,38 @@ func (c *fixedAdmissionEnqueueCoalescer) flushRunner(runnerID string, lane *fixe
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 		var timings *fixedAdmissionEnqueueTimings
+		canFill := firstBatch && len(entries) < fixedAdmissionEnqueueBatchLimit
+		firstBatch = false
 		if timed {
 			timings = &fixedAdmissionEnqueueTimings{}
 			ctx = context.WithValue(ctx, fixedAdmissionEnqueueTimingKey{}, timings)
 		}
+		var fill fixedAdmissionEnqueueFill
+		var headStarted time.Time
+		var headElapsed time.Duration
 		started := timings.start()
-		results := c.write(ctx, runnerID, entries, &confirmedHead)
+		if canFill {
+			if started.IsZero() {
+				started = time.Now()
+			}
+			fill = func(entries []fixedAdmissionEnqueueEntry, started time.Time, elapsed time.Duration) ([]fixedAdmissionEnqueueEntry, *fixedAdmissionEnqueueTimings) {
+				headStarted, headElapsed = started, elapsed
+				original := len(live)
+				live, entries = c.fillRunnerBatch(lane, live, entries)
+				// A late recipient may opt in even if the original prefix
+				// was quiet. Continue timing the current write in that case.
+				if timings == nil {
+					for _, waiter := range live[original:] {
+						if waiter.timed {
+							timings = &fixedAdmissionEnqueueTimings{}
+							break
+						}
+					}
+				}
+				return entries, timings
+			}
+		}
+		results := c.write(ctx, runnerID, entries, &confirmedHead, fill)
 		timings.record(fixedEnqueueBatchStage, started)
 		cancel()
 		for index, waiter := range live {
@@ -178,10 +205,39 @@ func (c *fixedAdmissionEnqueueCoalescer) flushRunner(runnerID string, lane *fixe
 			}
 			completion := fixedAdmissionEnqueueCompletion{fixedAdmissionEnqueueResult: result}
 			if waiter.timed {
-				completion.wait = started.Sub(waiter.queued)
+				completion.wait = max(0, started.Sub(waiter.queued))
 				completion.timings = timings
+				if elapsed := waiter.queued.Sub(started); elapsed > 0 {
+					// Time before this caller joined is outside its request.
+					perCaller := *timings
+					perCaller[fixedEnqueueBatchStage] -= elapsed
+					perCaller[fixedEnqueueHeadStage] -= min(headElapsed, max(0, waiter.queued.Sub(headStarted)))
+					completion.timings = &perCaller
+				}
 			}
 			waiter.done <- completion
 		}
 	}
+}
+
+func (c *fixedAdmissionEnqueueCoalescer) fillRunnerBatch(lane *fixedAdmissionEnqueueLane,
+	live []fixedAdmissionEnqueueWaiter, entries []fixedAdmissionEnqueueEntry,
+) ([]fixedAdmissionEnqueueWaiter, []fixedAdmissionEnqueueEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	count := 0
+	for count < len(lane.pending) && len(entries) < fixedAdmissionEnqueueBatchLimit {
+		waiter := lane.pending[count]
+		count++
+		if waiter.ctx.Err() == nil {
+			live = append(live, waiter)
+			entries = append(entries, waiter.entry)
+		}
+	}
+	clear(lane.pending[:count])
+	lane.pending = lane.pending[count:]
+	if len(lane.pending) == 0 {
+		lane.pending = nil
+	}
+	return live, entries
 }

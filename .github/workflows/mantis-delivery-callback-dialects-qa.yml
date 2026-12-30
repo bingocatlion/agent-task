@@ -1,0 +1,92 @@
+name: Mantis live delivery candidate dialects
+on:
+  push:
+    branches: [codex/mantis-relational-delivery-callback-dialects-17de8932-qa]
+permissions:
+  contents: read
+jobs:
+  delivery-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CANDIDATE: 17de8932e533a1168d46f9c41d5b1ed080a8a422
+      PREDECESSOR: 18a156e1a85997215e98b01dd16c0e766b233824
+    services:
+      mysql:
+        image: mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+        env:
+          MYSQL_ROOT_PASSWORD: fixture-root-only
+          MYSQL_DATABASE: mantis_test_delivery_recovery
+          MYSQL_USER: fixture
+          MYSQL_PASSWORD: fixture-only
+        ports: ['3306/tcp']
+        options: --health-cmd="mysqladmin ping" --health-interval=2s --health-timeout=3s --health-retries=40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 17de8932e533a1168d46f9c41d5b1ed080a8a422
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify delivery rollback and retry on MySQL and TLS PostgreSQL
+        env:
+          MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/checkpoint"
+          work=$(mktemp -d)
+          mkdir -m 700 "$evidence"
+          pg_bin=$(pg_config --bindir)
+          if [[ ! -x "$pg_bin/initdb" ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y postgresql
+            pg_bin=$(pg_config --bindir)
+          fi
+          cleanup() {
+            result=$?
+            if "$pg_bin/pg_ctl" -D "$work/db" status >/dev/null 2>&1; then
+              "$pg_bin/pg_ctl" -D "$work/db" -m fast -w stop >/dev/null || result=1
+            fi
+            if "$pg_bin/pg_ctl" -D "$work/db" status >/dev/null 2>&1; then
+              result=1
+            else
+              rm -rf "$work"
+              printf 'postgres_fixture_stopped=true\n' >"$evidence/cleanup.txt"
+            fi
+            (cd "$evidence"; sha256sum ./*.jsonl ./*.txt ./*.cover >SHA256SUMS) || result=1
+            exit "$result"
+          }
+          trap cleanup EXIT
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = "$PREDECESSOR"
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 -subj /CN=localhost \
+            -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' -keyout "$work/server.key" -out "$work/server.crt" >/dev/null 2>&1
+          chmod 600 "$work/server.key"
+          "$pg_bin/initdb" -D "$work/db" -U fixture --encoding=UTF8 --no-locale --auth=trust >"$work/init.log"
+          port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+          "$pg_bin/pg_ctl" -D "$work/db" -l "$work/postgres.log" -o "-h 127.0.0.1 -p $port -k $work -c ssl=on -c ssl_cert_file=$work/server.crt -c ssl_key_file=$work/server.key" -w start >/dev/null
+          "$pg_bin/createdb" -h "$work" -p "$port" -U fixture mantis_test_delivery_recovery
+          export MANTIS_EXECUTION_TEST_POSTGRES_DELIVERY_RECOVERY_DSN="postgresql://fixture@127.0.0.1:$port/mantis_test_delivery_recovery?sslmode=verify-full&sslrootcert=$work/server.crt"
+          export AGENTFLOW_TEST_MYSQL_DSN="fixture:fixture-only@tcp(127.0.0.1:$MYSQL_PORT)/mantis_test_delivery_recovery?parseTime=true"
+          printf '%s\n%s\n' "$CANDIDATE" "$PREDECESSOR" >"$evidence/provenance.txt"
+          go version >>"$evidence/provenance.txt"
+          test_pattern='^(TestMySQLDeliveryRecoveryCommit|TestPostgresDeliveryRecoveryCommit)$'
+          if ! go test -mod=readonly -p=2 -count=1 -timeout=6m -json -covermode=set -coverpkg=agentflow/internal/... \
+            -coverprofile="$evidence/candidate.cover" ./internal/repo -run "$test_pattern" >"$evidence/candidate.jsonl"; then
+            jq -rc 'select(.Action=="output" and (.Output|test("test.go:|build failed")))|.Output' "$evidence/candidate.jsonl"
+            exit 1
+          fi
+          jq -es '
+            ([.[] | select(.Action == "pass" and .Test) | .Test] | sort) ==
+              ["TestMySQLDeliveryRecoveryCommit", "TestPostgresDeliveryRecoveryCommit"] and
+              all(.[]; .Action != "fail" and .Action != "skip")
+          ' "$evidence/candidate.jsonl" >/dev/null
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-relational-delivery-callback-dialects
+          path: ${{ runner.temp }}/checkpoint/
+          if-no-files-found: error
+          retention-days: 14

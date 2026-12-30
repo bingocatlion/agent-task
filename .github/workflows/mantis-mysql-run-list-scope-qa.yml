@@ -1,0 +1,95 @@
+name: Mantis MySQL Run list legacy ownership regression
+on:
+  push:
+    branches: [codex/mantis-mysql-run-list-project-scope-qa]
+permissions:
+  contents: read
+jobs:
+  mysql-run-list-project-scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arm: reproduce
+            commit: c8f1b6dd71fe97db63f8b1799a97c9751cbb0686
+            tree: b5cd666e58d495c938cefda7eb29b49bcf969882
+          - arm: fix
+            commit: d7b3193d38f7ef518560dd66c16e7e8c0cc2e40e
+            tree: c068fda0ba612570c4ebe0f6e2525b4503f48a9f
+    env:
+      SOURCE_COMMIT: ${{ matrix.commit }}
+      SOURCE_TREE: ${{ matrix.tree }}
+      PROOF_ARM: ${{ matrix.arm }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded Execution web assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify exact legacy project and run-list behavior on migrated MySQL
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOVERSION)" = go1.26.12
+          go test -mod=readonly -count=1 ./internal/httpapi -run '^TestRunListUsesSelectedStorageAndLegacyScope$'
+          evidence="$RUNNER_TEMP/mantis-mysql-run-list"
+          local_status=0
+          bash e2e/mantis/execution-mysql-coverage-ci.sh "$evidence" || local_status=$?
+          python3 - "$evidence" "$PROOF_ARM" "$SOURCE_COMMIT" "$local_status" <<'PYTHON'
+          import hashlib
+          import json
+          from pathlib import Path
+          import sys
+
+          evidence = Path(sys.argv[1])
+          arm, commit, code = sys.argv[2:]
+          expected_name = "TestRunListUsesSelectedMySQLAndLegacyScope"
+          expected_error = "explicit projectId query omitted payload-only legacy Run"
+          expected_code = "1" if arm == "reproduce" else "0"
+          if code != expected_code:
+              raise SystemExit(f"Unexpected MySQL script exit in {arm}: {code}")
+          observed = (evidence / "status.txt").read_text().splitlines()
+          if observed != [f"fixture_exit={expected_code}", "cleanup_exit=0"]:
+              raise SystemExit(f"Unexpected MySQL fixture receipt in {arm}: {observed!r}")
+          event_path = evidence / "run-list-route-tests.jsonl"
+          event_bytes = event_path.read_bytes()
+          events = [json.loads(line) for line in event_bytes.splitlines() if line.strip()]
+          named_actions = [d.get("Action") for d in events if d.get("Test") == expected_name]
+          failures = [d["Test"] for d in events if d.get("Action") == "fail" and d.get("Test")]
+          outputs = [d.get("Output", "") for d in events if d.get("Test") == expected_name]
+          if named_actions.count("run") != 1:
+              raise SystemExit(f"The named regression did not run once in {arm}.")
+          if arm == "reproduce":
+              assert failures == [expected_name], failures
+              assert expected_error in "".join(outputs)
+          else:
+              summary = json.loads((evidence / "test-summary.json").read_text())
+              assert "pass" in named_actions and not failures and expected_name in summary["required_tests_passed"]
+          proof = {"source_commit": commit, "arm": arm, "observed": named_actions,
+                   "fixture_exit": int(code), "cleanup_exit": 0,
+                   "events_sha256": hashlib.sha256(event_bytes).hexdigest(),
+                   "expected_missing_run_reproduced": arm == "reproduce"}
+          (evidence / "run-list-project-scope-proof.json").write_text(json.dumps(proof, indent=2)+"\n")
+          print(json.dumps(proof))
+          PYTHON
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mysql-run-list-project-scope-${{ matrix.arm }}
+          path: ${{ runner.temp }}/mantis-mysql-run-list/
+          if-no-files-found: error

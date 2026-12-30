@@ -1507,6 +1507,10 @@ ScyllaDB 的角色列表、规则删除、附件目录及个人 Git HTTPS 凭据
 
 `c910a281` 的工作台知识库与通知配置专项通过 12 个测试事件，无跳过。用本地 MCP 夹具核对账号归属、只读工具发布和取消发现，用 SQLite 核对非法渠道、身份变更和维护状态下保留原配置。与 `467be3ac` 的重放合并明细逐块比较，新增命中 28 条源码未变化的语句。按当前明细估算还差 118 条，需由下一轮完整 Platform 确认。 [专项回执](mantis-workbench-notification-52675245521-receipt.json) [Linux CI](https://github.com/bingocatlion/agent-task/actions/runs/52675245521/job/163015890806)
 
+`e571884c` 的 Linux 综合专项通过 25 个测试事件，无跳过。旧版对照复现了历史重放被拦截后仍保留租约的问题。修复后节点尚未启动，任务已失败并释放了本次租约。专项也覆盖了托管 CLI 更新、任务恢复、会话记录保护和选定存储权限。 [综合回执](mantis-integrated-guards-52681633278-receipt.json) [Linux CI](https://github.com/bingocatlion/agent-task/actions/runs/52681633278/job/163036856165)
+
+Git CLI 子进程凭证专项通过 4 项。把综合专项与已校验的整仓重放输入按源码覆盖块合并后，估算为 146,269 / 172,473（84.8069%），比 84.8% 门槛多 11 条语句。正式门禁以冻结提交的完整 Platform 结果为准。 [Git CLI 回执](mantis-git-cli-scope-52680647177-receipt.json) [Linux CI](https://github.com/bingocatlion/agent-task/actions/runs/52680647177/job/163033650377)
+
 `32307f28` 的完整 MySQL 8.4.13 适配器复验通过。核对 48 项既有合同、21 项应用仓储、21 项应用 HTTP 和 4 项引擎测试。已独立重算 12 份覆盖配置并确认两套隔离夹具已清理与主机设置已恢复。 [MySQL 适配器回执](mantis-mysql-adapter-52568446851-receipt.json)
 
 共享计划在工作区准备之后、脚本或命令执行之前复核选定执行库的授权。原生 Linux 沙箱与双 SQLite 专项通过，核对合法脚本执行、共享授权撤销后停止、目录故障后停止，旧实现已复现撤权后执行。两批专项与 `4386c6ed` 对照新增命中 4 条未改动语句。正式整仓上次结果为 84.6183%。 [共享计划执行回执](mantis-shared-schedule-script-52549635833-receipt.json)

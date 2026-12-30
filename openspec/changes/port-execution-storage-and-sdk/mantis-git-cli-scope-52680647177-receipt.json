@@ -1,0 +1,18 @@
+{
+  "source_commit": "3411b33824e144cb15fbc0fa5feab2affbe5e193",
+  "source_tree": "4a6d405aedbf7c8db115dbffc57f358c94d2ca1b",
+  "run": 52680647177,
+  "job": 163033650377,
+  "artifact": 18211967589,
+  "archive_digest": "sha256:49c8234a3d2b5b51867a9fa6332e4026c7ffb9f3b421f54eedc748f88a001bc3",
+  "tests_passed": [
+    "TestCLIShimEnv",
+    "TestCLIShimHost",
+    "TestGitCLIShimInjectsOnlyTheRequestedHostCredential",
+    "TestGitCredentialHelperAsksTheSessionGateway"
+  ],
+  "skipped": 0,
+  "baseline_run": 52673770586,
+  "newly_hit_unchanged_git_shim_statements": 19,
+  "official_platform_pass": false
+}

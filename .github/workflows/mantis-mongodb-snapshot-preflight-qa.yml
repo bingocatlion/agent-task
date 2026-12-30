@@ -1,0 +1,47 @@
+name: MongoDB snapshot preflight regression
+on:
+  push:
+    branches: [codex/mantis-mongodb-snapshot-preflight-bffa7220-qa]
+permissions:
+  contents: read
+jobs:
+  snapshot-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [fixed-dispatch, http]
+    env:
+      SHARD: ${{ matrix.shard }}
+      SOURCE_COMMIT: bffa722071e69666d09f6f82d5146f40542c0a96
+      SOURCE_TREE: ec3bd5500f9c771db8ff231c6a075fb29a9022be
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify fixed dispatch and authorization using the pinned MongoDB replica
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOVERSION)" = go1.26.12
+          evidence="$RUNNER_TEMP/mongodb-snapshot-preflight"
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" "$SHARD"
+          grep -Fxq "$SOURCE_COMMIT" "$evidence/provenance.txt"
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          if [ "$SHARD" = fixed-dispatch ]; then
+            jq -e '.passed and (.passed_tests|index("TestMongoFixedDispatchTargetPreflightSnapshot")!=null and index("TestMongoWorkflowLookupReadsEffectiveEntryOnce")!=null and index("TestMongoExecutionIndexedDispatchReplay")!=null)' "$evidence/test-summary.json" >/dev/null
+          else
+            jq -e '.passed and (.passed_tests|index("TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview")!=null)' "$evidence/test-summary.json" >/dev/null
+          fi
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongodb-snapshot-preflight-${{ matrix.shard }}-verdict
+          path: ${{ runner.temp }}/mongodb-snapshot-preflight/
+          if-no-files-found: error

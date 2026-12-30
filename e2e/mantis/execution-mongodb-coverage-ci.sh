@@ -262,6 +262,8 @@ if missing := set(anchors) - eligible:
     sys.exit("MongoDB runstore inventory misses payload tests: " + ", ".join(sorted(missing)))
 if shard == "fixed-dispatch":
     selected = sorted({
+        "TestMongoExecutionDispatch",
+        "TestMongoExecutionIndexedDispatchReplay",
         "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry",
         "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
         "TestMongoFixedDispatchBatchRefreshesStaleReservations",
@@ -583,6 +585,7 @@ required = {
     "TestDispatchCatalogReplicaSet",
     "TestMongoExecutionDispatch",
     "TestMongoExecutionDispatchRetriesLostCommitReply",
+    "TestMongoExecutionIndexedDispatchReplay",
     "TestMongoExecutionAccountsBootstrapAndProfileIsolation",
     "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
     "TestMongoFixedDispatchBatchRefreshesStaleReservations",

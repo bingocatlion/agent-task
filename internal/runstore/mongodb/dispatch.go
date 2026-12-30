@@ -29,6 +29,7 @@ type RunsRepo struct {
 	db                 *mongo.Database
 	fixedDispatchLanes fixedDispatchLanes
 	fixedDispatchBulk  *fixedDispatchBulkSupport
+	indexedReplay      bool
 }
 
 func OpenRunsRepo(ctx context.Context, db *mongo.Database) (*RunsRepo, error) {
@@ -45,7 +46,8 @@ func OpenRunsRepo(ctx context.Context, db *mongo.Database) (*RunsRepo, error) {
 
 func newRunsRepo(db *mongo.Database, primary executionReplicaPrimary) *RunsRepo {
 	bulk := dispatchBulkSupport(primary)
-	return &RunsRepo{db: db, fixedDispatchBulk: bulk, fixedDispatchLanes: fixedDispatchLanes{bulk: bulk}}
+	return &RunsRepo{db: db, fixedDispatchBulk: bulk, fixedDispatchLanes: fixedDispatchLanes{bulk: bulk},
+		indexedReplay: primary.MaxWireVersion == mongoDispatchIndexedReplayWireVersion}
 }
 
 type dispatchID struct {
@@ -118,13 +120,7 @@ func dispatchRunIDFilter(operator string, value any) bson.D {
 
 func (r *RunsRepo) RunForDispatch(projectID, key, fingerprint string) (domain.Run, error) {
 	return transaction(context.Background(), r.db.Client(), func(ctx context.Context) (domain.Run, error) {
-		filter := idFilter(dispatchID{ProjectID: projectID, Key: key})
-		var entry dispatchCommand
-		err := r.db.Collection(dispatchKeys).FindOne(ctx, filter).Decode(&entry)
-		if errors.Is(err, mongo.ErrNoDocuments) {
-			// Reconciliation stays available while the derived index is rebuilt.
-			err = r.db.Collection(dispatchCommands).FindOne(ctx, filter).Decode(&entry)
-		}
+		entry, err := r.readDispatchReplayEntry(ctx, dispatchID{ProjectID: projectID, Key: key})
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return domain.Run{}, runstore.ErrRunDispatchNotFound
 		}

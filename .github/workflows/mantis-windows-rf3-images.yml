@@ -1,0 +1,65 @@
+name: Mantis Windows RF3 fixture images
+on:
+  push:
+    branches: [codex/mantis-windows-rf3-images-132acc88]
+permissions:
+  contents: read
+jobs:
+  export-fixture-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [mongodb, scylladb, runtime]
+    env:
+      COMPONENT: ${{ matrix.component }}
+      FROZEN_SOURCE: 132acc88384ae955fa3d97c80ad86c0e5043e96d
+    steps:
+      - name: Pull or build the Linux amd64 test image
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mantis-images"
+          case "$COMPONENT" in
+            mongodb) upstream=docker.io/library/mongo:8.0.32 ;;
+            scylladb) upstream=docker.io/scylladb/scylla:2025.1.17@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682 ;;
+            runtime) upstream=docker.io/library/node:22.17.0-bookworm-slim ;;
+          esac
+          docker pull --platform linux/amd64 "$upstream"
+          test "$(docker image inspect "$upstream" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
+          pinned=$(docker image inspect "$upstream" --format '{{index .RepoDigests 0}}')
+          [[ $pinned =~ @sha256:[0-9a-f]{64}$ ]]
+          output_image="mantis-rf3/$COMPONENT:132acc88"
+          if [[ $COMPONENT == runtime ]]; then
+            docker build --platform linux/amd64 --tag "$output_image" --build-arg BASE="$pinned" - <<'DOCKERFILE'
+          ARG BASE
+          FROM ${BASE}
+          RUN apt-get update && apt-get install -y --no-install-recommends \
+                bubblewrap ca-certificates curl git iproute2 jq openssl procps python3 util-linux zstd \
+              && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+            docker run --rm --network none "$output_image" sh -ec 'command -v bwrap; node --version; python3 --version; zstd --version >/dev/null'
+          else
+            docker tag "$upstream" "$output_image"
+            case "$COMPONENT" in
+              mongodb) docker run --rm --network none --entrypoint mongod "$output_image" --version | grep -F 'v8.0.32' ;;
+              scylladb) docker run --rm --network none --entrypoint scylla "$output_image" --version | grep -F '2025.1.17' ;;
+            esac
+          fi
+          runtime_id=$(docker image inspect "$output_image" --format '{{.Id}}')
+          [[ $runtime_id =~ ^sha256:[0-9a-f]{64}$ ]]
+          cd "$RUNNER_TEMP/mantis-images"
+          docker save "$output_image" | zstd -T2 -6 -o image.tar.zst
+          digest=$(sha256sum image.tar.zst | cut -d ' ' -f1)
+          jq -n --arg component "$COMPONENT" --arg source "$FROZEN_SOURCE" --arg upstream "$pinned" \
+            --arg id "$runtime_id" --arg tag "$output_image" --arg sha "$digest" \
+            '{component:$component,release_source:$source,platform:"linux/amd64",upstream:$upstream,image_id:$id,tag:$tag,archive_sha256:$sha}' > image.json
+          sha256sum image.tar.zst image.json > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mantis-windows-rf3-${{ matrix.component }}
+          path: ${{ runner.temp }}/mantis-images/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3

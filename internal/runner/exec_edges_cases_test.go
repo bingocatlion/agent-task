@@ -254,15 +254,15 @@ func TestRunSandboxKeysAndRequirements(t *testing.T) {
 
 func TestPrepareInvocationWorkspaceAndResolveCommandEdges(t *testing.T) {
 	workspace := t.TempDir()
-	if err := prepareInvocationWorkspace(workspace, nil); err != nil {
+	if err := prepareInvocationWorkspace(t.Context(), workspace, nil); err != nil {
 		t.Fatal(err)
 	}
 	inv := &domain.RunnerInvocation{GateResultPath: "../bad"}
-	if err := prepareInvocationWorkspace(workspace, inv); err == nil {
+	if err := prepareInvocationWorkspace(t.Context(), workspace, inv); err == nil {
 		t.Fatal("unsafe gate accepted")
 	}
 	inv = &domain.RunnerInvocation{Inputs: []domain.RunnerInputFile{{Path: "bad", Content: "x"}}}
-	if err := prepareInvocationWorkspace(workspace, inv); err == nil {
+	if err := prepareInvocationWorkspace(t.Context(), workspace, inv); err == nil {
 		t.Fatal("unsafe input accepted")
 	}
 	target := filepath.Join(workspace, ".agentflow", "inputs", "x")

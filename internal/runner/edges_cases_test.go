@@ -251,7 +251,7 @@ func TestAlignIntegrateAndOutputErrors(t *testing.T) {
 		t.Fatalf("skipped integrate results=%v err=%v", results, err)
 	}
 	bad := &domain.RunnerInvocation{ArchivedFiles: []domain.WorkspaceArtifactFile{{Path: "../bad", Content: "x", SHA256: "bad"}}}
-	if err := prepareInvocationWorkspace(t.TempDir(), bad); err == nil {
+	if err := prepareInvocationWorkspace(t.Context(), t.TempDir(), bad); err == nil {
 		t.Fatal("invalid archived output accepted")
 	}
 	workspace := t.TempDir()
@@ -265,7 +265,7 @@ func TestAlignIntegrateAndOutputErrors(t *testing.T) {
 	if err := writeInputFile(workspace, domain.RunnerInputFile{Path: "../unsafe", Content: "x"}); err == nil {
 		t.Fatal("unsafe input path accepted")
 	}
-	if err := prepareInvocationWorkspace(workspace, &domain.RunnerInvocation{GateResultPath: "../unsafe"}); err == nil {
+	if err := prepareInvocationWorkspace(t.Context(), workspace, &domain.RunnerInvocation{GateResultPath: "../unsafe"}); err == nil {
 		t.Fatal("unsafe gate result accepted")
 	}
 	d := &Daemon{cfg: Config{DefaultWorkspaceRoot: t.TempDir()}}

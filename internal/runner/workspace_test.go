@@ -185,7 +185,7 @@ func TestRunnerRefillsArchivedFilesWithoutOverwritingEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	inv := &domain.RunnerInvocation{ArchivedFiles: files, Inputs: []domain.RunnerInputFile{{Path: ".agentflow/inputs/design/design.md", Content: "readonly input"}}}
-	if err := prepareInvocationWorkspace(workspace, inv); err != nil {
+	if err := prepareInvocationWorkspace(t.Context(), workspace, inv); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = os.ReadFile(filepath.Join(workspace, "design.md"))

@@ -22,14 +22,14 @@ func TestPrepareInvocationWorkspaceWritesInputsAndClearsGateResult(t *testing.T)
 		GateResultPath: gate,
 		Inputs:         []domain.RunnerInputFile{{Path: ".agentflow/inputs/plan/plan.md", Content: "v1"}},
 	}
-	if err := prepareInvocationWorkspace(workspace, inv); err != nil {
+	if err := prepareInvocationWorkspace(t.Context(), workspace, inv); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(workspace, gate)); !os.IsNotExist(err) {
 		t.Fatalf("stale gate result survived: %v", err)
 	}
 	inv.Inputs[0].Content = "v2"
-	if err := prepareInvocationWorkspace(workspace, inv); err != nil {
+	if err := prepareInvocationWorkspace(t.Context(), workspace, inv); err != nil {
 		t.Fatalf("rewriting a read-only input: %v", err)
 	}
 	got, _ := os.ReadFile(filepath.Join(workspace, ".agentflow/inputs/plan/plan.md"))
@@ -37,7 +37,7 @@ func TestPrepareInvocationWorkspaceWritesInputsAndClearsGateResult(t *testing.T)
 		t.Fatalf("input = %q", got)
 	}
 	for _, bad := range []string{"../escape.md", ".agentflow/other/x.md", "/etc/passwd"} {
-		err := prepareInvocationWorkspace(workspace, &domain.RunnerInvocation{Inputs: []domain.RunnerInputFile{{Path: bad}}})
+		err := prepareInvocationWorkspace(t.Context(), workspace, &domain.RunnerInvocation{Inputs: []domain.RunnerInputFile{{Path: bad}}})
 		if err == nil {
 			t.Fatalf("input path %q accepted", bad)
 		}

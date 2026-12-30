@@ -911,7 +911,7 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) (r
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("write human context: %v", err)}
 		}
 		if err := d.prepareTaskInvocation(ctx, workspace, task); err != nil {
-			return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}
+			return invocationPreparationResult(ctx, err)
 		}
 	}
 	command := runtime.CommandSpec{Argv: []string{"sh", "-lc", task.Command}, Provider: "script", OwnProcessGroup: boundWorkspace}
@@ -1015,7 +1015,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("write human context: %v", err)}, nil
 	}
 	if err := d.prepareTaskInvocation(ctx, workspace, task); err != nil {
-		return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}, nil
+		return invocationPreparationResult(ctx, err), nil
 	}
 	driver := "runner"
 	if task.Sandbox != nil {
@@ -1194,6 +1194,13 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		return result, nil
 	}
 	return result, collectRunnerInvocationArtifacts(workspace, inv)
+}
+
+func invocationPreparationResult(ctx context.Context, err error) execResult {
+	if ctx.Err() != nil {
+		return execResult{status: domain.RunnerTaskCanceled, errMsg: "runner stopped during workspace preparation"}
+	}
+	return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}
 }
 
 func writeRunnerHumanContext(workspace, context string) error {

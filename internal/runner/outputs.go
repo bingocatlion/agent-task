@@ -20,16 +20,22 @@ import (
 // prepareInvocationWorkspace writes the upstream inputs the control plane
 // resolved for this node and removes a gate result left by an earlier
 // invocation, so the engine never reads a stale terminal decision.
-func prepareInvocationWorkspace(workspace string, inv *domain.RunnerInvocation, fetch ...func(domain.RunnerInputFile) error) error {
+func prepareInvocationWorkspace(ctx context.Context, workspace string, inv *domain.RunnerInvocation, fetch ...func(domain.RunnerInputFile) error) error {
 	if inv == nil {
 		return nil
 	}
 	// Parallel branches consuming the same upstream artifact write the same
 	// input file; chmod/write/chmod must not interleave.
-	unlock := lockInvocationWorkspace(workspace)
+	unlock, err := lockInvocationWorkspace(ctx, workspace)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	if _, err := runtime.RestoreMissingWorkspaceArtifacts(workspace, inv.ArchivedFiles); err != nil {
 		return fmt.Errorf("restore archived outputs: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if rel := strings.TrimSpace(inv.GateResultPath); rel != "" {
 		if !domain.SafeWorkspaceRelPath(rel) {
@@ -40,6 +46,9 @@ func prepareInvocationWorkspace(workspace string, inv *domain.RunnerInvocation, 
 		}
 	}
 	for _, input := range inv.Inputs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if input.ArtifactID != "" {
 			if len(fetch) == 0 {
 				return fmt.Errorf("no file transfer available for input %s", input.Path)
@@ -61,7 +70,7 @@ func writeInputFile(workspace string, input domain.RunnerInputFile) error {
 }
 
 func (d *Daemon) prepareTaskInvocation(ctx context.Context, workspace string, task domain.RunnerTask) error {
-	return prepareInvocationWorkspace(workspace, task.Invocation, func(input domain.RunnerInputFile) error {
+	return prepareInvocationWorkspace(ctx, workspace, task.Invocation, func(input domain.RunnerInputFile) error {
 		return retryTaskTransfer(ctx, func() error {
 			if input.Restore {
 				_, err := runtime.RestoreMissingWorkspaceArtifact(workspace, input.Path, input.SHA256, func() (io.ReadCloser, error) {
@@ -79,17 +88,18 @@ func (d *Daemon) prepareTaskInvocation(ctx context.Context, workspace string, ta
 	})
 }
 
-var invocationWorkspaceLocks sync.Map // cleaned absolute workspace -> *sync.Mutex
+var invocationWorkspaceLocks sync.Map // cleaned absolute workspace -> *workspaceGate
 
-func lockInvocationWorkspace(workspace string) func() {
+func lockInvocationWorkspace(ctx context.Context, workspace string) (func(), error) {
 	key := filepath.Clean(workspace)
 	if abs, err := filepath.Abs(key); err == nil {
 		key = abs
 	}
-	value, _ := invocationWorkspaceLocks.LoadOrStore(key, &sync.Mutex{})
-	mu := value.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+	if value, ok := invocationWorkspaceLocks.Load(key); ok {
+		return value.(*workspaceGate).acquire(ctx, true)
+	}
+	value, _ := invocationWorkspaceLocks.LoadOrStore(key, newWorkspaceGate())
+	return value.(*workspaceGate).acquire(ctx, true)
 }
 
 // collectTaskOutputs reports the requested output files, the

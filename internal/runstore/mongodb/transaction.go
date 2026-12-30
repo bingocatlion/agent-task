@@ -84,6 +84,9 @@ func commit(ctx context.Context, session *mongo.Session) error {
 		}
 		err := session.CommitTransaction(ctx)
 		if !mongoErrorLabel(err, "UnknownTransactionCommitResult") {
+			if timing != nil && err == nil {
+				timing.phases[dispatchRetryCommit] += time.Since(started)
+			}
 			return err
 		}
 		if err := waitForRetry(ctx, &backoff); err != nil {

@@ -73,6 +73,7 @@ type dispatchReservations struct {
 }
 
 func readDispatchReservations(ctx context.Context, commands *mongo.Collection, entry dispatchCommand) (dispatchReservations, error) {
+	defer startDispatchPhase(ctx).end(dispatchRetryReservation)
 	var result dispatchReservations
 	key := idFilter(entry.ID)
 	if entry.RunID == "" {
@@ -248,7 +249,10 @@ func (r *RunsRepo) prepareFixedDispatch(ctx context.Context, request *fixedDispa
 	}
 	bucket := settings.bucket(run.ExecutionContext.ExecutionRunnerID)
 	if bucketLocked == nil || !*bucketLocked {
-		if err := r.lockAdmissionBucket(ctx, bucket); err != nil {
+		phase := startDispatchPhase(ctx)
+		err := r.lockAdmissionBucket(ctx, bucket)
+		phase.end(dispatchRetryBucket)
+		if err != nil {
 			return dispatchAdmission{}, dispatchOperationError(ctx, dispatchRetryBucket, err)
 		}
 		if bucketLocked != nil {
@@ -304,7 +308,7 @@ func (r *RunsRepo) applyDispatch(ctx context.Context, entry dispatchCommand,
 	})
 }
 
-func dispatchTransaction[T any](ctx context.Context, client *mongo.Client, apply func(context.Context) (T, error)) (T, error) {
+func dispatchTransaction[T any](ctx context.Context, client *mongo.Client, apply func(context.Context) (T, error)) (result T, err error) {
 	observe := runstore.DispatchTimingObserver(ctx)
 	var attemptStarted time.Time
 	var retry time.Duration
@@ -322,6 +326,9 @@ func dispatchTransaction[T any](ctx context.Context, client *mongo.Client, apply
 			}
 			if details != nil {
 				details.publish(observe)
+				if err == nil {
+					details.publishPhases(observe)
+				}
 			}
 		}()
 	}
@@ -383,7 +390,10 @@ func (r *RunsRepo) applyDispatchWithReservations(ctx context.Context, commands *
 	if reservations.runIDReserved {
 		return dispatchResult{}, runstore.ErrRunIDAlreadyDispatched
 	}
-	if _, err := commands.InsertOne(ctx, entry); err != nil {
+	phase := startDispatchPhase(ctx)
+	_, err = commands.InsertOne(ctx, entry)
+	phase.end(dispatchRetryInsert)
+	if err != nil {
 		if mongo.IsDuplicateKeyError(err) {
 			err = errWriteRace
 		}
@@ -396,7 +406,10 @@ func (r *RunsRepo) applyDispatchWithReservations(ctx context.Context, commands *
 			return dispatchResult{}, err
 		}
 	}
-	if _, err := r.db.Collection(dispatchKeys).InsertOne(ctx, entry); err != nil {
+	phase = startDispatchPhase(ctx)
+	_, err = r.db.Collection(dispatchKeys).InsertOne(ctx, entry)
+	phase.end(dispatchRetryInsert)
+	if err != nil {
 		return dispatchResult{}, dispatchOperationError(ctx, dispatchRetryInsert, err)
 	}
 	return dispatchResult{command: entry, run: run, created: create != nil}, nil

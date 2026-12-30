@@ -106,6 +106,7 @@ func (s *dispatchAdmissionSnapshot) recordInsert(state string) {
 }
 
 func (r *RunsRepo) readDispatchAdmission(ctx context.Context, bucket string, limit int, autoProjects []string) (dispatchAdmissionSnapshot, error) {
+	defer startDispatchPhase(ctx).end(dispatchRetryAdmission)
 	snapshot := dispatchAdmissionSnapshot{bucket: bucket, limit: limit, autoProjects: autoProjects}
 	snapshots := r.db.Collection(runSnapshots)
 	queue := admissionFilter(bucket, "queued")
@@ -235,13 +236,17 @@ func (r *RunsRepo) insertRun(ctx context.Context, run domain.Run, bucket string)
 	if err != nil {
 		return err
 	}
-	if _, err := r.db.Collection(runSnapshots).InsertOne(ctx, snapshot); err != nil {
+	phase := startDispatchPhase(ctx)
+	_, err = r.db.Collection(runSnapshots).InsertOne(ctx, snapshot)
+	phase.end(dispatchRetryInsert)
+	if err != nil {
 		return fmt.Errorf("insert initial MongoDB run: %w", err)
 	}
 	entries, err := encodeInitialRunEntries(run)
 	if err != nil {
 		return err
 	}
+	defer startDispatchPhase(ctx).end(dispatchRetryInsert)
 	return insertEntries(ctx, r.db.Collection(runEntries), entries)
 }
 

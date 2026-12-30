@@ -110,6 +110,18 @@ func TestMongoFixedDispatchRetryTimingAttributesRunnerWriteConflict(t *testing.T
 		if spans["mongo_write_conflict_bucket"] > 0 || spans["mongo_retry_runner"] > 0 {
 			t.Fatalf("Runner write conflict was misattributed: %v", spans)
 		}
+		var phases time.Duration
+		for _, stage := range []string{"reservation", "bucket", "project", "runner", "admission", "insert", "commit"} {
+			elapsed := spans["mongo_phase_"+stage]
+			if detailed != (elapsed > 0) {
+				t.Fatalf("phase %q presented incorrectly for detailed=%t: %v", stage, detailed, spans)
+			}
+			phases += elapsed
+		}
+		if phases > outcome.txn-outcome.retry {
+			t.Fatalf("phase durations overlap or include abandoned work: phases=%s txn=%s retry=%s",
+				phases, outcome.txn, outcome.retry)
+		}
 	}
 	requireCount(t, f.ctx, f.runs.db.Collection(dispatchCommands), bson.D{}, 2)
 }
@@ -122,16 +134,23 @@ func TestMongoDispatchRetryDetailSeparatesNativeConflictFromOtherRetries(t *test
 		t.Fatal("diagnostics changed the returned error")
 	}
 	timing.identifyConflict(first)
+	timing.phases[dispatchRetryRunner] = 2 * time.Millisecond
 	timing.recordAbandonedAttempt(3 * time.Millisecond)
 	timing.identifyConflict(errWriteRace)
 	timing.recordAbandonedAttempt(2 * time.Millisecond)
 	dispatchOperationError(ctx, dispatchRetryInsert, errWriteRace)
 	timing.identifyConflict(errWriteRace)
 	timing.recordAbandonedAttempt(4 * time.Millisecond)
+	timing.phases[dispatchRetryCommit] = time.Millisecond
 	spans := make(map[string]time.Duration)
 	timing.publish(func(stage string, elapsed time.Duration) { spans[stage] = elapsed })
 	if len(spans) != 3 || spans["mongo_write_conflict_commit"] != 3*time.Millisecond ||
 		spans["mongo_retry_other"] != 2*time.Millisecond || spans["mongo_retry_insert"] != 4*time.Millisecond {
 		t.Fatalf("wrong retry attribution: %v", spans)
+	}
+	clear(spans)
+	timing.publishPhases(func(stage string, elapsed time.Duration) { spans[stage] = elapsed })
+	if len(spans) != 1 || spans["mongo_phase_commit"] != time.Millisecond {
+		t.Fatalf("phase attribution included the abandoned Runner operation: %v", spans)
 	}
 }

@@ -43,7 +43,26 @@ type dispatchRetryTimings struct {
 	conflict    bool
 	retries     [len(dispatchRetryNames)]time.Duration
 	conflicts   [len(dispatchRetryNames)]time.Duration
+	phases      [len(dispatchRetryNames)]time.Duration
 	commitRetry time.Duration
+}
+
+type dispatchPhase struct {
+	timing  *dispatchRetryTimings
+	started time.Time
+}
+
+func startDispatchPhase(ctx context.Context) dispatchPhase {
+	if timing := dispatchRetryTiming(ctx); timing != nil {
+		return dispatchPhase{timing: timing, started: time.Now()}
+	}
+	return dispatchPhase{}
+}
+
+func (phase dispatchPhase) end(op dispatchRetryOperation) {
+	if phase.timing != nil {
+		phase.timing.phases[op] += time.Since(phase.started)
+	}
 }
 
 func dispatchRetryTiming(ctx context.Context) *dispatchRetryTimings {
@@ -72,6 +91,18 @@ func (t *dispatchRetryTimings) recordAbandonedAttempt(elapsed time.Duration) {
 		t.retries[t.failedOp] += elapsed
 	}
 	t.failedOp, t.conflict = dispatchRetryOther, false
+	// Abandoned work is already represented in the retry timings.
+	clear(t.phases[:])
+}
+
+// Only publish phases from the successful transaction attempt. A phase is
+// the serial wall time for its database calls, including driver overhead.
+func (t *dispatchRetryTimings) publishPhases(observe func(string, time.Duration)) {
+	for i, elapsed := range t.phases {
+		if elapsed > 0 {
+			observe("mongo_phase_"+dispatchRetryNames[i], elapsed)
+		}
+	}
 }
 
 func (t *dispatchRetryTimings) publish(observe func(string, time.Duration)) {

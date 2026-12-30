@@ -176,14 +176,17 @@ test('records optional Mongo dispatch stages without changing the service gate',
     'execution_dispatch_engine_finalize;dur=0.900, execution_dispatch_mongo_admission_wait;dur=2.100, ' +
     'execution_dispatch_mongo_transaction;dur=78.200, execution_dispatch_mongo_retry;dur=64.200, ' +
     'execution_dispatch_mongo_write_conflict_runner;dur=52.200, execution_dispatch_mongo_retry_insert;dur=12.000, ' +
-    'execution_dispatch_mongo_commit_result_retry;dur=0.500, execution_dispatch_mongo_retry_unlisted;dur=5000';
+    'execution_dispatch_mongo_commit_result_retry;dur=0.500, execution_dispatch_mongo_retry_unlisted;dur=5000, ' +
+    'execution_dispatch_mongo_phase_runner;dur=9.000, execution_dispatch_mongo_phase_commit;dur=2.403, ' +
+    'execution_dispatch_mongo_phase_unlisted;dur=1000';
   assert.equal(readExecutionTiming(header), 98.999);
   assert.deepEqual(readNativeDispatchTiming(header), {
     stages: { execution_dispatch_prepare: 5.115, execution_dispatch_engine: 81.3, execution_dispatch_engine_prepare: 2.2,
       execution_dispatch_engine_finalize: 0.9, execution_dispatch_mongo_admission_wait: 2.1,
       execution_dispatch_mongo_transaction: 78.2, execution_dispatch_mongo_retry: 64.2,
       execution_dispatch_mongo_write_conflict_runner: 52.2, execution_dispatch_mongo_retry_insert: 12,
-      execution_dispatch_mongo_commit_result_retry: 0.5 },
+      execution_dispatch_mongo_commit_result_retry: 0.5, execution_dispatch_mongo_phase_runner: 9,
+      execution_dispatch_mongo_phase_commit: 2.403 },
     invalid: [],
   });
   assert.deepEqual(readNativeDispatchTiming('execution_dispatch_prepare;dur=2.000, execution_dispatch_mongo_retry;dur=undefined'), {

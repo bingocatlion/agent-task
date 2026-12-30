@@ -41,6 +41,7 @@ func (settings FixedTargetSettings) bucket(runnerID string) string {
 }
 
 func (r *RunsRepo) lockDispatchProject(ctx context.Context, projectID string, userID int64) (domain.Project, error) {
+	defer startDispatchPhase(ctx).end(dispatchRetryProject)
 	runners := RunnersRepo{db: r.db}
 	project, err := runners.lockWritableRunnerProject(ctx, projectID, userID)
 	if errors.Is(err, runnerstore.ErrProjectDenied) {
@@ -87,7 +88,9 @@ func (r *RunsRepo) fixedTargetAdmission(ctx context.Context, run domain.Run, set
 	}
 	fields := bson.D{{Key: "admission_checked_at", Value: "$$NOW"}, {Key: "admission_fence", Value: bson.NewObjectID()}}
 	opts := options.FindOneAndUpdate().SetReturnDocument(options.After)
+	phase := startDispatchPhase(ctx)
 	err = r.db.Collection(runnerRegistryEntries).FindOneAndUpdate(ctx, filter, mongo.Pipeline{setFields(fields)}, opts).Decode(&doc)
+	phase.end(dispatchRetryRunner)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return zero, runstore.ErrRunTargetDenied
 	}

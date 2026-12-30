@@ -203,7 +203,9 @@ func (r *RunsRepo) fenceNewDispatchWorkflow(ctx context.Context, run domain.Run,
 		return nil
 	}
 	workflows := WorkflowsRepo{db: r.db}
+	phase := startDispatchPhase(ctx)
 	current, found, err := workflows.workflowForReference(ctx, proposed.ID, key.project)
+	phase.end(dispatchRetryWorkflow)
 	if problem, ok := apperr.As(err); ok && (problem.Kind == apperr.NotFound || problem.Kind == apperr.Conflict) {
 		return runstore.ErrRunDispatchConflict
 	}

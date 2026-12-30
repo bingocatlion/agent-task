@@ -1497,6 +1497,8 @@ ScyllaDB 的角色列表、规则删除、附件目录及个人 Git HTTPS 凭据
 
 `08453c85` 在真实 macOS Seatbelt 通过 9 项测试，在 Linux Bubblewrap 通过 4 项，核对会话路径、仓库缓存、宿主写入和取消。与此前专项去重后，多覆盖 3 条源码未变的语句。该结果用于判断后续补测范围。 [原生沙箱诊断回执](mantis-native-runtime-sandbox-52661856311-receipt.json) [双平台 CI](https://github.com/bingocatlion/agent-task/actions/runs/52661856311)
 
+`c7151d9f` 在查询企业信息后重新核对项目权限与配置版本。SQLite HTTP 专项通过 9 个测试事件，MongoDB 真库的目录事务通过。轮换凭据前后的三个异常场景在前一版本复现。验证使用受控渠道响应。 [通知企业信息回执](mantis-notification-tenant-metadata-52666155264-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52666155264/job/162986136774)
+
 `32307f28` 的完整 MySQL 8.4.13 适配器复验通过。核对 48 项既有合同、21 项应用仓储、21 项应用 HTTP 和 4 项引擎测试。已独立重算 12 份覆盖配置并确认两套隔离夹具已清理与主机设置已恢复。 [MySQL 适配器回执](mantis-mysql-adapter-52568446851-receipt.json)
 
 共享计划在工作区准备之后、脚本或命令执行之前复核选定执行库的授权。原生 Linux 沙箱与双 SQLite 专项通过，核对合法脚本执行、共享授权撤销后停止、目录故障后停止，旧实现已复现撤权后执行。两批专项与 `4386c6ed` 对照新增命中 4 条未改动语句。正式整仓上次结果为 84.6183%。 [共享计划执行回执](mantis-shared-schedule-script-52549635833-receipt.json)

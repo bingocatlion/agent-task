@@ -1,0 +1,24 @@
+{
+  "run": 52666155264,
+  "job": 162986136774,
+  "source_commit": "c7151d9f698f8a0abc9ae37969f89c72233e61c4",
+  "predecessor_commit": "e80552f4f05c2c510f2d2c862869ed1e9ff7c4fb",
+  "wrapper_commit": "99f4fcfb78ee37b3ee4cb8afbbbc1b5029f103c5",
+  "artifact": 18204643960,
+  "artifact_digest": "sha256:65cb9166870f744fc3d79b82ecd0bee76ba0082680bd303d7a47df3f3e53f150",
+  "sqlite_pass_events": 9,
+  "mongodb_pass_events": 1,
+  "predecessor_reproductions": [
+    "TestDingTalkTenantMetadataRechecksCurrentConfigurationAndMembership/membership_changed_during_verification",
+    "TestDingTalkTenantMetadataRechecksCurrentConfigurationAndMembership/rotated_before_write",
+    "TestDingTalkTenantMetadataRechecksCurrentConfigurationAndMembership/rotated_during_verification"
+  ],
+  "mongodb_fixture_cleaned": true,
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52666155264/job/162986136774",
+  "evidence_scope": "真实 SQLite、MongoDB 仓储与受控渠道返回。",
+  "verification_cases": [
+    "企业信息查询期间撤销项目写权限，拒绝返回渠道数据。",
+    "在渠道调用期间或数据库写入前轮换凭据时，拒绝旧企业名称写回。",
+    "当前配置正常刷新企业名称，MongoDB 事务拒绝旧版本。"
+  ]
+}

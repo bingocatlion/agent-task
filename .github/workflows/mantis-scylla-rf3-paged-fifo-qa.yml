@@ -1,0 +1,48 @@
+name: ScyllaDB paged FIFO three-node experiment
+on:
+  push:
+    branches: [codex/mantis-scylla-rf3-paged-fifo-qa]
+permissions:
+  contents: read
+jobs:
+  rf3-fifo-page:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_COMMIT: 87caf3b754388c1a7f69c1b39d5ba98b8f8a414d
+      SOURCE_TREE: 96bf4c25e7e65b8b44a3204666d0c0bff766994f
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded Execution assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify queue semantics and measure CQL turns on three live members
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOVERSION)" = go1.26.12
+          evidence="$RUNNER_TEMP/scylla-fifo-page"
+          bash e2e/mantis/execution-scylladb-fifo-page-experiment.sh "$evidence"
+          grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
+          grep -Fx "tree=$SOURCE_TREE" "$evidence/provenance.txt"
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-scylla-rf3-paged-fifo-receipt
+          path: ${{ runner.temp }}/scylla-fifo-page/
+          if-no-files-found: error

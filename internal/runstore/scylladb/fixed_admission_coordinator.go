@@ -115,8 +115,10 @@ func (c *FixedAdmissionCoordinator) SubmitPreparedDispatch(ctx context.Context, 
 	if !projectMatches {
 		return domain.Run{}, false, ErrDispatchProjectChanged
 	}
-	run, created, err := c.runs.createFixedAdmissionRun(ctx, proposed, dispatch, miss)
+	commandCtx, commandTimings := withFixedAdmissionStorageTiming(ctx, fixedAdmissionCommandTiming)
+	run, created, err := c.runs.createFixedAdmissionRun(commandCtx, proposed, dispatch, miss)
 	mark("command")
+	commandTimings.report(ctx)
 	if errors.Is(err, ErrRunFamilyOwnsExecution) {
 		stored, replayErr := c.runs.replayFamilyDispatch(ctx, dispatch, proposed.ExecutionContext.ExecutionRunnerID)
 		return stored, false, replayErr
@@ -129,9 +131,15 @@ func (c *FixedAdmissionCoordinator) SubmitPreparedDispatch(ctx context.Context, 
 	if err != nil {
 		return run, created, err
 	}
-	defer mark("attach")
+	var attachTimings *fixedAdmissionStorageTimings
+	defer func() {
+		mark("attach")
+		attachTimings.report(ctx)
+	}()
 	if ticket.State == FixedAdmissionQueued {
-		run, err = c.attachFixedTicket(ctx, ticket)
+		var attachCtx context.Context
+		attachCtx, attachTimings = withFixedAdmissionStorageTiming(ctx, fixedAdmissionAttachTiming)
+		run, err = c.attachFixedTicket(attachCtx, ticket)
 		return run, created, err
 	}
 	// A same-key submit can resume an earlier reservation acknowledgement.

@@ -123,27 +123,87 @@ func (f coordinatorFixture) state(t *testing.T, runID, state, status string) {
 
 func TestScyllaExecutionFixedAdmissionSubmitTiming(t *testing.T) {
 	f := testFixedAdmissionCoordinator(t)
-	proposed, dispatch := coordinatorRun("coordinator-timing", f.actor)
+	for _, name := range []string{"summary", "detailed"} {
+		t.Run(name, func(t *testing.T) {
+			proposed, dispatch := coordinatorRun("coordinator-timing-"+name, f.actor)
+			_, miss, err := f.first.CheckFixedDispatchReplay(f.ctx, dispatch)
+			if !errors.Is(err, runstore.ErrRunDispatchNotFound) || miss == nil {
+				t.Fatalf("fresh ordinary dispatch did not obtain a replay miss: %v", err)
+			}
+			var stages []string
+			elapsedByStage := make(map[string]time.Duration)
+			ctx := WithFixedAdmissionSubmitTiming(f.ctx, func(stage string, elapsed time.Duration) {
+				if elapsed < 0 {
+					t.Fatalf("negative duration for %s: %s", stage, elapsed)
+				}
+				if strings.HasPrefix(stage, "target_opening_") || strings.HasPrefix(stage, "target_closing_") {
+					return
+				}
+				stages = append(stages, stage)
+				elapsedByStage[stage] = elapsed
+			})
+			want := []string{"target", "target_opening", "target_project_accounts", "target_closing", "command"}
+			commandStages := []string{"command_index_candidate", "command_index_bucket", "command_insert_cas"}
+			attachStages := []string{"attach_command_read", "attach_command_cas", "attach_index_prune"}
+			if name == "detailed" {
+				ctx = WithFixedAdmissionSubmitDetails(ctx)
+				want = append(want, commandStages...)
+				want = append(want, "enqueue_wait", "enqueue_batch", "enqueue_head", "enqueue_cas")
+			}
+			want = append(want, "enqueue", "attach")
+			if name == "detailed" {
+				want = append(want, attachStages...)
+			}
+			run, created, err := f.first.SubmitPreparedDispatch(ctx, proposed, dispatch, nil, miss)
+			if err != nil || !created || run.Status != "queued" {
+				t.Fatalf("timed submit: created=%t status=%q err=%v", created, run.Status, err)
+			}
+			if !slices.Equal(stages, want) {
+				t.Fatalf("submit stages = %v, want %v", stages, want)
+			}
+			if name == "detailed" {
+				for parent, details := range map[string][]string{"command": commandStages, "attach": attachStages} {
+					var measured time.Duration
+					for _, stage := range details {
+						if elapsedByStage[stage] <= 0 {
+							t.Fatalf("stage %s was not measured", stage)
+						}
+						measured += elapsedByStage[stage]
+					}
+					if measured > elapsedByStage[parent] {
+						t.Fatalf("%s details %v exceeded the total %v", parent, measured, elapsedByStage[parent])
+					}
+				}
+			}
+			f.ticket(t, run, FixedAdmissionQueued)
+		})
+	}
+}
+
+func TestFixedAdmissionStorageTimingAggregatesParallelIndexAttempts(t *testing.T) {
 	var stages []string
-	ctx := WithFixedAdmissionSubmitTiming(f.ctx, func(stage string, elapsed time.Duration) {
-		if elapsed < 0 {
-			t.Fatalf("negative duration for %s: %s", stage, elapsed)
-		}
-		if strings.HasPrefix(stage, "target_opening_") || strings.HasPrefix(stage, "target_closing_") {
-			return
-		}
+	var elapsed []time.Duration
+	ctx := WithFixedAdmissionSubmitTiming(t.Context(), func(stage string, duration time.Duration) {
 		stages = append(stages, stage)
+		elapsed = append(elapsed, duration)
 	})
-	run, created, err := f.first.Submit(WithFixedAdmissionSubmitDetails(ctx), proposed, dispatch)
-	if err != nil || !created || run.Status != "queued" {
-		t.Fatalf("timed submit: created=%t status=%q err=%v", created, run.Status, err)
+	if quiet, timing := withFixedAdmissionStorageTiming(ctx, fixedAdmissionCommandTiming); quiet != ctx || timing != nil {
+		t.Fatal("summary observer enabled storage details")
 	}
-	want := []string{"target", "target_opening", "target_project_accounts", "target_closing", "command",
-		"enqueue_wait", "enqueue_batch", "enqueue_head", "enqueue_cas", "enqueue", "attach"}
-	if !slices.Equal(stages, want) {
-		t.Fatalf("submit stages = %v, want %v", stages, want)
+	ctx, measured := withFixedAdmissionStorageTiming(WithFixedAdmissionSubmitDetails(ctx), fixedAdmissionCommandTiming)
+	measured.recordRunIndex([]fixedAdmissionStorageTimings{
+		{fixedStorageIndexCandidate: 4 * time.Millisecond, fixedStorageIndexBucket: 1 * time.Millisecond},
+		{fixedStorageIndexCandidate: 2 * time.Millisecond, fixedStorageIndexBucket: 5 * time.Millisecond},
+	})
+	measured.recordRunIndex([]fixedAdmissionStorageTimings{
+		{fixedStorageIndexCandidate: 3 * time.Millisecond, fixedStorageIndexBucket: 1 * time.Millisecond},
+		{fixedStorageIndexCandidate: 1 * time.Millisecond, fixedStorageIndexBucket: 2 * time.Millisecond},
+	})
+	measured.report(ctx)
+	if !slices.Equal(stages, []string{"command_index_candidate", "command_index_bucket"}) ||
+		!slices.Equal(elapsed, []time.Duration{5 * time.Millisecond, 6 * time.Millisecond}) {
+		t.Fatalf("expected one pair of durations per attempt, aggregated by stage, got %v %v", stages, elapsed)
 	}
-	f.ticket(t, run, FixedAdmissionQueued)
 }
 
 func TestScyllaExecutionFixedAdmissionCoordinatorFIFOAndPendingRecovery(t *testing.T) {

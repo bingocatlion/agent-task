@@ -75,20 +75,37 @@ func (r *RunsRepo) stageRunIndex(ctx context.Context, command runCommand) error 
 	}
 	month := runIndexMonth(created)
 	group, writes := errgroup.WithContext(ctx)
-	for _, partition := range partitions {
+	timing := fixedAdmissionStorageTiming(ctx, fixedAdmissionCommandTiming)
+	var lanes []fixedAdmissionStorageTimings
+	if timing != nil {
+		lanes = make([]fixedAdmissionStorageTimings, len(partitions))
+	}
+	for i, partition := range partitions {
 		group.Go(func() error {
-			if err := r.query(writes, "INSERT INTO "+r.index+" (scope,shard,month,created_at_ns,command_id) VALUES (?,?,?,?,?)",
-				partition.scope, partition.shard, month, created, command.address).Consistency(gocql.LocalQuorum).Idempotent(true).Exec(); err != nil {
+			var lane *fixedAdmissionStorageTimings
+			if lanes != nil {
+				lane = &lanes[i]
+			}
+			started := lane.start()
+			err := r.query(writes, "INSERT INTO "+r.index+" (scope,shard,month,created_at_ns,command_id) VALUES (?,?,?,?,?)",
+				partition.scope, partition.shard, month, created, command.address).Consistency(gocql.LocalQuorum).Idempotent(true).Exec()
+			lane.record(fixedStorageIndexCandidate, started)
+			if err != nil {
 				return catalogFailure(writes, "could not stage ScyllaDB run index candidate")
 			}
-			if err := r.query(writes, "INSERT INTO "+r.indexBuckets+" (scope,shard,month) VALUES (?,?,?)",
-				partition.scope, partition.shard, month).Consistency(gocql.LocalQuorum).Idempotent(true).Exec(); err != nil {
+			started = lane.start()
+			err = r.query(writes, "INSERT INTO "+r.indexBuckets+" (scope,shard,month) VALUES (?,?,?)",
+				partition.scope, partition.shard, month).Consistency(gocql.LocalQuorum).Idempotent(true).Exec()
+			lane.record(fixedStorageIndexBucket, started)
+			if err != nil {
 				return catalogFailure(writes, "could not stage ScyllaDB run index bucket")
 			}
 			return nil
 		})
 	}
-	return group.Wait()
+	err = group.Wait()
+	timing.recordRunIndex(lanes)
+	return err
 }
 
 type runIndexPartition struct {

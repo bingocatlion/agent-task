@@ -156,6 +156,20 @@ test('reads optional Scylla enqueue wait, write and confirmation stages', () => 
   });
 });
 
+test('reads only allowlisted Scylla command and attach stage durations', () => {
+  assert.deepEqual(readNativeDispatchTiming('execution_dispatch_command;dur=21.450, ' +
+    'execution_dispatch_command_index_candidate;dur=5.200, execution_dispatch_command_index_bucket;dur=3.100, ' +
+    'execution_dispatch_command_insert_cas;dur=12.800, execution_dispatch_attach;dur=18.500, ' +
+    'execution_dispatch_attach_command_read;dur=5.100, execution_dispatch_attach_command_cas;dur=11.200, ' +
+    'execution_dispatch_attach_index_prune;dur=1.800, execution_dispatch_attach_internal_fixture;dur=20'), {
+    stages: { execution_dispatch_command: 21.45, execution_dispatch_command_index_candidate: 5.2,
+      execution_dispatch_command_index_bucket: 3.1, execution_dispatch_command_insert_cas: 12.8,
+      execution_dispatch_attach: 18.5, execution_dispatch_attach_command_read: 5.1,
+      execution_dispatch_attach_command_cas: 11.2, execution_dispatch_attach_index_prune: 1.8 },
+    invalid: [],
+  });
+});
+
 test('requests detailed timing only for a dispatch POST', async t => {
   const headers = [];
   t.mock.method(globalThis, 'fetch', async (_url, options) => {

@@ -2,7 +2,7 @@
 
 本轮以一台 Windows 主机上的 Docker Desktop Linux 引擎作为正式验收环境。MongoDB 和 ScyllaDB 各运行三个独立数据库容器，共用同一台宿主机。报告记录 Docker 主机身份、容器 ID、数据库成员身份和副本集或机架。三个容器的独立故障验证范围包括进程退出、选主和多数派失效。此前物理三机回执继续作为对应提交及环境的历史记录。
 
-**当前验收进度。** OpenSpec 4.3 仍开放。最新 ScyllaDB Windows 诊断的服务端 p95/p99 为 322.747/326.214 ms。门槛为 150/200 ms。MongoDB 最近正式四轮的首个候选轮 p95 为 103.838 ms，门槛为 100 ms。`aac48d25` 的 Platform 105 项和 Go 语句覆盖率 84.8294% 已通过。
+**当前验收进度。** OpenSpec 4.3 仍开放。最新 ScyllaDB Windows 诊断的服务端 p95/p99 为 322.747/326.214 ms。门槛为 150/200 ms。MongoDB 最新正式四轮的两组候选新派发 p95 为 127.940 和 108.270 ms，门槛为 100 ms。`83755feb` 的整仓 Platform 105 项和 Go 语句覆盖率 84.8334% 已通过。
 
 ## 发布候选与试验环境
 
@@ -472,4 +472,10 @@ Windows ScyllaDB 用 `084464db` 在认证 TLS RF3 上对照 v25 和 v43。两组
 `aac48d25` 的 Platform 同提交重试后，105 项全部通过。已按重试作业上传的原始覆盖率制品复算，147,308 / 173,652 条 Go 语句覆盖，比例 84.8294%。 [重试回执](mantis-aac48d25-platform-52986533684-attempt2-receipt.json) · [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52986533684)
 
 
-`83755feb` 将 MongoDB Runner 心跳缩短为读取运行配置后的一次多数派条件更新。43 项真库检查通过。并发改动运行偏好时会重新读取，撤销的 Runner 仍无法更新。旧时序回归仍保留。当心跳在派发事务读取快照后写入，派发仍可重试并保留原任务。Windows 三容器已核验认证 TLS、三名健康数据成员和多数派日志，四轮容量和故障恢复仍在执行。 [MongoDB 真库回执](mantis-83755feb-mongodb-heartbeat-majority-update-regression.json) [Linux 制品](mantis-83755feb-linux-amd64-build-receipt.json)
+`83755feb` 将 MongoDB Runner 心跳缩短为读取运行配置后的一次多数派条件更新。43 项真库检查通过。并发改动运行偏好时会重新读取，撤销的 Runner 仍无法更新。旧时序回归仍保留。当心跳在派发事务读取快照后写入，派发仍可重试并保留原任务。Windows 三容器已核验认证 TLS、三名健康数据成员和多数派日志。 [MongoDB 真库回执](mantis-83755feb-mongodb-heartbeat-majority-update-regression.json) [Linux 制品](mantis-83755feb-linux-amd64-build-receipt.json)
+
+Windows MongoDB 同一 `83755feb` 制品完成正式 A/B/B/A 四轮，每轮 100 项、并发 20。候选两轮新建派发服务端 p95/p99 分别为 127.940/128.346 和 108.270/112.475 ms，重放 p95 为 28.916 和 30.666 ms。两个新建轮次均超过 100 ms。首个候选轮的 22 项超限请求都经历了重试，其中 12 项记录 Runner 写围栏冲突、10 项记录分桶冲突。第二个候选轮有 39 项超限，其中 22 项无重试。两轮事务 p95 分别为 56.398 和 66.305 ms，准入等待 p95 分别为 42.917 和 9.942 ms。首轮冲突的竞争写入来源仍需核实。
+
+原 Runner 结算 400 项正式任务和 24 项预热。单成员下线后完成选主，失去多数派时拒写，恢复后保留原 400 项并结算 1 项恢复探针。原 Runner 正常退出且凭证撤销。原始清理回执确认移除本次 4 个容器、4 个卷和 1 个网络。已按 SHA-256 核验后移除两个暂存制品，共 115,421,959 字节。4.3 容量验收继续开放。 [MongoDB 正式四轮与恢复](mantis-83755feb-windows-mongodb-rf3-preverification.json)
+
+同一 `83755feb` 的 Platform CI 首轮 105 项全部通过。已按上传日志核对制品编号和 SHA-256，逐块及逐文件复算 Go 语句覆盖率为 84.8334%（147,326 / 173,665）。 [整仓回执](mantis-83755feb-platform-52998650047-attempt1-receipt.json) [Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/52998650047)

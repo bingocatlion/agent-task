@@ -1,0 +1,15 @@
+{
+  "artifact": 18347305094,
+  "artifact_digest": "sha256:6d3007209a5d44a824fd0a92cb7551bb08e212950b036ca129ac3827a08e7521",
+  "coverage_job": 164120263210,
+  "coverage_percent": 84.8334,
+  "covered_statements": 147326,
+  "full_platform_gate_passed": true,
+  "go_statement_coverage_gate_passed": true,
+  "platform_conclusion": "success",
+  "platform_jobs_passed": 105,
+  "run": 52998650047,
+  "run_attempt": 1,
+  "source_commit": "83755feb96a3fe56d271044f887d3fa3eba6dc5f",
+  "total_statements": 173665
+}

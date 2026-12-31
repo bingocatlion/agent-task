@@ -1,0 +1,136 @@
+{
+  "source_commit": "83755feb96a3fe56d271044f887d3fa3eba6dc5f",
+  "verified_package": {
+    "source_commit": "83755feb96a3fe56d271044f887d3fa3eba6dc5f",
+    "source_tree": "1dd2fd81f2d5995285c5f627ce61f616486a875e",
+    "linux_amd64_archive_sha256": "d0007d16de1713e0875ffbc4bde793597c36d43d988113a37ab1e5ce4824d595",
+    "execution_sha256": "f96e39d5fbefeed8ecff7c02abb9100488d636fed5529bafb35fd5e0bc7dd450",
+    "runner_sha256": "8bd4d62d3c9b166d8b1075e28848af5ba3b88a501ac8dab69e3a0a95fd228ed9",
+    "workflow_run": 52997312835,
+    "artifact": 18343582019,
+    "artifact_digest": "sha256:7ebb57823ec93b870c0af5a6b5b3106ceb5614086c6edfaeac51eccb010651f2",
+    "binary_headers_and_build_metadata_verified": true,
+    "formal_capacity_evidence": false
+  },
+  "scope": "mongodb_windows_rf3_four_rounds_and_recovery",
+  "mongodb_candidate_capacity_passed": false,
+  "measured_settlements": 400,
+  "warmup_settlements": 24,
+  "recovered_settlements": 401,
+  "comparison_rounds": [
+    {
+      "round": 1,
+      "variant": "A",
+      "create": {
+        "service_p95_ms": 324.762,
+        "passed": false,
+        "service_p99_ms": 346.973
+      },
+      "replay": {
+        "service_p95_ms": 42.793,
+        "passed": true,
+        "service_p99_ms": 43.39
+      },
+      "capacity_sha256": "6deb591f06ca5b87d35e20cc2cbb678f5e82de1759f5adafd2c9e644c59a600a",
+      "settlement_sha256": "cde784efafac3671089236517187edce6076ad50ebf3adca418a7940f11e4074"
+    },
+    {
+      "round": 2,
+      "variant": "B",
+      "create": {
+        "service_p95_ms": 127.94,
+        "passed": false,
+        "service_p99_ms": 128.346
+      },
+      "replay": {
+        "service_p95_ms": 28.916,
+        "passed": true,
+        "service_p99_ms": 29.693
+      },
+      "capacity_sha256": "f395812abf82760f21141d7d6f141aa943b35f60b798c80b2e3e5613c819dc1b",
+      "settlement_sha256": "61867d7d94d07f857f0d95a2294940df68d5014e4595777da084ce80e204db3b"
+    },
+    {
+      "round": 3,
+      "variant": "B",
+      "create": {
+        "service_p95_ms": 108.27,
+        "passed": false,
+        "service_p99_ms": 112.475
+      },
+      "replay": {
+        "service_p95_ms": 30.666,
+        "passed": true,
+        "service_p99_ms": 32.402
+      },
+      "capacity_sha256": "f11c4b1ca1f236229fcf3412213946638af514c36ec60bc221fbed6bd7a3dc30",
+      "settlement_sha256": "3768e4caea0f936d4a17a842d75d0e32b3827ad9c129c3a8e2baec5e7a6fee7a"
+    },
+    {
+      "round": 4,
+      "variant": "A",
+      "create": {
+        "service_p95_ms": 323.937,
+        "passed": false,
+        "service_p99_ms": 352.952
+      },
+      "replay": {
+        "service_p95_ms": 37.777,
+        "passed": true,
+        "service_p99_ms": 38.582
+      },
+      "capacity_sha256": "abe992d9ea09101a8984a70897e60566c2967cd62c4b2b01506b4c2c5f3f2790",
+      "settlement_sha256": "ed04367a0668db808ff0c967edb9cf9066576c362a074228101de70b877f67d1"
+    }
+  ],
+  "quorum_refusal_timing": {
+    "request_timeout_ms": 45000,
+    "max_service_ms": 10001.394,
+    "max_client_round_trip_ms": 10071.418274000001
+  },
+  "same_runner_exited_with_credentials_revoked": true,
+  "docker_removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "evidence_archive": "mantis-83755feb-windows-mongodb-rf3-preverification-evidence.zip",
+  "evidence_archive_sha256": "184e77dc3b9438c73d6f94fb0a85e0d2f50444ddfae4e01688d59ea02057071f",
+  "release_eligible": false,
+  "candidate_transaction_attribution": [
+    {
+      "round": 2,
+      "service_at_or_above_100_ms": 22,
+      "at_or_above_100_ms_without_retry": 0,
+      "samples_with_retry": 22,
+      "samples_with_runner_fence_conflict": 12,
+      "samples_with_bucket_conflict": 10,
+      "admission_wait_p95_ms": 42.917,
+      "transaction_p95_ms": 56.398,
+      "over_limit_samples_by_transaction_duration_ms": {
+        "52.139": 10,
+        "56.398": 12
+      }
+    },
+    {
+      "round": 3,
+      "service_at_or_above_100_ms": 39,
+      "at_or_above_100_ms_without_retry": 22,
+      "samples_with_retry": 20,
+      "samples_with_runner_fence_conflict": 0,
+      "samples_with_bucket_conflict": 20,
+      "admission_wait_p95_ms": 9.942,
+      "transaction_p95_ms": 66.305,
+      "over_limit_samples_by_transaction_duration_ms": {
+        "55.01": 2,
+        "62.182": 17,
+        "66.305": 20
+      }
+    }
+  ],
+  "staging_cleanup": {
+    "fixture_owner": "rf3-83755feb-1798734240715454000",
+    "staged_archives_removed": 2,
+    "staged_archive_bytes_removed": 115421959
+  }
+}

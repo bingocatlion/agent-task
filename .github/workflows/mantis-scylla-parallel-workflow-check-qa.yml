@@ -1,0 +1,58 @@
+name: Mantis ScyllaDB packed workflow check overlap
+
+on:
+  push:
+    branches: [codex/mantis-scylla-parallel-workflow-check-proof]
+
+permissions:
+  contents: read
+
+jobs:
+  committed-followups-rf3:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_COMMIT: ef23994de63bc2ddffacd7b975cb102696ff5694
+      SOURCE_TREE: 408a82bb5578a83f40708f7e6db4f168204e0750
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          path: proof-fixtures
+          sparse-checkout: e2e/mantis/execution-scylladb-committed-followups-proof.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded Execution assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify overlapping workflow checks, FIFO and live RF3 reference guards
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOVERSION)" = go1.26.12
+          original_aio=$(sysctl -n fs.aio-max-nr)
+          trap 'sudo sysctl -q -w fs.aio-max-nr="$original_aio"' EXIT
+          if (( original_aio < 262144 )); then sudo sysctl -q -w fs.aio-max-nr=262144; fi
+          evidence="$RUNNER_TEMP/scylla-committed-followups"
+          bash proof-fixtures/e2e/mantis/execution-scylladb-committed-followups-proof.sh "$evidence"
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-scylla-committed-followups-rf3
+          path: ${{ runner.temp }}/scylla-committed-followups/
+          if-no-files-found: error

@@ -1,0 +1,72 @@
+name: MongoDB sustained dispatch burst regression
+on:
+  push:
+    branches: [codex/mantis-mongo-sustained-burst-671f66ea-qa]
+permissions:
+  contents: read
+jobs:
+  snapshot-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [fixed-dispatch, http]
+    env:
+      SHARD: ${{ matrix.shard }}
+      SOURCE_COMMIT: 671f66ea7cb7797b7b6761f70b7538188218f7b9
+      SOURCE_TREE: 0af19b8eca1be76484ca72012953fa6500789570
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        if: matrix.shard == 'http'
+        with:
+          node-version: '22'
+      - name: Build native adapter web assets
+        if: matrix.shard == 'http'
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify fixed dispatch and authorization using the pinned MongoDB replica
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOVERSION)" = go1.26.12
+          evidence="$RUNNER_TEMP/mongodb-sustained-burst"
+          if [ "$SHARD" = fixed-dispatch ]; then
+            python3 - <<'PYTHON'
+          from pathlib import Path
+          harness = Path('e2e/mantis/execution-mongodb-coverage-ci.sh')
+          source = harness.read_text()
+          anchor = '        "TestMongoFixedDispatchTargetPreflightSnapshot",\n'
+          assert source.count(anchor) == 1
+          harness.write_text(source.replace(anchor, anchor + '        "TestMongoCommittedDispatchReadbackPinsSnapshot",\n'))
+          PYTHON
+          fi
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" "$SHARD"
+          grep -Fxq "$SOURCE_COMMIT" "$evidence/provenance.txt"
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          case "$SHARD" in
+            fixed-dispatch)
+              jq -e '.passed and (.passed_tests | index("TestMongoCommittedDispatchReadbackPinsSnapshot") != null and index("TestMongoFixedDispatchLaneStartupGather") != null and index("TestMongoFixedDispatchFullBatchCommitsBeforeAcknowledging") != null)' "$evidence/test-summary.json" >/dev/null ;;
+            engine-recovery)
+              grep -q 'TestMongoEngineRuntimeFixedDispatchDecisionAndInstanceControl' "$evidence/test-summary.json" ;;
+            http)
+              jq -e '.fixed_http | .passed and .test_results["TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview"]=="pass" and (.test_results|length)==24' "$evidence/test-summary.json" >/dev/null ;;
+          esac
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongodb-sustained-burst-${{ matrix.shard }}-verdict
+          path: ${{ runner.temp }}/mongodb-sustained-burst/
+          if-no-files-found: error

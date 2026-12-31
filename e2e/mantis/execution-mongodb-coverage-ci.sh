@@ -266,6 +266,7 @@ if shard == "fixed-dispatch":
         "TestMongoExecutionDispatch",
         "TestMongoExecutionIndexedDispatchReplay",
         "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry",
+        "TestMongoFixedDispatchHeartbeatConflictsWithRunnerFence",
         "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
         "TestMongoFixedDispatchBatchRefreshesStaleReservations",
         "TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence",

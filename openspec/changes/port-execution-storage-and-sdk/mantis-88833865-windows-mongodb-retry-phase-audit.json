@@ -1,0 +1,28 @@
+{
+  "scope": "verified_raw_mongodb_capacity_phase_analysis",
+  "source_commit": "888338657667172b4d3b29bcc28080dc4631845a",
+  "evidence_archive_sha256": "7a539fcb9ecf414a91d27b7ce1346060683701ccff46e18444c92ce66e171da6",
+  "candidate_rounds": {
+    "2": {
+      "mongo_admission_wait_p95_ms": 6.558,
+      "mongo_transaction_p95_ms": 48.82,
+      "tail_samples_at_or_above_100": 0,
+      "tail_transaction_ms_by_count": {},
+      "tail_retry_ms_by_count": {},
+      "retry_operation_metrics_seen": []
+    },
+    "3": {
+      "mongo_admission_wait_p95_ms": 9.225,
+      "mongo_transaction_p95_ms": 105.077,
+      "tail_samples_at_or_above_100": 20,
+      "tail_transaction_ms_by_count": {
+        "105.077": 20
+      },
+      "tail_retry_ms_by_count": {
+        "12.522": 20
+      },
+      "retry_operation_metrics_seen": []
+    }
+  },
+  "same_backend_release_capacity_gate_passed": false
+}

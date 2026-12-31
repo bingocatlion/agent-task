@@ -2,7 +2,7 @@
 
 本轮以一台 Windows 主机上的 Docker Desktop Linux 引擎作为正式验收环境。MongoDB 和 ScyllaDB 各运行三个独立数据库容器，共用同一台宿主机。报告记录 Docker 主机身份、容器 ID、数据库成员身份和副本集或机架。三个容器的独立故障验证范围包括进程退出、选主和多数派失效。此前物理三机回执继续作为对应提交及环境的历史记录。
 
-**当前验收进度。** OpenSpec 4.3 仍开放。MongoDB `e4b43fff` 已完成四轮及故障恢复，两轮候选的新派发服务端 p95 为 98.632 和 81.774 ms，达到 100 ms 容量门槛。同提交 Platform 105 项通过，Go 语句覆盖率为 84.8335%。ScyllaDB 同提交两组候选实测 p95 为 349.544 和 354.383 ms，超过 150 ms 门槛，故障恢复继续验收。 [MongoDB 回执](mantis-e4b43fff-windows-mongodb-rf3-preverification.json) [整仓回执](mantis-e4b43fff-platform-coverage-53044960050.json) [ScyllaDB 候选轮次](mantis-e4b43fff-windows-scylladb-v43-candidate-round-observation.json)
+**当前验收进度。** OpenSpec 4.3 仍开放。MongoDB `e4b43fff` 已完成四轮及故障恢复，两轮候选的新派发服务端 p95 为 98.632 和 81.774 ms，达到 100 ms 容量门槛。同提交 Platform 105 项通过，Go 语句覆盖率为 84.8335%。ScyllaDB 同提交已完成四轮和故障恢复，两轮候选新派发的 p95/p99 为 349.544/379.944 和 354.383/388.146 ms，超过 150/200 ms 门槛。 [MongoDB 回执](mantis-e4b43fff-windows-mongodb-rf3-preverification.json) [整仓回执](mantis-e4b43fff-platform-coverage-53044960050.json) [ScyllaDB 四轮回执](mantis-e4b43fff-windows-scylladb-v43-rf3-preverification.json)
 
 ## 发布候选与试验环境
 
@@ -526,4 +526,6 @@ MongoDB `e4b43fff` 在 Windows 认证 TLS 三容器 RF3 完成 A/B/B/A 四轮，
 
 ScyllaDB `e4b43fff` 在 Windows v43 四轮对照的两组候选阶段各完成 100 项并发测量。新派发服务端 p95 为 349.544 和 354.383 ms，均超过 150 ms 门槛。重放 p95 为 87.957 和 73.821 ms。原 Runner 已结算两组候选的 200 项，末轮对照、故障恢复和清理仍在验收。 [候选轮次回执](mantis-e4b43fff-windows-scylladb-v43-candidate-round-observation.json)
 
-候选 `e9dffd53` 在 ScyllaDB 固定 Runner 领单时复用本次已读取的队列头、票据和页位置。正常领单省去三次串行读取，释放和拒绝省去两次。条件写入仍校验队列头、票据和 FIFO 页版本。已触发三成员真库回归，覆盖旧队列头并发写入拒绝、跨页 FIFO、原操作回执和项目自动派发兼容。待真库回归及成对未插桩制品核验后，可用其父版本 `7fb703be` 作对照，直接比较同一测试环境下的变化。 [真库验证与成对构建](https://github.com/bingocatlion/agent-task/actions/runs/53054008973)
+候选 `e9dffd53` 在 ScyllaDB 固定 Runner 领单时复用本次已读取的队列头、票据和页位置。正常领单省去三次串行读取，释放和拒绝省去两次。条件写入仍校验队列头、票据和 FIFO 页版本。三成员真库回归通过两项顶层用例，并逐项核对跨页 FIFO、陈旧队列头拒写、原回执和项目自动派发兼容。同一作业的 `7fb703be` 对照和 `e9dffd53` 候选未插桩 Linux amd64 制品已通过摘要核验。`e4b43fff` 完成恢复与清理后，同一 Windows 主机已开始启动这对制品的三容器复验。 [真库回执](mantis-e9dffd53-scylladb-packed-transition-reads-rf3-regression.json) [成对制品](mantis-e9dffd53-linux-amd64-comparison-build-receipt.json) [真库验证与成对构建](https://github.com/bingocatlion/agent-task/actions/runs/53054008973)
+
+ScyllaDB `e4b43fff` 在 Windows 认证 TLS 三容器 RF3 的 v43 目录上完成 A/B/B/A，各轮 100 项并发 20。两轮候选新派发服务端 p95/p99 为 349.544/379.944 和 354.383/388.146 ms，重放 p95/p99 为 87.957/89.354 和 73.821/77.285 ms。原 Runner 结算了 400 项及 24 项预热。单节点下线、失去多数派拒写、恢复后核对 400 项原任务及 1 项恢复探针均通过。已核验原 Runner 退出撤权，以及本轮 4 个容器、4 个卷和 1 个网络的归属清理。两份暂存制品按摘要核验后移除，共 116,280,486 字节。ScyllaDB 新派发容量门槛仍开放。 [四轮与故障恢复回执](mantis-e4b43fff-windows-scylladb-v43-rf3-preverification.json)

@@ -1,0 +1,30 @@
+{
+  "workflow_run": 53054008973,
+  "builds": {
+    "control": {
+      "arm": "control",
+      "source_commit": "7fb703be54e7ca5b95683146ae121175fba10d0b",
+      "source_tree": "599a3ad321dbc51406c56c83a7eec0e32dac9248",
+      "linux_amd64_archive_sha256": "aa6ed233589ea02fd4daa26a95ea5522fce247d5aef557dc08b5658699c5a2fc",
+      "execution_sha256": "573a74faa8879540b24bb1014cd302b14bb6e844a0275224388f5f39fafa3e0c",
+      "runner_sha256": "0db4a3dcee50ef24b53d78ae0933b11461fda7c0488b34421cb23575b351306e",
+      "job": 164282906083,
+      "artifact": 18367510040,
+      "artifact_digest": "sha256:03e8a19786aad8bb1a83a54f85af2925bb76e1c81e226d8cf794bb16854bb897",
+      "binary_headers_and_build_metadata_verified": true
+    },
+    "candidate": {
+      "arm": "candidate",
+      "source_commit": "e9dffd535c0def70d9dd739a146e4b040b89eb2b",
+      "source_tree": "1ed99f31811d49577694096dd2f339c30babd292",
+      "linux_amd64_archive_sha256": "6e0b746d5608546c37d05a952cfdf5b97f31c3a8e6c1d34f1eb26f2a78e69185",
+      "execution_sha256": "872f11c36a41e8ea392ced52aa1ba388dde82f596cce434582a5f243377bf152",
+      "runner_sha256": "43bcbf67d796f09d2a7360d647a1be921ebe2068160c0ce2c2202a7ba4134eb6",
+      "job": 164282905995,
+      "artifact": 18367076560,
+      "artifact_digest": "sha256:22bd79ad8ceb128a45ee4a473bce4f133d6e2f7c2727a04b64a59fa6c91a132f",
+      "binary_headers_and_build_metadata_verified": true
+    }
+  },
+  "formal_capacity_evidence": false
+}

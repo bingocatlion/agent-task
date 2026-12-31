@@ -1,0 +1,17 @@
+{
+  "source_commit": "e9dffd535c0def70d9dd739a146e4b040b89eb2b",
+  "source_tree": "1ed99f31811d49577694096dd2f339c30babd292",
+  "workflow_run": 53054008973,
+  "job": 164282905553,
+  "artifact": 18366248079,
+  "artifact_digest": "sha256:8da9a0d40188036cb6dd72ba7152124ef6336474ca22f8ec88aa9c9dbb722034",
+  "passed": 2,
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "packed_transition_fence_verified": true,
+  "passed_packed_subtests": [
+    "eight-tickets-and-fixed-lifecycle-use-the-migrated-catalog",
+    "packed-transition-retains-the-head-fence-across-pages",
+    "legacy-and-packed-auto-share-the-catalog-without-sharing-ticket-keys"
+  ]
+}

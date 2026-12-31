@@ -173,6 +173,11 @@ jobs:
           if [[ -n "$EXECUTION_SHARD" ]]; then
             args+=("$EXECUTION_SHARD")
           fi
+          if [[ "$EXECUTION_BACKEND" == scylladb && ( "$EXECUTION_SHARD" == store-3 || "$EXECUTION_SHARD" == store-4 ) ]]; then
+            original_aio=$(sysctl -n fs.aio-max-nr)
+            trap 'sudo sysctl -q -w fs.aio-max-nr="$original_aio"' EXIT
+            if (( original_aio < 262144 )); then sudo sysctl -q -w fs.aio-max-nr=262144; fi
+          fi
           bash "e2e/mantis/execution-${EXECUTION_BACKEND}-coverage-ci.sh" "${args[@]}"
       - name: Verify the relational workbench storage contract
         if: matrix.backend == 'relational-workbench'

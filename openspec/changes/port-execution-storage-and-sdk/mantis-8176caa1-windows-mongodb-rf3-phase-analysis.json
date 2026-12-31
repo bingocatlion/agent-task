@@ -1,0 +1,195 @@
+{
+  "scope": "windows_single_host_mongodb_rf3_service_phase_analysis",
+  "source_commit": "8176caa1048757304d38fb32f1fda4389e419203",
+  "formal_four_round_candidate_capacity_passed": false,
+  "acknowledged_service_threshold_p95_ms": 100,
+  "non_observed_model": "Subtract one measured phase per sample and recalculate nearest-rank percentile without assuming a replacement path.",
+  "rounds": [
+    {
+      "round": 2,
+      "service": {
+        "samples": 100,
+        "p50_ms": 89.155,
+        "p95_ms": 97.292,
+        "p99_ms": 98.235,
+        "max_ms": 111.404
+      },
+      "client_round_trip": {
+        "samples": 100,
+        "p50_ms": 124.00840399999993,
+        "p95_ms": 150.96790499999997,
+        "p99_ms": 154.98460499999987,
+        "max_ms": 155.1427050000002
+      },
+      "run_creations_at_or_above_100ms": 1,
+      "observed_phase_p95_ms": {
+        "execution_authentication": 7.947,
+        "execution_dispatch_engine": 78.868,
+        "execution_dispatch_engine_finalize": 9.684,
+        "execution_dispatch_engine_prepare": 4.366,
+        "execution_dispatch_mongo_admission_wait": 15.966,
+        "execution_dispatch_mongo_transaction": 61.533,
+        "execution_dispatch_prepare": 20.281,
+        "execution_dispatch_project": 3.169,
+        "execution_dispatch_replay_lookup": 8.631,
+        "execution_dispatch_target": 5.372,
+        "execution_dispatch_workflow": 4.868,
+        "execution_dispatch_writer": 6.29
+      },
+      "offline_remove_single_phase_estimate_p95_ms": {
+        "mongo_admission_wait": 92.078,
+        "mongo_transaction": 48.061,
+        "engine_finalize": 90.368
+      },
+      "source_report_sha256": "3f067ebfa35b7f45f739e62f6cdbd34e3ab2c5b3f5a1b22af6e26ba8da41cd96",
+      "inferred_batch_groups_by_shared_transaction_duration": [
+        {
+          "requests": 19,
+          "transaction_ms": 44.35,
+          "wait_min_ms": 12.037,
+          "wait_max_ms": 16.848,
+          "service_at_or_above_100_ms": 0
+        },
+        {
+          "requests": 1,
+          "transaction_ms": 17.468,
+          "wait_min_ms": 2.557,
+          "wait_max_ms": 2.557,
+          "service_at_or_above_100_ms": 0
+        },
+        {
+          "requests": 20,
+          "transaction_ms": 45.41,
+          "wait_min_ms": 2.28,
+          "wait_max_ms": 5.819,
+          "service_at_or_above_100_ms": 0
+        },
+        {
+          "requests": 19,
+          "transaction_ms": 46.258,
+          "wait_min_ms": 1.701,
+          "wait_max_ms": 5.731,
+          "service_at_or_above_100_ms": 0
+        },
+        {
+          "requests": 1,
+          "transaction_ms": 36.372,
+          "wait_min_ms": 45.425,
+          "wait_max_ms": 45.425,
+          "service_at_or_above_100_ms": 1
+        },
+        {
+          "requests": 20,
+          "transaction_ms": 52.93,
+          "wait_min_ms": 1.304,
+          "wait_max_ms": 6.693,
+          "service_at_or_above_100_ms": 0
+        },
+        {
+          "requests": 20,
+          "transaction_ms": 61.533,
+          "wait_min_ms": 1.214,
+          "wait_max_ms": 6.27,
+          "service_at_or_above_100_ms": 0
+        }
+      ]
+    },
+    {
+      "round": 3,
+      "service": {
+        "samples": 100,
+        "p50_ms": 96.989,
+        "p95_ms": 142.025,
+        "p99_ms": 157.849,
+        "max_ms": 160.454
+      },
+      "client_round_trip": {
+        "samples": 100,
+        "p50_ms": 132.76210000000003,
+        "p95_ms": 158.23530000000005,
+        "p99_ms": 176.9625000000001,
+        "max_ms": 178.10719999999992
+      },
+      "run_creations_at_or_above_100ms": 39,
+      "observed_phase_p95_ms": {
+        "execution_authentication": 7.186,
+        "execution_dispatch_engine": 113.594,
+        "execution_dispatch_engine_finalize": 11.654,
+        "execution_dispatch_engine_prepare": 4.888,
+        "execution_dispatch_mongo_admission_batch": 63.036,
+        "execution_dispatch_mongo_admission_wait": 53.743,
+        "execution_dispatch_mongo_transaction": 63.036,
+        "execution_dispatch_prepare": 24.181,
+        "execution_dispatch_project": 3.599,
+        "execution_dispatch_replay_lookup": 9.998,
+        "execution_dispatch_target": 5.542,
+        "execution_dispatch_workflow": 5.609,
+        "execution_dispatch_writer": 7.812
+      },
+      "offline_remove_single_phase_estimate_p95_ms": {
+        "mongo_admission_wait": 103.525,
+        "mongo_transaction": 88.724,
+        "engine_finalize": 138.325
+      },
+      "source_report_sha256": "a771deeebebced57cff7e6cbd23f2b5614e4b7790182d9f2826ceffbc28aedc1",
+      "inferred_batch_groups_by_shared_transaction_duration": [
+        {
+          "requests": 8,
+          "transaction_ms": 36.367,
+          "wait_min_ms": 40.269,
+          "wait_max_ms": 41.091,
+          "service_at_or_above_100_ms": 8
+        },
+        {
+          "requests": 12,
+          "transaction_ms": 41.269,
+          "wait_min_ms": 0.588,
+          "wait_max_ms": 5.799,
+          "service_at_or_above_100_ms": 0
+        },
+        {
+          "requests": 20,
+          "transaction_ms": 58.514,
+          "wait_min_ms": 2.382,
+          "wait_max_ms": 6.074,
+          "service_at_or_above_100_ms": 0
+        },
+        {
+          "requests": 17,
+          "transaction_ms": 63.036,
+          "wait_min_ms": 2.263,
+          "wait_max_ms": 5.948,
+          "service_at_or_above_100_ms": 17
+        },
+        {
+          "requests": 3,
+          "transaction_ms": 58.312,
+          "wait_min_ms": 59.519,
+          "wait_max_ms": 60.262,
+          "service_at_or_above_100_ms": 3
+        },
+        {
+          "requests": 20,
+          "transaction_ms": 58.928,
+          "wait_min_ms": 0.643,
+          "wait_max_ms": 5.576,
+          "service_at_or_above_100_ms": 5
+        },
+        {
+          "requests": 14,
+          "transaction_ms": 54.232,
+          "wait_min_ms": 0.161,
+          "wait_max_ms": 6.234,
+          "service_at_or_above_100_ms": 0
+        },
+        {
+          "requests": 6,
+          "transaction_ms": 53.301,
+          "wait_min_ms": 53.106,
+          "wait_max_ms": 53.83,
+          "service_at_or_above_100_ms": 6
+        }
+      ]
+    }
+  ]
+}

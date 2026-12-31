@@ -1,0 +1,58 @@
+{
+  "scope": "hosted_candidate_only_mongodb_sustained_burst_regression",
+  "source_commit": "671f66ea7cb7797b7b6761f70b7538188218f7b9",
+  "source_tree": "0af19b8eca1be76484ca72012953fa6500789570",
+  "workflow_commit": "96b8ffff7941c2f4a38672af38728da62e34b0ad",
+  "passed_fixtures": {
+    "fixed_dispatch": {
+      "passed": 36,
+      "cleanup_exit": 0,
+      "summary_sha256": "fee67edc4b7f0e158f5130459a60dc48b746f9f314d75c81f328d45c9fc03941"
+    },
+    "http": {
+      "passed": 24,
+      "cleanup_exit": 0,
+      "summary_sha256": "1ca6690f89a3d048cf0d398bad081701c3b1fc45c25848fd14826bc6e119624a"
+    },
+    "engine": {
+      "passed": 8,
+      "cleanup_exit": 0,
+      "summary_sha256": "bf70f62d19c705db6814a9bd1c03faaae970055986739f1955937d24eaf3273b"
+    }
+  },
+  "runs": {
+    "regression": {
+      "conclusion": "success",
+      "headSha": "96b8ffff7941c2f4a38672af38728da62e34b0ad",
+      "status": "completed",
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52873658041"
+    },
+    "engine": {
+      "conclusion": "success",
+      "headSha": "96b8ffff7941c2f4a38672af38728da62e34b0ad",
+      "status": "completed",
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52873658017"
+    },
+    "build": {
+      "conclusion": "success",
+      "headSha": "96b8ffff7941c2f4a38672af38728da62e34b0ad",
+      "status": "completed",
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52873657817"
+    }
+  },
+  "release_artifact_metadata": {
+    "digest": "sha256:1653b4dd6aad0987c14bd8012030fa5acb20a30e2b5e658ce9cb6209ad4aa0fa",
+    "expired": false,
+    "id": 18292360976,
+    "name": "mantis-linux-amd64-integrated-rf3-candidate-binaries",
+    "workflow_run": {
+      "head_branch": "codex/mantis-mongo-sustained-burst-671f66ea-qa",
+      "head_repository_id": 1477655348,
+      "head_sha": "96b8ffff7941c2f4a38672af38728da62e34b0ad",
+      "id": 52873657817,
+      "repository_id": 1477655348
+    }
+  },
+  "release_archive_downloaded_and_independently_verified": false,
+  "windows_capacity_completed": false
+}

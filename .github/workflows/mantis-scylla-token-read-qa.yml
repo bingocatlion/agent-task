@@ -1,0 +1,74 @@
+name: ScyllaDB RF3 initial Bearer read regression
+
+on:
+  push:
+    branches: [codex/mantis-scylla-token-read-c838a25f-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  token-read:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SOURCE_COMMIT: c838a25f903a7acff1aa48fb72a0f4be0b6958c0
+      SOURCE_TREE: cc0cb413eea167f7dfe7716a8001d6feb108b908
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded Execution assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Exercise token expiry and revocation on three ScyllaDB members
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOVERSION)" = go1.26.12
+          original_aio=$(sysctl -n fs.aio-max-nr)
+          trap 'sudo sysctl -q -w "fs.aio-max-nr=$original_aio"' EXIT
+          if (( original_aio < 262144 )); then
+            sudo sysctl -q -w fs.aio-max-nr=262144
+          fi
+          evidence="$RUNNER_TEMP/scylla-token-initial-proof"
+          harness=e2e/mantis/execution-scylladb-fifo-page-experiment.sh
+          python3 - "$harness" <<'PYTHON'
+          from pathlib import Path
+          import sys
+          path = Path(sys.argv[1])
+          text = path.read_text()
+          prior = "TestScyllaExecutionFixedAdmissionFIFOPageExperimentRF3"
+          names = ("TestScyllaExecutionTokenCandidatesNeverOverrideHashAuthority "
+                   "TestScyllaExecutionTokenInitialReadCohortKeepsExpiryAndRevocationFresh")
+          assert text.count(prior) == 1
+          text = text.replace(prior, names)
+          begin = text.index('if [[ $mode == pages ]]; then')
+          end = text.index('docker_local 10s exec', begin)
+          result = "jq -r 'select(.Action == \"pass\" and .Test != null) | .Test' \"$evidence/test.jsonl\" > \"$evidence/token-proofs.txt\"\n"
+          path.write_text(text[:begin] + result + text[end:])
+          PYTHON
+          bash "$harness" "$evidence" pages
+          grep -Fx 'TestScyllaExecutionTokenCandidatesNeverOverrideHashAuthority' "$evidence/token-proofs.txt"
+          grep -Fx 'TestScyllaExecutionTokenInitialReadCohortKeepsExpiryAndRevocationFresh' "$evidence/token-proofs.txt"
+          grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
+          grep -Fx "tree=$SOURCE_TREE" "$evidence/provenance.txt"
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-scylla-rf3-token-read
+          path: ${{ runner.temp }}/scylla-token-initial-proof/
+          if-no-files-found: error

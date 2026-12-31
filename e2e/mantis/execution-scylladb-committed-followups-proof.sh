@@ -115,12 +115,14 @@ export MANTIS_EXECUTION_TEST_SCYLLADB_PORT=${BASH_REMATCH[1]}
 export MANTIS_EXECUTION_TEST_SCYLLADB_DATACENTER=datacenter1
 export MANTIS_EXECUTION_TEST_SCYLLADB_TARGET_FENCE_RF3=1
 export MANTIS_EXECUTION_TEST_SCYLLADB_ATTACH_RF3=1
-tests='TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3|TestScyllaExecutionFixedAdmissionSubmitClosingFence|TestScyllaExecutionFixedAdmissionAcknowledgedAttach'
+export MANTIS_EXECUTION_TEST_SCYLLADB_REPORT_RF3=1
+tests='TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3|TestScyllaExecutionFixedAdmissionSubmitClosingFence|TestScyllaExecutionFixedAdmissionAcknowledgedAttach|TestScyllaExecutionWorkflowReferenceFences'
 go test -mod=readonly -p=2 -count=1 -timeout=15m -json ./internal/runstore/scylladb -run "^($tests)$" \
   > "$evidence/test.jsonl" 2> "$evidence/test.stderr.log"
 for test_name in ${tests//|/ }; do
   jq -se --arg test "$test_name" 'any(.[]; .Test == $test and .Action == "pass")' "$evidence/test.jsonl" > /dev/null
 done
+jq -rse '.[] | select(.Test == "TestScyllaExecutionWorkflowReferenceFences/warm-head-skips-probe-but-fences-peer-freeze" and .Action == "pass") | .Test' "$evidence/test.jsonl"
 for scenario in one-consecutive-heartbeat-preserves-authority version-gap-still-rechecks-authority closing-and-fresh-fallback-reject-revocation; do
   jq -rse --arg test "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/$scenario" '.[] | select(.Test == $test and .Action == "pass") | .Test' "$evidence/test.jsonl"
 done

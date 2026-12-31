@@ -47,8 +47,9 @@ func (c *FixedAdmissionCoordinator) ReplayFixedDispatch(ctx context.Context, dis
 	return run, err
 }
 
-// CheckFixedDispatchReplay checks exact replay and can prepare an ordinary
-// pinned submit to attempt conditional insertion after a physical row miss.
+// CheckFixedDispatchReplay checks exact replay and returns a physical miss
+// for speculative Runner reads. Command insertion decides independently
+// whether the active catalog can skip its own read.
 func (c *FixedAdmissionCoordinator) CheckFixedDispatchReplay(ctx context.Context, dispatch runstore.Dispatch) (domain.Run, *FixedDispatchMiss, error) {
 	return c.checkFixedDispatchReplay(ctx, dispatch, true)
 }
@@ -62,7 +63,7 @@ func (c *FixedAdmissionCoordinator) checkFixedDispatchReplay(ctx context.Context
 		return run, nil, err
 	}
 	if err != nil {
-		if acceptMiss && c.runs.supportsFixedDispatchMiss() && command.address == "" && errors.Is(err, runstore.ErrRunDispatchNotFound) {
+		if acceptMiss && c.runs.fixedAdmission && command.address == "" && errors.Is(err, runstore.ErrRunDispatchNotFound) {
 			return domain.Run{}, &FixedDispatchMiss{runs: c.runs, dispatch: dispatch}, err
 		}
 		return domain.Run{}, nil, err

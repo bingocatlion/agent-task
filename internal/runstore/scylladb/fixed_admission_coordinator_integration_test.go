@@ -139,7 +139,8 @@ func TestScyllaExecutionFixedAdmissionSubmitTiming(t *testing.T) {
 	if err != nil || !created || run.Status != "queued" {
 		t.Fatalf("timed submit: created=%t status=%q err=%v", created, run.Status, err)
 	}
-	want := []string{"target", "target_opening", "target_project_accounts", "target_closing", "command",
+	want := []string{"target", "target_opening", "target_project_accounts", "target_closing",
+		"command_read", "command_prepare", "command_run_index", "command_bindings", "command_insert_cas", "command_workflow_settle", "command",
 		"enqueue_wait", "enqueue_batch", "enqueue_head", "enqueue_cas", "enqueue", "attach"}
 	if !slices.Equal(stages, want) {
 		t.Fatalf("submit stages = %v, want %v", stages, want)

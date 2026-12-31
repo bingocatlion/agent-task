@@ -1,0 +1,45 @@
+{
+  "scope": "hosted_linux_scylladb_rf3_cold_partition_reference_reservation",
+  "source_commit": "7aefdd1bfe1932ab3e8437417503ecd4e0027f66",
+  "workflow_commit": "3c697aedd4062149ed9061fe1a01e342f7276fc8",
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52946132623",
+  "artifact_digest": "sha256:4b77bb642764def31a75b7b11f7c3f8b7e15825983e4e6c9af2ca084c89b6a6f",
+  "rows": [
+    {
+      "round": 1,
+      "arm": "control",
+      "samples": 80,
+      "concurrency": 20,
+      "p95_ms": 21.893,
+      "p99_ms": 22.266
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "samples": 80,
+      "concurrency": 20,
+      "p95_ms": 20.655,
+      "p99_ms": 20.858
+    },
+    {
+      "round": 3,
+      "arm": "candidate",
+      "samples": 80,
+      "concurrency": 20,
+      "p95_ms": 5.679,
+      "p99_ms": 6.165
+    },
+    {
+      "round": 4,
+      "arm": "control",
+      "samples": 80,
+      "concurrency": 20,
+      "p95_ms": 16.67,
+      "p99_ms": 16.765
+    }
+  ],
+  "members_before": 3,
+  "members_after": 3,
+  "cleanup_passed": true,
+  "formal_windows_capacity_evidence": false
+}

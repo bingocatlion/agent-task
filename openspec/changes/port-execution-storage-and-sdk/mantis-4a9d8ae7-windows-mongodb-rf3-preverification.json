@@ -1,0 +1,129 @@
+{
+  "source_commit": "4a9d8ae7352764009ae5b2869947e2bebe7c0037",
+  "verified_package": {
+    "source_commit": "4a9d8ae7352764009ae5b2869947e2bebe7c0037",
+    "source_tree": "c99858483575cb93d563b77c4b7e1e30c219e474",
+    "linux_amd64_archive_sha256": "93bbb4ea4f561eb047d13f35c9e757b364e5f0cc43ebba937707220c8f2934c0",
+    "execution_sha256": "037bbbe9156cbd9312d61e6ebc40433adceb2a2b1b6da67e1466ef8dc9a78831",
+    "runner_sha256": "0033345e58045b570e16f672655a053c0a697cf0e44c295710387456c3a05960",
+    "workflow_run": 53018835681,
+    "artifact": 18351614935,
+    "artifact_digest": "sha256:2c7f75f5ddd37fcaf0b0e6dcbbfa9ed29470f6340bb37be29b7ec7b7fe378403",
+    "binary_headers_and_build_metadata_verified": true,
+    "formal_capacity_evidence": false
+  },
+  "scope": "mongodb_windows_rf3_four_rounds_and_recovery",
+  "mongodb_candidate_capacity_passed": false,
+  "measured_settlements": 400,
+  "warmup_settlements": 24,
+  "recovered_settlements": 401,
+  "comparison_rounds": [
+    {
+      "round": 1,
+      "variant": "A",
+      "create": {
+        "service_p95_ms": 362.309,
+        "passed": false,
+        "service_p99_ms": 406.268
+      },
+      "replay": {
+        "service_p95_ms": 49.589,
+        "passed": true,
+        "service_p99_ms": 49.951
+      },
+      "capacity_sha256": "aa8ab714d8420937e415c1447c9be1a756df0447459a1c560efd5febb874f59b",
+      "settlement_sha256": "8f9b727e7419b445e0acee60b96f8ab6f18109e763201e2564063ecbb6d5b293"
+    },
+    {
+      "round": 2,
+      "variant": "B",
+      "create": {
+        "service_p95_ms": 102.571,
+        "passed": false,
+        "service_p99_ms": 103.139
+      },
+      "replay": {
+        "service_p95_ms": 27.601,
+        "passed": true,
+        "service_p99_ms": 28.862
+      },
+      "capacity_sha256": "cef4a51427f09d43872e4c89573294f2a9db445f2fa9eefda8bc424277b25f9a",
+      "settlement_sha256": "544f7f835a11034acb8e4006681d7cc5b2867765de3018a65bc0ba2fed08020b"
+    },
+    {
+      "round": 3,
+      "variant": "B",
+      "create": {
+        "service_p95_ms": 99.869,
+        "passed": true,
+        "service_p99_ms": 102.168
+      },
+      "replay": {
+        "service_p95_ms": 26.736,
+        "passed": true,
+        "service_p99_ms": 31.163
+      },
+      "capacity_sha256": "d0b6280c8c5fe49e309ac1176906533bc67ed459b69cd5a8e358f90be5d275bc",
+      "settlement_sha256": "efdb360d7f7e6dca7344bd0b972b0a6808ddc986d1a0922fc03a28012ce6df7d"
+    },
+    {
+      "round": 4,
+      "variant": "A",
+      "create": {
+        "service_p95_ms": 342.361,
+        "passed": false,
+        "service_p99_ms": 361.306
+      },
+      "replay": {
+        "service_p95_ms": 42.503,
+        "passed": true,
+        "service_p99_ms": 43.497
+      },
+      "capacity_sha256": "42a9fc5e6cad10e0bd71e0dafd0199bb62e1a745a60025548b05659d4a2945db",
+      "settlement_sha256": "0f4121a47e63a5f9f5d3011677244c23bb03a71f3efcfa482bf83a596b8be34f"
+    }
+  ],
+  "quorum_refusal_timing": {
+    "request_timeout_ms": 45000,
+    "max_service_ms": 10001,
+    "max_client_round_trip_ms": 10064.820403
+  },
+  "same_runner_exited_with_credentials_revoked": true,
+  "docker_removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "evidence_archive": "mantis-4a9d8ae7-windows-mongodb-rf3-preverification-evidence.zip",
+  "evidence_archive_sha256": "e716a6b7de28973c6e01b822ffa7e41230f59d39af79711a6b1a435c11d61bb7",
+  "release_eligible": false,
+  "candidate_transaction_attribution": [
+    {
+      "round": 2,
+      "requests_at_or_above_100_ms": 20,
+      "transaction_retry_samples": 0,
+      "admission_wait_p95_ms": 8.559,
+      "transaction_p95_ms": 66.731,
+      "over_limit_samples_by_transaction_duration_ms": {
+        "62.735": 3,
+        "63.985": 8,
+        "66.731": 9
+      }
+    },
+    {
+      "round": 3,
+      "requests_at_or_above_100_ms": 5,
+      "transaction_retry_samples": 0,
+      "admission_wait_p95_ms": 9.531,
+      "transaction_p95_ms": 57.702,
+      "over_limit_samples_by_transaction_duration_ms": {
+        "57.702": 5
+      }
+    }
+  ],
+  "staging_cleanup": {
+    "fixture_owner": "rf3-4a9d8ae7-1798742958168872000",
+    "staged_archives_removed": 2,
+    "staged_archive_bytes_removed": 115431865
+  }
+}

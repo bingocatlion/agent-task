@@ -2,7 +2,7 @@
 
 本轮以一台 Windows 主机上的 Docker Desktop Linux 引擎作为正式验收环境。MongoDB 和 ScyllaDB 各运行三个独立数据库容器，共用同一台宿主机。报告记录 Docker 主机身份、容器 ID、数据库成员身份和副本集或机架。三个容器的独立故障验证范围包括进程退出、选主和多数派失效。此前物理三机回执继续作为对应提交及环境的历史记录。
 
-**当前验收进度。** OpenSpec 4.3 仍开放。最新 ScyllaDB Windows 诊断的新派发服务端 p95/p99 为 345.491/372.603 ms。门槛为 150/200 ms。MongoDB 最新正式四轮的两组候选新派发 p95 为 127.940 和 108.270 ms，门槛为 100 ms。`83755feb` 的整仓 Platform 105 项和 Go 语句覆盖率 84.8334% 已通过。
+**当前验收进度。** OpenSpec 4.3 仍开放。最新 ScyllaDB Windows 诊断的新派发服务端 p95/p99 为 345.491/372.603 ms。门槛为 150/200 ms。MongoDB 最新正式四轮的两组候选新派发 p95 为 102.571 和 99.869 ms，门槛为 100 ms。`4a9d8ae7` 的整仓 Platform 105 项和 Go 语句覆盖率 84.8305% 已通过。
 
 ## 发布候选与试验环境
 
@@ -486,6 +486,10 @@ Windows 认证 TLS 三容器 RF3 同一制品完成 100 项正式任务及 6 项
 
 整仓 Platform 首轮已发现两项测试失败。核心测试在绑定 Worker 仍写工作区时开始清理。`14a2246e` 在测试清理中先排空该 Worker，再移除临时目录并关闭存储，补齐原生沙箱后，Linux 竞态检测模式下连续 30 次通过。 [清理竞争回执](mantis-14a2246e-bound-worker-linux-drain-regression.json) [Linux 重复回归](https://github.com/bingocatlion/agent-task/actions/runs/53017227803)MongoDB 浏览器回执确认私有 Git 访问完成，失败发生于夹具数据库回收，三次删除后仍有一个非活跃事务和可见的测试命名空间。 [核心日志](https://github.com/bingocatlion/agent-task/actions/runs/53009904671/job/164136826144) [MongoDB 浏览器日志](https://github.com/bingocatlion/agent-task/actions/runs/53009904671/job/164136828371)
 
-MongoDB `4a9d8ae7` 在同一事务内为立即占位的批量任务共享已锁定 Runner 的主库时钟，写入前重新验证会话有效期。排队任务仍按顺序逐条取时。真库通过 39 项具名检查。8 项立即占位的受控批次在初始写围栏之后只读取一次主库时钟，排队和批量最终检查两条路径均验证会话到期时整组拒绝写入。同一提交的未插桩 Linux 制品已核验，Windows 认证 TLS RF3 已核验，正式四轮已启动。 [真库回执](mantis-4a9d8ae7-mongodb-held-clock-regression.json) [Linux 制品](mantis-4a9d8ae7-linux-amd64-build-receipt.json)
+MongoDB `4a9d8ae7` 在同一事务内为立即占位的批量任务共享已锁定 Runner 的主库时钟，写入前重新验证会话有效期。排队任务仍按顺序逐条取时。真库通过 39 项具名检查。8 项立即占位的受控批次在初始写围栏之后只读取一次主库时钟，排队和批量最终检查两条路径均验证会话到期时整组拒绝写入。同一提交的未插桩 Linux 制品已核验，Windows 认证 TLS RF3 已核验，正式四轮结果见本次回执。 [真库回执](mantis-4a9d8ae7-mongodb-held-clock-regression.json) [Linux 制品](mantis-4a9d8ae7-linux-amd64-build-receipt.json)
 
 `0cded37f` 在前三次短时清理超时后检查非活跃事务和数据库配置，只对原测试命名空间再等待一次，并重新核对库已消失。MongoDB 真库测试通过受控非活跃事务以及两种删除响应不确定场景，并核对其他测试库保留。原生浏览器整套 8 项通过，原失败的独立 Worker 私有 Git 检出和测试库回收均已核验。 [HTTP 回执](mantis-0cded37f-http-mongo-fixture-cleanup.json) [原生浏览器与夹具 CI](https://github.com/bingocatlion/agent-task/actions/runs/53019095163)
+
+MongoDB `4a9d8ae7` 完成 Windows 认证 TLS 三容器正式 A/B/B/A。候选两轮新派发服务端 p95/p99 分别为 102.571/103.139 和 99.869/102.168 ms，重放 p95 为 27.601 和 26.736 ms。第一轮候选超出门槛 2.571 ms，第二轮通过。两轮均未观测到事务重试。第一轮 20 个超限请求分布在三个事务，事务时长为 62.735、63.985 和 66.731 ms，准入等待 p95 为 8.559 ms。故障恢复通过单主下线、失去多数派拒写及恢复；原 Runner 完成 400 项任务、24 项预热及 1 项恢复探针，随后正常退出并撤权。已精确清理 4 个容器、4 个卷和 1 个网络，按 SHA-256 校验后移除两份暂存制品，共 115,431,865 字节。 [MongoDB 正式四轮与恢复回执](mantis-4a9d8ae7-windows-mongodb-rf3-preverification.json)
+
+同提交的整仓 Platform 105 项全部通过。核对覆盖率制品摘要后逐块与逐文件独立复算，Go 语句覆盖率 84.8305%（147,348 / 173,697）。 [整仓回执](mantis-4a9d8ae7-platform-coverage-53017638436.json) [Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/53017638436)

@@ -1,0 +1,21 @@
+{
+  "scope": "isolated_scylladb_rf3_prefetched_runner_authority_and_http_regression",
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52913388583",
+  "source_commit": "fbdfacdfee9029f406959b538573f1971d6a2940",
+  "source_tree": "8a297da86fdfc08d75f99b30b080ff1c0025f69f",
+  "workflow_commit": "35ec86d77d24468070bf13a50552d1a24344256f",
+  "artifact_id": 18307894828,
+  "artifact_digest": "sha256:e228ba87048aed8e3689826c5db245f33bccad89deb16dea150ed4b4a02f07b6",
+  "backend_test_sha256": "b478eb06c492153d7cd1589af36d53eb9c6bcc1ffec15fe31b1dcb9b107624e2",
+  "http_test_sha256": "8753005bbc90ead54d850f1018d6bd19aef0eebd9e47de9c9800f0d8d93fc56a",
+  "http_pass_events": 3,
+  "ring_members_before": 3,
+  "ring_members_after": 3,
+  "fixture_exit": 0,
+  "fixture_cleanup_exit": 0,
+  "request_local_read": true,
+  "fresh_closing_read": true,
+  "revoked_grant_rejected_with_no_persisted_run": true,
+  "same_dispatch_replay_verified": true,
+  "formal_capacity_evidence": false
+}

@@ -1,0 +1,24 @@
+{
+  "scope": "packed_scylladb_catalog_upgrade_and_cli_build_in_isolated_rf3",
+  "source_commit": "0dfbc5a90f4c41e0514b657f5603206e30b2975b",
+  "source_tree": "f93ff95a5d0e69387b9e7dc8e1b4bf0f45160196",
+  "workflow_commit": "e9e584d40731ffcac60c8e4241947d19ed00e4b4",
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52913534795",
+  "artifact_id": 18308651947,
+  "artifact_digest": "sha256:72ca4369699db5b4aa4b83d33d0e7857c01f3da91e1b1f328b7bc88462414b42",
+  "test_log_sha256": "b55df5baee982d42354f04fe777c7519808920c11617c3c1e45945eb0c6c4d7c",
+  "fixture_exit": 0,
+  "fixture_cleanup_exit": 0,
+  "ring_before_members": 3,
+  "ring_after_members": 3,
+  "cli_compiled": true,
+  "checks": {
+    "predecessor_audit": true,
+    "live_worker_refused": true,
+    "original_head_and_ticket_preserved": true,
+    "family_capability_preserved": true,
+    "upgrade_replayed": true
+  },
+  "activated_runner_queue": false,
+  "formal_capacity_evidence": false
+}

@@ -361,6 +361,10 @@ ScyllaDB 的八票原型继续在隔离 RF3 夹具验证版本围栏。新格式
 
 八票格式的自动派发活动票据已改用独立行类型。三节点复验确认，旧 Worker 的当前票据查询和候选列表均无法识别新版 Auto 票据。已有旧版历史的 Run 可进入新版下一 epoch，旧终态仍可读，固定派发也不能用同一 Run 重复入队。五项专项回归通过，三个成员与夹具清理均已核对。正式目录、API、Worker 和容量接线继续推进。 [新版 Auto 票据与旧 Worker 围栏回执](mantis-scylladb-fifo-v2-auto-current-row-rf3-qa.json) [三节点 CI](https://github.com/bingocatlion/agent-task/actions/runs/52910849113)
 
+三成员 ScyllaDB 已通过八票目录的实际迁移。旧目录审计记录和 Runner 的占用、票据、原回执保持可查询。存在在线 Worker 时升级被拒绝，离线升级后原 Run 家族和 MR 能力仍可加载，重复升级读回同一条审计记录。迁移命令已通过编译，目录升级本身不启用八票队列。 [三成员目录迁移与 CLI 回执](mantis-scylladb-packed-fixed-admission-catalog-rf3-qa.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52913534795)
+
+ScyllaDB 固定派发在确认原派发键未命中后，把 Runner 开场读取放到准备阶段。三成员真库和 HTTP 回归通过，收尾仍读取最新 Runner 权限，撤销共享时不留下可重放的任务，同键重放返回原 Run。该测试验证授权时序，Windows 全链路性能待测。 [Runner 开场预读与收尾权限回执](mantis-scylladb-fixed-dispatch-opening-prefetch-rf3-qa.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52913388583)
+
 Windows 使用相同的 `8cca56db` 二进制、内网隔离和独占核配置运行 Linux AIO 对照。三成员保留认证 TLS、RF3 和多数派写入。使用现有内核配额，预算为 18,456 个 IOCB。每库分片的网络 IOCB 上限为 512。
 
 20 项、并发 20 的新派发服务端 p95/p99 为 314.767/315.184 ms。前一轮同样负载的 epoll 为 279.088/287.041 ms。本次没有采用 Linux AIO 作为验收配置。20 项均由真实 Runner 结算，凭证已撤销，4 个容器、4 个卷和 1 个网络已核对清理。 [Windows 对照回执](mantis-8cca56db-windows-scylladb-linux-aio-diagnostic.json)

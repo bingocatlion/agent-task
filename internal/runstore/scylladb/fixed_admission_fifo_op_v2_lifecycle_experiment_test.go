@@ -3,11 +3,22 @@
 package scylladb
 
 import (
+	"context"
 	"errors"
 	"testing"
 
 	"github.com/gocql/gocql"
 )
+
+func (q fifoOpV2Queue) listCompatibleWorkerCandidates(ctx context.Context, runner string, after int64, limit int) ([]FixedAdmissionTicket, int64, error) {
+	return q.FixedAdmissionQueue.listHeld(ctx, runner, after, limit, func(ctx context.Context, runner, runID string) (FixedAdmissionTicket, bool, error) {
+		ticket, _, err := q.readCurrent(ctx, runner, runID)
+		if errors.Is(err, gocql.ErrNotFound) {
+			return FixedAdmissionTicket{}, false, nil
+		}
+		return ticket, err == nil, err
+	})
+}
 
 func TestScyllaExecutionFixedAdmissionFIFOOperationRowV2LifecycleRF3(t *testing.T) {
 	ctx, writer, legacy := fifoOpV2Fixture(t)
@@ -101,8 +112,12 @@ func TestScyllaExecutionFixedAdmissionFIFOOperationRowV2LifecycleRF3(t *testing.
 			t.Fatal(err)
 		}
 		peer.execute(t, hold, true)
-		slots, _, err := writer.ListHeld(ctx, runner, 0, 1)
-		if err != nil || len(slots) != 1 || slots[0] != held {
+		legacySlots, legacyCursor, err := legacy.ListHeld(ctx, runner, 0, 1)
+		if err != nil || len(legacySlots) != 0 || legacyCursor != held.Sequence {
+			t.Fatalf("legacy Worker must advance past the unresolvable held ticket: slots=%+v, cursor=%d, err=%v", legacySlots, legacyCursor, err)
+		}
+		slots, newCursor, err := writer.listCompatibleWorkerCandidates(ctx, runner, 0, 1)
+		if err != nil || len(slots) != 1 || slots[0] != held || newCursor != held.Sequence {
 			t.Fatalf("peer reads the exact held index entry: %+v, %v", slots, err)
 		}
 		pending, err := writer.Pending(ctx, runner, 1)
@@ -145,7 +160,7 @@ func TestScyllaExecutionFixedAdmissionFIFOOperationRowV2LifecycleRF3(t *testing.
 		if err != nil || len(pending) != 0 {
 			t.Fatalf("release pending row was not removed: %+v, %v", pending, err)
 		}
-		slots, _, err = peer.ListHeld(ctx, runner, 0, 1)
+		slots, _, err = peer.listCompatibleWorkerCandidates(ctx, runner, 0, 1)
 		if err != nil || len(slots) != 0 {
 			t.Fatalf("release left a worker slot: %+v, %v", slots, err)
 		}
@@ -161,6 +176,6 @@ func TestScyllaExecutionFixedAdmissionFIFOOperationRowV2LifecycleRF3(t *testing.
 		if err != nil || !found || original != initial[0] {
 			t.Fatalf("release changed immutable initial receipt: found=%t, %+v, %v", found, original, err)
 		}
-		t.Log("fifo-op-v2-lifecycle release_ack_recovered=true stale_release_cas_rejected=true held_index_cleared=true stale_pending_ack_preserved_release=true drained_slot_count_verified=true initial_receipt_unchanged=true")
+		t.Log("fifo-op-v2-lifecycle legacy_worker_slot_hidden=true exact_new_worker_slot_visible=true release_ack_recovered=true stale_release_cas_rejected=true held_index_cleared=true stale_pending_ack_preserved_release=true drained_slot_count_verified=true initial_receipt_unchanged=true")
 	})
 }

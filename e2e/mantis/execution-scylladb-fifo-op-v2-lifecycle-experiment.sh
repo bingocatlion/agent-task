@@ -126,6 +126,6 @@ grep -Fq "merge_blocked=true" "$evidence/fifo-op-v2.txt"
 grep -Fq "stale_v1_cas_rejected=true fresh_v1_appends_rejected=true old_fifo_read_closed=true exact_v1_replay_preserved=true v2_batch_width=8 v2_batch_statements=10" "$evidence/fifo-op-v2.txt"
 grep -Fq "activation_rejects_stale_cas=true activation_requires_zero_load=true activation_requires_no_pending=true persisted_sequence_retained=true" "$evidence/fifo-op-v2.txt"
 grep -Fq "legacy_terminal_reads_preserved=true canonical_and_noncanonical_aliases_rejected=true same_partition_legacy_lookup=true clean_batch_statements=10 eight_sequences_preserved=true" "$evidence/fifo-op-v2.txt"
-grep -Fq "release_ack_recovered=true stale_release_cas_rejected=true held_index_cleared=true stale_pending_ack_preserved_release=true drained_slot_count_verified=true initial_receipt_unchanged=true" "$evidence/fifo-op-v2.txt"
+grep -Fq "legacy_worker_slot_hidden=true exact_new_worker_slot_visible=true release_ack_recovered=true stale_release_cas_rejected=true held_index_cleared=true stale_pending_ack_preserved_release=true drained_slot_count_verified=true initial_receipt_unchanged=true" "$evidence/fifo-op-v2.txt"
 docker_local 10s exec "${nodes[0]}" nodetool status > "$evidence/ring-after.txt"
 [[ $(awk '$1 == "UN" { count++ } END { print count+0 }' "$evidence/ring-after.txt") == 3 ]]

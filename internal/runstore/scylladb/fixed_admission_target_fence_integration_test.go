@@ -19,6 +19,23 @@ import (
 	"github.com/gocql/gocql"
 )
 
+type fixedDispatchSettlementObserverKey struct{}
+
+type fixedDispatchSettlementObserver struct{}
+
+func (fixedDispatchSettlementObserver) ObserveBatch(ctx context.Context, batch gocql.ObservedBatch) {
+	pause, ok := ctx.Value(fixedDispatchSettlementObserverKey{}).(func())
+	if !ok {
+		return
+	}
+	for _, statement := range batch.Statements {
+		if strings.Contains(statement, " SET settled=true WHERE workflow_id=") {
+			pause()
+			return
+		}
+	}
+}
+
 func waitForFixedTargetCohort[K comparable, V any](t *testing.T, ctx context.Context, cohort *closedReadCohort[K, V], key K, want int) *closedReadBatch[V] {
 	t.Helper()
 	tick := time.NewTicker(time.Millisecond)
@@ -534,6 +551,18 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 		if err := ActivatePackedFixedAdmissionRunner(ctx, session, keyspace, coordinatorRunner); err != nil {
 			t.Fatal(err)
 		}
+		cluster, err := testScyllaConnection(t, keyspace).cluster()
+		if err != nil {
+			t.Fatal(err)
+		}
+		attachQueries := &fixedAttachQueryObserver{table: qualifiedTable(keyspace, runCommandTable)}
+		cluster.QueryObserver = attachQueries
+		cluster.BatchObserver = fixedDispatchSettlementObserver{}
+		session, err = cluster.CreateSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(session.Close)
 		runs, err := OpenRunsRepo(ctx, session, keyspace)
 		if err != nil {
 			t.Fatal(err)
@@ -664,6 +693,72 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 		case <-request.Done():
 			t.Fatal(request.Err())
 		}
+		t.Run("offer-while-settling-then-attach-with-exact-proof", func(t *testing.T) {
+			cohort.window = 0
+			peerSession := fixture.peer.runs.session
+			peer, err := OpenRunsRepo(ctx, peerSession, keyspace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			queue, err := OpenFixedAdmissionQueue(ctx, peerSession, keyspace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			attempt := dispatch
+			attempt.DispatchKey = "packed-offer-during-settlement"
+			id, err := RunIDForDispatch(attempt.ProjectID, attempt.DispatchKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			entered, release := make(chan struct{}, 1), make(chan struct{})
+			call := context.WithValue(probe, fixedDispatchSettlementObserverKey{}, func() {
+				entered <- struct{}{}
+				select {
+				case <-release:
+				case <-probe.Done():
+				}
+			})
+			before := attachQueries.counts()
+			go func() {
+				run, fresh, err := coordinator.Submit(call, draft, attempt)
+				finished <- result{run: run, fresh: fresh, err: err}
+			}()
+			waitForClosedReadSignal(t, entered)
+			op := admissionOperation(id, 0, "enqueue")
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				ticket, found, err := queue.ReadOperation(probe, coordinatorRunner, op)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if found {
+					if ticket.RunID != id || ticket.State != FixedAdmissionQueued {
+						t.Fatalf("wrong offer while workflow settlement was outstanding: %+v", ticket)
+					}
+					break
+				}
+				select {
+				case <-ticker.C:
+				case <-probe.Done():
+					t.Fatal("no durable queue offer while workflow settlement was outstanding")
+				}
+			}
+			unattached, err := peer.readDispatchCommand(probe, attempt.ProjectID, attempt.DispatchKey)
+			if err != nil || unattached.fixedAdmission == nil || unattached.fixedAdmission.Queued != nil {
+				t.Fatalf("published offer was attached before workflow settlement returned: %v", err)
+			}
+			close(release)
+			completed := waitForClosedReadSignal(t, finished)
+			if completed.err != nil || !completed.fresh || completed.run.ID != id {
+				t.Fatalf("submit did not return the original run: %+v", completed)
+			}
+			if got := attachQueries.counts(); got != [4]int32{before[0] + 1, before[1] + 1, before[2] + 1, before[3]} {
+				t.Fatalf("packed attachment did not use the post-offer clock and exact insert proof: before=%v after=%v", before, got)
+			}
+		})
 		t.Run("requires-both-indexes-before-the-command-is-visible", func(t *testing.T) {
 			peer, err := OpenRunsRepo(ctx, fixture.peer.runs.session, keyspace)
 			if err != nil {

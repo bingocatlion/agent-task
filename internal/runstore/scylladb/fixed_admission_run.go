@@ -170,8 +170,13 @@ func (r *RunsRepo) createFixedAdmissionRun(ctx context.Context, run domain.Run, 
 	return r.createFixedAdmissionRunForSubmit(ctx, run, dispatch, miss, nil)
 }
 
+type fixedAdmissionInsert struct {
+	command   runCommand
+	reference *runWorkflowReference
+}
+
 func (r *RunsRepo) createFixedAdmissionRunForSubmit(ctx context.Context, run domain.Run, dispatch runstore.Dispatch, miss *FixedDispatchMiss,
-	acknowledgedInsert *runCommand,
+	acknowledgedInsert *fixedAdmissionInsert,
 ) (domain.Run, bool, error) {
 	if !r.fixedAdmission || !validRunnerID(run.ExecutionContext.ExecutionRunnerID) ||
 		strings.TrimSpace(dispatch.Fingerprint) != dispatch.Fingerprint || dispatch.Fingerprint == "" || len(dispatch.Fingerprint) > 191 {
@@ -182,7 +187,7 @@ func (r *RunsRepo) createFixedAdmissionRunForSubmit(ctx context.Context, run dom
 	proposed := &fixedRunAdmissionEvidence{RunnerID: run.ExecutionContext.ExecutionRunnerID}
 	ordinary := r.supportsFixedDispatchMiss()
 	physicalMiss := miss != nil && miss.runs == r && miss.dispatch == dispatch && ordinary
-	if !ordinary {
+	if !ordinary && !r.packedAdmission {
 		acknowledgedInsert = nil
 	}
 	command, created, err := r.reserveCommandWithMiss(ctx, dispatch, &run, proposed, physicalMiss, acknowledgedInsert)

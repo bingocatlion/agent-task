@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/runnerstore"
@@ -148,7 +149,7 @@ func (c *FixedAdmissionCoordinator) SubmitPreparedDispatch(ctx context.Context, 
 			defer stop()
 		}
 	}
-	var acknowledgedInsert runCommand
+	var acknowledgedInsert fixedAdmissionInsert
 	run, created, err := c.runs.createFixedAdmissionRunForSubmit(ctx, proposed, dispatch, miss, &acknowledgedInsert)
 	mark("command")
 	if errors.Is(err, ErrRunFamilyOwnsExecution) {
@@ -158,14 +159,37 @@ func (c *FixedAdmissionCoordinator) SubmitPreparedDispatch(ctx context.Context, 
 	if err != nil {
 		return run, false, err
 	}
+	type referenceSettlement struct {
+		err     error
+		elapsed time.Duration
+	}
+	var settled chan referenceSettlement
+	if acknowledgedInsert.reference != nil {
+		settled = make(chan referenceSettlement, 1)
+		go func() {
+			start := time.Now()
+			err := c.runs.settleWorkflowRunReference(ctx, acknowledgedInsert.reference, acknowledgedInsert.command)
+			settled <- referenceSettlement{err: err, elapsed: time.Since(start)}
+		}()
+	}
 	ticket, err := c.enqueueSubmittedRun(ctx, run, created)
 	mark("enqueue")
+	if settled != nil {
+		result := <-settled
+		mark("workflow_settle_join")
+		if observe := fixedAdmissionSubmitObserver(ctx); observe != nil {
+			observe("command_workflow_settle", result.elapsed)
+		}
+		if result.err != nil {
+			return domain.Run{}, false, result.err
+		}
+	}
 	if err != nil {
 		return run, created, err
 	}
 	defer mark("attach")
 	if ticket.State == FixedAdmissionQueued {
-		run, err = c.attachFixedTicketAfterSubmit(ctx, ticket, &acknowledgedInsert)
+		run, err = c.attachFixedTicketAfterSubmit(ctx, ticket, &acknowledgedInsert.command)
 		return run, created, err
 	}
 	// A same-key submit can resume an earlier reservation acknowledgement.

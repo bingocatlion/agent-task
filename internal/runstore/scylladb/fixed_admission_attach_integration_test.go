@@ -160,9 +160,9 @@ func TestScyllaExecutionFixedAdmissionAcknowledgedAttach(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			proposal, dispatch := coordinatorRun("attach-"+name, f.actor)
-			var proof runCommand
+			var proof fixedAdmissionInsert
 			prepared, created, err := runs.createFixedAdmissionRunForSubmit(f.ctx, proposal, dispatch, nil, &proof)
-			if err != nil || !created || proof.version != 1 {
+			if err != nil || !created || proof.command.version != 1 {
 				t.Fatalf("prepare an exact v1 command: %v", err)
 			}
 			ticket, err := coordinator.enqueueSubmittedRun(f.ctx, prepared, created)
@@ -189,7 +189,7 @@ func TestScyllaExecutionFixedAdmissionAcknowledgedAttach(t *testing.T) {
 				cancelOnPeer()
 			}
 			before := observer.counts()
-			run, err := coordinator.attachFixedTicketAfterSubmit(ctx, ticket, &proof)
+			run, err := coordinator.attachFixedTicketAfterSubmit(ctx, ticket, &proof.command)
 			var cancelledRun domain.Run
 			select {
 			case cancelledRun = <-cancelled:
@@ -212,9 +212,9 @@ func TestScyllaExecutionFixedAdmissionAcknowledgedAttach(t *testing.T) {
 
 	t.Run("closed-context-cannot-mutate", func(t *testing.T) {
 		proposal, dispatch := coordinatorRun("attach-clock-request-cancel", f.actor)
-		var proof runCommand
+		var proof fixedAdmissionInsert
 		run, created, err := runs.createFixedAdmissionRunForSubmit(f.ctx, proposal, dispatch, nil, &proof)
-		if err != nil || !created || proof.version != 1 {
+		if err != nil || !created || proof.command.version != 1 {
 			t.Fatalf("prepare an exact v1 command: %v", err)
 		}
 		ticket, err := coordinator.enqueueSubmittedRun(f.ctx, run, created)
@@ -224,12 +224,12 @@ func TestScyllaExecutionFixedAdmissionAcknowledgedAttach(t *testing.T) {
 		ctx, cancel := context.WithCancel(f.ctx)
 		cancel()
 		_, originalErr := runs.AttachFixedRunTicket(ctx, ticket)
-		_, err = coordinator.attachFixedTicketAfterSubmit(ctx, ticket, &proof)
+		_, err = coordinator.attachFixedTicketAfterSubmit(ctx, ticket, &proof.command)
 		if originalErr == nil || err == nil || err.Error() != originalErr.Error() {
 			t.Fatalf("cancelled request changed its original read error: got %v, want %v", err, originalErr)
 		}
-		current, err := f.peer.runs.readCommand(f.ctx, proof.address)
-		if err != nil || current.version != 1 || current.operation != proof.operation ||
+		current, err := f.peer.runs.readCommand(f.ctx, proof.command.address)
+		if err != nil || current.version != 1 || current.operation != proof.command.operation ||
 			current.fixedAdmission == nil || current.fixedAdmission.Queued != nil {
 			t.Fatalf("cancelled request wrote an attachment: %v", err)
 		}

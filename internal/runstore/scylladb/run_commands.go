@@ -492,7 +492,7 @@ func (r *RunsRepo) reserveCommand(ctx context.Context, dispatch runstore.Dispatc
 }
 
 func (r *RunsRepo) reserveCommandWithMiss(ctx context.Context, dispatch runstore.Dispatch, proposed *domain.Run,
-	admission *fixedRunAdmissionEvidence, physicalMiss bool, acknowledgedInsert *runCommand,
+	admission *fixedRunAdmissionEvidence, physicalMiss bool, acknowledgedInsert *fixedAdmissionInsert,
 ) (runCommand, bool, error) {
 	if !dispatchKeyPattern.MatchString(dispatch.DispatchKey) ||
 		r.issueExecutionFence && proposed != nil && (proposed.ExecutionContext.IssueID != "" || proposed.ExecutionContext.TaskID != "") {
@@ -510,7 +510,7 @@ func (r *RunsRepo) reserveAuthorizedCommand(ctx context.Context, dispatch runsto
 }
 
 func (r *RunsRepo) reserveAuthorizedCommandWithMiss(ctx context.Context, dispatch runstore.Dispatch, proposed *domain.Run,
-	admission *fixedRunAdmissionEvidence, physicalMiss bool, acknowledgedInsert *runCommand,
+	admission *fixedRunAdmissionEvidence, physicalMiss bool, acknowledgedInsert *fixedAdmissionInsert,
 ) (runCommand, bool, error) {
 	for range 4 {
 		command, created, err := r.reserveAuthorizedCommandAttempt(ctx, dispatch, proposed, admission, 0, physicalMiss, acknowledgedInsert)
@@ -529,7 +529,7 @@ func (r *RunsRepo) reserveAuthorizedCommandOnce(ctx context.Context, dispatch ru
 }
 
 func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch runstore.Dispatch, proposed *domain.Run,
-	admission *fixedRunAdmissionEvidence, sealVersion int64, physicalMiss bool, acknowledgedInsert *runCommand,
+	admission *fixedRunAdmissionEvidence, sealVersion int64, physicalMiss bool, acknowledgedInsert *fixedAdmissionInsert,
 ) (result runCommand, created bool, resultErr error) {
 	mark := fixedAdmissionSubmitTimer(ctx)
 	id, err := runIDForCommand(dispatch.ProjectID, dispatch.DispatchKey)
@@ -670,12 +670,18 @@ func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch
 		applied = true
 	}
 	if applied {
+		if acknowledged && acknowledgedInsert != nil && r.packedAdmission && reference != nil {
+			// The canonical command is durable. The submitter can publish
+			// its queue offer while settling the already reserved reference.
+			*acknowledgedInsert = fixedAdmissionInsert{command: next, reference: reference}
+			return next, true, nil
+		}
 		err := r.settleWorkflowRunReference(ctx, reference, next)
 		mark("command_workflow_settle")
 		if err == nil && acknowledged && acknowledgedInsert != nil {
 			// Only the direct INSERT acknowledgement proves this exact
 			// snapshot. Recovery may have seen an intervening command.
-			*acknowledgedInsert = next
+			acknowledgedInsert.command = next
 		}
 		return next, true, err
 	}

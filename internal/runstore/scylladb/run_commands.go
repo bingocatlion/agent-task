@@ -485,17 +485,17 @@ func (r *RunsRepo) CreateDispatchedRunContext(ctx context.Context, run domain.Ru
 func (r *RunsRepo) reserveCommand(ctx context.Context, dispatch runstore.Dispatch, proposed *domain.Run,
 	admission *fixedRunAdmissionEvidence,
 ) (runCommand, bool, error) {
-	return r.reserveCommandWithMiss(ctx, dispatch, proposed, admission, false)
+	return r.reserveCommandWithMiss(ctx, dispatch, proposed, admission, false, nil)
 }
 
 func (r *RunsRepo) reserveCommandWithMiss(ctx context.Context, dispatch runstore.Dispatch, proposed *domain.Run,
-	admission *fixedRunAdmissionEvidence, physicalMiss bool,
+	admission *fixedRunAdmissionEvidence, physicalMiss bool, acknowledgedInsert *runCommand,
 ) (runCommand, bool, error) {
 	if !dispatchKeyPattern.MatchString(dispatch.DispatchKey) ||
 		r.issueExecutionFence && proposed != nil && (proposed.ExecutionContext.IssueID != "" || proposed.ExecutionContext.TaskID != "") {
 		return runCommand{}, false, runstore.ErrRunDispatchRequired
 	}
-	return r.reserveAuthorizedCommandWithMiss(ctx, dispatch, proposed, admission, physicalMiss)
+	return r.reserveAuthorizedCommandWithMiss(ctx, dispatch, proposed, admission, physicalMiss, acknowledgedInsert)
 }
 
 // reserveAuthorizedCommand is shared with the private Issue allocator after
@@ -503,14 +503,14 @@ func (r *RunsRepo) reserveCommandWithMiss(ctx context.Context, dispatch runstore
 func (r *RunsRepo) reserveAuthorizedCommand(ctx context.Context, dispatch runstore.Dispatch, proposed *domain.Run,
 	admission *fixedRunAdmissionEvidence,
 ) (runCommand, bool, error) {
-	return r.reserveAuthorizedCommandWithMiss(ctx, dispatch, proposed, admission, false)
+	return r.reserveAuthorizedCommandWithMiss(ctx, dispatch, proposed, admission, false, nil)
 }
 
 func (r *RunsRepo) reserveAuthorizedCommandWithMiss(ctx context.Context, dispatch runstore.Dispatch, proposed *domain.Run,
-	admission *fixedRunAdmissionEvidence, physicalMiss bool,
+	admission *fixedRunAdmissionEvidence, physicalMiss bool, acknowledgedInsert *runCommand,
 ) (runCommand, bool, error) {
 	for range 4 {
-		command, created, err := r.reserveAuthorizedCommandAttempt(ctx, dispatch, proposed, admission, 0, physicalMiss)
+		command, created, err := r.reserveAuthorizedCommandAttempt(ctx, dispatch, proposed, admission, 0, physicalMiss, acknowledgedInsert)
 		if err != nil || command.state != commandAbandoned {
 			return command, created, err
 		}
@@ -522,11 +522,11 @@ func (r *RunsRepo) reserveAuthorizedCommandWithMiss(ctx context.Context, dispatc
 func (r *RunsRepo) reserveAuthorizedCommandOnce(ctx context.Context, dispatch runstore.Dispatch, proposed *domain.Run,
 	admission *fixedRunAdmissionEvidence, sealVersion int64,
 ) (runCommand, bool, error) {
-	return r.reserveAuthorizedCommandAttempt(ctx, dispatch, proposed, admission, sealVersion, false)
+	return r.reserveAuthorizedCommandAttempt(ctx, dispatch, proposed, admission, sealVersion, false, nil)
 }
 
 func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch runstore.Dispatch, proposed *domain.Run,
-	admission *fixedRunAdmissionEvidence, sealVersion int64, physicalMiss bool,
+	admission *fixedRunAdmissionEvidence, sealVersion int64, physicalMiss bool, acknowledgedInsert *runCommand,
 ) (result runCommand, created bool, resultErr error) {
 	id, err := runIDForCommand(dispatch.ProjectID, dispatch.DispatchKey)
 	if err != nil {
@@ -657,6 +657,7 @@ func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch
 	}
 	checkConcurrentCommand = false
 	applied, err := r.cas(ctx, query, values...)
+	acknowledged := err == nil && applied && !replaceAbandoned
 	if err != nil {
 		if recovered := r.confirmOperation(ctx, next, err); recovered != nil {
 			return runCommand{}, false, recovered
@@ -664,7 +665,13 @@ func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch
 		applied = true
 	}
 	if applied {
-		return next, true, r.settleWorkflowRunReference(ctx, reference, next)
+		err := r.settleWorkflowRunReference(ctx, reference, next)
+		if err == nil && acknowledged && acknowledgedInsert != nil {
+			// Only the direct INSERT acknowledgement proves this exact
+			// snapshot. Recovery may have seen an intervening command.
+			*acknowledgedInsert = next
+		}
+		return next, true, err
 	}
 	current, err = r.readCommand(ctx, address)
 	if err == nil {

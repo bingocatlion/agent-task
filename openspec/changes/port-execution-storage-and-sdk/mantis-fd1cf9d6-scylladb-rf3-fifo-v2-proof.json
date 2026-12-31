@@ -1,0 +1,32 @@
+{
+  "scope": "test_only_scylladb_rf3_eight_ticket_fifo_prototype",
+  "source_commit": "fd1cf9d6a99084be4d0189564afde66fb7c5d550",
+  "source_tree": "60714e54e1244cddb459411362f4e2f55c86e31c",
+  "workflow_commit": "c50b5e912cfbd4234219df46e41da2fbeab9ef18",
+  "run_url": "https://github.com/bingocatlion/agent-task/actions/runs/52870189690",
+  "artifact_id": 18291050617,
+  "artifact_digest": "sha256:9bfa221f4c9536c1594b02bd54e1aa65b48c5010b0f68680b32a0d4f5645b685",
+  "scylla_fixture_cleanup_passed": true,
+  "compatibility_merge_blocked": true,
+  "capacity_gate_qualification": false,
+  "passed_test_events": [
+    "TestScyllaExecutionFixedAdmissionFIFOOperationRowV2RF3",
+    "TestScyllaExecutionFixedAdmissionFIFOOperationRowV2RF3/exact-operation-alias",
+    "TestScyllaExecutionFixedAdmissionFIFOOperationRowV2RF3/legacy-mixed-writers-require-fence",
+    "TestScyllaExecutionFixedAdmissionFIFOOperationRowV2RF3/ten-statements-and-exact-recovery"
+  ],
+  "witnesses": [
+    "    fixed_admission_fifo_op_v2_experiment_test.go:300: fifo-op-v2 width=8 statements=10 fifo_pages=1 lost_ack_receipts=8",
+    "    fixed_admission_fifo_op_v2_experiment_test.go:350: fifo-op-v2 peer_nonhead_cancel=true peer_head_reserve=true stale_head_rejected=true initial_proofs_unchanged=true",
+    "    fixed_admission_fifo_op_v2_experiment_test.go:385: fifo-op-v2 existing_operation_different_run_rejects_whole_batch=true",
+    "    fixed_admission_fifo_op_v2_experiment_test.go:422: fifo-op-v2 merge_blocked=true legacy_exact_operation_visible=true legacy_current_ticket_visible=false legacy_skips_older_v2=true legacy_duplicate_run_allowed=true"
+  ],
+  "preserved_sha256": {
+    "test.jsonl": "67c583f640a287d8e458168a77a4f0a4478418d328b79052b5bb0791d60df2f1",
+    "fifo-op-v2.txt": "a3529363a7df752690f64d8b6c2d313253bd9dc60eb1fdbeccb868deb74b388b",
+    "provenance.txt": "2f1b160a588d94c3de35a8d8266cf616e8ab76da3839f85569c2a8cbe18fe585",
+    "status.txt": "921a6a10110f8977a963a07f1ce2bfe391aac00feaba34e1126e2eb85e3ca346",
+    "ring-before.txt": "f3e7a1a8ac86279b5f84af77dbb73d51ce97a08de67bab2b77f333f50689c0c3",
+    "ring-after.txt": "ee6504b356f1ffb61bdb51ddc38c1cf5fa0f7ddb3630632fa56cfb6da8d5c276"
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "scope": "test_only_queue_history_worker_index_and_release_on_isolated_scylla_rf3",
+  "qa_source_commit": "503d11b439b9d76fa788a9543d7f8d82910c0200",
+  "qa_source_tree": "e432a87f653027a28a5118a8a823448931bbd4c3",
+  "workflow_commit": "9422f281120f8ace8080ce0ca88bfbad37aa0b02",
+  "run": 52898090203,
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52898090203",
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "live_ring_nodes": {
+    "before": 3,
+    "after": 3
+  },
+  "artifact_id": 18301974673,
+  "passed_top_level_tests": [
+    "TestScyllaExecutionFixedAdmissionFIFOOperationRowV2LegacyFenceRF3",
+    "TestScyllaExecutionFixedAdmissionFIFOOperationRowV2LifecycleRF3",
+    "TestScyllaExecutionFixedAdmissionFIFOOperationRowV2RF3"
+  ],
+  "confirmed_boundary_conditions": [
+    "activation_rejects_stale_cas",
+    "activation_requires_no_pending",
+    "activation_requires_zero_load",
+    "canonical_and_noncanonical_aliases_rejected",
+    "drained_slot_count_verified",
+    "eight_sequences_preserved",
+    "exact_new_worker_slot_visible",
+    "exact_v1_replay_preserved",
+    "fresh_v1_appends_rejected",
+    "held_index_cleared",
+    "initial_receipt_unchanged",
+    "legacy_terminal_reads_preserved",
+    "legacy_worker_slot_hidden",
+    "old_fifo_read_closed",
+    "persisted_sequence_retained",
+    "release_ack_recovered",
+    "same_partition_legacy_lookup",
+    "stale_pending_ack_preserved_release",
+    "stale_release_cas_rejected",
+    "stale_v1_cas_rejected"
+  ],
+  "v2_batch_tickets": 8,
+  "v2_batch_statements": 10,
+  "prior_unfenced_writer_counterexample_preserved": true,
+  "qa_raw_events_sha256": "e161cfa639e7620b23382b9fbdba94ce37b65c423cbedc786fe85f3042db4eef",
+  "production_write_layout_changed": false,
+  "windows_capacity_evidence": false
+}

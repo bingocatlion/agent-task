@@ -1,0 +1,50 @@
+{
+  "source_commit": "d22f2448989c0f5463b10bf1b75f5d2c0e450ee9",
+  "run": 52919436739,
+  "platform_status": "completed",
+  "platform_conclusion": "failure",
+  "jobs": {
+    "success": 100,
+    "failure": 5
+  },
+  "failed_jobs": [
+    {
+      "name": "Execution storage Go coverage (mongodb-http-native-recovery)",
+      "id": 163835724110,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52919436739/job/163835724110"
+    },
+    {
+      "name": "Execution storage Go coverage (scylladb-store-4)",
+      "id": 163835724189,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52919436739/job/163835724189"
+    },
+    {
+      "name": "Execution storage Go coverage (scylladb-store-3)",
+      "id": 163835724317,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52919436739/job/163835724317"
+    },
+    {
+      "name": "Go statement coverage",
+      "id": 163851875514,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52919436739/job/163851875514"
+    },
+    {
+      "name": "platform-required",
+      "id": 163851985861,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52919436739/job/163851985861"
+    }
+  ],
+  "coverage_verified": false,
+  "same_source_mongodb_native_recovery_rerun": {
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/52922278352",
+    "shard_exit": 0,
+    "failed_test_recheck": [
+      {
+        "action": "pass",
+        "seconds": 15.04
+      }
+    ]
+  },
+  "scylla_scylladb_store_3_and_4_test_environment": "The original coverage jobs used one node for RF3-only tests.",
+  "fixture_fix_candidate": "6c08e46bfffcc0b2432bec083ecac596e6d7d676"
+}

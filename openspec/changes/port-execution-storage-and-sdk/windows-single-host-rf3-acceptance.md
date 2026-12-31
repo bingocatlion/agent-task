@@ -371,6 +371,8 @@ ScyllaDB 固定派发在确认原派发键未命中后，把 Runner 开场读取
 
 同一 Windows 三容器和同一个真实 Runner 各执行旧队列、八票队列 100 项，并发均为 20。新派发服务端 p95/p99 分别是 281.170/302.878 ms 和 866.153/969.719 ms，均超过 150/200 ms。八票入队等待 p95 从 105.352 ms 降至 23.137 ms。升级后 Run 命令写入阶段的 p95 从 45.398 ms 升至 749.812 ms。这次升级同时启用了额外的目录能力，需进一步分解运行索引、报表索引、工作流围栏和命令写入。原对照版明确拒绝新目录账本。两轮共 200 项及 12 项预热均核对原 Run，Runner 正常退出且凭证已撤销。已清理 4 个容器、4 个卷和 1 个网络。 [真实 Runner 对照回执](mantis-d22f2448-windows-scylladb-packed-capacity-diagnostic.json)
 
+集成候选的首次整仓 CI 有 100/105 项通过。两个 ScyllaDB 分片用单节点夹具执行 RF3 测试，已修订夹具并安排三节点复验。MongoDB 原生恢复分片的一项审批回归首轮失败，同提交独立重跑已通过。整仓 Go 覆盖率门槛尚未验证。 [整仓 CI 回执](mantis-d22f2448-platform-52919436739-attempt-1.json)
+
 Windows 使用相同的 `8cca56db` 二进制、内网隔离和独占核配置运行 Linux AIO 对照。三成员保留认证 TLS、RF3 和多数派写入。使用现有内核配额，预算为 18,456 个 IOCB。每库分片的网络 IOCB 上限为 512。
 
 20 项、并发 20 的新派发服务端 p95/p99 为 314.767/315.184 ms。前一轮同样负载的 epoll 为 279.088/287.041 ms。本次没有采用 Linux AIO 作为验收配置。20 项均由真实 Runner 结算，凭证已撤销，4 个容器、4 个卷和 1 个网络已核对清理。 [Windows 对照回执](mantis-8cca56db-windows-scylladb-linux-aio-diagnostic.json)

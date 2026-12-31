@@ -1,0 +1,38 @@
+{
+  "basis": "actual exact-source Platform first-attempt test plans from five storage shards",
+  "coverage_candidate": "5a4cbd235d85b6075a5532c6c454c9d282615b67",
+  "shards": [
+    {
+      "shard": "store-0",
+      "single_replica_tests": 45,
+      "rf3_tests": []
+    },
+    {
+      "shard": "store-1",
+      "single_replica_tests": 44,
+      "rf3_tests": []
+    },
+    {
+      "shard": "store-2",
+      "single_replica_tests": 44,
+      "rf3_tests": []
+    },
+    {
+      "shard": "store-3",
+      "single_replica_tests": 43,
+      "rf3_tests": [
+        "TestScyllaExecutionPackedFixedAdmissionCatalogRF3"
+      ]
+    },
+    {
+      "shard": "store-4",
+      "single_replica_tests": 42,
+      "rf3_tests": [
+        "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3",
+        "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3"
+      ]
+    }
+  ],
+  "total_tests": 221,
+  "every_original_test_selected_exactly_once": true
+}

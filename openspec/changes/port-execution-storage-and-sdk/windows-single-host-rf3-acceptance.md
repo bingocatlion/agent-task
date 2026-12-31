@@ -2,7 +2,7 @@
 
 本轮以一台 Windows 主机上的 Docker Desktop Linux 引擎作为正式验收环境。MongoDB 和 ScyllaDB 各运行三个独立数据库容器，共用同一台宿主机。报告记录 Docker 主机身份、容器 ID、数据库成员身份和副本集或机架。三个容器的独立故障验证范围包括进程退出、选主和多数派失效。此前物理三机回执继续作为对应提交及环境的历史记录。
 
-**当前验收进度。** OpenSpec 2.1 已通过。集成候选 `d7b3193d` 的 Platform 共 105 项通过，独立复算 Go 语句覆盖率为 84.8218%。4.3 仍待完成，两库需用同一最终候选完成 Windows 四轮容量和故障恢复验收。 [正式 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52841660107/attempts/2)
+**当前验收进度。** OpenSpec 4.3 仍开放。集成候选 `d22f2448` 的 Windows ScyllaDB 新派发未达到容量门槛。MongoDB 四轮派发已结束，原始样本和故障恢复仍需读回核对。两库的正式验收、整仓 105 项作业和至少 84.8% 的 Go 语句覆盖率都须绑定到同一最终制品。 [Windows 诊断](mantis-d22f2448-windows-scylladb-packed-capacity-diagnostic.json) [整仓 CI 回执](mantis-d22f2448-platform-52919436739-attempt-1.json)
 
 ## 发布候选与试验环境
 
@@ -374,6 +374,8 @@ ScyllaDB 固定派发在确认原派发键未命中后，把 Runner 开场读取
 集成候选的首次整仓 CI 有 100/105 项通过。两个 ScyllaDB 分片用单节点夹具执行 RF3 测试，已修订夹具并安排三节点复验。MongoDB 原生恢复分片的一项审批回归首轮失败，同提交独立重跑已通过。整仓 Go 覆盖率门槛尚未验证。 [整仓 CI 回执](mantis-d22f2448-platform-52919436739-attempt-1.json)
 
 ScyllaDB 报表目录本进程降争用候选在并发 20 时完成 80 次独立命令写入，命令阶段 p95 为 45.559 ms。该测试在三成员 Linux 集群上使用单副本 keyspace。Go 用例通过，外围脚本因检查了另一个队列测试的标记而失败，夹具清理成功。后续比较已改为相同的三副本 keyspace，验证报表候选与计数的一次原子读取。Windows 正式容量门槛继续开放。 [命令阶段回执](mantis-scylladb-report-candidate-guard-52926453252.json) [Linux 专项](https://github.com/bingocatlion/agent-task/actions/runs/52926453252)
+
+整仓 ScyllaDB 按 keyspace 副本数分别执行测试。原有单副本用例使用原夹具，三个 RF3 用例在对应作业内单独使用三成员夹具。根据首次整仓 CI 的五个真实测试计划复算，221 项用例各分配一次，覆盖率门槛仍是 84.8%。两组修订后的真实作业仍在复验。 [221 项分配核对](mantis-scylladb-platform-replica-inventory.json)
 
 Windows 使用相同的 `8cca56db` 二进制、内网隔离和独占核配置运行 Linux AIO 对照。三成员保留认证 TLS、RF3 和多数派写入。使用现有内核配额，预算为 18,456 个 IOCB。每库分片的网络 IOCB 上限为 512。
 

@@ -1,0 +1,36 @@
+name: ScyllaDB RF3 packed command phase attribution
+on:
+  push:
+    branches: [codex/mantis-scylla-packed-command-rf3-attribution]
+permissions:
+  contents: read
+jobs:
+  scylla-command-phases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SOURCE_COMMIT: 1e28fb9fc911bb435dff87b1dd89f2e997683bc5
+      SOURCE_TREE: c2cb2a93df44b2d07bf8401d0f52a1a86aec4730
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Match the production catalog and time each guarded operation
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          original_aio=$(sysctl -n fs.aio-max-nr)
+          trap 'sudo sysctl -q -w fs.aio-max-nr="$original_aio"' EXIT
+          if (( original_aio < 262144 )); then sudo sysctl -q -w fs.aio-max-nr=262144; fi
+          bash e2e/mantis/execution-scylladb-packed-command-rf3-attribution.sh "$RUNNER_TEMP/scylla-command-attribution"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: scylla-rf3-command-attribution
+          path: ${{ runner.temp }}/scylla-command-attribution/
+          if-no-files-found: error

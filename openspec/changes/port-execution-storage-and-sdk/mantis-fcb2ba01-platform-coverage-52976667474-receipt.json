@@ -1,0 +1,16 @@
+{
+  "source_commit": "fcb2ba01571ffdd2a59e32c3fd9d3a1f2bff4103",
+  "run": 52976667474,
+  "platform_conclusion": "success",
+  "platform_jobs_passed": 105,
+  "platform_jobs_failed": 0,
+  "covered_statements": 147295,
+  "total_statements": 173634,
+  "coverage_percent": 84.8307,
+  "minimum_percent": 84.8,
+  "go_statement_coverage_gate_passed": true,
+  "artifact": 18336967733,
+  "artifact_digest": "sha256:9a5419eabcc2ed018b77e614a5d575e854d7e9a22132e06f801a1941b5d463cb",
+  "merged_profile_sha256": "e8bc837c64d9a70961af1c7d59567b926306b0cf521e69e7dcda27d4d06b60fe",
+  "per_file_report_sha256": "d7806c6a6e0e4da924577d85a4a1eb6ed0ddeac6b3a3ae20dafd15624de96d46"
+}

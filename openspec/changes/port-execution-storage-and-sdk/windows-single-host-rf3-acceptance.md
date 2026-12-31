@@ -369,6 +369,8 @@ ScyllaDB 固定派发在确认原派发键未命中后，把 Runner 开场读取
 
 集成候选 `d22f2448` 已核对发布模式 Linux amd64 Execution 和 Runner 的源码树、构建归档、ELF 与单独摘要。八票队列和 Runner 开场预读已进入同一制品。正式容量与覆盖门槛按这一源码单独核对。 [构建回执](mantis-d22f2448-linux-amd64-build-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52919436739)
 
+同一 Windows 三容器和同一个真实 Runner 各执行旧队列、八票队列 100 项，并发均为 20。新派发服务端 p95/p99 分别是 281.170/302.878 ms 和 866.153/969.719 ms，均超过 150/200 ms。八票入队等待 p95 从 105.352 ms 降至 23.137 ms。升级后 Run 命令写入阶段的 p95 从 45.398 ms 升至 749.812 ms。这次升级同时启用了额外的目录能力，需进一步分解运行索引、报表索引、工作流围栏和命令写入。原对照版明确拒绝新目录账本。两轮共 200 项及 12 项预热均核对原 Run，Runner 正常退出且凭证已撤销。已清理 4 个容器、4 个卷和 1 个网络。 [真实 Runner 对照回执](mantis-d22f2448-windows-scylladb-packed-capacity-diagnostic.json)
+
 Windows 使用相同的 `8cca56db` 二进制、内网隔离和独占核配置运行 Linux AIO 对照。三成员保留认证 TLS、RF3 和多数派写入。使用现有内核配额，预算为 18,456 个 IOCB。每库分片的网络 IOCB 上限为 512。
 
 20 项、并发 20 的新派发服务端 p95/p99 为 314.767/315.184 ms。前一轮同样负载的 epoll 为 279.088/287.041 ms。本次没有采用 Linux AIO 作为验收配置。20 项均由真实 Runner 结算，凭证已撤销，4 个容器、4 个卷和 1 个网络已核对清理。 [Windows 对照回执](mantis-8cca56db-windows-scylladb-linux-aio-diagnostic.json)

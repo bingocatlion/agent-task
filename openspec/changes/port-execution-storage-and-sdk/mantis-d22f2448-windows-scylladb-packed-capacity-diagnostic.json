@@ -1,0 +1,119 @@
+{
+  "build": {
+    "source_commit": "d22f2448989c0f5463b10bf1b75f5d2c0e450ee9",
+    "source_tree": "1c4d1479ed02be9258655f98834420123372fb61",
+    "linux_amd64_archive_sha256": "18276e3cb008e148b5745d9188c6d6215ab4ca3baa726780c72f05d9e2f425f2",
+    "execution_sha256": "b6a69ae4b962f7170e3e2a08faf338a927cbde3f4c44ae81f7e2c113456e7999",
+    "runner_sha256": "dcb6cb6c910d9262ace8a4285cf6f8294486697a8c4d2b1aec63ca5f360f2fd4",
+    "binary_headers_and_build_metadata_verified": true,
+    "workflow_run": 52917898240,
+    "artifact": 18310496808,
+    "artifact_digest": "sha256:91375299cbea9fbc59805575ee72e966147495347b7348b39c1fb05e33bdec4e"
+  },
+  "scylladb_members_before": 3,
+  "authenticated_tls": true,
+  "durable_rf3": true,
+  "formal_capacity_complete": false,
+  "same_runner_state_and_original_tasks_verified": true,
+  "legacy_catalog_version": 25,
+  "packed_catalog_version": 43,
+  "measurements": {
+    "legacy": {
+      "write_gate": "failed",
+      "writes": {
+        "dispatch_create": {
+          "service_p95_ms": 281.17,
+          "service_p99_ms": 302.878,
+          "passed": false
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 55.533,
+          "service_p99_ms": 66.311,
+          "passed": true
+        }
+      },
+      "original_runs_settled": 100,
+      "capacity_sha256": "1466061d3d8611999ba3aa8be656f0cdfeb8bb87a4d479a76a42dc96bdcedaf1",
+      "settlement_sha256": "f7879161385518626e8a3136119d61a151eb2e98002811bed0dfa29e909aeb78",
+      "server_phases": {
+        "command": {
+          "p50_ms": 24.366,
+          "p95_ms": 45.398
+        },
+        "enqueue_wait": {
+          "p50_ms": 35.213,
+          "p95_ms": 105.352
+        },
+        "enqueue": {
+          "p50_ms": 50.702,
+          "p95_ms": 128.34
+        },
+        "target": {
+          "p50_ms": 41.551,
+          "p95_ms": 62.684
+        },
+        "attach": {
+          "p50_ms": 13.678,
+          "p95_ms": 21.625
+        },
+        "client_round_trip_p95_ms": 292.20664799999986
+      }
+    },
+    "packed": {
+      "write_gate": "failed",
+      "writes": {
+        "dispatch_create": {
+          "service_p95_ms": 866.153,
+          "service_p99_ms": 969.719,
+          "passed": false
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 59.48,
+          "service_p99_ms": 60.848,
+          "passed": true
+        }
+      },
+      "original_runs_settled": 100,
+      "capacity_sha256": "44f69f8bc9d4726e203cc0fe133adec8350a3f59b34a4612e4686764f7cbfef7",
+      "settlement_sha256": "aa5b363a005c7d3951d2e4b3c4d499abfb16e56f297354a844a586c1a3dacedf",
+      "server_phases": {
+        "command": {
+          "p50_ms": 527.104,
+          "p95_ms": 749.812
+        },
+        "enqueue_wait": {
+          "p50_ms": 2.345,
+          "p95_ms": 23.137
+        },
+        "enqueue": {
+          "p50_ms": 25.294,
+          "p95_ms": 62.247
+        },
+        "target": {
+          "p50_ms": 44.156,
+          "p95_ms": 60.773
+        },
+        "attach": {
+          "p50_ms": 22.279,
+          "p95_ms": 40.943
+        },
+        "client_round_trip_p95_ms": 883.8092910000005
+      }
+    }
+  },
+  "warmup_settlements": 12,
+  "measured_settlements": 200,
+  "original_control_started_before_upgrade": true,
+  "original_control_started_after_upgrade": false,
+  "original_control_after_upgrade_exit_code": 1,
+  "original_control_after_upgrade_failure_class": "original_control_rejected_unsupported_catalog_ledger_version",
+  "runner_exited_and_bearer_revoked": true,
+  "removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "remaining_owned_docker_resources": 0,
+  "retired_same_digest_staging_bytes": 115460694,
+  "scope_note": "Same artifact, isolated three-node TLS RF3, same project/workflow and Runner; each stage sampled once. Upgrade enabled additional catalog features and packed admission together. Per-phase timings are not proof of the individual CQL cause."
+}

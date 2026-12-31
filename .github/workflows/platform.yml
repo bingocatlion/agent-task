@@ -173,12 +173,13 @@ jobs:
           if [[ -n "$EXECUTION_SHARD" ]]; then
             args+=("$EXECUTION_SHARD")
           fi
+          bash "e2e/mantis/execution-${EXECUTION_BACKEND}-coverage-ci.sh" "${args[@]}"
           if [[ "$EXECUTION_BACKEND" == scylladb && ( "$EXECUTION_SHARD" == store-3 || "$EXECUTION_SHARD" == store-4 ) ]]; then
             original_aio=$(sysctl -n fs.aio-max-nr)
             trap 'sudo sysctl -q -w fs.aio-max-nr="$original_aio"' EXIT
             if (( original_aio < 262144 )); then sudo sysctl -q -w fs.aio-max-nr=262144; fi
+            bash e2e/mantis/execution-scylladb-coverage-ci.sh "${args[0]}/rf3" "$EXECUTION_SHARD" rf3
           fi
-          bash "e2e/mantis/execution-${EXECUTION_BACKEND}-coverage-ci.sh" "${args[@]}"
       - name: Verify the relational workbench storage contract
         if: matrix.backend == 'relational-workbench'
         env:
@@ -231,6 +232,12 @@ jobs:
             ${{ runner.temp }}/execution-storage-coverage/status.txt
             ${{ runner.temp }}/execution-storage-coverage/provenance.txt
             ${{ runner.temp }}/execution-storage-coverage/test-summary.json
+            ${{ runner.temp }}/execution-storage-coverage/rf3/coverage.out
+            ${{ runner.temp }}/execution-storage-coverage/rf3/test-plan.json
+            ${{ runner.temp }}/execution-storage-coverage/rf3/test-summary.json
+            ${{ runner.temp }}/execution-storage-coverage/rf3/provenance.txt
+            ${{ runner.temp }}/execution-storage-coverage/rf3/status.txt
+            ${{ runner.temp }}/execution-storage-coverage/rf3/fixture-resources.txt
           if-no-files-found: error
           overwrite: true
       - name: Preserve database fixture verdicts
@@ -246,6 +253,10 @@ jobs:
             ${{ runner.temp }}/execution-storage-coverage/test-plan.json
             ${{ runner.temp }}/execution-storage-coverage/coverage-summary.json
             ${{ runner.temp }}/execution-storage-coverage/fixture-resources.txt
+            ${{ runner.temp }}/execution-storage-coverage/rf3/test-plan.json
+            ${{ runner.temp }}/execution-storage-coverage/rf3/test-summary.json
+            ${{ runner.temp }}/execution-storage-coverage/rf3/status.txt
+            ${{ runner.temp }}/execution-storage-coverage/rf3/fixture-resources.txt
           if-no-files-found: ignore
           overwrite: true
 
@@ -1259,6 +1270,26 @@ jobs:
           jq -e '.required_test_passed and
             .required_test == "TestScyllaExecutionBusinessNativeMRRequiresCompleteDeliveryEvidence" and
             .passed == 1 and .optional_skip_events == 0 and .failed_tests == [] and .missing_results == []' "$native_mr_report/test-summary.json"
+          for shard in store-3 store-4; do
+            evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-$shard"
+            rf3="$evidence/rf3"
+            grep -Fxq "commit=$GITHUB_SHA" "$rf3/provenance.txt"
+            cmp -s "$rf3/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+            cmp -s "$rf3/fixture-resources.txt" <(printf 'datacenter1_members_up_normal=3\ndatacenter1_members_after_up_normal=3\n')
+            jq -e --arg shard "$shard" '
+              .shard == $shard and .topology == "rf3" and .required_test_passed and .package_result == "pass" and
+              .go_exit == 0 and .failed_tests == [] and .missing_results == [] and .optional_skip_events == 0 and
+              .passed == (if $shard == "store-3" then 1 else 2 end)' "$rf3/test-summary.json"
+            jq -e -s --arg shard "$shard" '
+              .[0].topology == "single" and .[1].topology == "rf3" and
+              (.[1].selected_tests | sort) == (if $shard == "store-3" then
+                ["TestScyllaExecutionPackedFixedAdmissionCatalogRF3"]
+              else ["TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3", "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3"] end) and
+              ((.[0].selected_tests + .[1].selected_tests) | length) ==
+                ((.[0].selected_tests + .[1].selected_tests) | unique | length)' \
+                "$evidence/test-plan.json" "$rf3/test-plan.json"
+            profiles+=(--profile "$rf3/coverage.out")
+          done
           for shard in business-run-catalog business-report-evidence native-mr-tracker; do
             contract="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-$shard"
             grep -Fxq "commit=$GITHUB_SHA" "$contract/provenance.txt"

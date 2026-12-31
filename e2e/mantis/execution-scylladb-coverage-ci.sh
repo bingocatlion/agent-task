@@ -4,8 +4,8 @@ set +x
 set -euo pipefail
 umask 077
 
-if (( $# != 2 )); then
-  printf 'usage: %s evidence-directory {store-0|store-1|store-2|store-3|store-4|http|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker|historical-catalogs}\n' "${0##*/}" >&2
+if (( $# < 2 || $# > 3 )); then
+  printf 'usage: %s evidence-directory {store-0|store-1|store-2|store-3|store-4|http|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker|historical-catalogs} [single|rf3]\n' "${0##*/}" >&2
   exit 2
 fi
 shard=$2
@@ -35,9 +35,12 @@ docker_local() {
 
 scratch=$(mktemp -d)
 network=
+topology=${3:-single}
 rf3=false
-case "$shard" in
-  store-3|store-4) rf3=true ;;
+case "$topology:$shard" in
+  single:*) ;;
+  rf3:store-3|rf3:store-4) rf3=true ;;
+  *) printf 'Invalid ScyllaDB topology for this coverage shard.\n' >&2; exit 2 ;;
 esac
 phase=prerequisites
 cleanup() {
@@ -186,7 +189,7 @@ tests='^(TestScyllaExecution|TestScyllaNativeExecutionHTTPDispatchApprovalAndSco
 external='^TestScyllaExecution(Binary|WorkerBinary|NativeWorkerProcessTakeover$|NativeRunner(PersistsTerminalOutput|MaintenanceThroughFixedHTTP|UsesFrozenSandboxAndCurrentCredential|RemovesOriginalRunWorkspace)$|NativeWorkspaceCleanupAndReleaseRecovery$|FixedAdmissionEnqueueBatchProcessPeer$)'
 unset MANTIS_EXECUTION_PLAYWRIGHT
 phase=go-tests
-python3 -u - "$evidence" "$scratch" "$shard" "$package" "$tests" "$external" <<'PY'
+python3 -u - "$evidence" "$scratch" "$shard" "$package" "$tests" "$external" "$topology" <<'PY'
 import json
 import re
 import subprocess
@@ -195,7 +198,15 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 evidence, scratch = map(Path, sys.argv[1:3])
-shard, package, include, exclude = sys.argv[3:]
+shard, package, include, exclude, topology = sys.argv[3:]
+rf3_by_shard = {
+    "store-3": {"TestScyllaExecutionPackedFixedAdmissionCatalogRF3"},
+    "store-4": {
+        "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3",
+        "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3",
+    },
+}
+rf3_tests = set.union(*rf3_by_shard.values())
 storage_anchors = {
     "store-0": "TestScyllaExecutionFixedNativeIntermediateApprovalFencesResume",
     "store-1": "TestScyllaExecutionAccountsConcurrentBootstrapAndPrivacy",
@@ -303,7 +314,7 @@ go = [
     "-covermode=set", "-coverpkg=agentflow/internal/...", "-skip", exclude,
 ]
 target = "./" + package.removeprefix("agentflow/")
-summary = {"shard": shard, "package": package, "required_test": anchor}
+summary = {"shard": shard, "package": package, "required_test": anchor, "topology": topology}
 
 
 def write_json(filename, value):
@@ -339,7 +350,7 @@ def collect_name(event):
 
 print(f"Compiling and listing Go tests for {shard} ({package}).")
 list_status = read_events(["-list", include], "test-list", collect_name)
-expected_inventory = required | historical_catalog_tests if shard in storage_anchors else required
+expected_inventory = required | historical_catalog_tests | rf3_tests if shard in storage_anchors else required
 if list_status or not expected_inventory <= eligible:
     summary.update(phase="list", go_exit=list_status, missing_anchors=sorted(expected_inventory - eligible))
     write_json("test-summary.json", summary)
@@ -351,12 +362,19 @@ else:
     # Each shard owns a real test and one disjoint share of the remaining inventory.
     offset = list(storage_anchors).index(shard)
     remaining = sorted(eligible - required)
-    selected = sorted([anchor, *remaining[offset::len(storage_anchors)]])
+    selected = sorted(set([anchor, *remaining[offset::len(storage_anchors)]]) - rf3_tests)
+if topology == "rf3":
+    selected = sorted(rf3_by_shard[shard])
+    required = set(selected)
+    anchor = selected[0]
+    focused = True
+    summary["required_test"] = anchor
 write_json("test-plan.json", {
     "shard": shard,
     "package": package,
     "eligible_tests": sorted(eligible),
     "selected_tests": selected,
+    "topology": topology,
 })
 print(f"Running {len(selected)} of {len(eligible)} eligible Go tests for {shard}.")
 
@@ -526,5 +544,10 @@ if ! grep -qx 'mode: set' "$scratch/coverage.out" ||
   ! grep -Eq '^agentflow/internal/runstore/scylladb/.* [1-9][0-9]*$' "$scratch/coverage.out"; then
   printf 'Expected set-mode coverage containing an exercised ScyllaDB storage block.\n' >&2
   exit 1
+fi
+if [[ $rf3 == true ]]; then
+  docker_local 10s exec "$container" nodetool status > "$evidence/ring-after.txt"
+  [[ $(awk '$1 == "UN" { count++ } END { print count+0 }' "$evidence/ring-after.txt") == 3 ]]
+  printf 'datacenter1_members_after_up_normal=3\n' >> "$evidence/fixture-resources.txt"
 fi
 mv "$scratch/coverage.out" "$evidence/coverage.out"

@@ -24,12 +24,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 6c08e46bfffcc0b2432bec083ecac596e6d7d676
+          ref: 5a4cbd235d85b6075a5532c6c454c9d282615b67
           persist-credentials: false
-      - name: Match the exact coverage topology candidate
+      - name: Match the exact tiered coverage fixture source
         run: |
-          test "$(git rev-parse HEAD)" = "6c08e46bfffcc0b2432bec083ecac596e6d7d676"
-          test "$(git rev-parse 'HEAD^{tree}')" = "1b0eb198ad6ba7f582407e42f088da7806eb15fa"
+          test "$(git rev-parse HEAD)" = "5a4cbd235d85b6075a5532c6c454c9d282615b67"
+          test "$(git rev-parse 'HEAD^{tree}')" = "f9f2b0205e773aee9492b2f28ab1cbb573a4e2e1"
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -81,21 +81,36 @@ jobs:
           if [[ -n "$EXECUTION_SHARD" ]]; then
             args+=("$EXECUTION_SHARD")
           fi
+          bash "e2e/mantis/execution-${EXECUTION_BACKEND}-coverage-ci.sh" "${args[@]}"
           if [[ "$EXECUTION_BACKEND" == scylladb && ( "$EXECUTION_SHARD" == store-3 || "$EXECUTION_SHARD" == store-4 ) ]]; then
             original_aio=$(sysctl -n fs.aio-max-nr)
             trap 'sudo sysctl -q -w fs.aio-max-nr="$original_aio"' EXIT
             if (( original_aio < 262144 )); then sudo sysctl -q -w fs.aio-max-nr=262144; fi
+            bash e2e/mantis/execution-scylladb-coverage-ci.sh "${args[0]}/rf3" "$EXECUTION_SHARD" rf3
           fi
-          bash "e2e/mantis/execution-${EXECUTION_BACKEND}-coverage-ci.sh" "${args[@]}"
+      - name: Validate both topology-specific profiles
+        run: |
+          evidence="$RUNNER_TEMP/execution-storage-coverage"
+          for folder in "$evidence" "$evidence/rf3"; do
+            test -s "$folder/coverage.out"
+            grep -Fxq 'fixture_exit=0' "$folder/status.txt"
+            grep -Fxq 'cleanup_exit=0' "$folder/status.txt"
+          done
+          cmp -s "$evidence/rf3/fixture-resources.txt" <(printf 'datacenter1_members_up_normal=3\ndatacenter1_members_after_up_normal=3\n')
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: scylladb-rf3-coverage-${{ matrix.shard }}
+          name: scylladb-tiered-coverage-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/execution-storage-coverage/status.txt
             ${{ runner.temp }}/execution-storage-coverage/provenance.txt
             ${{ runner.temp }}/execution-storage-coverage/test-plan.json
             ${{ runner.temp }}/execution-storage-coverage/test-summary.json
-            ${{ runner.temp }}/execution-storage-coverage/ring-before.txt
-            ${{ runner.temp }}/execution-storage-coverage/fixture-resources.txt
+            ${{ runner.temp }}/execution-storage-coverage/rf3/ring-before.txt
+            ${{ runner.temp }}/execution-storage-coverage/rf3/ring-after.txt
+            ${{ runner.temp }}/execution-storage-coverage/rf3/status.txt
+            ${{ runner.temp }}/execution-storage-coverage/rf3/test-plan.json
+            ${{ runner.temp }}/execution-storage-coverage/rf3/test-summary.json
+            ${{ runner.temp }}/execution-storage-coverage/rf3/provenance.txt
+            ${{ runner.temp }}/execution-storage-coverage/rf3/fixture-resources.txt
           if-no-files-found: error

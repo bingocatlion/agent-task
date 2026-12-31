@@ -63,8 +63,10 @@ func (r businessReportCandidateBucket) prepareCandidate(ctx context.Context, id 
 	if !r.validID(id) {
 		return r.unavailable
 	}
+	mark := fixedAdmissionSubmitTimer(ctx)
 	for range maxProjectCASAttempts {
 		count, err := r.count(ctx)
+		mark("command_report_bucket_read")
 		if err != nil {
 			return err
 		}
@@ -72,6 +74,7 @@ func (r businessReportCandidateBucket) prepareCandidate(ctx context.Context, id 
 			return r.unavailable
 		}
 		found, err := r.contains(ctx, id)
+		mark("command_report_entry_read")
 		if err != nil || found {
 			return err
 		}
@@ -81,6 +84,7 @@ func (r businessReportCandidateBucket) prepareCandidate(ctx context.Context, id 
 		batch.Query("INSERT INTO "+r.table+" ("+r.partition+",entry_kind,"+r.idColumn+") VALUES (?,?,?) IF NOT EXISTS",
 			r.key, businessReportProjectCandidate, id)
 		applied, err := applyBusinessCatalogBatch(r.session, batch)
+		mark("command_report_cas")
 		if applied && err == nil {
 			return nil
 		}

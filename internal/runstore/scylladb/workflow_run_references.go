@@ -54,8 +54,10 @@ func workflowRunOperation(scope workflowReferencePartition, command workflowRefe
 }
 
 func (r *RunsRepo) reserveWorkflowRunReference(ctx context.Context, next runCommand) (*runWorkflowReference, error) {
+	mark := fixedAdmissionSubmitTimer(ctx)
 	workflows := r.workflowReferences
 	part, epoch, err := workflows.workflowReferenceTarget(ctx, next.run.WorkflowID, next.projectID, &next.run.WorkflowSnapshot)
+	mark("command_workflow_target")
 	if err != nil || part.generation == 0 {
 		return nil, err
 	}
@@ -65,6 +67,7 @@ func (r *RunsRepo) reserveWorkflowRunReference(ctx context.Context, next runComm
 	}
 	_, part.shard = command.address()
 	receipt, err := workflows.references.reserveOpenWorkflowReference(ctx, part, epoch, command)
+	mark("command_workflow_guard")
 	if err != nil {
 		return nil, err
 	}

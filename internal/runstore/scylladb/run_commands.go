@@ -530,6 +530,7 @@ func (r *RunsRepo) reserveAuthorizedCommandOnce(ctx context.Context, dispatch ru
 func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch runstore.Dispatch, proposed *domain.Run,
 	admission *fixedRunAdmissionEvidence, sealVersion int64, physicalMiss bool, acknowledgedInsert *runCommand,
 ) (result runCommand, created bool, resultErr error) {
+	mark := fixedAdmissionSubmitTimer(ctx)
 	id, err := runIDForCommand(dispatch.ProjectID, dispatch.DispatchKey)
 	if err != nil {
 		return runCommand{}, false, err
@@ -547,6 +548,7 @@ func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch
 			return current, false, err
 		}
 	}
+	mark("command_read")
 	checkConcurrentCommand := physicalMiss
 	defer func() {
 		if checkConcurrentCommand && resultErr != nil {
@@ -606,18 +608,23 @@ func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch
 	bindings := "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?"
 	values := []any{address, next.projectID, next.key, next.fingerprint, next.state, next.version,
 		next.operation, next.run.Status, "", int64(0), int64(0), payload}
+	mark("command_prepare")
 	if r.runIndexEnabled() && next.state == commandActive {
 		header, err := encodeRunHeader(next.run)
 		if err != nil {
 			return runCommand{}, false, err
 		}
-		if err := r.stageRunIndex(ctx, next); err != nil {
+		err = r.stageRunIndex(ctx, next)
+		mark("command_run_index")
+		if err != nil {
 			return runCommand{}, false, err
 		}
 		columns, bindings, values = columns+", run_header", bindings+", ?", append(values, header)
 	}
 	if r.reportRuns != nil {
-		if err := r.reportRuns.prepareCandidate(ctx, next.projectID, next.address); err != nil {
+		err = r.reportRuns.prepareCandidate(ctx, next.projectID, next.address)
+		mark("command_report_index")
+		if err != nil {
 			return runCommand{}, false, err
 		}
 	}
@@ -643,9 +650,11 @@ func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch
 			" WHERE command_id = ? IF command_version = ? AND command_state = ?"
 		values = append(values[1:], address, current.version, commandAbandoned)
 	}
+	mark("command_bindings")
 	var reference *runWorkflowReference
 	if r.workflowReferences != nil && proposed != nil && dispatchKeyPattern.MatchString(dispatch.DispatchKey) {
 		reference, err = r.reserveWorkflowRunReference(ctx, next)
+		mark("command_workflow_reserve")
 		if err != nil {
 			return runCommand{}, false, err
 		}
@@ -659,6 +668,7 @@ func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch
 	}
 	checkConcurrentCommand = false
 	applied, err := r.cas(ctx, query, values...)
+	mark("command_insert_cas")
 	acknowledged := err == nil && applied && !replaceAbandoned
 	if err != nil {
 		if recovered := r.confirmOperation(ctx, next, err); recovered != nil {
@@ -668,6 +678,7 @@ func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch
 	}
 	if applied {
 		err := r.settleWorkflowRunReference(ctx, reference, next)
+		mark("command_workflow_settle")
 		if err == nil && acknowledged && acknowledgedInsert != nil {
 			// Only the direct INSERT acknowledgement proves this exact
 			// snapshot. Recovery may have seen an intervening command.

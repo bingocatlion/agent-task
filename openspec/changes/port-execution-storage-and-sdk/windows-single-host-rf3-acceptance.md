@@ -2,7 +2,7 @@
 
 本轮以一台 Windows 主机上的 Docker Desktop Linux 引擎作为正式验收环境。MongoDB 和 ScyllaDB 各运行三个独立数据库容器，共用同一台宿主机。报告记录 Docker 主机身份、容器 ID、数据库成员身份和副本集或机架。三个容器的独立故障验证范围包括进程退出、选主和多数派失效。此前物理三机回执继续作为对应提交及环境的历史记录。
 
-**当前验收进度。** OpenSpec 4.3 仍开放。最新 ScyllaDB Windows 诊断的服务端 p95/p99 为 322.747/326.214 ms。门槛为 150/200 ms。MongoDB 最新正式四轮的两组候选新派发 p95 为 127.940 和 108.270 ms，门槛为 100 ms。`83755feb` 的整仓 Platform 105 项和 Go 语句覆盖率 84.8334% 已通过。
+**当前验收进度。** OpenSpec 4.3 仍开放。最新 ScyllaDB Windows 诊断的新派发服务端 p95/p99 为 345.491/372.603 ms。门槛为 150/200 ms。MongoDB 最新正式四轮的两组候选新派发 p95 为 127.940 和 108.270 ms，门槛为 100 ms。`83755feb` 的整仓 Platform 105 项和 Go 语句覆盖率 84.8334% 已通过。
 
 ## 发布候选与试验环境
 
@@ -480,4 +480,8 @@ Windows MongoDB 同一 `83755feb` 制品完成正式 A/B/B/A 四轮，每轮 100
 
 同一 `83755feb` 的 Platform CI 首轮 105 项全部通过。已按上传日志核对制品编号和 SHA-256，逐块及逐文件复算 Go 语句覆盖率为 84.8334%（147,326 / 173,665）。 [整仓回执](mantis-83755feb-platform-52998650047-attempt1-receipt.json) [Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/52998650047)
 
-ScyllaDB `49805a6a` 对进程已经确认存在的工作流引用分片头省略一次预查询。提示按工作流、代次和分片隔离。条件批处理仍校验开放状态和 epoch，冷分片初始化、跨进程冻结及原请求回放都走原有的持久化判定。上一轮 Windows 的工作流目标读取和引用保护阶段 p95 分别为 45.045 和 36.025 ms，两个阶段的数值用于定位耗时。按原始请求逐条扣除引用保护阶段耗时后复算，服务端 p95 为 280.494 ms。逐条扣除整个命令阶段后仍为 180.659 ms。两组计算表明，要达到 150 ms，仍需缩短命令之外的授权、入队或准备阶段。同一提交的未插桩制品已构建并核验，Windows 认证 TLS 短测已启动。首次三节点作业在运行测试前因夹具脚本路径错误退出，入口已修正并单独重跑。 [Linux 制品](mantis-49805a6a-linux-amd64-build-receipt.json) [三节点回归](https://github.com/bingocatlion/agent-task/actions/runs/53012141593) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/53009904671)
+ScyllaDB `49805a6a` 对进程已经确认存在的工作流引用分片头省略一次预查询。提示按工作流、代次和分片隔离。条件批处理仍校验开放状态和 epoch，冷分片初始化、跨进程冻结及原请求回放都走原有的持久化判定。上一轮 Windows 的工作流目标读取和引用保护阶段 p95 分别为 45.045 和 36.025 ms，两个阶段的数值用于定位耗时。按原始请求逐条扣除引用保护阶段耗时后复算，服务端 p95 为 280.494 ms。逐条扣除整个命令阶段后仍为 180.659 ms。两组计算表明，要达到 150 ms，仍需缩短命令之外的授权、入队或准备阶段。同一提交的未插桩制品已构建并核验。首次三节点作业在运行测试前因夹具脚本路径错误退出。修正入口后，RF3 真库通过 29 项具名测试，确认暖分片省略查询、跨连接冻结继续拒绝新写、原请求仍可重放、新代次走冷路径。 [真库回执](mantis-49805a6a-scylladb-workflow-reference-head-rf3-regression.json) [Linux 制品](mantis-49805a6a-linux-amd64-build-receipt.json) [三节点回归](https://github.com/bingocatlion/agent-task/actions/runs/53012141593) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/53009904671)
+
+Windows 认证 TLS 三容器 RF3 同一制品完成 100 项正式任务及 6 项预热，全部按原标识由同一个 Runner 结算。新派发服务端 p95/p99 为 345.491/372.603 ms，超过 150/200 ms。重放为 53.076/65.464 ms。本轮入队 p95 为 97.920 ms，准入队列等待和入队条件写入 p95 分别为 52.327 和 42.522 ms，队首读取 p95 为 9.348 ms。原始样本逐条扣除整个入队阶段后，剩余服务端 p95 为 294.083 ms。两次诊断分别执行，样本支持定位本轮长尾阶段。原 Runner 正常退出并撤权，本轮 4 个容器、4 个卷、1 个网络均已清理。两份暂存制品按 SHA-256 核验后删除，共 115,433,279 字节。 [Windows 诊断回执](mantis-49805a6a-windows-scylladb-followups-screen.json)
+
+整仓 Platform 首轮已发现两项测试失败。核心测试在绑定 Worker 仍写工作区时开始清理。`14a2246e` 在测试清理中先排空该 Worker，再移除临时目录并关闭存储，Linux 重复回归已发起。 [清理竞争回归](https://github.com/bingocatlion/agent-task/actions/runs/53016162884)MongoDB 浏览器回执确认私有 Git 访问完成，失败发生于夹具数据库回收，三次删除后仍有一个非活跃事务和可见的测试命名空间。 [核心日志](https://github.com/bingocatlion/agent-task/actions/runs/53009904671/job/164136826144) [MongoDB 浏览器日志](https://github.com/bingocatlion/agent-task/actions/runs/53009904671/job/164136828371)

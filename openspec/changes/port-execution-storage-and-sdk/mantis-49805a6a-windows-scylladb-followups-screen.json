@@ -1,0 +1,71 @@
+{
+  "scope": "windows_authenticated_tls_rf3_packed_diagnostic",
+  "formal_capacity_complete": false,
+  "build": {
+    "source_commit": "49805a6a5d2f7d3568b5975af6d8c64fac206850",
+    "source_tree": "40b883e008731ff916289f49557a4ebe303bd6c4",
+    "linux_amd64_archive_sha256": "500bd1a24660e442120aecbf1a80438f7768613644c7799983d4265e22d5f953",
+    "execution_sha256": "108bdffbce3a5bebaf12a4dc6edf410bcf66c5550a1ac3b0dee73bd7c8fd0b23",
+    "runner_sha256": "c3615874b1d364657e8f0b3b1876df2af2fed043cb7ca2b49bc9ba6e3039c3ad",
+    "workflow_run": 53009980324,
+    "artifact": 18348317932,
+    "artifact_digest": "sha256:fc66fb7ac94689a28cb635e64e8b30614bc0868d1141a3411e00b8142745fdc2",
+    "binary_headers_and_build_metadata_verified": true,
+    "formal_capacity_evidence": false
+  },
+  "measured_settlements": 100,
+  "warmup_settlements": 6,
+  "runner_exited_and_bearer_revoked": true,
+  "removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "owned_resources_remaining": 0,
+  "measurements": {
+    "write_gate": "failed",
+    "writes": {
+      "dispatch_create": {
+        "service_p95_ms": 345.491,
+        "service_p99_ms": 372.603,
+        "passed": false
+      },
+      "dispatch_replay": {
+        "service_p95_ms": 53.076,
+        "service_p99_ms": 65.464,
+        "passed": true
+      }
+    },
+    "original_runs_settled": 100,
+    "capacity_sha256": "450c29215fead2ef2cbd18e96d0b119d91b8027913715933d3ba5997fde0beed",
+    "settlement_sha256": "01bd9bc8732d7e449d13bdb7b27d0b3d25fdeddcd1cdd5e5aee7c3f9e3f9dc9a"
+  },
+  "service_stage_p95_ms": {
+    "command_workflow_guard": 39.852,
+    "command_workflow_target": 49.611,
+    "command_workflow_reserve": 87.498,
+    "command_run_index_join": 0.002,
+    "command": 155.931,
+    "command_workflow_settle": 28.645,
+    "workflow_settle_join": 0.002,
+    "enqueue": 97.92,
+    "attach": 31.881,
+    "target": 54.865
+  },
+  "observed_workflow_settlement_overlap_samples": 100,
+  "runner_authority_retry_requests": 0,
+  "evidence_archive": "mantis-49805a6a-windows-scylladb-followups-screen-evidence.zip",
+  "evidence_archive_sha256": "daf41f0d90f41105830602d3a737c18f18729763b52ac0affb7f19e1fc31f5b2",
+  "sequencing_timing_p95_ms": {
+    "enqueue_wait": 52.327,
+    "enqueue_batch": 45.368,
+    "enqueue_cas": 42.522,
+    "enqueue_head": 9.348
+  },
+  "service_p95_ms_excluding_measured_enqueue_interval": 294.083,
+  "staging_cleanup": {
+    "fixture_owner": "rf3-49805a6a-1798739734888429000",
+    "staged_archives_removed": 2,
+    "staged_archive_bytes_removed": 115433279
+  }
+}

@@ -70,6 +70,12 @@ func (r *RunsRepo) lockFixedDispatchProject(ctx context.Context, projectID strin
 // fences prevent a committed membership or grant change from being missed by
 // a dispatch or promotion using an earlier snapshot.
 func (r *RunsRepo) fixedTargetAdmission(ctx context.Context, run domain.Run, settings FixedTargetSettings, lockedProject *domain.Project) (dispatchAdmission, error) {
+	return r.fixedTargetAdmissionWithRunnerFence(ctx, run, settings, lockedProject, nil)
+}
+
+func (r *RunsRepo) fixedTargetAdmissionWithRunnerFence(ctx context.Context, run domain.Run, settings FixedTargetSettings,
+	lockedProject *domain.Project, lockedRunner *domain.Runner,
+) (dispatchAdmission, error) {
 	var zero dispatchAdmission
 	target := run.ExecutionContext
 	if !target.ExecutionPinned || target.ExecutionMode != domain.ExecutionModeRunner || target.ExecutionRunnerID == "" ||
@@ -80,23 +86,15 @@ func (r *RunsRepo) fixedTargetAdmission(ctx context.Context, run domain.Run, set
 	if err != nil {
 		return zero, err
 	}
-	filter := append(idFilter(target.ExecutionRunnerID), activeRunnerRegistryEntries())
-	var doc struct {
-		Runner    runnerRegistryDoc `bson:",inline"`
-		CheckedAt time.Time         `bson:"admission_checked_at"`
-	}
-	fields := bson.D{{Key: "admission_checked_at", Value: "$$NOW"}, {Key: "admission_fence", Value: bson.NewObjectID()}}
-	opts := options.FindOneAndUpdate().SetReturnDocument(options.After)
-	err = r.db.Collection(runnerRegistryEntries).FindOneAndUpdate(ctx, filter, mongo.Pipeline{setFields(fields)}, opts).Decode(&doc)
+	runner, checkedAt, err := r.readFixedDispatchRunner(ctx, target.ExecutionRunnerID, lockedRunner)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return zero, runstore.ErrRunTargetDenied
 	}
 	if err != nil {
 		return zero, dispatchOperationError(ctx, dispatchRetryRunner, err)
 	}
-	runner := doc.Runner.runner()
 	policy := dispatchAdmission{Bucket: settings.bucket(runner.ID), Limit: settings.PlatformRunLimit,
-		RunnerSessionExpiresAt: runner.SessionExpiresAt, Runner: runner, CheckedAt: doc.CheckedAt.UTC()}
+		RunnerSessionExpiresAt: runner.SessionExpiresAt, Runner: runner, CheckedAt: checkedAt}
 	if policy.Bucket == runstore.PlatformAdmissionBucketKey {
 		if runner.OwnerUserID != 0 {
 			return zero, runstore.ErrRunTargetDenied
@@ -108,10 +106,45 @@ func (r *RunsRepo) fixedTargetAdmission(ctx context.Context, run domain.Run, set
 		policy.Limit, policy.ConcurrencyExempt = runner.RunLimit, true
 	}
 	if runner.Status != domain.RunnerStatusOnline || runner.SessionTokenHash == "" ||
-		!policy.runnerSessionLiveAt(doc.CheckedAt) {
+		!policy.runnerSessionLiveAt(checkedAt) {
 		return zero, runstore.ErrRunTargetUnavailable
 	}
+	if lockedRunner != nil {
+		*lockedRunner = runner
+	}
 	return policy, nil
+}
+
+// Only a successful write to this Runner in the current transaction can
+// supply lockedRunner. Membership, sharing, lease and availability changes
+// contend on the row. Each member still samples the primary's clock in
+// order, so an expiry within a batch is rejected before any acknowledgement.
+func (r *RunsRepo) readFixedDispatchRunner(ctx context.Context, id string, lockedRunner *domain.Runner) (domain.Runner, time.Time, error) {
+	collection := r.db.Collection(runnerRegistryEntries)
+	filter := append(idFilter(id), activeRunnerRegistryEntries())
+	if lockedRunner != nil && lockedRunner.ID == id {
+		var clock struct {
+			CheckedAt time.Time `bson:"clock"`
+		}
+		projection := bson.D{{Key: "_id", Value: 0}, {Key: "clock", Value: "$$NOW"}}
+		if err := collection.FindOne(ctx, filter, options.FindOne().SetProjection(projection)).Decode(&clock); err != nil {
+			return domain.Runner{}, time.Time{}, err
+		}
+		if clock.CheckedAt.IsZero() {
+			return domain.Runner{}, time.Time{}, errors.New("MongoDB fixed Runner admission clock is unavailable")
+		}
+		return *lockedRunner, clock.CheckedAt.UTC(), nil
+	}
+	var doc struct {
+		Runner    runnerRegistryDoc `bson:",inline"`
+		CheckedAt time.Time         `bson:"admission_checked_at"`
+	}
+	fields := bson.D{{Key: "admission_checked_at", Value: "$$NOW"}, {Key: "admission_fence", Value: bson.NewObjectID()}}
+	opts := options.FindOneAndUpdate().SetReturnDocument(options.After)
+	if err := collection.FindOneAndUpdate(ctx, filter, mongo.Pipeline{setFields(fields)}, opts).Decode(&doc); err != nil {
+		return domain.Runner{}, time.Time{}, err
+	}
+	return doc.Runner.runner(), doc.CheckedAt.UTC(), nil
 }
 
 func (policy dispatchAdmission) runnerSessionLiveAt(now time.Time) bool {

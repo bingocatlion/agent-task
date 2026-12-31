@@ -267,6 +267,7 @@ if shard == "fixed-dispatch":
         "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry",
         "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
         "TestMongoFixedDispatchBatchRefreshesStaleReservations",
+        "TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence",
         "TestMongoFixedDispatchBatchReservationPrecedence",
         "TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge",
         "TestMongoFixedDispatchBulkCommand",

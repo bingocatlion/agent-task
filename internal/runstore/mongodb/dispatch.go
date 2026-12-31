@@ -223,7 +223,7 @@ func (r *RunsRepo) dispatchActions(request *fixedDispatchRequest, bucketLocked *
 		if run.ExecutionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
 			return r.prepareAutoDispatch(ctx, run, dispatch, settings)
 		}
-		policy, err := r.prepareFixedDispatch(ctx, request, bucketLocked, lockedProject, workflowFences)
+		policy, err := r.prepareFixedDispatch(ctx, request, bucketLocked, lockedProject, nil, workflowFences)
 		if err != nil {
 			return nil, err
 		}
@@ -235,7 +235,7 @@ func (r *RunsRepo) dispatchActions(request *fixedDispatchRequest, bucketLocked *
 }
 
 func (r *RunsRepo) prepareFixedDispatch(ctx context.Context, request *fixedDispatchRequest, bucketLocked *bool,
-	lockedProject *domain.Project, workflowFences map[dispatchWorkflowFenceKey]bool,
+	lockedProject *domain.Project, lockedRunner *domain.Runner, workflowFences map[dispatchWorkflowFenceKey]bool,
 ) (dispatchAdmission, error) {
 	run, settings := request.run, request.settings
 	if err := checkInitialRun(run, request.dispatch); err != nil {
@@ -253,7 +253,7 @@ func (r *RunsRepo) prepareFixedDispatch(ctx context.Context, request *fixedDispa
 			*bucketLocked = true
 		}
 	}
-	policy, err := r.fixedTargetAdmission(ctx, run, settings, lockedProject)
+	policy, err := r.fixedTargetAdmissionWithRunnerFence(ctx, run, settings, lockedProject, lockedRunner)
 	if err != nil {
 		return dispatchAdmission{}, err
 	}

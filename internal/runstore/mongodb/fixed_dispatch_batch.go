@@ -249,9 +249,10 @@ func (r *RunsRepo) applyNewFixedDispatchGroup(tx context.Context, commands *mong
 	bucketLocked := false
 	var admission dispatchAdmissionSnapshot
 	var lockedProject domain.Project
+	var lockedRunner domain.Runner
 	workflowFences := make(map[dispatchWorkflowFenceKey]bool)
 	for i, request := range group {
-		policy, err := r.prepareFixedDispatch(tx, request, &bucketLocked, &lockedProject, workflowFences)
+		policy, err := r.prepareFixedDispatch(tx, request, &bucketLocked, &lockedProject, &lockedRunner, workflowFences)
 		if err != nil {
 			return nil, err
 		}

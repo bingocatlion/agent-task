@@ -17,6 +17,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/event"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 func TestMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T) {
@@ -110,7 +111,7 @@ func testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T, batchSi
 	t.Helper()
 	var enabled, firstBucket atomic.Bool
 	var commits, queueReads, reservationReads, groupedReads, reservationGetMores atomic.Int32
-	var runnerFences, bulkWrites, bulkInserts atomic.Int32
+	var runnerFences, runnerClockReads, bulkWrites, bulkInserts atomic.Int32
 	var insertsMu sync.Mutex
 	inserts := map[string][]int{}
 	leaderEntered, allowLeader := make(chan struct{}), make(chan struct{})
@@ -162,6 +163,11 @@ func testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T, batchSi
 			}
 		case cmd.CommandName == "findAndModify" && cmd.Command.Lookup("findAndModify").StringValue() == runnerRegistryEntries:
 			runnerFences.Add(1)
+		case cmd.CommandName == "find" && cmd.Command.Lookup("find").StringValue() == runnerRegistryEntries:
+			projection, _ := cmd.Command.Lookup("projection").DocumentOK()
+			if clock, _ := projection.Lookup("clock").StringValueOK(); clock == "$$NOW" {
+				runnerClockReads.Add(1)
+			}
 		case cmd.CommandName == "update" && cmd.Command.Lookup("update").StringValue() == admissionGates && firstBucket.CompareAndSwap(false, true):
 			close(leaderEntered)
 			select {
@@ -241,8 +247,9 @@ func testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T, batchSi
 		t.Fatalf("leader and new group should each read dispatch reservations once: total=%d grouped=%d getMore=%d",
 			reservationReads.Load(), groupedReads.Load(), reservationGetMores.Load())
 	}
-	if got := runnerFences.Load(); got != int32(1+batchSize) {
-		t.Fatalf("leader and group must fence Runner authority for every creation: got %d, want %d", got, 1+batchSize)
+	if runnerFences.Load() != 2 || runnerClockReads.Load() != int32(batchSize-1) {
+		t.Fatalf("leader and group should each fence the Runner once, with fresh clocks for the remaining members: fences=%d clocks=%d",
+			runnerFences.Load(), runnerClockReads.Load())
 	}
 	if useBulk {
 		if bulkWrites.Load() != 1 || bulkInserts.Load() != int32(7*batchSize) {
@@ -299,6 +306,79 @@ func testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T, batchSi
 	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), admissionFilter(bucket, "held"), 2)
 	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), admissionFilter(bucket, "queued"), int64(batchSize-1))
 	requireCount(t, f.ctx, f.runs.db.Collection(runEntries), bson.D{}, int64(4*(1+batchSize)))
+}
+
+func TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence(t *testing.T) {
+	var armed atomic.Bool
+	secondMember, proceed := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(proceed) })
+	defer release()
+	monitor := &event.CommandMonitor{Started: func(ctx context.Context, cmd *event.CommandStartedEvent) {
+		if !armed.Load() || cmd.CommandName != "find" || cmd.Command.Lookup("find").StringValue() != runnerRegistryEntries {
+			return
+		}
+		projection, _ := cmd.Command.Lookup("projection").DocumentOK()
+		if clock, _ := projection.Lookup("clock").StringValueOK(); clock == "$$NOW" && armed.CompareAndSwap(true, false) {
+			close(secondMember)
+			select {
+			case <-proceed:
+			case <-ctx.Done():
+			}
+		}
+	}}
+	f := newMongoFixedTargetFixture(t, monitor)
+	const project, runner = "batch-expiry-project", "batch-expiry-runner"
+	const owner int64 = 30
+	f.project(t, project, owner)
+	f.runner(t, runner, owner, 1)
+	f.share(t, runner, owner, project)
+	registry := f.runs.db.Collection(runnerRegistryEntries)
+	readClock := func() time.Time {
+		t.Helper()
+		var clock struct {
+			Now time.Time `bson:"clock"`
+		}
+		projection := bson.D{{Key: "_id", Value: 0}, {Key: "clock", Value: "$$NOW"}}
+		if err := registry.FindOne(f.ctx, idFilter(runner), options.FindOne().SetProjection(projection)).Decode(&clock); err != nil {
+			t.Fatal(err)
+		}
+		if clock.Now.IsZero() {
+			t.Fatal("primary did not return its clock")
+		}
+		return clock.Now
+	}
+	expires := readClock().Add(3 * time.Second)
+	if _, err := registry.UpdateOne(f.ctx, idFilter(runner), setFields(bson.D{{Key: "session_expires_at_ns", Value: expires.UnixNano()}})); err != nil {
+		t.Fatal(err)
+	}
+	group := []*fixedDispatchRequest{
+		testFixedDispatchRequest(f.ctx, project, "before-expiry", "before-expiry", runner, owner),
+		testFixedDispatchRequest(f.ctx, project, "after-expiry", "after-expiry", runner, owner),
+	}
+
+	result := make(chan error, 1)
+	armed.Store(true)
+	go func() {
+		_, err := dispatchTransaction(f.ctx, f.runs.db.Client(), func(ctx context.Context) ([]dispatchResult, error) {
+			return f.runs.applyFixedDispatchGroup(ctx, group)
+		})
+		result <- err
+	}()
+	waitForFixedDispatchResult(t, secondMember)
+	deadline := time.Now().Add(5 * time.Second)
+	for readClock().Before(expires) {
+		if time.Now().After(deadline) {
+			t.Fatal("primary clock never reached the Runner session expiry")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	release()
+	if err := waitForFixedDispatchResult(t, result); !errors.Is(err, runstore.ErrRunTargetUnavailable) {
+		t.Fatalf("group accepted an expired Runner, or lost the domain rejection: %v", err)
+	}
+	for _, collection := range []string{dispatchCommands, runSnapshots, runEntries, dispatchKeys} {
+		requireCount(t, f.ctx, f.runs.db.Collection(collection), bson.D{}, 0)
+	}
 }
 
 func TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge(t *testing.T) {

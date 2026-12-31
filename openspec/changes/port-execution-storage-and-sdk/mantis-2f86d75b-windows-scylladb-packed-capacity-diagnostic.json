@@ -1,0 +1,146 @@
+{
+  "build": {
+    "scope": "exact_source_and_uninstrumented_linux_amd64_release_binaries",
+    "source_commit": "2f86d75b93373b7d9dbcdb0f4851aefcf9e1ecc6",
+    "source_tree": "b9dd17aee567fb6b5dbd3c6b3895657c388e4bcb",
+    "build_workflow_commit": "335e1dbb48f33c8ce9c105b618f9d6b6713830b1",
+    "build_url": "https://github.com/bingocatlion/agent-task/actions/runs/52931558558",
+    "platform_url": "https://github.com/bingocatlion/agent-task/actions/runs/52931925150",
+    "workflow_run": 52931558558,
+    "artifact": 18315248769,
+    "artifact_digest": "sha256:7e595975f0303aa10c7cc43eb8099e979323a64f22fb8d33ec02436d0714aeb8",
+    "execution_sha256": "6585d278a8c2a08b1eaf0114ad3b66c0625dbc53451afe7fe96225a402e9ff5a",
+    "runner_sha256": "4b4a0df0b7f957b2a6709241ed503b51c45c6aabcb9082b386dbe780bd426e91",
+    "linux_amd64_archive_sha256": "ca356023562666b7a7419a292632f2c8ed25dcc25c1cb1222c1d28b70bc9084a",
+    "binary_headers_and_build_metadata_verified": true,
+    "formal_capacity_evidence": false
+  },
+  "scylladb_members_before": 3,
+  "authenticated_tls": true,
+  "durable_rf3": true,
+  "formal_capacity_complete": false,
+  "same_runner_state_and_original_tasks_verified": true,
+  "legacy_catalog_version": 25,
+  "packed_catalog_version": 43,
+  "measurements": {
+    "legacy": {
+      "write_gate": "failed",
+      "writes": {
+        "dispatch_create": {
+          "service_p95_ms": 208.578,
+          "service_p99_ms": 216.522,
+          "passed": false
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 65.675,
+          "service_p99_ms": 68.86,
+          "passed": true
+        }
+      },
+      "original_runs_settled": 100,
+      "capacity_sha256": "ce5ee18ba674ce014ad8a3998d4293b73964f2b2e0f1501fb86746f70d09a70b",
+      "settlement_sha256": "eb83aacff63c8c3cb0fa7dd88c18f696568309fadfa767d99d96d276b608e043"
+    },
+    "packed": {
+      "write_gate": "failed",
+      "writes": {
+        "dispatch_create": {
+          "service_p95_ms": 426.109,
+          "service_p99_ms": 447.294,
+          "passed": false
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 55.939,
+          "service_p99_ms": 58.554,
+          "passed": true
+        }
+      },
+      "original_runs_settled": 100,
+      "capacity_sha256": "4dc525f1a5c26f61dc3837291999c6243a1bcc5ab887d4310524eb7c084f98ff",
+      "settlement_sha256": "8585ca9f3c0af776accba5db000210147e3aad5f89b0ab888891d05075671710"
+    }
+  },
+  "warmup_settlements": 12,
+  "measured_settlements": 200,
+  "original_control_started_before_upgrade": true,
+  "original_control_started_after_upgrade": false,
+  "original_control_after_upgrade_exit_code": 1,
+  "original_control_after_upgrade_failure_class": "original_control_rejected_unsupported_catalog_ledger_version",
+  "runner_exited_and_bearer_revoked": true,
+  "removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "remaining_owned_docker_resources": 0,
+  "retired_same_digest_staging_bytes": 115475647,
+  "service_stages": {
+    "legacy": {
+      "command": {
+        "samples": 100,
+        "p50_ms": 26.444,
+        "p95_ms": 32.722,
+        "p99_ms": 33.232,
+        "max_ms": 33.361
+      },
+      "enqueue_wait": {
+        "samples": 100,
+        "p50_ms": 29.086,
+        "p95_ms": 72.541,
+        "p99_ms": 73.731,
+        "max_ms": 73.757
+      }
+    },
+    "packed": {
+      "command": {
+        "samples": 100,
+        "p50_ms": 185.467,
+        "p95_ms": 275.603,
+        "p99_ms": 329.978,
+        "max_ms": 346.628
+      },
+      "command_workflow_reserve": {
+        "samples": 100,
+        "p50_ms": 73.537,
+        "p95_ms": 137.494,
+        "p99_ms": 230.579,
+        "max_ms": 248.797
+      },
+      "command_workflow_guard": {
+        "samples": 100,
+        "p50_ms": 58.348,
+        "p95_ms": 110.804,
+        "p99_ms": 215.975,
+        "max_ms": 221.135
+      },
+      "command_report_index": {
+        "samples": 100,
+        "p50_ms": 45.35,
+        "p95_ms": 129.973,
+        "p99_ms": 139.99,
+        "max_ms": 141.579
+      },
+      "command_report_bucket_read": {
+        "samples": 100,
+        "p50_ms": 11.104,
+        "p95_ms": 17.879,
+        "p99_ms": 30.265,
+        "max_ms": 38.907
+      },
+      "command_report_cas": {
+        "samples": 100,
+        "p50_ms": 13.957,
+        "p95_ms": 21.367,
+        "p99_ms": 32.399,
+        "max_ms": 34.938
+      },
+      "enqueue_wait": {
+        "samples": 100,
+        "p50_ms": 10.782,
+        "p95_ms": 32.93,
+        "p99_ms": 48.416,
+        "max_ms": 50.346
+      }
+    }
+  }
+}

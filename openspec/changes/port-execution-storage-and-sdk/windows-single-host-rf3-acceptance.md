@@ -2,7 +2,7 @@
 
 本轮以一台 Windows 主机上的 Docker Desktop Linux 引擎作为正式验收环境。MongoDB 和 ScyllaDB 各运行三个独立数据库容器，共用同一台宿主机。报告记录 Docker 主机身份、容器 ID、数据库成员身份和副本集或机架。三个容器的独立故障验证范围包括进程退出、选主和多数派失效。此前物理三机回执继续作为对应提交及环境的历史记录。
 
-**当前验收进度。** OpenSpec 4.3 仍开放。集成候选 `d22f2448` 的 Windows ScyllaDB 新派发未达到容量门槛。MongoDB 四轮样本已读回，一轮候选超过 100 ms。宿主机重启中断了剩余故障恢复步骤。两库的正式验收、整仓 105 项作业和至少 84.8% 的 Go 语句覆盖率都须绑定到同一最终制品。 [Windows 诊断](mantis-d22f2448-windows-scylladb-packed-capacity-diagnostic.json) [整仓 CI 回执](mantis-d22f2448-platform-52919436739-attempt-1.json)
+**当前验收进度。** OpenSpec 4.3 仍开放。Windows 集成候选的 ScyllaDB 新派发未达到 p95 150 ms / p99 200 ms 门槛。上一轮 MongoDB 一组候选超过 100 ms，宿主机重启中断了剩余故障恢复步骤。已启动新一轮 MongoDB。两库正式验收、整仓 105 项作业和至少 84.8% 的 Go 语句覆盖率均须绑定同一最终源码。
 
 ## 发布候选与试验环境
 
@@ -402,3 +402,9 @@ ScyllaDB 候选 `ec22f2af` 在三成员 RF3 真库通过已确认挂接、失效
 ScyllaDB 同候选 `ec22f2af` 在 Windows 认证 TLS 三容器完成 20 项、并发 20 短测。新建派发服务端 p95/p99 为 205.039/214.951 ms，重放为 74.376/74.414 ms。同绑核基线的新建派发为 279.088/287.041 ms。本轮新建派发仍超过 150/200 ms。20 项均由真实 Runner 结算，凭证已撤销，已核对清理本轮 4 个容器、4 个卷和 1 个网络。 [Windows 短测回执](mantis-ec22f2af-windows-scylladb-dispatch-phases.json)
 
 本轮入队等待 p95 为 68.003 ms，挂接 p95 为 21.642 ms。逐项扣除全部入队等待后，重算的新建 p95 为 143.003 ms。该推算用于定位耗时，容量门槛继续使用完整服务端时间。
+
+集成候选 `2f86d75b` 在 Windows 认证 TLS 三容器 RF3 上用同一 Runner 完成两组各 100 项、并发 20 的 ScyllaDB 对照。v25 与升级后 v43 的新派发服务端 p95/p99 分别为 208.578/216.522 ms 和 426.109/447.294 ms。原 200 项全部结算，Runner 已退出并撤销凭证，清理了本轮 4 个容器、4 个卷和 1 个网络。旧制品拒绝打开 v43 迁移账本，两组对照不构成正式四轮容量验收。 [Windows 对照回执](mantis-2f86d75b-windows-scylladb-packed-capacity-diagnostic.json)
+
+v43 的 Run 命令写入 p95 为 275.603 ms，v25 为 32.722 ms。工作流引用预留 p95 为 137.494 ms，其中分区围栏 p95 为 110.804 ms。报表 Run 索引 p95 为 129.973 ms，分桶读取和条件提交分别为 17.879 ms 和 21.367 ms。各阶段百分位不能相加。入队等待 p95 已从 72.541 ms 降到 32.930 ms。下一轮优先检查工作流冷分区和报表分桶的发布等待。
+
+候选 `e9aa70d2` 在 Linux RF3 通过了升级目录的 Runner 开场预读、工作流及报表围栏测试。同次运行中，单副本计时测试在三成员夹具初始化阶段超过 45 秒，因此整次专项作业失败。单副本计时断言由正式 Platform 的原单副本阶段复验。已校验相同源码的 Linux amd64 制品。 [RF3 专项](https://github.com/bingocatlion/agent-task/actions/runs/52935061071) [构建回执](mantis-e9aa70d2-linux-amd64-build-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52937336551)

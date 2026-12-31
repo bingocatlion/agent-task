@@ -426,3 +426,5 @@ Windows ScyllaDB 的 `2e5d1ac9` 完成 v25 和升级后 v43 各 100 项、并发
 MongoDB 的 `2e5d1ac9` 同制品短测完成 40 项、并发 20 的创建、重放及原 Runner 结算。新派发服务端 p95 为 100.549 ms，有 6 项达到或超过 100 ms。这 6 项共用一次 48.408 ms 事务，仪表未观测到重试。本轮 Runner 退出撤权及精确清理均已核对。额外启动 100 项的操作级重试诊断。 [MongoDB 短测回执](mantis-2e5d1ac9-windows-mongodb-adaptive-burst-diagnostic.json)
 
 ScyllaDB `7aefdd1b` 的冷分区路径在同一 Linux 三成员 RF3 集群通过真实写入、冻结、重放和恢复回归。并发 20 的四轮各 80 项。对照两轮的阶段 p95 为 21.893 和 16.670 ms，候选为 20.655 和 5.679 ms。结果受轮次影响，Windows 完整服务端耗时仍待核对。 [冷分区对照回执](mantis-7aefdd1b-scylladb-rf3-cold-reservation-timing-52946132623.json)
+
+MongoDB 的 `2e5d1ac9` 用同一制品完成 100 项、并发 20 的单轮诊断，新派发和重放服务端 p95 分别为 97.164 和 27.098 ms。20 项共享一次 8.802 ms 的准入分桶写冲突重试。已核对原始任务结算、Runner 退出撤权及专用 Docker 资源清理。本轮覆盖单轮诊断，双候选四轮容量门槛仍开放。候选 `de488af0` 将空队列扫尾改为读取，保留实际提升命中队列时的权威分桶写锁，正在跑受控并发回归。 [MongoDB 事务归因回执](mantis-2e5d1ac9-windows-mongodb-transaction-100-diagnostic.json)

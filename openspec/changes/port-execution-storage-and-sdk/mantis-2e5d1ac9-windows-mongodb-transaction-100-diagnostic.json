@@ -1,0 +1,173 @@
+{
+  "scope": "100_run_concurrency_20_transaction_attribution",
+  "verified_package": {
+    "scope": "exact_source_and_uninstrumented_linux_amd64_release_binaries",
+    "source_commit": "2e5d1ac93972ced3675dfc27eb7972ab788ddbee",
+    "source_tree": "223b3ba2f171a38a06a9c587f9a2afe03a9735b3",
+    "build_workflow_commit": "641cd20c54d3b700849be9666a185be59983ffa5",
+    "workflow_run": 52939279187,
+    "artifact": 18319012478,
+    "artifact_digest": "sha256:5483b00ba000540170f473ccae3dbbfba9b9d32816a9d43ec02f88517fba0443",
+    "linux_amd64_archive_sha256": "c562caec38f8f5572ccbfb4bf791535807c02720e60e86dc44551cb9af2bf741",
+    "execution_sha256": "ad7722961fb0c5561ec7e87c7a58de2135cf15a510276f7dd760e4ec03f214c1",
+    "runner_sha256": "a8631e77b69601d53ecf3dc7b57fe63d4c10af0c6c1991dd58c4dfefd9850426",
+    "build_url": "https://github.com/bingocatlion/agent-task/actions/runs/52939279187",
+    "binary_headers_and_build_metadata_verified": true,
+    "formal_capacity_evidence": false,
+    "zip_sha256": "5483b00ba000540170f473ccae3dbbfba9b9d32816a9d43ec02f88517fba0443"
+  },
+  "test_topology": "windows-docker-rf3-tls-majority",
+  "backend_version": "8.0.32",
+  "sample_count": 100,
+  "concurrency": 20,
+  "dispatch_create_service": {
+    "samples": 100,
+    "p50_ms": 79.682,
+    "p95_ms": 97.164,
+    "p99_ms": 99.331,
+    "max_ms": 101.38
+  },
+  "dispatch_replay_service": {
+    "samples": 100,
+    "p50_ms": 20.349,
+    "p95_ms": 27.098,
+    "p99_ms": 29.867,
+    "max_ms": 30.138
+  },
+  "dispatch_create_stage_timings": {
+    "execution_authentication": {
+      "samples": 100,
+      "p50_ms": 3.313,
+      "p95_ms": 7.247,
+      "p99_ms": 8.254,
+      "max_ms": 8.568
+    },
+    "execution_dispatch_prepare": {
+      "samples": 100,
+      "p50_ms": 11.82,
+      "p95_ms": 21.186,
+      "p99_ms": 23.794,
+      "max_ms": 24.65
+    },
+    "execution_dispatch_writer": {
+      "samples": 100,
+      "p50_ms": 1.131,
+      "p95_ms": 4.468,
+      "p99_ms": 4.702,
+      "max_ms": 5.358
+    },
+    "execution_dispatch_replay_lookup": {
+      "samples": 100,
+      "p50_ms": 3.462,
+      "p95_ms": 8.791,
+      "p99_ms": 10.977,
+      "max_ms": 11.626
+    },
+    "execution_dispatch_project": {
+      "samples": 100,
+      "p50_ms": 1.128,
+      "p95_ms": 4.711,
+      "p99_ms": 5.286,
+      "max_ms": 5.863
+    },
+    "execution_dispatch_workflow": {
+      "samples": 100,
+      "p50_ms": 1.608,
+      "p95_ms": 4.37,
+      "p99_ms": 5.693,
+      "max_ms": 6.062
+    },
+    "execution_dispatch_target": {
+      "samples": 100,
+      "p50_ms": 3.235,
+      "p95_ms": 5.799,
+      "p99_ms": 6.623,
+      "max_ms": 6.725
+    },
+    "execution_dispatch_engine": {
+      "samples": 100,
+      "p50_ms": 61.079,
+      "p95_ms": 79.387,
+      "p99_ms": 82,
+      "max_ms": 83.239
+    },
+    "execution_dispatch_engine_prepare": {
+      "samples": 100,
+      "p50_ms": 2.372,
+      "p95_ms": 3.365,
+      "p99_ms": 3.698,
+      "max_ms": 3.749
+    },
+    "execution_dispatch_engine_finalize": {
+      "samples": 100,
+      "p50_ms": 4.186,
+      "p95_ms": 8.149,
+      "p99_ms": 10.95,
+      "max_ms": 11.624
+    },
+    "execution_dispatch_mongo_admission_wait": {
+      "samples": 100,
+      "p50_ms": 6.841,
+      "p95_ms": 10.15,
+      "p99_ms": 10.878,
+      "max_ms": 10.944
+    },
+    "execution_dispatch_mongo_admission_batch": {
+      "samples": 100,
+      "p50_ms": 45.658,
+      "p95_ms": 61.178,
+      "p99_ms": 61.178,
+      "max_ms": 61.178
+    },
+    "execution_dispatch_mongo_transaction": {
+      "samples": 100,
+      "p50_ms": 45.658,
+      "p95_ms": 61.178,
+      "p99_ms": 61.178,
+      "max_ms": 61.178
+    },
+    "execution_dispatch_mongo_retry": {
+      "samples": 20,
+      "p50_ms": 8.802,
+      "p95_ms": 8.802,
+      "p99_ms": 8.802,
+      "max_ms": 8.802
+    },
+    "execution_dispatch_mongo_write_conflict_bucket": {
+      "samples": 20,
+      "p50_ms": 8.802,
+      "p95_ms": 8.802,
+      "p99_ms": 8.802,
+      "max_ms": 8.802
+    }
+  },
+  "same_original_run_and_dispatch_key_verified_for_all_operations": true,
+  "original_runs_with_native_runner_proof": 100,
+  "native_runner_shutdown": {
+    "runnerExit": "exited (0)",
+    "credentialRevoked": true
+  },
+  "capacity_sha256": "dd03c34cf57272da3c47da22e514c5eb2bfd21ceefbf6b908a58f6895b6e616c",
+  "settlement_sha256": "f8ee7f2bf124da7d7d01e4dc8b4f53a7c68543c6f75339d6ef38fe9be03a55c4",
+  "latency_gate_passed": true,
+  "formal_capacity_complete": false,
+  "operation_retry_timing_samples": {
+    "write_conflict_bucket": 20
+  },
+  "retry_total_timing_samples": 20,
+  "exact_docker_removal_counts": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "same_digest_staging_archives_removed": true,
+  "operation_retry_timings_ms": {
+    "write_conflict_bucket": {
+      "samples": 20,
+      "p50_ms": 8.802,
+      "p95_ms": 8.802,
+      "p99_ms": 8.802,
+      "max_ms": 8.802
+    }
+  }
+}

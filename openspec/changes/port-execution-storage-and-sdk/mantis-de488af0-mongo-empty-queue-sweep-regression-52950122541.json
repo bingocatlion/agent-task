@@ -1,0 +1,30 @@
+{
+  "candidate_commit": "de488af0f42e4d656cfaf14eb6f1c927cefce57f",
+  "run": 52950122541,
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52950122541",
+  "workflow_commit": "be0632f98b43bc97eeafca4bebb8682fbb2f3fa7",
+  "passed_top_level_tests": [
+    "TestMongoExecutionDispatch",
+    "TestMongoExecutionIndexedDispatchReplay",
+    "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
+    "TestMongoFixedDispatchBatchRefreshesStaleReservations",
+    "TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence",
+    "TestMongoFixedDispatchBatchReservationPrecedence",
+    "TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge",
+    "TestMongoFixedDispatchBulkCommand",
+    "TestMongoFixedDispatchBulkDerivedKeyDuplicateRollsBack",
+    "TestMongoFixedDispatchBulkErrorSemantics",
+    "TestMongoFixedDispatchBulkTransactionFailures",
+    "TestMongoFixedDispatchEmptyPromotionDoesNotContendForBucket",
+    "TestMongoFixedDispatchFullBatchCommitsBeforeAcknowledging",
+    "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry",
+    "TestMongoFixedDispatchLaneCapsCompatibleGroup",
+    "TestMongoFixedDispatchLaneFIFOAndCancellation",
+    "TestMongoFixedDispatchLaneStartupGather",
+    "TestMongoFixedDispatchRetryTimingAttributesRunnerWriteConflict",
+    "TestMongoFixedDispatchTargetPreflightSnapshot",
+    "TestMongoWorkflowLookupReadsEffectiveEntryOnce"
+  ],
+  "cleanup_verified": true,
+  "windows_capacity_evidence": false
+}

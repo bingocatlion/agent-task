@@ -1,0 +1,64 @@
+{
+  "source_commit": "2e5d1ac93972ced3675dfc27eb7972ab788ddbee",
+  "run": 52944651915,
+  "platform_status": "completed",
+  "platform_conclusion": "failure",
+  "jobs": {
+    "success": 103,
+    "failure": 2
+  },
+  "failed_jobs": [
+    {
+      "name": "Go statement coverage",
+      "id": 163938294340,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52944651915/job/163938294340"
+    },
+    {
+      "name": "platform-required",
+      "id": 163938667788,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52944651915/job/163938667788"
+    }
+  ],
+  "coverage_verified": false,
+  "failure_stage": "validate_scylladb_plan_before_statement_coverage",
+  "go_statement_coverage_computed": false,
+  "single_replica_storage_tests": 218,
+  "rf3_storage_tests": 3,
+  "distinct_storage_tests": 221,
+  "distinct_http_tests": 15,
+  "shards": {
+    "store-0": {
+      "selected_count": 45,
+      "plan_sha256": {
+        "single": "7b71b15c05b402f510e6782a1bbe14c68479f1aeaa06aaac396d9cf45967b922"
+      }
+    },
+    "store-1": {
+      "selected_count": 44,
+      "plan_sha256": {
+        "single": "df07aed15a183f15b0552b12b4bb3257ee43eaab060c8049c40f6d5ff23811d4"
+      }
+    },
+    "store-2": {
+      "selected_count": 44,
+      "plan_sha256": {
+        "single": "24bd0356baaaac7c4d99544d416c66477e0f7cc8b164c7556d1551f76f993c7a"
+      }
+    },
+    "store-3": {
+      "selected_count": 44,
+      "plan_sha256": {
+        "single": "9e2e5f0ca542566c77a99cecee435ca95c79d2cb29bbeb5a6c0944aac2166b01",
+        "rf3": "0e7da0694d8602a0b4e8f801369447c049dcce6aeca15e7a63b7d61cc737f2b1"
+      }
+    },
+    "store-4": {
+      "selected_count": 44,
+      "plan_sha256": {
+        "single": "7d052ac65a1ebd2ac28c75f58aaa0535456921326444953648515a74afb874de",
+        "rf3": "2e2df746a6af8b382d9b1eba49c0f8c57d05c6a21a9c263c455f2c89711c6137"
+      }
+    }
+  },
+  "http_plan_sha256": "f0a8b7da589b1cb0009f8ecfde294812a7b61b82bfbd69558c4a0bbc4178ab81"
+}

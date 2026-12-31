@@ -1,0 +1,74 @@
+{
+  "scope": "windows_authenticated_tls_rf3_packed_diagnostic",
+  "formal_capacity_complete": false,
+  "cpu_placement": {
+    "scylla1": "4,6,8,10",
+    "scylla2": "12,14,16,18",
+    "scylla3": "20,22,24,26",
+    "runtime": "28,30,32,34,36,38,40,42,44,46,48,50,52,54,56,58"
+  },
+  "cpu_siblings_sha256": "2e03b7f218041b4a6701ec24903747cd6a18a2e4ac20716ec992a89b4ae3cced",
+  "build": {
+    "source_commit": "27e823367eddf136e84b9c7d76913d2f825e55bf",
+    "source_tree": "1b6e881a9300073e2437bfcaffa28d4e50f3f4de",
+    "linux_amd64_archive_sha256": "8a902f0f5a456c2efd6f8a5c0321138e29bb769a06f8333c336050014837de93",
+    "execution_sha256": "c93032d1a12d22aae888afddb8e7b62087ecd37dc07fabc59891372ef2552585",
+    "runner_sha256": "b8098f386723fd4c4a1130561f389d26908050dbb07c46f5364d334fd7a37cb1",
+    "workflow_run": 53036437474,
+    "artifact": 18359586503,
+    "artifact_digest": "sha256:1f317d6cc11f59ebc556c5a065e48e2c76257cd30d08c62e2bd7ed34f7a89d5e",
+    "binary_headers_and_build_metadata_verified": true,
+    "formal_capacity_evidence": false
+  },
+  "measured_settlements": 100,
+  "warmup_settlements": 6,
+  "runner_exited_and_bearer_revoked": true,
+  "removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "owned_resources_remaining": 0,
+  "measurements": {
+    "write_gate": "failed",
+    "writes": {
+      "dispatch_create": {
+        "service_p95_ms": 299.787,
+        "service_p99_ms": 330.229,
+        "passed": false
+      },
+      "dispatch_replay": {
+        "service_p95_ms": 75.808,
+        "service_p99_ms": 80.97,
+        "passed": true
+      }
+    },
+    "original_runs_settled": 100,
+    "capacity_sha256": "523abfc3012a731f171826976193974307254e2aa2f0fd84b057857f89b17ac0",
+    "settlement_sha256": "f6e5d272d51f60320c9fdee2d701c3b423c1a097255366607c8bc8fd0cebfaa9"
+  },
+  "observed_workflow_index_overlap_samples": 100,
+  "service_stage_p95_ms": {
+    "command_workflow_guard": 37.668,
+    "command_workflow_target": 38.909,
+    "command_workflow_target_join": 17.413,
+    "command_workflow_reserve": 37.691,
+    "command_run_index_join": 0.002,
+    "command": 98.77,
+    "command_workflow_settle": 30.666,
+    "workflow_settle_join": 0.002,
+    "enqueue": 88.303,
+    "attach": 27.976,
+    "target": 66.678
+  },
+  "observed_workflow_settlement_overlap_samples": 100,
+  "runner_authority_retry_requests": 0,
+  "coordinator_window": {
+    "scope": "windows_scylladb_rf3_http_measurement_and_preflight",
+    "measured_from_utc": "2026-12-31T22:12:44.338Z",
+    "measured_to_utc": "2026-12-31T22:12:49.083Z",
+    "available": false
+  },
+  "evidence_archive": "mantis-27e82336-windows-scylladb-exclusive-core-screen-evidence.zip",
+  "evidence_archive_sha256": "a9966b143962dc53a71428adb8ef9a48e46765ee37b6b953abbffa41208cac67"
+}

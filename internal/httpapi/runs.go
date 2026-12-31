@@ -323,7 +323,7 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			}
 		}
 		stageStart = timing.markTime()
-		if !h.requireProjectWriter(c, req.ProjectID, workflowProject) {
+		if !h.requireRunDispatchWriter(c, req.ProjectID, workflowProject, req.RunnerID != nil) {
 			return
 		}
 		timing.recordElapsed("execution_dispatch_writer", stageStart)

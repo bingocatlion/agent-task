@@ -2,13 +2,16 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
 
+	"agentflow/internal/auth"
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 	"agentflow/internal/runstore"
 
 	"github.com/gin-gonic/gin"
@@ -19,6 +22,42 @@ import (
 // Projects with neither an owner nor members are shared. Authenticated
 // requests without a user identity (service tokens) are allowed.
 func (d deps) requireProjectWriter(c *gin.Context, projectIDs ...string) bool {
+	return d.requireProjectWriterWhen(c, func(user *auth.User) bool {
+		if d.currentPlatformAdmin(user.LoginName, user.ID) {
+			return true
+		}
+		for i, id := range projectIDs {
+			if id != "" && !slices.Contains(projectIDs[:i], id) && !d.projectMemberWrites(id, user.ID) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+func (d deps) requireRunDispatchWriter(c *gin.Context, projectID, workflowProject string, pinned bool) bool {
+	reader, ok := d.projectAccess.(interface {
+		ReadProjectMembership(context.Context, string) (domain.Project, bool, error)
+	})
+	if !ok || !d.fixedExecution || !pinned || projectID == "" || (workflowProject != "" && workflowProject != projectID) {
+		return d.requireProjectWriter(c, projectID, workflowProject)
+	}
+	return d.requireProjectWriterWhen(c, func(user *auth.User) bool {
+		projectWriter := func() bool {
+			project, found, err := reader.ReadProjectMembership(c.Request.Context(), projectID)
+			return err == nil && found && project.HasWritableMember(user.ID)
+		}
+		platformAdmin := func() bool { return d.currentPlatformAdmin(user.LoginName, user.ID) }
+		// The request's role only picks which independent grant to check first.
+		// Both grants still require the current source used by other writes.
+		if user.IsPlatformAdmin || repo.IsAllowlistedPlatformAdmin(user.LoginName) {
+			return platformAdmin() || projectWriter()
+		}
+		return projectWriter() || platformAdmin()
+	})
+}
+
+func (d deps) requireProjectWriterWhen(c *gin.Context, allowed func(*auth.User) bool) bool {
 	if !d.authRequired() {
 		return true
 	}
@@ -27,19 +66,11 @@ func (d deps) requireProjectWriter(c *gin.Context, projectIDs ...string) bool {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
 		return false
 	}
-	if !ok || d.currentPlatformAdmin(user.LoginName, user.ID) {
+	if !ok || allowed(user) {
 		return true
 	}
-	for i, id := range projectIDs {
-		if id == "" || slices.Contains(projectIDs[:i], id) {
-			continue
-		}
-		if !d.projectMemberWrites(id, user.ID) {
-			c.JSON(403, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以修改该项目的内容"})
-			return false
-		}
-	}
-	return true
+	c.JSON(http.StatusForbidden, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以修改该项目的内容"})
+	return false
 }
 
 // Read access does not grant permission to execute agents in a run workspace.

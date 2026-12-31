@@ -157,7 +157,12 @@ func projectMembershipProjection() bson.D {
 }
 
 func (r *ProjectsRepo) ProjectMembership(id string) (domain.Project, bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
+	return r.ReadProjectMembership(context.Background(), id)
+}
+
+// ReadProjectMembership returns the current projected roster with the caller's deadline.
+func (r *ProjectsRepo) ReadProjectMembership(ctx context.Context, id string) (domain.Project, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	var doc projectDoc
 	opts := options.FindOne().SetProjection(projectMembershipProjection())

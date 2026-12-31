@@ -479,3 +479,5 @@ Windows MongoDB 同一 `83755feb` 制品完成正式 A/B/B/A 四轮，每轮 100
 原 Runner 结算 400 项正式任务和 24 项预热。单成员下线后完成选主，失去多数派时拒写，恢复后保留原 400 项并结算 1 项恢复探针。原 Runner 正常退出且凭证撤销。原始清理回执确认移除本次 4 个容器、4 个卷和 1 个网络。已按 SHA-256 核验后移除两个暂存制品，共 115,421,959 字节。4.3 容量验收继续开放。 [MongoDB 正式四轮与恢复](mantis-83755feb-windows-mongodb-rf3-preverification.json)
 
 同一 `83755feb` 的 Platform CI 首轮 105 项全部通过。已按上传日志核对制品编号和 SHA-256，逐块及逐文件复算 Go 语句覆盖率为 84.8334%（147,326 / 173,665）。 [整仓回执](mantis-83755feb-platform-52998650047-attempt1-receipt.json) [Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/52998650047)
+
+ScyllaDB `49805a6a` 对进程已经确认存在的工作流引用分片头省略一次预查询。提示按工作流、代次和分片隔离。条件批处理仍校验开放状态和 epoch，冷分片初始化、跨进程冻结及原请求回放都走原有的持久化判定。上一轮 Windows 的工作流目标读取和引用保护阶段 p95 分别为 45.045 和 36.025 ms，两个阶段的数值用于定位耗时。按原始请求逐条扣除引用保护阶段耗时后复算，服务端 p95 为 280.494 ms。逐条扣除整个命令阶段后仍为 180.659 ms。两组计算表明，要达到 150 ms，仍需缩短命令之外的授权、入队或准备阶段。同一提交的未插桩制品已构建并核验，Windows 认证 TLS 短测已启动。首次三节点作业在运行测试前因夹具脚本路径错误退出，入口已修正并单独重跑。 [Linux 制品](mantis-49805a6a-linux-amd64-build-receipt.json) [三节点回归](https://github.com/bingocatlion/agent-task/actions/runs/53012141593) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/53009904671)

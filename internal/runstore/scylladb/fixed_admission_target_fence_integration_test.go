@@ -455,6 +455,7 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 				t.Fatal("closing Runner authority reused the opening read")
 			}
 			closing.ready <- struct{}{}
+			waitForClosedReadSignal(t, closing.done)
 			if revoke {
 				fallback := waitForFixedTargetCohort(t, ctx, cohort, coordinatorRunner, 1)
 				if fallback == closing || fallback == opening {

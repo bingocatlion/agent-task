@@ -165,10 +165,14 @@ func (q *FixedAdmissionQueue) readReceiptRow(ctx context.Context, runnerID strin
 }
 
 func (q *FixedAdmissionQueue) ReadTicket(ctx context.Context, runnerID, runID string) (FixedAdmissionTicket, bool, error) {
+	return q.readAdmissionTicketAtKind(ctx, runnerID, runID, fixedAdmissionTicketKind)
+}
+
+func (q *FixedAdmissionQueue) readAdmissionTicketAtKind(ctx context.Context, runnerID, runID string, kind int) (FixedAdmissionTicket, bool, error) {
 	if !validFixedAdmissionScope(runnerID, runID) {
 		return FixedAdmissionTicket{}, false, errFixedAdmissionInvalid
 	}
-	raw, version, found, err := q.readReceiptRow(ctx, runnerID, fixedAdmissionTicketKind, 0, runID)
+	raw, version, found, err := q.readReceiptRow(ctx, runnerID, kind, 0, runID)
 	if !found || err != nil {
 		return FixedAdmissionTicket{}, false, err
 	}

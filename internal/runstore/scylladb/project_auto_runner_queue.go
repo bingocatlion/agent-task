@@ -42,8 +42,16 @@ func projectAutoEnqueueOperation(runID string, epoch int64) gocql.UUID {
 type projectAutoQueueView interface {
 	fixedAdmissionHeadStore
 	Head(context.Context, string) (FixedAdmissionTicket, bool, error)
-	ReadTicket(context.Context, string, string) (FixedAdmissionTicket, bool, error)
+	readProjectAutoTicket(context.Context, string, string) (FixedAdmissionTicket, int, bool, error)
+	projectAutoTicketKind() int
 }
+
+func (q *FixedAdmissionQueue) readProjectAutoTicket(ctx context.Context, runnerID, runID string) (FixedAdmissionTicket, int, bool, error) {
+	ticket, found, err := q.ReadTicket(ctx, runnerID, runID)
+	return ticket, fixedAdmissionTicketKind, found, err
+}
+
+func (q *FixedAdmissionQueue) projectAutoTicketKind() int { return fixedAdmissionTicketKind }
 
 // reserveProjectAuto writes the same initial/held receipts as a fixed offer in
 // one Runner-partition CAS. The queue counters arbitrate against both fixed
@@ -95,7 +103,7 @@ func (c *FixedAdmissionCoordinator) reserveProjectAutoWithView(ctx context.Conte
 				return FixedAdmissionTicket{}, FixedAdmissionTicket{}, ErrFixedAdmissionNotHead
 			}
 		}
-		prior, hasPrior, err := queue.ReadTicket(ctx, runnerID, run.ID)
+		prior, priorKind, hasPrior, err := queue.readProjectAutoTicket(ctx, runnerID, run.ID)
 		if err != nil {
 			return FixedAdmissionTicket{}, FixedAdmissionTicket{}, err
 		}
@@ -128,11 +136,12 @@ func (c *FixedAdmissionCoordinator) reserveProjectAutoWithView(ctx context.Conte
 		if err != nil {
 			return FixedAdmissionTicket{}, FixedAdmissionTicket{}, err
 		}
-		if hasPrior {
+		kind := queue.projectAutoTicketKind()
+		if hasPrior && priorKind == kind {
 			batch.Query("UPDATE "+q.table+" SET version=?,receipt=? WHERE runner_id=? AND kind=? AND sequence=0 AND run_id=? IF version=?",
-				held.Version, payload, runnerID, fixedAdmissionTicketKind, run.ID, prior.Version)
+				held.Version, payload, runnerID, kind, run.ID, prior.Version)
 		} else {
-			batch.Query(write+" IF NOT EXISTS", runnerID, fixedAdmissionTicketKind, int64(0), run.ID, held.Version, payload)
+			batch.Query(write+" IF NOT EXISTS", runnerID, kind, int64(0), run.ID, held.Version, payload)
 		}
 		batch.Query(write, runnerID, fixedAdmissionHeldKind, held.Sequence, run.ID, held.Version, payload)
 		batch.Query(write, runnerID, fixedAdmissionPendingKind, held.Sequence, run.ID, held.Version, payload)
@@ -169,10 +178,10 @@ func (q *FixedAdmissionQueue) readProjectAutoReservation(ctx context.Context, ru
 // the run has started retiring. If reservation won first, release that exact
 // slot and acknowledge its pending transition before moving the run.
 func (q *FixedAdmissionQueue) fenceProjectAuto(ctx context.Context, runnerID, runID string, epoch int64) (projectAutoRetirementReceipt, error) {
-	return q.fenceProjectAutoWithHead(ctx, q, runnerID, runID, epoch)
+	return q.fenceProjectAutoWithView(ctx, q, runnerID, runID, epoch)
 }
 
-func (q *FixedAdmissionQueue) fenceProjectAutoWithHead(ctx context.Context, head fixedAdmissionHeadStore, runnerID, runID string,
+func (q *FixedAdmissionQueue) fenceProjectAutoWithView(ctx context.Context, queue projectAutoQueueView, runnerID, runID string,
 	epoch int64,
 ) (projectAutoRetirementReceipt, error) {
 	stmt := "INSERT INTO " + q.table + " (runner_id,kind,sequence,run_id,version) VALUES (?,?,?,?,?) IF NOT EXISTS"
@@ -204,7 +213,7 @@ func (q *FixedAdmissionQueue) fenceProjectAutoWithHead(ctx context.Context, head
 	if err != nil {
 		return projectAutoRetirementReceipt{}, err
 	}
-	released, err := q.changeAdmissionTicketWithHead(ctx, head, held, FixedAdmissionHeld, FixedAdmissionReleased, 0,
+	released, err := q.changeAdmissionTicketWithHead(ctx, queue, queue.projectAutoTicketKind(), held, FixedAdmissionHeld, FixedAdmissionReleased, 0,
 		admissionOperation(runID, epoch, "project-auto-unplace"))
 	if err != nil {
 		return projectAutoRetirementReceipt{}, err

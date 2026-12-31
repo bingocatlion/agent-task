@@ -94,7 +94,7 @@ func (q *FixedAdmissionQueue) Release(ctx context.Context, expected FixedAdmissi
 func (q *FixedAdmissionQueue) changeAdmissionTicket(ctx context.Context, expected FixedAdmissionTicket,
 	from, to string, limit int, op gocql.UUID,
 ) (FixedAdmissionTicket, error) {
-	return q.changeAdmissionTicketWithHead(ctx, q, expected, from, to, limit, op)
+	return q.changeAdmissionTicketWithHead(ctx, q, fixedAdmissionTicketKind, expected, from, to, limit, op)
 }
 
 type fixedAdmissionHeadStore interface {
@@ -102,7 +102,7 @@ type fixedAdmissionHeadStore interface {
 	writeAdmissionHead(*gocql.Batch, string, fixedAdmissionHead, fixedAdmissionHead) error
 }
 
-func (q *FixedAdmissionQueue) changeAdmissionTicketWithHead(ctx context.Context, head fixedAdmissionHeadStore,
+func (q *FixedAdmissionQueue) changeAdmissionTicketWithHead(ctx context.Context, head fixedAdmissionHeadStore, kind int,
 	expected FixedAdmissionTicket, from, to string, limit int, op gocql.UUID,
 ) (FixedAdmissionTicket, error) {
 	if !validFixedAdmissionTicket(expected) || op == (gocql.UUID{}) || expected.OperationID == op {
@@ -122,7 +122,7 @@ func (q *FixedAdmissionQueue) changeAdmissionTicketWithHead(ctx context.Context,
 		if err != nil {
 			return FixedAdmissionTicket{}, err
 		}
-		actual, found, err := q.ReadTicket(ctx, ticket.RunnerID, ticket.RunID)
+		actual, found, err := q.readAdmissionTicketAtKind(ctx, ticket.RunnerID, ticket.RunID, kind)
 		if err != nil {
 			return FixedAdmissionTicket{}, err
 		}
@@ -152,7 +152,7 @@ func (q *FixedAdmissionQueue) changeAdmissionTicketWithHead(ctx context.Context,
 			batch.Query("DELETE FROM "+q.table+" WHERE runner_id=? AND kind=? AND sequence=? AND run_id=? IF version=?",
 				ticket.RunnerID, fixedAdmissionFIFO, ticket.Sequence, ticket.RunID, expected.Version)
 		}
-		if err := q.writeAdmissionTicket(batch, evidence, true); err != nil {
+		if err := q.writeAdmissionTicketAtKind(batch, evidence, true, kind); err != nil {
 			return FixedAdmissionTicket{}, err
 		}
 		applied, err := q.commitAdmissionBatch(ctx, batch, evidence)
@@ -240,6 +240,10 @@ func (q *FixedAdmissionQueue) writeAdmissionHead(batch *gocql.Batch, runnerID st
 }
 
 func (q *FixedAdmissionQueue) writeAdmissionTicket(batch *gocql.Batch, evidence fixedAdmissionEvidence, transition bool) error {
+	return q.writeAdmissionTicketAtKind(batch, evidence, transition, fixedAdmissionTicketKind)
+}
+
+func (q *FixedAdmissionQueue) writeAdmissionTicketAtKind(batch *gocql.Batch, evidence fixedAdmissionEvidence, transition bool, kind int) error {
 	ticket := evidence.Ticket
 	proof, err := json.Marshal(evidence)
 	if err != nil {
@@ -252,7 +256,7 @@ func (q *FixedAdmissionQueue) writeAdmissionTicket(batch *gocql.Batch, evidence 
 	write := "INSERT INTO " + q.table + " (runner_id,kind,sequence,run_id,version,receipt) VALUES (?,?,?,?,?,?)"
 	if transition {
 		batch.Query("UPDATE "+q.table+" SET version=?,receipt=? WHERE runner_id=? AND kind=? AND sequence=0 AND run_id=? "+
-			"IF version=?", ticket.Version, payload, ticket.RunnerID, fixedAdmissionTicketKind, ticket.RunID, ticket.Version-1)
+			"IF version=?", ticket.Version, payload, ticket.RunnerID, kind, ticket.RunID, ticket.Version-1)
 		batch.Query(write, ticket.RunnerID, fixedAdmissionPendingKind, ticket.Sequence, ticket.RunID, ticket.Version, payload)
 		if q.heldIndex {
 			switch ticket.State {
@@ -264,7 +268,7 @@ func (q *FixedAdmissionQueue) writeAdmissionTicket(batch *gocql.Batch, evidence 
 			}
 		}
 	} else {
-		batch.Query(write+" IF NOT EXISTS", ticket.RunnerID, fixedAdmissionTicketKind, int64(0), ticket.RunID, ticket.Version, payload)
+		batch.Query(write+" IF NOT EXISTS", ticket.RunnerID, kind, int64(0), ticket.RunID, ticket.Version, payload)
 	}
 	batch.Query(write+" IF NOT EXISTS", ticket.RunnerID, fixedAdmissionOperationKind, int64(0), ticket.OperationID.String(), ticket.Version, proof)
 	return nil

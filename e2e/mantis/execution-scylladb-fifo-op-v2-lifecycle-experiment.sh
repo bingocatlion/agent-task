@@ -128,6 +128,6 @@ grep -Fq "activation_rejects_stale_cas=true activation_requires_zero_load=true a
 grep -Fq "legacy_terminal_reads_preserved=true canonical_and_noncanonical_aliases_rejected=true same_partition_legacy_lookup=true clean_batch_statements=10 eight_sequences_preserved=true" "$evidence/fifo-op-v2.txt"
 grep -Fq "legacy_worker_slot_hidden=true exact_new_worker_slot_visible=true release_ack_recovered=true stale_release_cas_rejected=true held_index_cleared=true stale_pending_ack_preserved_release=true drained_slot_count_verified=true initial_receipt_unchanged=true" "$evidence/fifo-op-v2.txt"
 grep -Fq "active_auto_blocks_activation=true pending_auto_release_blocks_activation=true exact_legacy_auto_replay=true released_auto_visible_after_activation=true legacy_new_auto_placement_closed=true no_partial_auto_write=true" "$evidence/fifo-op-v2.txt"
-grep -Fq "fixed_precedence=true older_auto_reserves=true shared_capacity=true exact_auto_replay=true epoch_retirement=true stale_epoch_preserved_current=true legacy_release_rejected=true" "$evidence/fifo-op-v2.txt"
+grep -Fq "fixed_precedence=true older_auto_reserves=true shared_capacity=true exact_auto_replay=true epoch_retirement=true stale_epoch_preserved_current=true legacy_release_rejected=true legacy_auto_index_hidden=true migrated_legacy_epoch_preserves_history=true packed_fixed_rejects_auto_alias=true" "$evidence/fifo-op-v2.txt"
 docker_local 10s exec "${nodes[0]}" nodetool status > "$evidence/ring-after.txt"
 [[ $(awk '$1 == "UN" { count++ } END { print count+0 }' "$evidence/ring-after.txt") == 3 ]]

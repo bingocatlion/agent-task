@@ -18,9 +18,10 @@ import (
 // This isolated queue uses the existing operation-row key and its immutable
 // receipt. Only its extra columns represent the mutable current ticket.
 const (
-	fifoOpV2Width    = 8
-	fifoOpV2PageKind = 20
-	fifoOpV2MaxCQL   = 10
+	fifoOpV2Width           = 8
+	fifoOpV2PageKind        = 20
+	fifoOpV2AutoCurrentKind = 21
+	fifoOpV2MaxCQL          = 10
 )
 
 type fifoOpV2Locator struct {
@@ -101,12 +102,13 @@ func (q fifoOpV2Queue) planAppend(ctx context.Context, runner string, current fi
 // rows stay readable and must prevent an alias with a different initial
 // operation. This is one same-partition read for the entire eight-row batch.
 func (q fifoOpV2Queue) checkLegacyTicketAliases(ctx context.Context, runner string, entries []fixedAdmissionEnqueueEntry) error {
-	args := []any{runner, fixedAdmissionTicketKind}
+	args := make([]any, 0, 1+4*len(entries))
+	args = append(args, runner)
 	for _, entry := range entries {
-		args = append(args, entry.runID)
+		args = append(args, fixedAdmissionTicketKind, entry.runID, fifoOpV2AutoCurrentKind, entry.runID)
 	}
-	stmt := "SELECT run_id FROM " + q.table + " WHERE runner_id=? AND kind=? AND sequence=0 AND run_id IN (?" +
-		strings.Repeat(",?", len(entries)-1) + ") LIMIT 1"
+	stmt := "SELECT run_id FROM " + q.table + " WHERE runner_id=? AND (kind,sequence,run_id) IN (" +
+		strings.Repeat("(?,0,?),", 2*len(entries)-1) + "(?,0,?)) LIMIT 1"
 	var oldRun string
 	err := q.query(ctx, stmt, args...).Consistency(gocql.LocalQuorum).Scan(&oldRun)
 	if errors.Is(err, gocql.ErrNotFound) {
@@ -127,6 +129,9 @@ func (q fifoOpV2Queue) readCurrent(ctx context.Context, runner, runID string) (F
 	err := q.query(ctx, stmt, runner, fixedAdmissionOperationKind, initialOp.String()).Consistency(gocql.LocalSerial).
 		Scan(&firstVersion, &rawFirst, &version, &rawCurrent, &page)
 	if q.fenced && errors.Is(err, gocql.ErrNotFound) {
+		if ticket, found, err := q.readPackedAutoTicket(ctx, runner, runID); err != nil || found {
+			return ticket, 0, err
+		}
 		return q.readLegacyCurrent(ctx, runner, runID)
 	}
 	if err != nil {
@@ -169,26 +174,7 @@ func (q fifoOpV2Queue) readLegacyCurrent(ctx context.Context, runner, runID stri
 	if !found {
 		return FixedAdmissionTicket{}, 0, gocql.ErrNotFound
 	}
-	if ticket.State == FixedAdmissionRejected || ticket.State == FixedAdmissionReleased {
-		return ticket, 0, nil
-	}
-	// Active tickets in the legacy row format are supported only for Auto.
-	// The immutable epoch receipts and reservation fence identify the slot.
-	if ticket.State != FixedAdmissionHeld || ticket.OperationID != admissionOperation(runID, ticket.Epoch, "project-auto-hold") {
-		return FixedAdmissionTicket{}, 0, errFixedAdmissionCorrupt
-	}
-	_, fence, found, err := q.readReceiptRow(ctx, runner, fixedAdmissionAutoFenceKind, ticket.Epoch, runID)
-	if err != nil {
-		return FixedAdmissionTicket{}, 0, err
-	}
-	if !found || fence != projectAutoRunnerReserved {
-		return FixedAdmissionTicket{}, 0, errFixedAdmissionCorrupt
-	}
-	_, held, err := q.readProjectAutoReservation(ctx, runner, runID, ticket.Epoch)
-	if err != nil {
-		return FixedAdmissionTicket{}, 0, err
-	}
-	if held != ticket {
+	if ticket.State != FixedAdmissionRejected && ticket.State != FixedAdmissionReleased {
 		return FixedAdmissionTicket{}, 0, errFixedAdmissionCorrupt
 	}
 	return ticket, 0, nil

@@ -1,0 +1,101 @@
+name: Exact Platform ScyllaDB RF3 coverage fixture
+on:
+  push:
+    branches: [codex/mantis-platform-scylla-rf3-fixtures-qa]
+permissions:
+  contents: read
+jobs:
+  execution-storage-coverage:
+    name: Execution storage Go coverage (${{ matrix.profile }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.backend == 'scylladb' && 36 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: scylladb
+            profile: scylladb-store-3
+            shard: store-3
+            runner: ubuntu-24.04
+          - backend: scylladb
+            profile: scylladb-store-4
+            shard: store-4
+            runner: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 6c08e46bfffcc0b2432bec083ecac596e6d7d676
+          persist-credentials: false
+      - name: Match the exact coverage topology candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "6c08e46bfffcc0b2432bec083ecac596e6d7d676"
+          test "$(git rev-parse 'HEAD^{tree}')" = "1b0eb198ad6ba7f582407e42f088da7806eb15fa"
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        if: startsWith(matrix.profile, 'mongodb-http') || matrix.profile == 'mongodb-child-authority' || matrix.backend == 'scylladb' || matrix.backend == 'relational-workbench' || matrix.backend == 'mysql'
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets for database HTTP tests
+        if: startsWith(matrix.profile, 'mongodb-http') || matrix.profile == 'mongodb-child-authority' || matrix.backend == 'scylladb' || matrix.backend == 'relational-workbench' || matrix.backend == 'mysql'
+        env:
+          EXECUTION_BACKEND: ${{ matrix.backend }}
+          EXECUTION_PROFILE: ${{ matrix.profile }}
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          if [[ "$EXECUTION_BACKEND" == scylladb || "$EXECUTION_BACKEND" == relational-workbench || "$EXECUTION_PROFILE" == mongodb-child-authority || "$EXECUTION_PROFILE" == mongodb-http-* ]]; then
+            make mantis-execution-web
+          fi
+      - name: Build native binaries for MongoDB HTTP acceptance
+        if: matrix.profile == 'mongodb-http-notifications' || matrix.profile == 'mongodb-http-native-recovery'
+        env:
+          EXECUTION_PROFILE: ${{ matrix.profile }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          runner_coverage=()
+          if [[ "$EXECUTION_PROFILE" == mongodb-http-native-recovery ]]; then
+            runner_coverage=(-cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner)
+            go build -mod=readonly -trimpath -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \
+              -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+            printf 'MANTIS_EXECUTION_BIN=%s/mantis-execution\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          fi
+          go build -mod=readonly -trimpath -p=2 "${runner_coverage[@]}" -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+          go -C mantis build -mod=readonly -trimpath -p=2 -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
+          {
+            printf 'MANTIS_RUNNER_BIN=%s/mantis-runner\n' "$RUNNER_TEMP"
+            printf 'MANTIS_HUB_BIN=%s/mantis-hub\n' "$RUNNER_TEMP"
+          } >> "$GITHUB_ENV"
+      - name: Exercise the execution adapter against a real database
+        if: matrix.profile != 'mongodb-runner-election' && !matrix.native_scenario && matrix.backend != 'relational-workbench'
+        env:
+          EXECUTION_BACKEND: ${{ matrix.backend }}
+          EXECUTION_SHARD: ${{ matrix.shard || '' }}
+        run: |
+          args=("$RUNNER_TEMP/execution-storage-coverage")
+          if [[ -n "$EXECUTION_SHARD" ]]; then
+            args+=("$EXECUTION_SHARD")
+          fi
+          if [[ "$EXECUTION_BACKEND" == scylladb && ( "$EXECUTION_SHARD" == store-3 || "$EXECUTION_SHARD" == store-4 ) ]]; then
+            original_aio=$(sysctl -n fs.aio-max-nr)
+            trap 'sudo sysctl -q -w fs.aio-max-nr="$original_aio"' EXIT
+            if (( original_aio < 262144 )); then sudo sysctl -q -w fs.aio-max-nr=262144; fi
+          fi
+          bash "e2e/mantis/execution-${EXECUTION_BACKEND}-coverage-ci.sh" "${args[@]}"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: scylladb-rf3-coverage-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/execution-storage-coverage/status.txt
+            ${{ runner.temp }}/execution-storage-coverage/provenance.txt
+            ${{ runner.temp }}/execution-storage-coverage/test-plan.json
+            ${{ runner.temp }}/execution-storage-coverage/test-summary.json
+            ${{ runner.temp }}/execution-storage-coverage/ring-before.txt
+            ${{ runner.temp }}/execution-storage-coverage/fixture-resources.txt
+          if-no-files-found: error

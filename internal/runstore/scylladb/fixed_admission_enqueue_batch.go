@@ -144,7 +144,7 @@ func (q *FixedAdmissionQueue) enqueueBatchWithConfirmedHead(ctx context.Context,
 		}
 		// A rejected CAS did not publish any candidate. Resolve existing
 		// operations and retry only the entries still eligible to enqueue.
-		started = timings.start()
+		started := timings.start()
 		nextHead, unresolved, err := q.reconcileFixedEnqueue(ctx, runnerID, entries, pending, results)
 		timings.record(fixedEnqueueConflictStage, started)
 		pending = unresolved

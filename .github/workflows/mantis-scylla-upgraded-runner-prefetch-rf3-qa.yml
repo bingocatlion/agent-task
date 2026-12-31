@@ -1,0 +1,46 @@
+name: ScyllaDB RF3 upgraded Runner prefetch verification
+on:
+  push:
+    branches: [codex/mantis-scylla-upgraded-runner-prefetch-rf3-qa]
+permissions:
+  contents: read
+jobs:
+  scylla-command-phases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      SOURCE_COMMIT: a52e3846e2526a86e899005e9aeaa00555f7f666
+      SOURCE_TREE: adb0f075656850014d9610ac63fc90024cf3e3d9
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded native UI assets for Go
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Match the production catalog and time each guarded operation
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          original_aio=$(sysctl -n fs.aio-max-nr)
+          trap 'sudo sysctl -q -w fs.aio-max-nr="$original_aio"' EXIT
+          if (( original_aio < 262144 )); then sudo sysctl -q -w fs.aio-max-nr=262144; fi
+          bash e2e/mantis/execution-scylladb-upgraded-prefetch-qa.sh "$RUNNER_TEMP/scylla-command-attribution"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: scylla-rf3-upgraded-runner-prefetch
+          path: ${{ runner.temp }}/scylla-command-attribution/
+          if-no-files-found: error

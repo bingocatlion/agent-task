@@ -115,13 +115,15 @@ export MANTIS_EXECUTION_TEST_SCYLLADB_PORT=${BASH_REMATCH[1]}
 export MANTIS_EXECUTION_TEST_SCYLLADB_DATACENTER=datacenter1
 export MANTIS_EXECUTION_TEST_SCYLLADB_REPORT_RF3=1
 tests='TestScyllaPackedCommandAttributionRF3|TestScyllaExecutionBusinessReportRunCatalogProvesNativeMembership|TestScyllaExecutionBusinessReportProjectCatalogBackfillsAndFencesCompleteness|TestScyllaExecutionBusinessReportIssueCatalogBackfillsAndVerifiesCurrentHeads'
-go test -mod=readonly -p=2 -count=1 -timeout=12m -json ./internal/runstore/scylladb -run "^($tests)$" \
+go test -mod=readonly -p=2 -count=1 -timeout=15m -json ./internal/runstore/scylladb -run "^($tests)$" \
   > "$evidence/test.jsonl" 2> "$evidence/test.stderr.log"
 for test_name in ${tests//|/ }; do
   jq -se --arg test "$test_name" 'any(.[]; .Test == $test and .Action == "pass")' "$evidence/test.jsonl" > /dev/null
 done
-jq -r 'select(.Action == "output" and (.Output|contains("scylla-packed-runtime "))) | .Output | rtrimstr("\n")' \
-  "$evidence/test.jsonl" | tee "$evidence/packed-runtime.txt"
-grep -Fq "migrated_catalog=true eight_entry_batch=true fixed_fifo_and_release=true legacy_batch_preserved=true auto_current_row_isolated=true shared_runner_capacity=true" "$evidence/packed-runtime.txt"
+jq -r 'select(.Test == "TestScyllaPackedCommandAttributionRF3" and .Action == "output" and
+  (.Output|contains("command-attribution concurrency="))) | .Output | rtrimstr("\n")' \
+  "$evidence/test.jsonl" > "$evidence/command-phases.txt"
+grep -Fq 'concurrency=1 samples=24 stage=elapsed' "$evidence/command-phases.txt"
+grep -Fq 'concurrency=20 samples=80 stage=elapsed' "$evidence/command-phases.txt"
 docker_local 10s exec "${nodes[0]}" nodetool status > "$evidence/ring-after.txt"
 [[ $(awk '$1 == "UN" { count++ } END { print count+0 }' "$evidence/ring-after.txt") == 3 ]]

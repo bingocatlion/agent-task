@@ -8,9 +8,19 @@ jobs:
   scylla-command-phases:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: guard
+            source: 57b98babbb0eaf7f66cb8b54e90e35442d5a49e9
+            tree: 01354824ef5700c2405f45d182644b45dc6c7ddb
+          - variant: snapshot
+            source: d7d1ef377a7fc22983928e02d12a939a6806f5c9
+            tree: be2d0fc8b2f40ab9dcd137329c67e8df228fbfe1
     env:
-      SOURCE_COMMIT: ba5bf2d76020265694cd50824a3d0f3c91a95e99
-      SOURCE_TREE: 45e61bad135319b8da441ae0c51bcfa0043f8aba
+      SOURCE_COMMIT: ${{ matrix.source }}
+      SOURCE_TREE: ${{ matrix.tree }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -41,6 +51,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: scylla-rf3-command-attribution
+          name: scylla-rf3-command-attribution-${{ matrix.variant }}
           path: ${{ runner.temp }}/scylla-command-attribution/
           if-no-files-found: error

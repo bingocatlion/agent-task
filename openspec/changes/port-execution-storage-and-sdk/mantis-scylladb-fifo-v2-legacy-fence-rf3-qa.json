@@ -1,0 +1,35 @@
+{
+  "scope": "test_only_legacy_writer_fence_on_isolated_scylla_rf3",
+  "qa_source_commit": "f9e645c69869c7cb794f39877448a2ae088bea2b",
+  "qa_source_tree": "48e208ab0599488823843ed8b036d30b6db7056b",
+  "workflow_commit": "28fe3658ccf6322fe0ccae19fd55d53f80b9aad0",
+  "run": 52894644330,
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52894644330",
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "live_ring_nodes": {
+    "before": 3,
+    "after": 3
+  },
+  "artifact_id": 18301785350,
+  "passed_top_level_tests": [
+    "TestScyllaExecutionFixedAdmissionFIFOOperationRowV2LegacyFenceRF3",
+    "TestScyllaExecutionFixedAdmissionFIFOOperationRowV2RF3"
+  ],
+  "confirmed_boundary_conditions": [
+    "activation_rejects_stale_cas",
+    "activation_requires_no_pending",
+    "activation_requires_zero_load",
+    "exact_v1_replay_preserved",
+    "fresh_v1_appends_rejected",
+    "old_fifo_read_closed",
+    "persisted_sequence_retained",
+    "stale_v1_cas_rejected"
+  ],
+  "v2_batch_tickets": 8,
+  "v2_batch_statements": 10,
+  "prior_unfenced_writer_counterexample_preserved": true,
+  "qa_raw_events_sha256": "912e385ee622ea715e5900cad21de116db4cf6cd3cb0d96011ffa725e2596807",
+  "production_write_layout_changed": false,
+  "windows_capacity_evidence": false
+}

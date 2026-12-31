@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"time"
 
 	"github.com/gocql/gocql"
 )
@@ -63,10 +64,24 @@ func (r businessReportCandidateBucket) prepareCandidate(ctx context.Context, id 
 	if !r.validID(id) {
 		return r.unavailable
 	}
-	mark := fixedAdmissionSubmitTimer(ctx)
+	var bucketRead, entryRead, write time.Duration
+	mark := func(*time.Duration) {}
+	if observe := fixedAdmissionSubmitObserver(ctx); observe != nil {
+		started := time.Now()
+		mark = func(span *time.Duration) {
+			finished := time.Now()
+			*span += finished.Sub(started)
+			started = finished
+		}
+		defer func() {
+			observe("command_report_bucket_read", bucketRead)
+			observe("command_report_entry_read", entryRead)
+			observe("command_report_cas", write)
+		}()
+	}
 	for range maxProjectCASAttempts {
 		count, err := r.count(ctx)
-		mark("command_report_bucket_read")
+		mark(&bucketRead)
 		if err != nil {
 			return err
 		}
@@ -74,7 +89,7 @@ func (r businessReportCandidateBucket) prepareCandidate(ctx context.Context, id 
 			return r.unavailable
 		}
 		found, err := r.contains(ctx, id)
-		mark("command_report_entry_read")
+		mark(&entryRead)
 		if err != nil || found {
 			return err
 		}
@@ -84,7 +99,7 @@ func (r businessReportCandidateBucket) prepareCandidate(ctx context.Context, id 
 		batch.Query("INSERT INTO "+r.table+" ("+r.partition+",entry_kind,"+r.idColumn+") VALUES (?,?,?) IF NOT EXISTS",
 			r.key, businessReportProjectCandidate, id)
 		applied, err := applyBusinessCatalogBatch(r.session, batch)
-		mark("command_report_cas")
+		mark(&write)
 		if applied && err == nil {
 			return nil
 		}

@@ -24,7 +24,7 @@ import (
 )
 
 func TestScyllaExecutionWorkflowReferenceFences(t *testing.T) {
-	_, session, keyspace := testScyllaCatalog(t)
+	_, session, keyspace := testScyllaCatalogWithReplication(t, 3)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	base, err := ApplyCatalog(ctx, session, keyspace, true)

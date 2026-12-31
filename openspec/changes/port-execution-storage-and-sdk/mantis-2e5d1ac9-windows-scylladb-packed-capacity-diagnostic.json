@@ -1,0 +1,256 @@
+{
+  "build": {
+    "scope": "exact_source_and_uninstrumented_linux_amd64_release_binaries",
+    "source_commit": "2e5d1ac93972ced3675dfc27eb7972ab788ddbee",
+    "source_tree": "223b3ba2f171a38a06a9c587f9a2afe03a9735b3",
+    "build_workflow_commit": "641cd20c54d3b700849be9666a185be59983ffa5",
+    "workflow_run": 52939279187,
+    "artifact": 18319012478,
+    "artifact_digest": "sha256:5483b00ba000540170f473ccae3dbbfba9b9d32816a9d43ec02f88517fba0443",
+    "linux_amd64_archive_sha256": "c562caec38f8f5572ccbfb4bf791535807c02720e60e86dc44551cb9af2bf741",
+    "execution_sha256": "ad7722961fb0c5561ec7e87c7a58de2135cf15a510276f7dd760e4ec03f214c1",
+    "runner_sha256": "a8631e77b69601d53ecf3dc7b57fe63d4c10af0c6c1991dd58c4dfefd9850426",
+    "build_url": "https://github.com/bingocatlion/agent-task/actions/runs/52939279187",
+    "binary_headers_and_build_metadata_verified": true,
+    "formal_capacity_evidence": false
+  },
+  "scylladb_members_before": 3,
+  "authenticated_tls": true,
+  "durable_rf3": true,
+  "formal_capacity_complete": false,
+  "same_runner_state_and_original_tasks_verified": true,
+  "legacy_catalog_version": 25,
+  "packed_catalog_version": 43,
+  "measurements": {
+    "legacy": {
+      "write_gate": "failed",
+      "writes": {
+        "dispatch_create": {
+          "service_p95_ms": 238.977,
+          "service_p99_ms": 265.406,
+          "passed": false
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 46.034,
+          "service_p99_ms": 60.41,
+          "passed": true
+        }
+      },
+      "original_runs_settled": 100,
+      "capacity_sha256": "0a6e676309472620733a8635c22c2490ad8bc457697156b1d7047825809326db",
+      "settlement_sha256": "396017e1e4911afde143b49d9b91eb72fed2d88e24af2bd700dbbf0a18f9db29"
+    },
+    "packed": {
+      "write_gate": "failed",
+      "writes": {
+        "dispatch_create": {
+          "service_p95_ms": 404.346,
+          "service_p99_ms": 454.533,
+          "passed": false
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 55.626,
+          "service_p99_ms": 66.576,
+          "passed": true
+        }
+      },
+      "original_runs_settled": 100,
+      "capacity_sha256": "f9b0b893a6cdb1b03a088d51f472a4220e9cc1c12622acb9595132f68473fe4c",
+      "settlement_sha256": "cf1e45094394044c7932397be491a8a69fff17c1ae3f07c2136991dc9e0a6026"
+    }
+  },
+  "warmup_settlements": 12,
+  "measured_settlements": 200,
+  "original_control_started_before_upgrade": true,
+  "original_control_started_after_upgrade": false,
+  "original_control_after_upgrade_exit_code": 1,
+  "original_control_after_upgrade_failure_class": "original_control_rejected_unsupported_catalog_ledger_version",
+  "runner_exited_and_bearer_revoked": true,
+  "removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "remaining_owned_docker_resources": 0,
+  "retired_same_digest_staging_bytes": 115468351,
+  "service_stages": {
+    "legacy": {
+      "command": {
+        "samples": 100,
+        "p50_ms": 26.771,
+        "p95_ms": 36.919,
+        "p99_ms": 37.929,
+        "max_ms": 38.326
+      },
+      "command_read": {
+        "samples": 100,
+        "p50_ms": 0.007,
+        "p95_ms": 0.019,
+        "p99_ms": 0.061,
+        "max_ms": 0.074
+      },
+      "command_workflow_settle": {
+        "samples": 100,
+        "p50_ms": 0.001,
+        "p95_ms": 0.002,
+        "p99_ms": 0.003,
+        "max_ms": 0.005
+      },
+      "enqueue_wait": {
+        "samples": 100,
+        "p50_ms": 28.328,
+        "p95_ms": 60.944,
+        "p99_ms": 65.43,
+        "max_ms": 72.237
+      },
+      "enqueue": {
+        "samples": 100,
+        "p50_ms": 42.396,
+        "p95_ms": 72.602,
+        "p99_ms": 79.007,
+        "max_ms": 94.07
+      },
+      "target": {
+        "samples": 100,
+        "p50_ms": 37.101,
+        "p95_ms": 88.738,
+        "p99_ms": 89.223,
+        "max_ms": 89.254
+      },
+      "attach": {
+        "samples": 100,
+        "p50_ms": 14.884,
+        "p95_ms": 24.898,
+        "p99_ms": 26.957,
+        "max_ms": 28.354
+      }
+    },
+    "packed": {
+      "command": {
+        "samples": 100,
+        "p50_ms": 158.169,
+        "p95_ms": 265.981,
+        "p99_ms": 337.947,
+        "max_ms": 345.359
+      },
+      "command_read": {
+        "samples": 100,
+        "p50_ms": 13.375,
+        "p95_ms": 16.996,
+        "p99_ms": 18.383,
+        "max_ms": 19.262
+      },
+      "command_workflow_reserve": {
+        "samples": 100,
+        "p50_ms": 65.372,
+        "p95_ms": 162.899,
+        "p99_ms": 240.881,
+        "max_ms": 269.568
+      },
+      "command_workflow_guard": {
+        "samples": 100,
+        "p50_ms": 46.82,
+        "p95_ms": 147.756,
+        "p99_ms": 218.863,
+        "max_ms": 255.276
+      },
+      "command_workflow_settle": {
+        "samples": 100,
+        "p50_ms": 15.069,
+        "p95_ms": 32.933,
+        "p99_ms": 45.815,
+        "max_ms": 63.097
+      },
+      "command_report_index": {
+        "samples": 100,
+        "p50_ms": 36.108,
+        "p95_ms": 57.411,
+        "p99_ms": 67.619,
+        "max_ms": 69.846
+      },
+      "command_report_bucket_read": {
+        "samples": 100,
+        "p50_ms": 11.003,
+        "p95_ms": 19.029,
+        "p99_ms": 19.639,
+        "max_ms": 21.232
+      },
+      "command_report_cas": {
+        "samples": 100,
+        "p50_ms": 14.992,
+        "p95_ms": 24.222,
+        "p99_ms": 26.796,
+        "max_ms": 26.796
+      },
+      "command_report_publish_wait": {
+        "samples": 100,
+        "p50_ms": 9.47,
+        "p95_ms": 29.883,
+        "p99_ms": 30.171,
+        "max_ms": 32.371
+      },
+      "enqueue_wait": {
+        "samples": 100,
+        "p50_ms": 12.103,
+        "p95_ms": 25.615,
+        "p99_ms": 34.778,
+        "max_ms": 37.566
+      },
+      "enqueue": {
+        "samples": 100,
+        "p50_ms": 35.423,
+        "p95_ms": 55.309,
+        "p99_ms": 58.779,
+        "max_ms": 59.198
+      },
+      "target": {
+        "samples": 100,
+        "p50_ms": 31.341,
+        "p95_ms": 45.01,
+        "p99_ms": 51.707,
+        "max_ms": 51.797
+      },
+      "attach": {
+        "samples": 100,
+        "p50_ms": 28.559,
+        "p95_ms": 42.854,
+        "p99_ms": 47.064,
+        "max_ms": 57.163
+      }
+    }
+  },
+  "workflow_guard_diagnostic_by_partition_touch": {
+    "prewarmed": {
+      "samples": 10,
+      "p50_ms": 16.223,
+      "p95_ms": 24.14,
+      "p99_ms": 24.14
+    },
+    "single_touch_unwarmed": {
+      "samples": 19,
+      "p50_ms": 65.213,
+      "p95_ms": 86.732,
+      "p99_ms": 86.732
+    },
+    "multiple_touches_unwarmed": {
+      "samples": 71,
+      "p50_ms": 40.798,
+      "p95_ms": 161.698,
+      "p99_ms": 255.276
+    }
+  },
+  "per_request_phase_subtraction_diagnostic": {
+    "without_command": {
+      "samples": 100,
+      "p50_ms": 157.085,
+      "p95_ms": 177.501,
+      "p99_ms": 190.511
+    },
+    "without_command_or_enqueue": {
+      "samples": 100,
+      "p50_ms": 117.813,
+      "p95_ms": 143.33,
+      "p99_ms": 152.3
+    }
+  }
+}

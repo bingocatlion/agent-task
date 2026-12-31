@@ -323,3 +323,7 @@ Platform 的覆盖汇总已新增两项工作区恢复合同校验。最初专�
 Windows 使用相同的 `8cca56db` 二进制、内网隔离和独占核配置运行 Linux AIO 对照。三成员保留认证 TLS、RF3 和多数派写入。使用现有内核配额，预算为 18,456 个 IOCB。每库分片的网络 IOCB 上限为 512。
 
 20 项、并发 20 的新派发服务端 p95/p99 为 314.767/315.184 ms。前一轮同样负载的 epoll 为 279.088/287.041 ms。本次没有采用 Linux AIO 作为验收配置。20 项均由真实 Runner 结算，凭证已撤销，4 个容器、4 个卷和 1 个网络已核对清理。 [Windows 对照回执](mantis-8cca56db-windows-scylladb-linux-aio-diagnostic.json)
+
+在 ScyllaDB 候选 c838a25f 中，同一 Bearer 凭证只可合并尚未开始的首次数据库读取。过期检查、触碰写入和撤销复核仍按请求执行。真实 RF3 测试通过了同批不同过期时间、取消等待和对端撤销后的新读取。三节点测试夹具已清理。
+
+首轮两个测试在建表阶段用完单副本夹具的 45 秒期限。复验采用已有 RF3 夹具的初始化配置，保持相同产品提交。此项尚未测量 Windows 容量。 [认证回执](mantis-c838a25f-scylladb-rf3-token-cohort-qa.json) [RF3 CI](https://github.com/bingocatlion/agent-task/actions/runs/52877822372)

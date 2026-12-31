@@ -1,0 +1,25 @@
+{
+  "scope": "three_member_scylladb_token_initial_authority_read_qa",
+  "source_commit": "c838a25f903a7acff1aa48fb72a0f4be0b6958c0",
+  "source_tree": "cc0cb413eea167f7dfe7716a8001d6feb108b908",
+  "workflow_commit": "c586bfbbe49d8b9e9326ed79296f8e1d3534135d",
+  "run_url": "https://github.com/bingocatlion/agent-task/actions/runs/52877822372",
+  "artifact_id": 18292979123,
+  "artifact_digest": "sha256:8f5f8e8022796969c8c22f5bcd1201073bae82393a1b8490c4de4f0073c74b86",
+  "passed_test_events": [
+    "TestScyllaExecutionTokenCandidatesNeverOverrideHashAuthority",
+    "TestScyllaExecutionTokenInitialReadCohortKeepsExpiryAndRevocationFresh/same-row-own-expiry-and-cancellation",
+    "TestScyllaExecutionTokenInitialReadCohortKeepsExpiryAndRevocationFresh/later-revocation-and-touch-race",
+    "TestScyllaExecutionTokenInitialReadCohortKeepsExpiryAndRevocationFresh"
+  ],
+  "scylla_fixture_cleanup_passed": true,
+  "windows_capacity_tested": false,
+  "preserved_sha256": {
+    "test.jsonl": "38d90de9ab84ad2df7d4b548e1d4c237da7cec63b6a9d8066a8fb3a450fb9e14",
+    "token-proofs.txt": "5136bedfd345c92587cd201d3b9897985e1ddb9e2a701fe5d99ad53059e4556b",
+    "provenance.txt": "13ef55d56f9bac0c63d2bc1059f71aaf8df1bf506cb60b055cb75381efcc3d30",
+    "status.txt": "921a6a10110f8977a963a07f1ce2bfe391aac00feaba34e1126e2eb85e3ca346",
+    "ring-before.txt": "143ee785c07c5ea4297d02f778b4e325b6d3228bd57bb1874d3a7d00c6a413f1",
+    "ring-after.txt": "5bdeb2104573f844165d422d93e2ba1f674f6efb3494cee31b9db4d54695ed3d"
+  }
+}

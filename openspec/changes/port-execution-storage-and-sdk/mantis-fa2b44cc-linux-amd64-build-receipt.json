@@ -1,0 +1,12 @@
+{
+  "source_commit": "fa2b44ccb611e9f319435f8f5a1fc9e507ae5dd0",
+  "source_tree": "cc6f017c68c4ba2cbe900f5b125f2a702d6ff3ae",
+  "linux_amd64_archive_sha256": "b72d6b217f38645234ca912db8e07506ec55d04f04250ef6deb6c1d4eb62d9d7",
+  "execution_sha256": "02b107da5f7ce0daff5b9d12387b2dc333ac5b1d02f4f792e290cb1662fe39a1",
+  "runner_sha256": "320756a4c96421fc8478418b4902a503c023d588847205cde993d5b3fd8e9727",
+  "workflow_run": 53037442502,
+  "artifact": 18360430679,
+  "artifact_digest": "sha256:e3418a285d6c69e6039942c2a20219fb102d25c6d2574b7f6673d1de5a546bf0",
+  "binary_headers_and_build_metadata_verified": true,
+  "formal_capacity_evidence": false
+}

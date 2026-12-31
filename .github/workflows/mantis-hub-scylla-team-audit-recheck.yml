@@ -1,0 +1,46 @@
+name: Mantis Hub ScyllaDB TLS audit recheck
+on:
+  push:
+    branches: [codex/mantis-hub-scylla-team-audit-recheck]
+permissions:
+  contents: read
+jobs:
+  scylladb-team:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SOURCE_COMMIT: f3632889a3e2b8ce600e5fc5c6c1c59d73f7f285
+      SOURCE_TREE: 5180eb9ba4e201a560e27e6063e1cd094610c4d4
+      MANTIS_SCYLLADB_FIXTURE_IMAGE: scylladb/scylla:2025.1.17@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: mantis/go.mod
+          cache-dependency-path: mantis/go.sum
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Verify exact source and run the established TLS quorum fixture
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          printf 'MANTIS_CONTRACT_REPORT=%s/mantis-scylladb-team-storage-contract.json\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          export MANTIS_CONTRACT_REPORT="$RUNNER_TEMP/mantis-scylladb-team-storage-contract.json"
+          env GITHUB_SHA="$SOURCE_COMMIT" bash e2e/mantis/scylladb-team-atomicity.sh --quorum-recovery
+      - name: Verify complete recovery and backend evidence
+        env:
+          MANTIS_EXPECTED_SOURCE_SHA: ${{ env.SOURCE_COMMIT }}
+          MANTIS_EXPECTED_RUN_ID: ${{ github.run_id }}
+        run: |
+          bash scripts/verify-mantis-storage-contract.sh scylladb-team "$MANTIS_CONTRACT_REPORT"
+          bash scripts/verify-mantis-storage-contract.sh scylladb-quorum-recovery "$MANTIS_CONTRACT_REPORT"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-scylladb-team-storage-contract
+          path: ${{ env.MANTIS_CONTRACT_REPORT }}
+          if-no-files-found: error

@@ -125,10 +125,12 @@ func (f workflowReferenceFence) reserveOpenWorkflowReference(ctx context.Context
 		// An untouched shard starts at epoch zero. The conditional insert
 		// cannot reopen a shard another API already froze or restored.
 		if observed, readErr := f.head(ctx, part); errors.Is(readErr, gocql.ErrNotFound) {
-			if err := f.initialize(ctx, part); err != nil {
-				return workflowReferenceReceipt{}, err
+			receipt, err = f.reserveWithHead(ctx, part, epoch, command, true)
+			if errors.Is(err, errWorkflowReferenceStale) {
+				// Another request may have installed the head first. The
+				// normal reservation still requires the same open epoch.
+				receipt, err = f.reserve(ctx, part, epoch, command)
 			}
-			receipt, err = f.reserve(ctx, part, epoch, command)
 		} else if readErr != nil {
 			return workflowReferenceReceipt{}, readErr
 		} else if observed.epoch == epoch && !observed.closed {

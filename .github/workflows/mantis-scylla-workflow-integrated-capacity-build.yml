@@ -16,11 +16,11 @@ jobs:
       matrix:
         include:
           - arm: candidate
-            commit: e9aa70d260249a5b6a81727d74026a7d65f64b28
+            commit: 2e5d1ac93972ced3675dfc27eb7972ab788ddbee
     env:
       SOURCE_COMMIT: ${{ matrix.commit }}
       CAPACITY_ARM: ${{ matrix.arm }}
-      SOURCE_TREE: e43ebd1f4b0bdab195e34b0c063e0c4359bedcac
+      SOURCE_TREE: 223b3ba2f171a38a06a9c587f9a2afe03a9735b3
     steps:
       - uses: actions/checkout@v7.0.1
         with:

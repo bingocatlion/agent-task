@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/gocql/gocql"
@@ -58,42 +59,63 @@ func (r businessReportCandidateBucket) contains(ctx context.Context, id string) 
 	return true, nil
 }
 
-// candidateSnapshot reads the ledger and requested candidate from one
+// candidateSnapshot reads the ledger and requested candidates from one
 // partition at the same serial consistency used by the individual reads.
-func (r businessReportCandidateBucket) candidateSnapshot(ctx context.Context, id string) (int64, bool, error) {
+func (r businessReportCandidateBucket) candidateSnapshot(ctx context.Context, ids []string) (int64, []string, error) {
+	args := []any{r.key, businessReportProjectLedger, businessReportProjectCountKey}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if _, requested := seen[id]; !requested {
+			args = append(args, businessReportProjectCandidate, id)
+			seen[id] = false
+		}
+	}
 	query := "SELECT entry_kind," + r.idColumn + ",entry_count FROM " + r.table +
-		" WHERE " + r.partition + "=? AND (entry_kind," + r.idColumn + ") IN ((?,?),(?,?))"
-	rows := assignmentRead(r.session, ctx, query, r.key, businessReportProjectLedger, businessReportProjectCountKey,
-		businessReportProjectCandidate, id).Iter()
+		" WHERE " + r.partition + "=? AND (entry_kind," + r.idColumn + ") IN ((?,?)" +
+		strings.Repeat(",(?,?)", len(seen)) + ")"
+	rows := assignmentRead(r.session, ctx, query, args...).Iter()
 	var count int64 = -1
-	var found bool
 	var kind int
 	var key string
 	var value *int64
 	for rows.Scan(&kind, &key, &value) {
+		found, requested := seen[key]
 		switch {
 		case kind == businessReportProjectLedger && key == businessReportProjectCountKey && value != nil && *value >= 0 && count < 0:
 			count = *value
-		case kind == businessReportProjectCandidate && key == id && !found:
-			found = true
+		case kind == businessReportProjectCandidate && requested && !found:
+			seen[key] = true
 		default:
-			return 0, false, errors.Join(r.unavailable, rows.Close())
+			return 0, nil, errors.Join(r.unavailable, rows.Close())
 		}
 	}
 	if err := rows.Close(); err != nil {
-		return 0, false, errors.Join(r.unavailable, err)
+		return 0, nil, errors.Join(r.unavailable, err)
 	}
 	if count < 0 {
-		return 0, false, r.unavailable
+		return 0, nil, r.unavailable
 	}
-	return count, found, nil
+	missing := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			missing = append(missing, id)
+			seen[id] = true
+		}
+	}
+	return count, missing, nil
 }
 
 // prepareCandidate must finish before the corresponding authority row can
 // first be published. A losing authority CAS leaves a safe extra candidate.
 func (r businessReportCandidateBucket) prepareCandidate(ctx context.Context, id string) error {
-	if !r.validID(id) {
-		return r.unavailable
+	return r.prepareCandidates(ctx, []string{id})
+}
+
+func (r businessReportCandidateBucket) prepareCandidates(ctx context.Context, ids []string) error {
+	for _, id := range ids {
+		if !r.validID(id) {
+			return r.unavailable
+		}
 	}
 	var bucketRead, entryRead, write time.Duration
 	mark := func(*time.Duration) {}
@@ -111,31 +133,33 @@ func (r businessReportCandidateBucket) prepareCandidate(ctx context.Context, id 
 		}()
 	}
 	for range maxProjectCASAttempts {
-		count, found, err := r.candidateSnapshot(ctx, id)
+		count, missing, err := r.candidateSnapshot(ctx, ids)
 		mark(&bucketRead)
 		if err != nil {
 			return err
 		}
-		if count == math.MaxInt64 {
+		if count == math.MaxInt64 || int64(len(missing)) > math.MaxInt64-count {
 			return r.unavailable
 		}
-		if found {
+		if len(missing) == 0 {
 			return nil
 		}
 		batch := newBusinessCatalogBatch(r.session, ctx)
 		batch.Query("UPDATE "+r.table+" SET entry_count=? WHERE "+r.partition+"=? AND entry_kind=? AND "+r.idColumn+"=? IF entry_count=?",
-			count+1, r.key, businessReportProjectLedger, businessReportProjectCountKey, count)
-		batch.Query("INSERT INTO "+r.table+" ("+r.partition+",entry_kind,"+r.idColumn+") VALUES (?,?,?) IF NOT EXISTS",
-			r.key, businessReportProjectCandidate, id)
+			count+int64(len(missing)), r.key, businessReportProjectLedger, businessReportProjectCountKey, count)
+		for _, id := range missing {
+			batch.Query("INSERT INTO "+r.table+" ("+r.partition+",entry_kind,"+r.idColumn+") VALUES (?,?,?) IF NOT EXISTS",
+				r.key, businessReportProjectCandidate, id)
+		}
 		applied, err := applyBusinessCatalogBatch(r.session, batch)
 		mark(&write)
 		if applied && err == nil {
 			return nil
 		}
 		if err != nil {
-			found, readErr := r.contains(ctx, id)
+			_, unconfirmed, readErr := r.candidateSnapshot(ctx, ids)
 			mark(&entryRead)
-			if readErr == nil && found {
+			if readErr == nil && len(unconfirmed) == 0 {
 				return nil
 			}
 			return errors.Join(r.unavailable, err, readErr)

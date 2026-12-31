@@ -116,11 +116,15 @@ func TestScyllaExecutionWorkflowReferenceFences(t *testing.T) {
 			t.Fatalf("a new request could not acquire the reopened shard: %+v %v", receipt, err)
 		}
 		part.generation++
-		if err := second.initialize(ctx, part); err != nil {
+		if receipt, err := first.reserveOpenWorkflowReference(ctx, part, 0, command); err != nil || receipt.settled {
+			t.Fatalf("the cold generation did not atomically reserve its first command: %+v %v", receipt, err)
+		}
+		frozen, err = second.transition(ctx, part, workflowReferenceHead{}, deleteID)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if receipt, err := first.reserve(ctx, part, 0, command); err != nil || receipt.settled {
-			t.Fatalf("the old workflow generation shadowed the new workflow: %+v %v", receipt, err)
+		if drained, err := second.drained(ctx, part, frozen); err != nil || drained {
+			t.Fatalf("the cold reservation was missing from the frozen partition: drained=%t err=%v", drained, err)
 		}
 	})
 
@@ -128,17 +132,18 @@ func TestScyllaExecutionWorkflowReferenceFences(t *testing.T) {
 		for generation := int64(1); generation <= 12; generation++ {
 			part := workflowReferencePartition{workflow: "workflow-racing", generation: generation, shard: 0}
 			command := referenceFenceCommand(fmt.Sprintf("race-%d", generation), part.shard)
-			if err := first.initialize(ctx, part); err != nil {
-				t.Fatal(err)
-			}
 			start := make(chan struct{})
 			reserved := make(chan error, 1)
 			go func() {
 				<-start
-				_, err := first.reserve(ctx, part, 0, command)
+				_, err := first.reserveOpenWorkflowReference(ctx, part, 0, command)
 				reserved <- err
 			}()
 			close(start)
+			if err := second.initialize(ctx, part); err != nil {
+				<-reserved
+				t.Fatal(err)
+			}
 			frozen, freezeErr := second.transition(ctx, part, workflowReferenceHead{}, gocql.TimeUUID())
 			reserveErr := <-reserved
 			if freezeErr != nil || reserveErr != nil && !errors.Is(reserveErr, errWorkflowReferenceStale) {

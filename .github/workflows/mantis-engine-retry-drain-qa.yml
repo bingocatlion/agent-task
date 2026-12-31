@@ -1,0 +1,42 @@
+name: Mantis bound worker cleanup regression
+
+on:
+  push:
+    branches: [codex/mantis-engine-retry-drain-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  retry-workspace-cleanup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SOURCE_COMMIT: 14a2246ed8227f6e26d610f1c8f84cdc66f88e77
+      SOURCE_TREE: ebb72ff4c18829ae07a22be4b02d68e005052c4b
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Repeat the bound worker retry through workspace teardown
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOVERSION)" = go1.26.12
+          evidence="$RUNNER_TEMP/retry-workspace-cleanup"
+          mkdir -p "$evidence"
+          git log -1 --format='source_commit=%H%nsource_tree=%T' > "$evidence/provenance.txt"
+          go test -mod=readonly -count=30 -race -timeout=10m -json ./internal/engine \
+            -run '^TestAPIRetryIsClaimedOnlyByBoundWorker$' > "$evidence/test.jsonl"
+          jq -se '[.[] | select(.Test=="TestAPIRetryIsClaimedOnlyByBoundWorker" and .Action=="pass")]|length==30' "$evidence/test.jsonl"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-bound-worker-cleanup
+          path: ${{ runner.temp }}/retry-workspace-cleanup/
+          if-no-files-found: error

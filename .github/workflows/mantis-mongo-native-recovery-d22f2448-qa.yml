@@ -1,0 +1,94 @@
+name: Exact MongoDB native recovery failure diagnostics
+on:
+  push:
+    branches: [codex/mantis-mongo-native-recovery-d22f2448-qa]
+permissions:
+  contents: read
+jobs:
+  mongo-native-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SOURCE_COMMIT: d22f2448989c0f5463b10bf1b75f5d2c0e450ee9
+      SOURCE_TREE: 1c4d1479ed02be9258655f98834420123372fb61
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the same HTTP fixture assets and native binaries
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          go build -mod=readonly -trimpath -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+          go build -mod=readonly -trimpath -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+          go -C mantis build -mod=readonly -trimpath -p=2 -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
+          {
+            printf 'MANTIS_EXECUTION_BIN=%s/mantis-execution\n' "$RUNNER_TEMP"
+            printf 'MANTIS_RUNNER_BIN=%s/mantis-runner\n' "$RUNNER_TEMP"
+            printf 'MANTIS_HUB_BIN=%s/mantis-hub\n' "$RUNNER_TEMP"
+          } >> "$GITHUB_ENV"
+      - name: Rerun the exact failing shard and classify failures
+        run: |
+          e="$RUNNER_TEMP/execution-storage-coverage"
+          r="$RUNNER_TEMP/recovery-summary"
+          mkdir -p "$r"
+          result=0
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$e" http-native-recovery || result=$?
+          python3 - "$e" "$r" "$result" <<'PY'
+          from pathlib import Path
+          import json, os, re, sys
+          evidence, out = map(Path,sys.argv[1:3])
+          log=evidence/'tests.jsonl'
+          target='TestMongoExecutionBinaryProjectAutoAssignsAndRecoversQueue'
+          rows=[]
+          if log.is_file():
+              rows=[row for line in log.read_text().splitlines() if line.startswith('{') for row in [json.loads(line)] if row.get('Test')==target]
+          diagnostics=[]
+          for entry in rows:
+              line=entry.get('Output','')
+              hit=re.search(r'\bexecution (GET|PUT|POST|DELETE) /api/runs/[^ /?]+(/approve)? returned (\d+), want (\d+)',line)
+              locations=re.findall(r'\b[a-zA-Z0-9_]+_test\.go:\d+\b',line)
+              signals=[kind for token,kind in [
+                ('context deadline exceeded','context_deadline'),('connection refused','connection_refused'),
+                ('connection reset','connection_reset'),('runner not found','runner_not_found'),
+                ('lease owner','lease_owner'),('stale','stale_state'),('not waiting','not_waiting_for_review'),
+                ('no documents','no_documents'),('fixture namespace verified absent','fixture_removed'),
+                ('timed out waiting','condition_timeout'),
+              ] if token in line.lower()]
+              if hit or signals or locations:
+                  row={'code_locations':locations,'signals':signals}
+                  if hit:
+                      row['http']={'method':hit[1],'approval_route':bool(hit[2]),'status':int(hit[3]),'expected':int(hit[4])}
+                  diagnostics.append(row)
+          data={'source_commit':os.environ['SOURCE_COMMIT'],'source_tree':os.environ['SOURCE_TREE'],
+                'shard_exit':int(sys.argv[3]),'target':target,'terminal':[{'action':row['Action'],'seconds':row.get('Elapsed')} for row in rows if row['Action'] in ('pass','fail','skip')],
+                'diagnostics':diagnostics}
+          (out/'target-test.json').write_text(json.dumps(data,indent=2)+'\n')
+          for name in ('status.txt','test-summary.json','fixture-resources.txt','provenance.txt'):
+              p=evidence/name
+              if p.is_file():
+                  (out/name).write_bytes(p.read_bytes())
+          PY
+          exit "$result"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mongo-native-recovery-sanitized-diagnostic
+          path: ${{ runner.temp }}/recovery-summary/
+          if-no-files-found: error

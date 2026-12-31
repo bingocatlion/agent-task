@@ -75,6 +75,8 @@ const nativeDispatchMetrics = [
   'execution_dispatch_mongo_admission_bypass',
   'execution_dispatch_mongo_admission_batch',
   'execution_dispatch_mongo_transaction',
+  'execution_dispatch_mongo_transaction_body',
+  'execution_dispatch_mongo_transaction_commit',
   'execution_dispatch_mongo_retry',
   'execution_dispatch_mongo_commit_result_retry',
   ...['other', 'reservation', 'bucket', 'project', 'runner', 'workflow', 'admission', 'insert', 'commit'].flatMap(operation => [

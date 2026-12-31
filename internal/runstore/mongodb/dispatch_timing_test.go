@@ -107,6 +107,11 @@ func TestMongoFixedDispatchRetryTimingAttributesRunnerWriteConflict(t *testing.T
 		if outcome.retry <= 0 || detailed && conflict != outcome.retry || !detailed && conflict != 0 {
 			t.Fatalf("unexpected attribution for detailed=%t: retry=%s spans=%v", detailed, outcome.retry, spans)
 		}
+		body, commit := spans["mongo_transaction_body"], spans["mongo_transaction_commit"]
+		if detailed && (body <= 0 || commit <= 0 || body+commit > outcome.txn) ||
+			!detailed && (body != 0 || commit != 0) {
+			t.Fatalf("unexpected phase spans for detailed=%t: txn=%s spans=%v", detailed, outcome.txn, spans)
+		}
 		if spans["mongo_write_conflict_bucket"] > 0 || spans["mongo_retry_runner"] > 0 {
 			t.Fatalf("Runner write conflict was misattributed: %v", spans)
 		}

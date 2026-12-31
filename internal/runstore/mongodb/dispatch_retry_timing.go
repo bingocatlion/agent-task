@@ -43,6 +43,8 @@ type dispatchRetryTimings struct {
 	conflict    bool
 	retries     [len(dispatchRetryNames)]time.Duration
 	conflicts   [len(dispatchRetryNames)]time.Duration
+	body        time.Duration
+	commit      time.Duration
 	commitRetry time.Duration
 }
 
@@ -82,6 +84,12 @@ func (t *dispatchRetryTimings) publish(observe func(string, time.Duration)) {
 		if elapsed := t.conflicts[i]; elapsed > 0 {
 			observe("mongo_write_conflict_"+name, elapsed)
 		}
+	}
+	if t.body > 0 {
+		observe("mongo_transaction_body", t.body)
+	}
+	if t.commit > 0 {
+		observe("mongo_transaction_commit", t.commit)
 	}
 	if t.commitRetry > 0 {
 		observe("mongo_commit_result_retry", t.commitRetry)

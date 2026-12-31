@@ -60,6 +60,7 @@ func transactionWithWriteConcern[T any](ctx context.Context, client *mongo.Clien
 		SetWriteConcern(concern)
 	tx := mongo.NewSessionContext(ctx, session)
 	backoff := 2 * time.Millisecond
+	timing := dispatchRetryTiming(ctx)
 	for {
 		if err := ctx.Err(); err != nil {
 			return zero, err
@@ -67,13 +68,26 @@ func transactionWithWriteConcern[T any](ctx context.Context, client *mongo.Clien
 		if err := session.StartTransaction(opts); err != nil {
 			return zero, err
 		}
+		var started time.Time
+		if timing != nil {
+			started = time.Now()
+		}
 		result, err := apply(tx)
+		if timing != nil {
+			timing.body += time.Since(started)
+		}
 		if err != nil {
 			abortCtx, cancelAbort := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 			_ = session.AbortTransaction(abortCtx)
 			cancelAbort()
 		} else {
+			if timing != nil {
+				started = time.Now()
+			}
 			err = commit(ctx, session)
+			if timing != nil {
+				timing.commit += time.Since(started)
+			}
 			if err == nil {
 				return result, nil
 			}
@@ -82,7 +96,7 @@ func transactionWithWriteConcern[T any](ctx context.Context, client *mongo.Clien
 		if !mongoErrorLabel(err, "TransientTransactionError") && !errors.Is(err, errWriteRace) {
 			return zero, err
 		}
-		if timing := dispatchRetryTiming(ctx); timing != nil {
+		if timing != nil {
 			timing.identifyConflict(err)
 		}
 		if err := waitForRetry(ctx, &backoff); err != nil {

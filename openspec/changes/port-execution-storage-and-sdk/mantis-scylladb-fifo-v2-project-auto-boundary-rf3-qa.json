@@ -1,0 +1,24 @@
+{
+  "scope": "isolated_scylladb_rf3_shared_runner_auto_format_boundary",
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52904172082",
+  "source_commit": "d4de3b465248f97ae4929ab74220b0a71d212073",
+  "source_tree": "a32119c075d68ce3042f89788b8cb20a7fa1bee2",
+  "workflow_commit": "2ecf785faff5e9adfa8dc6e107209130820a9046",
+  "artifact_id": 18303964709,
+  "artifact_digest": "sha256:f869dce5cbdbded42f2053e65b4744e5f689c3d4f6b13daa00f5989d522b9e53",
+  "test_events_sha256": "9ffc0e6aaded9c708757dadbb49d3e26ae198c398cdbf287c5354ab6cda3ab4a",
+  "ring_members_before": 3,
+  "ring_members_after": 3,
+  "fixture_exit": 0,
+  "fixture_cleanup_exit": 0,
+  "checks": {
+    "active_auto_blocks_activation": true,
+    "exact_legacy_auto_replay": true,
+    "legacy_new_auto_placement_closed": true,
+    "no_partial_auto_write": true,
+    "pending_auto_release_blocks_activation": true,
+    "released_auto_visible_after_activation": true
+  },
+  "supports_new_auto_placement_on_v2": false,
+  "evidence_for_formal_capacity": false
+}

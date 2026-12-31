@@ -94,6 +94,17 @@ func (q *FixedAdmissionQueue) Release(ctx context.Context, expected FixedAdmissi
 func (q *FixedAdmissionQueue) changeAdmissionTicket(ctx context.Context, expected FixedAdmissionTicket,
 	from, to string, limit int, op gocql.UUID,
 ) (FixedAdmissionTicket, error) {
+	return q.changeAdmissionTicketWithHead(ctx, q, expected, from, to, limit, op)
+}
+
+type fixedAdmissionHeadStore interface {
+	readHead(context.Context, string) (fixedAdmissionHead, error)
+	writeAdmissionHead(*gocql.Batch, string, fixedAdmissionHead, fixedAdmissionHead) error
+}
+
+func (q *FixedAdmissionQueue) changeAdmissionTicketWithHead(ctx context.Context, head fixedAdmissionHeadStore,
+	expected FixedAdmissionTicket, from, to string, limit int, op gocql.UUID,
+) (FixedAdmissionTicket, error) {
 	if !validFixedAdmissionTicket(expected) || op == (gocql.UUID{}) || expected.OperationID == op {
 		return FixedAdmissionTicket{}, errFixedAdmissionInvalid
 	}
@@ -107,7 +118,7 @@ func (q *FixedAdmissionQueue) changeAdmissionTicket(ctx context.Context, expecte
 		if proof, found, err := q.readOperation(ctx, ticket.RunnerID, op); err != nil || found {
 			return checkFixedTransitionReplay(proof, evidence, err)
 		}
-		current, err := q.readHead(ctx, ticket.RunnerID)
+		current, err := head.readHead(ctx, ticket.RunnerID)
 		if err != nil {
 			return FixedAdmissionTicket{}, err
 		}
@@ -134,7 +145,7 @@ func (q *FixedAdmissionQueue) changeAdmissionTicket(ctx context.Context, expecte
 			return FixedAdmissionTicket{}, err
 		}
 		batch := q.admissionBatch(ctx)
-		if err := q.writeAdmissionHead(batch, ticket.RunnerID, current, next); err != nil {
+		if err := head.writeAdmissionHead(batch, ticket.RunnerID, current, next); err != nil {
 			return FixedAdmissionTicket{}, err
 		}
 		if expected.State == FixedAdmissionQueued {

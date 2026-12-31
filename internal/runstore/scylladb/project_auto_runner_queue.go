@@ -37,11 +37,25 @@ func projectAutoEnqueueOperation(runID string, epoch int64) gocql.UUID {
 	return admissionOperation(runID, epoch, "project-auto-enqueue")
 }
 
+// projectAutoQueueView resolves the FIFO order and current ticket using the
+// active layout. Auto receipts and the epoch fence retain their original keys.
+type projectAutoQueueView interface {
+	fixedAdmissionHeadStore
+	Head(context.Context, string) (FixedAdmissionTicket, bool, error)
+	ReadTicket(context.Context, string, string) (FixedAdmissionTicket, bool, error)
+}
+
 // reserveProjectAuto writes the same initial/held receipts as a fixed offer in
 // one Runner-partition CAS. The queue counters arbitrate against both fixed
 // offers and other projects. A fixed head older than the original auto entry
 // keeps its precedence, regardless of when this auto placement was selected.
 func (c *FixedAdmissionCoordinator) reserveProjectAuto(ctx context.Context, run domain.Run, epoch int64, limit int) (FixedAdmissionTicket, FixedAdmissionTicket, error) {
+	return c.reserveProjectAutoWithView(ctx, c.queue, run, epoch, limit)
+}
+
+func (c *FixedAdmissionCoordinator) reserveProjectAutoWithView(ctx context.Context, queue projectAutoQueueView,
+	run domain.Run, epoch int64, limit int,
+) (FixedAdmissionTicket, FixedAdmissionTicket, error) {
 	q, runnerID := c.queue, run.ExecutionContext.ExecutionRunnerID
 	op := projectAutoEnqueueOperation(run.ID, epoch)
 	for range fixedAdmissionCASAttempts {
@@ -55,7 +69,7 @@ func (c *FixedAdmissionCoordinator) reserveProjectAuto(ctx context.Context, run 
 			}
 			return q.readProjectAutoReservation(ctx, runnerID, run.ID, epoch)
 		}
-		current, err := q.readHead(ctx, runnerID)
+		current, err := queue.readHead(ctx, runnerID)
 		if err != nil {
 			return FixedAdmissionTicket{}, FixedAdmissionTicket{}, err
 		}
@@ -66,7 +80,7 @@ func (c *FixedAdmissionCoordinator) reserveProjectAuto(ctx context.Context, run 
 			return FixedAdmissionTicket{}, FixedAdmissionTicket{}, ErrFixedAdmissionAtCapacity
 		}
 		if current.queued > 0 {
-			fixed, found, err := q.Head(ctx, runnerID)
+			fixed, found, err := queue.Head(ctx, runnerID)
 			if err != nil {
 				return FixedAdmissionTicket{}, FixedAdmissionTicket{}, err
 			}
@@ -81,7 +95,7 @@ func (c *FixedAdmissionCoordinator) reserveProjectAuto(ctx context.Context, run 
 				return FixedAdmissionTicket{}, FixedAdmissionTicket{}, ErrFixedAdmissionNotHead
 			}
 		}
-		prior, hasPrior, err := q.ReadTicket(ctx, runnerID, run.ID)
+		prior, hasPrior, err := queue.ReadTicket(ctx, runnerID, run.ID)
 		if err != nil {
 			return FixedAdmissionTicket{}, FixedAdmissionTicket{}, err
 		}
@@ -97,7 +111,7 @@ func (c *FixedAdmissionCoordinator) reserveProjectAuto(ctx context.Context, run 
 		held := queued
 		held.Version, held.State, held.OperationID = 2, FixedAdmissionHeld, admissionOperation(run.ID, epoch, "project-auto-hold")
 		batch := q.admissionBatch(ctx)
-		if err := q.writeAdmissionHead(batch, runnerID, current, next); err != nil {
+		if err := queue.writeAdmissionHead(batch, runnerID, current, next); err != nil {
 			return FixedAdmissionTicket{}, FixedAdmissionTicket{}, err
 		}
 		batch.Query("INSERT INTO "+q.table+" (runner_id,kind,sequence,run_id,version) VALUES (?,?,?,?,?) IF NOT EXISTS",
@@ -155,6 +169,12 @@ func (q *FixedAdmissionQueue) readProjectAutoReservation(ctx context.Context, ru
 // the run has started retiring. If reservation won first, release that exact
 // slot and acknowledge its pending transition before moving the run.
 func (q *FixedAdmissionQueue) fenceProjectAuto(ctx context.Context, runnerID, runID string, epoch int64) (projectAutoRetirementReceipt, error) {
+	return q.fenceProjectAutoWithHead(ctx, q, runnerID, runID, epoch)
+}
+
+func (q *FixedAdmissionQueue) fenceProjectAutoWithHead(ctx context.Context, head fixedAdmissionHeadStore, runnerID, runID string,
+	epoch int64,
+) (projectAutoRetirementReceipt, error) {
 	stmt := "INSERT INTO " + q.table + " (runner_id,kind,sequence,run_id,version) VALUES (?,?,?,?,?) IF NOT EXISTS"
 	applied, err := q.query(ctx, stmt, runnerID, fixedAdmissionAutoFenceKind, epoch, runID, projectAutoRunnerFenced).
 		Consistency(gocql.LocalQuorum).SerialConsistency(gocql.LocalSerial).DefaultTimestamp(false).MapScanCAS(make(map[string]any))
@@ -184,7 +204,8 @@ func (q *FixedAdmissionQueue) fenceProjectAuto(ctx context.Context, runnerID, ru
 	if err != nil {
 		return projectAutoRetirementReceipt{}, err
 	}
-	released, err := q.Release(ctx, held, admissionOperation(runID, epoch, "project-auto-unplace"))
+	released, err := q.changeAdmissionTicketWithHead(ctx, head, held, FixedAdmissionHeld, FixedAdmissionReleased, 0,
+		admissionOperation(runID, epoch, "project-auto-unplace"))
 	if err != nil {
 		return projectAutoRetirementReceipt{}, err
 	}

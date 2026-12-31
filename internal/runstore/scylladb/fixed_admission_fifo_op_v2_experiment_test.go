@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -168,7 +169,26 @@ func (q fifoOpV2Queue) readLegacyCurrent(ctx context.Context, runner, runID stri
 	if !found {
 		return FixedAdmissionTicket{}, 0, gocql.ErrNotFound
 	}
-	if ticket.State != FixedAdmissionRejected && ticket.State != FixedAdmissionReleased {
+	if ticket.State == FixedAdmissionRejected || ticket.State == FixedAdmissionReleased {
+		return ticket, 0, nil
+	}
+	// Active tickets in the legacy row format are supported only for Auto.
+	// The immutable epoch receipts and reservation fence identify the slot.
+	if ticket.State != FixedAdmissionHeld || ticket.OperationID != admissionOperation(runID, ticket.Epoch, "project-auto-hold") {
+		return FixedAdmissionTicket{}, 0, errFixedAdmissionCorrupt
+	}
+	_, fence, found, err := q.readReceiptRow(ctx, runner, fixedAdmissionAutoFenceKind, ticket.Epoch, runID)
+	if err != nil {
+		return FixedAdmissionTicket{}, 0, err
+	}
+	if !found || fence != projectAutoRunnerReserved {
+		return FixedAdmissionTicket{}, 0, errFixedAdmissionCorrupt
+	}
+	_, held, err := q.readProjectAutoReservation(ctx, runner, runID, ticket.Epoch)
+	if err != nil {
+		return FixedAdmissionTicket{}, 0, err
+	}
+	if held != ticket {
 		return FixedAdmissionTicket{}, 0, errFixedAdmissionCorrupt
 	}
 	return ticket, 0, nil
@@ -204,6 +224,12 @@ func (q fifoOpV2Queue) readPage(ctx context.Context, runner string, first int64)
 func (q fifoOpV2Queue) planTransition(ctx context.Context, ticket FixedAdmissionTicket, to string,
 	op gocql.UUID,
 ) (*gocql.Batch, FixedAdmissionTicket, error) {
+	return q.planTransitionWithLimit(ctx, ticket, to, op, 0)
+}
+
+func (q fifoOpV2Queue) planTransitionWithLimit(ctx context.Context, ticket FixedAdmissionTicket, to string,
+	op gocql.UUID, limit int,
+) (*gocql.Batch, FixedAdmissionTicket, error) {
 	runner := ticket.RunnerID
 	queued := verifyRunTicket(ticket, FixedAdmissionQueued) && (to == FixedAdmissionHeld || to == FixedAdmissionRejected)
 	release := verifyRunTicket(ticket, FixedAdmissionHeld) && to == FixedAdmissionReleased
@@ -222,6 +248,9 @@ func (q fifoOpV2Queue) planTransition(ctx context.Context, ticket FixedAdmission
 	next.version++
 	batch := q.admissionBatch(ctx)
 	if queued {
+		if to == FixedAdmissionHeld && (head.occupied == math.MaxInt32 || limit > 0 && head.occupied >= limit) {
+			return nil, FixedAdmissionTicket{}, ErrFixedAdmissionAtCapacity
+		}
 		if head.queued <= 0 {
 			return nil, FixedAdmissionTicket{}, errFixedAdmissionCorrupt
 		}
@@ -329,6 +358,12 @@ func fifoOpV2Fixture(t *testing.T) (context.Context, fifoOpV2Queue, fifoOpV2Queu
 	if err := rows.Close(); err != nil || peers != 2 {
 		t.Fatalf("expected three members in one Scylla DC: peers=%d err=%v", peers, err)
 	}
+	return openFIFOOperationV2Fixture(t, ctx, coordinator, keyspace)
+}
+
+func openFIFOOperationV2Fixture(t *testing.T, ctx context.Context, coordinator *gocql.Session, keyspace string) (context.Context, fifoOpV2Queue, fifoOpV2Queue) {
+	t.Helper()
+	config := testScyllaConnection(t, keyspace)
 	table := qualifiedTable(keyspace, "fifo_exact_operation_v2")
 	ddl := "CREATE TABLE " + table + " (runner_id text,kind int,sequence bigint,run_id text,version bigint,next_seq bigint," +
 		"occupied int,receipt blob,current_ticket blob,ticket_version bigint,page_first_seq bigint," +

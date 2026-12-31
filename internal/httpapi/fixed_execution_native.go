@@ -221,6 +221,11 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 		respondDispatchRun(c, err)
 		return
 	}
+	if scylla && !auto && snapshot != nil && miss != nil {
+		openingCtx, cancelOpening := context.WithCancel(ctx)
+		defer cancelOpening()
+		miss = scyllaCommands.coordinator.PrefetchFixedDispatchRunner(openingCtx, miss, runnerID)
+	}
 	stageStart = timing.markTime()
 	var project domain.Project
 	var found bool

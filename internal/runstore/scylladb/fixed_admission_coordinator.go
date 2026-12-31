@@ -85,11 +85,12 @@ func (c *FixedAdmissionCoordinator) SubmitPreparedDispatch(ctx context.Context, 
 	if fixedAdmissionSubmitObserver(ctx) != nil {
 		targetTimings = &fixedAdmissionTargetTimings{}
 	}
+	readOpening := func(ctx context.Context, id string) (fixedAdmissionTargetOpening, error) {
+		row, err := c.readSubmitTargetRunner(ctx, id, targetTimings, fixedTargetOpeningWaitStage)
+		return fixedTargetOpeningProjection(row), err
+	}
 	reads := fixedAdmissionTargetReads{
-		opening: func(ctx context.Context, id string) (fixedAdmissionTargetOpening, error) {
-			row, err := c.readSubmitTargetRunner(ctx, id, targetTimings, fixedTargetOpeningWaitStage)
-			return fixedTargetOpeningProjection(row), err
-		},
+		opening:    readOpening,
 		membership: projects.readMembershipCohort, accountActive: c.readSubmitTargetAccountActive,
 		closing: func(ctx context.Context, id string) (runnerRow, error) {
 			return c.readSubmitTargetRunner(ctx, id, targetTimings, fixedTargetClosingWaitStage)
@@ -106,7 +107,31 @@ func (c *FixedAdmissionCoordinator) SubmitPreparedDispatch(ctx context.Context, 
 			return row.membership(), true, nil
 		}
 	}
+	usedPrefetch := false
+	if snapshot != nil && miss != nil && miss.runs == c.runs && miss.dispatch == dispatch &&
+		miss.opening != nil && miss.openingRunner == proposed.ExecutionContext.ExecutionRunnerID {
+		reads.opening = func(ctx context.Context, id string) (fixedAdmissionTargetOpening, error) {
+			select {
+			case opening, ok := <-miss.opening:
+				if ok {
+					usedPrefetch = true
+					return opening, nil
+				}
+			case <-ctx.Done():
+				return fixedAdmissionTargetOpening{}, ctx.Err()
+			}
+			return readOpening(ctx, id)
+		}
+	}
 	_, err := c.targetLimitWithReads(ctx, proposed, reads, targetTimings)
+	if usedPrefetch && ctx.Err() == nil && (errors.Is(err, runstore.ErrRunTargetDenied) ||
+		errors.Is(err, runstore.ErrRunTargetUnavailable) || errors.Is(err, ErrFixedNativeScriptUnsupported)) {
+		// An earlier opening can reject a grant or capability newly restored
+		// during preparation. Repeat the existing fresh authorization path.
+		projectMatches = false
+		reads.opening = readOpening
+		_, err = c.targetLimitWithReads(ctx, proposed, reads, targetTimings)
+	}
 	mark("target")
 	targetTimings.report(ctx)
 	if err != nil && !errors.Is(err, runstore.ErrRunTargetUnavailable) {

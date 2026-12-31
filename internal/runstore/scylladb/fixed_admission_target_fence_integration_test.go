@@ -397,3 +397,83 @@ func TestScyllaExecutionFixedAdmissionSubmitMiddleCohorts(t *testing.T) {
 		}
 	}
 }
+
+func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
+	for _, revoke := range []bool{false, true} {
+		name := "opening-overlaps-prepare"
+		if revoke {
+			name = "closing-and-fresh-fallback-reject-revocation"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := testFixedAdmissionCoordinatorWithReplication(t, 3)
+			proposal, dispatch := coordinatorRun(name, f.actor)
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(f.ctx), 25*time.Second)
+			defer cancel()
+			snapshot, err := f.first.runners.projects.ReadDispatchProject(ctx, coordinatorProject)
+			if err != nil || snapshot == nil {
+				t.Fatalf("read request project authority: %v", err)
+			}
+			_, miss, err := f.first.CheckFixedDispatchReplay(ctx, dispatch)
+			if !errors.Is(err, runstore.ErrRunDispatchNotFound) || miss == nil {
+				t.Fatalf("obtain original dispatch miss: %v", err)
+			}
+			cohort := &f.first.submitTargetReads
+			cohort.window = time.Hour
+			prepared := f.first.PrefetchFixedDispatchRunner(ctx, miss, coordinatorRunner)
+			if prepared == miss || miss.opening != nil || prepared.opening == nil {
+				t.Fatal("the speculative read must belong to a copy of the request miss")
+			}
+			opening := waitForFixedTargetCohort(t, ctx, cohort, coordinatorRunner, 1)
+			opening.ready <- struct{}{}
+			waitForClosedReadSignal(t, opening.done)
+			if revoke {
+				if err := f.peer.runners.SetRunnerSharedProjects(coordinatorRunner, f.owner, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			type submitResult struct {
+				run     domain.Run
+				created bool
+				err     error
+			}
+			finished := make(chan submitResult, 1)
+			go func() {
+				run, created, err := f.first.SubmitPreparedDispatch(ctx, proposal, dispatch, snapshot, prepared)
+				finished <- submitResult{run: run, created: created, err: err}
+			}()
+			closing := waitForFixedTargetCohort(t, ctx, cohort, coordinatorRunner, 1)
+			if closing == opening {
+				t.Fatal("closing Runner authority reused the opening read")
+			}
+			closing.ready <- struct{}{}
+			if revoke {
+				fallback := waitForFixedTargetCohort(t, ctx, cohort, coordinatorRunner, 1)
+				if fallback == closing || fallback == opening {
+					t.Fatal("denial fallback must use fresh Runner authority")
+				}
+				fallback.ready <- struct{}{}
+			}
+			select {
+			case result := <-finished:
+				if revoke {
+					if result.created || !errors.Is(result.err, runstore.ErrRunTargetDenied) {
+						t.Fatalf("revoked Runner accepted the old opening: %+v", result)
+					}
+					if _, err := f.peer.ReplayFixedDispatch(ctx, dispatch); !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+						t.Fatalf("denied submit left a durable reservation: %v", err)
+					}
+					return
+				}
+				if !result.created || result.err != nil || result.run.ID == "" {
+					t.Fatalf("prepared opening did not use one fresh closing read: %+v", result)
+				}
+				if replay, err := f.peer.ReplayFixedDispatch(ctx, dispatch); err != nil || replay.ID != result.run.ID {
+					t.Fatalf("prepared dispatch did not replay the original run: id=%s err=%v", replay.ID, err)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		})
+	}
+	t.Log("scylla-runner-prefetch request_local=true opening_before_prepare=true fresh_closing=true revoked_grant_rejected=true exact_replay=true")
+}

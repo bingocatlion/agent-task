@@ -13,8 +13,30 @@ import (
 // FixedDispatchMiss records the absence of the exact command row during this
 // request's authorized replay lookup. It grants no permission to create a run.
 type FixedDispatchMiss struct {
-	runs     *RunsRepo
-	dispatch runstore.Dispatch
+	runs          *RunsRepo
+	dispatch      runstore.Dispatch
+	openingRunner string
+	opening       <-chan fixedAdmissionTargetOpening
+}
+
+// PrefetchFixedDispatchRunner overlaps only the opening authority read with
+// native dispatch preparation. An exact replay miss is request-local; the
+// caller still needs full project, account and closing Runner checks.
+func (c *FixedAdmissionCoordinator) PrefetchFixedDispatchRunner(ctx context.Context, miss *FixedDispatchMiss, runnerID string) *FixedDispatchMiss {
+	if miss == nil || miss.runs != c.runs || !validRunnerID(runnerID) || ctx.Err() != nil {
+		return miss
+	}
+	prepared := *miss
+	result := make(chan fixedAdmissionTargetOpening, 1)
+	prepared.openingRunner, prepared.opening = runnerID, result
+	go func() {
+		defer close(result)
+		row, err := c.readSubmitTargetRunner(ctx, runnerID, nil, fixedTargetOpeningWaitStage)
+		if err == nil && row.state == runnerRegistryActive && row.ownerID > 0 && row.version > 0 {
+			result <- fixedTargetOpeningProjection(row)
+		}
+	}()
+	return &prepared
 }
 
 // ReplayFixedDispatch completes an interrupted submission before acknowledging

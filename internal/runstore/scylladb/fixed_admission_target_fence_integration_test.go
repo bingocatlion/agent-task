@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,6 +34,21 @@ func (fixedDispatchSettlementObserver) ObserveBatch(ctx context.Context, batch g
 			pause()
 			return
 		}
+	}
+}
+
+type fixedDispatchIndexObserverKey struct{}
+
+type fixedDispatchIndexObserver struct {
+	*fixedAttachQueryObserver
+	indexBuckets string
+}
+
+func (o fixedDispatchIndexObserver) ObserveQuery(ctx context.Context, query gocql.ObservedQuery) {
+	o.fixedAttachQueryObserver.ObserveQuery(ctx, query)
+	if pause, ok := ctx.Value(fixedDispatchIndexObserverKey{}).(func()); ok &&
+		strings.HasPrefix(query.Statement, "INSERT INTO "+o.indexBuckets+" ") {
+		pause()
 	}
 }
 
@@ -556,7 +572,10 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			t.Fatal(err)
 		}
 		attachQueries := &fixedAttachQueryObserver{table: qualifiedTable(keyspace, runCommandTable)}
-		cluster.QueryObserver = attachQueries
+		cluster.QueryObserver = fixedDispatchIndexObserver{
+			fixedAttachQueryObserver: attachQueries,
+			indexBuckets:             qualifiedTable(keyspace, runIndexBucketsTable),
+		}
 		cluster.BatchObserver = fixedDispatchSettlementObserver{}
 		session, err = cluster.CreateSession()
 		if err != nil {
@@ -698,7 +717,7 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 				t.Fatal("first packed queue CAS did not receive its prefetched head")
 			}
 			for _, stage := range []string{"command_read", "command_run_index", "command_run_index_join", "command_report_index",
-				"command_report_publish_wait", "command_workflow_reserve", "command_workflow_settle"} {
+				"command_report_publish_wait", "command_workflow_target_join", "command_workflow_reserve", "command_workflow_settle"} {
 				if !got.stages[stage] {
 					t.Fatalf("packed dispatch did not execute %s", stage)
 				}
@@ -778,6 +797,102 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			}
 			if got := attachQueries.counts(); got != [4]int32{before[0] + 1, before[1] + 1, before[2] + 1, before[3]} {
 				t.Fatalf("packed attachment did not use the post-offer clock and exact insert proof: before=%v after=%v", before, got)
+			}
+		})
+		t.Run("reads-workflow-during-index-staging-and-rechecks-frozen-shard", func(t *testing.T) {
+			peer, err := OpenRunsRepo(ctx, fixture.peer.runs.session, keyspace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			proposed := draft
+			guardedWorkflow := saveScyllaWorkflow(t, workflows, domain.WorkflowDefinition{
+				ID: "packed-reference-guard-workflow", Name: "Packed reference guard", ProjectID: coordinatorProject,
+				AutoSelectSandbox: true, Nodes: draft.WorkflowSnapshot.Nodes,
+			})
+			guardedWorkflow, err = workflows.PublishWorkflow(guardedWorkflow.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			guardedWorkflow.AutoSelectSandbox = false
+			guardedWorkflow.SandboxProfileID = draft.WorkflowSnapshot.SandboxProfileID
+			guardedWorkflow.SandboxSnapshot = draft.WorkflowSnapshot.SandboxSnapshot
+			proposed.WorkflowID = guardedWorkflow.ID
+			proposed.WorkflowSnapshot = guardedWorkflow
+			proposed.ExecutionContext.WorkflowVersion = guardedWorkflow.Version
+			attempt := dispatch
+			attempt.DispatchKey = "packed-reference-frozen-during-index"
+			row, err := peer.workflowReferences.referenceAuthority(ctx, proposed.WorkflowID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			part := workflowReferencePartition{workflow: proposed.WorkflowID, generation: row.heads.effective().generation}
+			ref, err := workflowRunCommand(workflowRunLocator{Project: attempt.ProjectID, Key: attempt.DispatchKey, Version: 1}, part, attempt.Fingerprint)
+			if err != nil {
+				t.Fatal(err)
+			}
+			refKey, shard := ref.address()
+			part.shard = shard
+			fence := peer.workflowReferences.references
+			if err := fence.initialize(ctx, part); err != nil {
+				t.Fatal(err)
+			}
+			head, err := fence.head(ctx, part)
+			if err != nil || head.closed {
+				t.Fatalf("expected an open workflow shard: %+v, %v", head, err)
+			}
+
+			probe, cancel := context.WithTimeout(ctx, 9*time.Second)
+			defer cancel()
+			workflowReads := &runs.workflowReferences.referenceReads
+			workflowReads.window = 7 * time.Second
+			defer func() { workflowReads.window = 0 }()
+			indexStarted, releaseIndex := make(chan struct{}), make(chan struct{})
+			var indexOnce sync.Once
+			call := context.WithValue(probe, fixedDispatchIndexObserverKey{}, func() {
+				indexOnce.Do(func() { close(indexStarted) })
+				select {
+				case <-releaseIndex:
+				case <-probe.Done():
+				}
+			})
+			finished := make(chan error, 1)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _, err := runs.createFixedAdmissionRun(call, proposed, attempt, nil)
+				finished <- err
+			}()
+			defer func() {
+				cancel()
+				<-done
+			}()
+			waitForClosedReadSignal(t, indexStarted)
+			workflowRead := waitForFixedTargetCohort(t, probe, workflowReads, proposed.WorkflowID, 1)
+			workflowRead.ready <- struct{}{}
+			waitForClosedReadSignal(t, workflowRead.done)
+			if workflowRead.err != nil || workflowRead.value.heads.effective().generation != part.generation {
+				t.Fatalf("overlapping workflow read did not see the intended generation: %v", workflowRead.err)
+			}
+			if _, err := fence.readReceipt(probe, part, refKey); !errors.Is(err, gocql.ErrNotFound) {
+				t.Fatalf("workflow reference was reserved before the index was ready: %v", err)
+			}
+			operation, err := gocql.RandomUUID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fence.transition(probe, part, head, operation); err != nil {
+				t.Fatal(err)
+			}
+			close(releaseIndex)
+			err = waitForClosedReadSignal(t, finished)
+			if !errors.Is(err, errWorkflowReferenceStale) {
+				t.Fatalf("stale workflow authority published after the shard froze: %v", err)
+			}
+			if _, err := peer.readDispatchCommand(probe, attempt.ProjectID, attempt.DispatchKey); !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+				t.Fatalf("peer observed a Run after its workflow guard closed: %v", err)
+			}
+			if _, err := fence.readReceipt(probe, part, refKey); !errors.Is(err, gocql.ErrNotFound) {
+				t.Fatalf("frozen workflow recorded a reference: %v", err)
 			}
 		})
 		t.Run("requires-both-indexes-before-the-command-is-visible", func(t *testing.T) {

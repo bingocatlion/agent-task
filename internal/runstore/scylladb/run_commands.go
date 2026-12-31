@@ -620,7 +620,9 @@ func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch
 		}
 		columns, bindings, values = columns+", run_header", bindings+", ?", append(values, header)
 	}
-	if err := r.stageDispatchIndexes(ctx, next, writeRunIndex, mark); err != nil {
+	needsReference := r.workflowReferences != nil && proposed != nil && dispatchKeyPattern.MatchString(dispatch.DispatchKey)
+	prepared, err := r.stageDispatchPrerequisites(ctx, next, writeRunIndex, needsReference, mark)
+	if err != nil {
 		return runCommand{}, false, err
 	}
 	if next.fixedAdmission != nil {
@@ -647,8 +649,16 @@ func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch
 	}
 	mark("command_bindings")
 	var reference *runWorkflowReference
-	if r.workflowReferences != nil && proposed != nil && dispatchKeyPattern.MatchString(dispatch.DispatchKey) {
-		reference, err = r.reserveWorkflowRunReference(ctx, next)
+	if needsReference {
+		if !r.parallelDispatchPrerequisites(next, writeRunIndex) {
+			markTarget := fixedAdmissionSubmitTimer(ctx)
+			prepared, err = r.prepareWorkflowRunReference(ctx, next)
+			markTarget("command_workflow_target")
+			if err != nil {
+				return runCommand{}, false, err
+			}
+		}
+		reference, err = r.reserveWorkflowRunReference(ctx, prepared, next.version)
 		mark("command_workflow_reserve")
 		if err != nil {
 			return runCommand{}, false, err
@@ -697,8 +707,44 @@ func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch
 	return current, false, err
 }
 
+func (r *RunsRepo) parallelDispatchPrerequisites(command runCommand, writeRunIndex bool) bool {
+	return writeRunIndex && r.reportRuns != nil && r.packedAdmission && command.fixedAdmission != nil && command.fixedAdmission.Auto == nil
+}
+
+func (r *RunsRepo) stageDispatchPrerequisites(ctx context.Context, command runCommand, writeRunIndex, needsReference bool,
+	mark func(string),
+) (*preparedWorkflowRunReference, error) {
+	if !needsReference || !r.parallelDispatchPrerequisites(command, writeRunIndex) {
+		return nil, r.stageDispatchIndexes(ctx, command, writeRunIndex, mark)
+	}
+	// The workflow read has no side effects. Take its result only after both
+	// indexes confirm, and reserve the reference with the same open-epoch CAS.
+	type targetResult struct {
+		reference *preparedWorkflowRunReference
+		err       error
+		elapsed   time.Duration
+	}
+	targetCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	target := make(chan targetResult, 1)
+	go func() {
+		started := time.Now()
+		reference, err := r.prepareWorkflowRunReference(targetCtx, command)
+		target <- targetResult{reference: reference, err: err, elapsed: time.Since(started)}
+	}()
+	if err := r.stageDispatchIndexes(ctx, command, writeRunIndex, mark); err != nil {
+		return nil, err
+	}
+	result := <-target
+	mark("command_workflow_target_join")
+	if observe := fixedAdmissionSubmitObserver(ctx); observe != nil {
+		observe("command_workflow_target", result.elapsed)
+	}
+	return result.reference, result.err
+}
+
 func (r *RunsRepo) stageDispatchIndexes(ctx context.Context, command runCommand, writeRunIndex bool, mark func(string)) error {
-	if writeRunIndex && r.reportRuns != nil && r.packedAdmission && command.fixedAdmission != nil && command.fixedAdmission.Auto == nil {
+	if r.parallelDispatchPrerequisites(command, writeRunIndex) {
 		// Each index stages an idempotent candidate. Neither makes a Run
 		// visible without its command, which still waits for both writes.
 		type indexResult struct {

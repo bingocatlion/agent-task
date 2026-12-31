@@ -53,11 +53,14 @@ func workflowRunOperation(scope workflowReferencePartition, command workflowRefe
 	return admissionOperation(scope.workflow, scope.generation, workflowRunReferenceKind+"\x00"+command.key+"\x00"+command.fingerprint)
 }
 
-func (r *RunsRepo) reserveWorkflowRunReference(ctx context.Context, next runCommand) (*runWorkflowReference, error) {
-	mark := fixedAdmissionSubmitTimer(ctx)
-	workflows := r.workflowReferences
-	part, epoch, err := workflows.workflowReferenceTarget(ctx, next.run.WorkflowID, next.projectID, &next.run.WorkflowSnapshot)
-	mark("command_workflow_target")
+type preparedWorkflowRunReference struct {
+	partition workflowReferencePartition
+	epoch     int64
+	command   workflowReferenceCommand
+}
+
+func (r *RunsRepo) prepareWorkflowRunReference(ctx context.Context, next runCommand) (*preparedWorkflowRunReference, error) {
+	part, epoch, err := r.workflowReferences.workflowReferenceTarget(ctx, next.run.WorkflowID, next.projectID, &next.run.WorkflowSnapshot)
 	if err != nil || part.generation == 0 {
 		return nil, err
 	}
@@ -66,12 +69,20 @@ func (r *RunsRepo) reserveWorkflowRunReference(ctx context.Context, next runComm
 		return nil, err
 	}
 	_, part.shard = command.address()
-	receipt, err := workflows.references.reserveOpenWorkflowReference(ctx, part, epoch, command)
+	return &preparedWorkflowRunReference{partition: part, epoch: epoch, command: command}, nil
+}
+
+func (r *RunsRepo) reserveWorkflowRunReference(ctx context.Context, prepared *preparedWorkflowRunReference, version int64) (*runWorkflowReference, error) {
+	if prepared == nil {
+		return nil, nil
+	}
+	mark := fixedAdmissionSubmitTimer(ctx)
+	receipt, err := r.workflowReferences.references.reserveOpenWorkflowReference(ctx, prepared.partition, prepared.epoch, prepared.command)
 	mark("command_workflow_guard")
 	if err != nil {
 		return nil, err
 	}
-	return &runWorkflowReference{partition: part, receipt: receipt, version: next.version}, nil
+	return &runWorkflowReference{partition: prepared.partition, receipt: receipt, version: version}, nil
 }
 
 func (r *WorkflowsRepo) workflowReferenceTarget(ctx context.Context, id, project string,

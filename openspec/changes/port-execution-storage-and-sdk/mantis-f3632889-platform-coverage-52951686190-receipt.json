@@ -1,0 +1,27 @@
+{
+  "source_commit": "f3632889a3e2b8ce600e5fc5c6c1c59d73f7f285",
+  "run": 52951686190,
+  "artifact": 18327571047,
+  "artifact_digest": "sha256:c5476b067611231be5ead50f6d9a77bfe7bc1b6295d534832a9c36c5e8a7a565",
+  "per_file_report_sha256": "146d94a8dc9e6a0521c444fdd0cbba288947842bd53d34c2635e260164c5bb14",
+  "merged_profile_sha256": "0d16b1f43b4c0b7ac52332a86dd2ea20aed1aff669d72bacbc276917881902ed",
+  "files": 1402,
+  "total_statements": 173581,
+  "covered_statements": 147260,
+  "coverage_percent": 84.83647403805716,
+  "minimum_percent": 84.8,
+  "go_statement_coverage_gate_passed": true,
+  "source_provenance": "official_platform_run_file_coverage",
+  "platform_completed_attempt": 2,
+  "platform_conclusion": "success",
+  "platform_jobs_passed": 105,
+  "platform_jobs_failed": 0,
+  "jobs_page_sha256": [
+    "48c871ee47e2710806dc87002d6b0ac1e6b8a04702a0578613dec36f6281d832",
+    "436b0dc74887075e5c4ca2eb813e2cc98d4e6d10585dbf8580b9c2bbb6fb2ec9",
+    "852b9da7109b8ce443b802faa7b1d5126b13ae2a9f564cdf07e18ab6644242ee",
+    "098f0b6638f4ef362d40c228d9abc0cc1d0ddfaf9ef11d49876b7ee2fa64fe59",
+    "cf54a1751c696f81e3eb8b0bcd9b353b71b568a40225a0201c5a2ef3b281b11d",
+    "b63509303e308673c2d34d2f830f11ec7c5c776c295520f75d17a5bc43aba0b9"
+  ]
+}

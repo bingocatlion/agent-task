@@ -2,7 +2,7 @@
 
 本轮以一台 Windows 主机上的 Docker Desktop Linux 引擎作为正式验收环境。MongoDB 和 ScyllaDB 各运行三个独立数据库容器，共用同一台宿主机。报告记录 Docker 主机身份、容器 ID、数据库成员身份和副本集或机架。三个容器的独立故障验证范围包括进程退出、选主和多数派失效。此前物理三机回执继续作为对应提交及环境的历史记录。
 
-**当前验收进度。** OpenSpec 4.3 仍开放。ScyllaDB 最新 Windows 对照的 p95/p99 为 346.976/354.326 ms。MongoDB 四轮结算、故障恢复和清理均已核对，两轮正式候选新派发 p95 超过 100 ms。同环境一次 100 项诊断更快，后续制品正在复验。正式两库验收及至少 84.8% 的 Go 语句覆盖率须绑定同一最终源码。
+**当前验收进度。** OpenSpec 4.3 仍开放。候选 f3632889 的正式 Platform 105 项和 Go 语句覆盖率 84.8365% 已通过。MongoDB 正式四轮和故障恢复结算完整，首个候选轮 p95 为 103.838 ms。ScyllaDB 最新 Windows 对照的 p95/p99 为 346.976/354.326 ms。两库容量门槛仍未通过。
 
 ## 发布候选与试验环境
 
@@ -438,3 +438,7 @@ Windows ScyllaDB 的 `7aefdd1b` 对照核对了 v25、v43 各 100 项、并发 2
 最新候选 `f3632889` 的 Linux amd64 发布制品已校验。Windows MongoDB 的 100 项并发 20 诊断中，新派发 p95/p99 为 87.637/93.027 ms，重放 p95 为 28.176 ms。本轮未观测到事务重试，原 Runner 结算、退出撤权及精确清理都通过。已启动同制品的正式 A/B/B/A 四轮及恢复检查。 [制品摘要](mantis-f3632889-linux-amd64-build-receipt.json) [单轮诊断回执](mantis-f3632889-windows-mongodb-transaction-100-diagnostic.json)
 
 按原始 Platform `52944651915` 的真实制品输入复算，修订清册后的 Go 语句覆盖率为 147,251 / 173,575，即 84.8342%，达到 84.8% 门槛。该结果绑定 `2e5d1ac9` 的原始覆盖率，最新候选仍需同源码的整仓回执。最新候选的 ScyllaDB Hub 三机架 TLS 审计曾在整仓启动阶段失败。同源码独立复跑的 7 项测试均通过，整仓随后将重跑受影响作业。 [覆盖复算](mantis-2e5d1ac9-platform-coverage-replay-52952451309.json) [Hub 独立复验](mantis-f3632889-hub-scylladb-team-recheck-52955049747.json)
+
+候选 `f3632889` 的正式 Platform 复跑已收齐 105/105 项，通过发布作业和 Go 覆盖率作业。相同提交的原始覆盖率合并文件独立复算为 147,260 / 173,581，即 84.8365%。 [正式 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52951686190) [覆盖率回执](mantis-f3632889-platform-coverage-52951686190-receipt.json)
+
+Windows MongoDB 同一 `f3632889` 制品已完成正式 A/B/B/A 四轮。两组候选新派发 p95 为 103.838 和 95.926 ms，重放 p95 为 30.431 和 27.101 ms。首个候选轮达到或超过 100 ms 的 18 项来自同一个 68.197 ms 事务，该批记录了 11.252 ms 的 Runner 写围栏冲突重试。记录定位到冲突发生阶段，竞争写入的具体调用仍待核对。400 项正式任务、24 项预热和恢复探针均已验证，单成员下线、失去多数派拒写和恢复均通过。原 Runner 正常退出并撤权，已核对清理本轮 4 个容器、4 个卷和 1 个网络。两组候选需要同时低于 100 ms，容量验收仍开放。 [MongoDB 正式四轮与恢复](mantis-f3632889-windows-mongodb-rf3-preverification.json)

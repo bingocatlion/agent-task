@@ -1,0 +1,226 @@
+{
+  "build": {
+    "scope": "exact_source_and_uninstrumented_linux_amd64_release_binaries",
+    "source_commit": "7aefdd1bfe1932ab3e8437417503ecd4e0027f66",
+    "source_tree": "e1aa3f0a08076ebbd1a7bf9aa8c196390c832bca",
+    "build_workflow_commit": "1f8e23add20e59b8e04003b19330db21139ef52e",
+    "workflow_run": 52948263505,
+    "artifact": 18323436677,
+    "artifact_digest": "sha256:051089d1652165b726ed4bf6b822a6e9b2e2dee7227c0d3eea82574cf210f29b",
+    "linux_amd64_archive_sha256": "7b8048b28876ccf19ef10e9328464ccac785c7a6e16cd6fa7389c48b6b7c0026",
+    "execution_sha256": "07490ca5471ac2a4dc1a7cd64c3d4da1e3880918255c44cbaa1e6f3268ed9cd2",
+    "runner_sha256": "d7c3dcb7151a6b01fc6a7606f8a73a2a628e944e218c5b3f531830b0f59ca47c",
+    "build_url": "https://github.com/bingocatlion/agent-task/actions/runs/52948263505",
+    "binary_headers_and_build_metadata_verified": true,
+    "formal_capacity_evidence": false
+  },
+  "scylladb_members_before": 3,
+  "authenticated_tls": true,
+  "durable_rf3": true,
+  "formal_capacity_complete": false,
+  "same_runner_state_and_original_tasks_verified": true,
+  "legacy_catalog_version": 25,
+  "packed_catalog_version": 43,
+  "measurements": {
+    "legacy": {
+      "write_gate": "failed",
+      "writes": {
+        "dispatch_create": {
+          "service_p95_ms": 241.094,
+          "service_p99_ms": 263.473,
+          "passed": false
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 60.068,
+          "service_p99_ms": 72.298,
+          "passed": true
+        }
+      },
+      "original_runs_settled": 100,
+      "capacity_sha256": "2d1074b50f90ffb025d160de022322a684c5822db26614ec13d2d33d40a20e59",
+      "settlement_sha256": "19557afd63201172da60fbcc8b662d4c4867b8ff6db9569b01356cd29ec598fb"
+    },
+    "packed": {
+      "write_gate": "failed",
+      "writes": {
+        "dispatch_create": {
+          "service_p95_ms": 346.976,
+          "service_p99_ms": 354.326,
+          "passed": false
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 73.455,
+          "service_p99_ms": 74.141,
+          "passed": true
+        }
+      },
+      "original_runs_settled": 100,
+      "capacity_sha256": "d5bba386a12eb749250ae7cd5e7b67eb40a9a7c4a3e9a0cadf17d2d5a511ab6f",
+      "settlement_sha256": "7a14891d0f878e931742920b2f0e2d338edcdfde09976f3108d8e3c95c5acb71"
+    }
+  },
+  "warmup_settlements": 12,
+  "measured_settlements": 200,
+  "original_control_started_before_upgrade": true,
+  "original_control_started_after_upgrade": false,
+  "original_control_after_upgrade_exit_code": 1,
+  "original_control_after_upgrade_failure_class": "original_control_rejected_unsupported_catalog_ledger_version",
+  "runner_exited_and_bearer_revoked": true,
+  "removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "remaining_owned_docker_resources": 0,
+  "retired_same_digest_staging_bytes": 115469078,
+  "service_stages": {
+    "legacy": {
+      "command": {
+        "samples": 100,
+        "p50_ms": 24.77,
+        "p95_ms": 38.705,
+        "p99_ms": 39.624,
+        "max_ms": 40.294
+      },
+      "command_read": {
+        "samples": 100,
+        "p50_ms": 0.008,
+        "p95_ms": 0.015,
+        "p99_ms": 0.021,
+        "max_ms": 0.053
+      },
+      "command_workflow_settle": {
+        "samples": 100,
+        "p50_ms": 0.001,
+        "p95_ms": 0.002,
+        "p99_ms": 0.004,
+        "max_ms": 0.005
+      },
+      "enqueue_wait": {
+        "samples": 100,
+        "p50_ms": 29.026,
+        "p95_ms": 63.66,
+        "p99_ms": 67.474,
+        "max_ms": 88.554
+      },
+      "enqueue": {
+        "samples": 100,
+        "p50_ms": 45.629,
+        "p95_ms": 74.412,
+        "p99_ms": 90.838,
+        "max_ms": 99.221
+      },
+      "target": {
+        "samples": 100,
+        "p50_ms": 43.045,
+        "p95_ms": 49.603,
+        "p99_ms": 68.831,
+        "max_ms": 68.837
+      },
+      "attach": {
+        "samples": 100,
+        "p50_ms": 14.051,
+        "p95_ms": 23.491,
+        "p99_ms": 27.317,
+        "max_ms": 32.936
+      }
+    },
+    "packed": {
+      "command": {
+        "samples": 100,
+        "p50_ms": 137.827,
+        "p95_ms": 177.576,
+        "p99_ms": 195.782,
+        "max_ms": 234.824
+      },
+      "command_read": {
+        "samples": 100,
+        "p50_ms": 17.08,
+        "p95_ms": 28.094,
+        "p99_ms": 31.19,
+        "max_ms": 31.902
+      },
+      "command_workflow_reserve": {
+        "samples": 100,
+        "p50_ms": 37.512,
+        "p95_ms": 65.14,
+        "p99_ms": 68.218,
+        "max_ms": 107.485
+      },
+      "command_workflow_guard": {
+        "samples": 100,
+        "p50_ms": 19.297,
+        "p95_ms": 29.051,
+        "p99_ms": 41.815,
+        "max_ms": 83.833
+      },
+      "command_workflow_settle": {
+        "samples": 100,
+        "p50_ms": 14.148,
+        "p95_ms": 23.811,
+        "p99_ms": 33.362,
+        "max_ms": 38.64
+      },
+      "command_report_index": {
+        "samples": 100,
+        "p50_ms": 39.87,
+        "p95_ms": 65.995,
+        "p99_ms": 71.893,
+        "max_ms": 74.989
+      },
+      "command_report_bucket_read": {
+        "samples": 100,
+        "p50_ms": 12.709,
+        "p95_ms": 20.539,
+        "p99_ms": 28.984,
+        "max_ms": 30.046
+      },
+      "command_report_cas": {
+        "samples": 100,
+        "p50_ms": 14.276,
+        "p95_ms": 25.752,
+        "p99_ms": 27.28,
+        "max_ms": 38.805
+      },
+      "command_report_publish_wait": {
+        "samples": 100,
+        "p50_ms": 9.267,
+        "p95_ms": 33.994,
+        "p99_ms": 40.679,
+        "max_ms": 43.185
+      },
+      "enqueue_wait": {
+        "samples": 100,
+        "p50_ms": 11.844,
+        "p95_ms": 32.574,
+        "p99_ms": 43.895,
+        "max_ms": 44.974
+      },
+      "enqueue": {
+        "samples": 100,
+        "p50_ms": 33.999,
+        "p95_ms": 57.827,
+        "p99_ms": 60.772,
+        "max_ms": 62.082
+      },
+      "target": {
+        "samples": 100,
+        "p50_ms": 31.041,
+        "p95_ms": 41.295,
+        "p99_ms": 43.334,
+        "max_ms": 43.365
+      },
+      "attach": {
+        "samples": 100,
+        "p50_ms": 27.875,
+        "p95_ms": 45.87,
+        "p99_ms": 70.533,
+        "max_ms": 76.149
+      }
+    }
+  },
+  "per_request_phase_subtraction_p95_ms": {
+    "without_command": 181.171,
+    "without_command_or_attach": 150.334
+  }
+}

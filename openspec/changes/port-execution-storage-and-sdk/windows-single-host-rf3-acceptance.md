@@ -2,7 +2,7 @@
 
 本轮以一台 Windows 主机上的 Docker Desktop Linux 引擎作为正式验收环境。MongoDB 和 ScyllaDB 各运行三个独立数据库容器，共用同一台宿主机。报告记录 Docker 主机身份、容器 ID、数据库成员身份和副本集或机架。三个容器的独立故障验证范围包括进程退出、选主和多数派失效。此前物理三机回执继续作为对应提交及环境的历史记录。
 
-**当前验收进度。** OpenSpec 4.3 仍开放。最新 ScyllaDB Windows 对照的服务端 p95/p99 为 356.558/361.436 ms。门槛为 150/200 ms。MongoDB 最近正式四轮使用 `f3632889`，首个候选轮 p95 为 103.838 ms，门槛为 100 ms。`f3632889` 的 Platform 105 项和 Go 语句覆盖率 84.8365% 已通过。
+**当前验收进度。** OpenSpec 4.3 仍开放。最新 ScyllaDB Windows 对照的服务端 p95/p99 为 356.558/361.436 ms。门槛为 150/200 ms。MongoDB 最近正式四轮使用 `f3632889`，首个候选轮 p95 为 103.838 ms，门槛为 100 ms。`084464db` 的 Platform 105 项通过，Go 语句覆盖率为 84.8209%。
 
 ## 发布候选与试验环境
 
@@ -448,3 +448,5 @@ Windows MongoDB 同一 `f3632889` 制品已完成正式 A/B/B/A 四轮。两组�
 候选 `084464db` 复用同一 ScyllaDB 分区最近一次确认的候选计数。条件写入仍同时校验计数和候选不存在。计数落后或候选已存在时，重读分区并核对原结果。三节点回归通过普通目录与历史需求导入两种路径，核对重复候选、竞争写入、目录清册和资源清理。 [三节点回归回执](mantis-084464db-scylladb-report-count-rf3-regression.json) [同提交 Linux 制品](mantis-084464db-linux-amd64-build-receipt.json)
 
 Windows ScyllaDB 用 `084464db` 在认证 TLS RF3 上对照 v25 和 v43。两组各 100 项、并发 20。原 Runner 共结算 200 项和 12 项预热，随后退出并撤权。本轮 4 个容器、4 个卷和 1 个网络已清理。v43 的 100 项中，96 项跳过报表计数读取。报表阶段 p95 从 65.995 ms 降至 37.716 ms。整条派发的服务端 p95/p99 为 356.558/361.436 ms。18 项遇到 Runner 权威版本变化后复核，6 项服务端尾部样本都在其中。其余 82 项的 p95 仍为 308.013 ms。竞争写入方有待核对。 [Windows 对照回执](mantis-084464db-windows-scylladb-packed-capacity-diagnostic.json)
+
+候选 `084464db` 的正式 Platform 105 项均通过。从原始合并覆盖率和逐文件清单独立复算出 147,255 / 173,607，即 84.8209%。覆盖率门槛为 84.8%。 [Platform 回执](mantis-084464db-platform-coverage-52962434147-receipt.json) · [CI](https://github.com/bingocatlion/agent-task/actions/runs/52962434147)

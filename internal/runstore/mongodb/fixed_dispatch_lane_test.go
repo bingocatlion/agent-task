@@ -388,11 +388,18 @@ func TestMongoFixedDispatchLaneAdaptiveStartup(t *testing.T) {
 		want time.Duration
 	}{
 		{"singleton_keeps_base_window", "singleton", fixedDispatchStartupWindow},
-		{"compatible_burst_reaches_twenty", "burst", fixedDispatchBurstWindow},
+		{"compatible_burst_flushes_after_quiet", "burst", 8500 * time.Microsecond},
+		{"sustained_burst_stops_at_hard_cutoff", "quiet-max", fixedDispatchMaxBurstWindow},
+		{"one_late_arrival_keeps_original_burst_window", "one-late", fixedDispatchBurstWindow},
+		{"small_burst_keeps_original_burst_window", "small", fixedDispatchBurstWindow},
 		{"near_deadline_prevents_extension", "earlier-deadline", fixedDispatchStartupWindow},
+		{"existing_deadline_prevents_quiet_extension", "quiet-existing-deadline", fixedDispatchBurstWindow},
 		{"new_near_deadline_ends_extension", "deadline", 3 * time.Millisecond},
 		{"incompatible_arrival_ends_extension", "project", 3 * time.Millisecond},
 		{"cancellation_of_second_waiter_ends_extension", "cancel", 3 * time.Millisecond},
+		{"near_deadline_cuts_short_quiet_window", "quiet-deadline", 6 * time.Millisecond},
+		{"incompatible_arrival_cuts_short_quiet_window", "quiet-project", 6 * time.Millisecond},
+		{"cancellation_below_minimum_cuts_short_quiet_window", "quiet-cancel", 6 * time.Millisecond},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -425,6 +432,13 @@ func TestMongoFixedDispatchLaneAdaptiveStartup(t *testing.T) {
 
 				want := []string{"first"}
 				responses := []<-chan fixedDispatchOutcome{submit(t.Context(), project, "first")}
+				add := func(count int) {
+					for range count {
+						id := strconv.Itoa(len(want))
+						want = append(want, id)
+						responses = append(responses, submit(t.Context(), project, id))
+					}
+				}
 				if scenario.kind != "singleton" {
 					time.Sleep(time.Millisecond)
 					ctx := t.Context()
@@ -433,23 +447,60 @@ func TestMongoFixedDispatchLaneAdaptiveStartup(t *testing.T) {
 					case "earlier-deadline":
 						ctx, cancel = context.WithTimeout(ctx, 3*time.Millisecond)
 						defer cancel()
-					case "cancel":
+					case "cancel", "quiet-cancel":
 						ctx, cancel = context.WithCancel(ctx)
 					}
 					second := submit(ctx, project, "second")
-					if scenario.kind != "cancel" {
+					if cancel == nil || scenario.kind == "earlier-deadline" {
 						want = append(want, "second")
 						responses = append(responses, second)
+					}
+					if scenario.kind == "one-late" {
+						add(fixedDispatchBatchLimit - 2)
 					}
 					if scenario.kind != "earlier-deadline" {
 						time.Sleep(2 * time.Millisecond)
 					}
 					switch scenario.kind {
 					case "burst":
-						for i := range 18 {
-							id := strconv.Itoa(i)
-							want = append(want, id)
-							responses = append(responses, submit(t.Context(), project, id))
+						add(18)
+					case "one-late":
+						add(1)
+					case "small":
+						add(2)
+					case "quiet-existing-deadline":
+						add(fixedDispatchBatchLimit - 3)
+						ctx, release := context.WithTimeout(t.Context(), 3*time.Millisecond)
+						defer release()
+						want = append(want, "third")
+						responses = append(responses, submit(ctx, project, "third"))
+					case "quiet-max":
+						add(14)
+						time.Sleep(700 * time.Microsecond)
+						add(1)
+						// This is the observed long pause before the last part
+						// of a still-compatible burst, then a final arrival
+						// after the first quiet timer would have expired.
+						time.Sleep(5100 * time.Microsecond)
+						add(2)
+						time.Sleep(600 * time.Microsecond)
+						add(1)
+					case "quiet-deadline", "quiet-project", "quiet-cancel":
+						add(fixedDispatchBatchLimit - 2)
+						time.Sleep(3 * time.Millisecond)
+						switch scenario.kind {
+						case "quiet-deadline":
+							ctx, release := context.WithTimeout(t.Context(), time.Millisecond)
+							defer release()
+							want = append(want, "third")
+							responses = append(responses, submit(ctx, project, "third"))
+						case "quiet-project":
+							responses = append(responses, submit(t.Context(), "other-project", "barrier"))
+						case "quiet-cancel":
+							cancel()
+							if outcome := <-second; !errors.Is(outcome.err, context.Canceled) {
+								t.Fatalf("cancelled waiter reached execution: %v", outcome.err)
+							}
 						}
 					case "deadline":
 						ctx, release := context.WithTimeout(t.Context(), time.Millisecond)
@@ -469,7 +520,7 @@ func TestMongoFixedDispatchLaneAdaptiveStartup(t *testing.T) {
 				if batch.elapsed != scenario.want || !slices.Equal(batch.ids, want) {
 					t.Fatalf("group = %v at %v, want %v at %v", batch.ids, batch.elapsed, want, scenario.want)
 				}
-				if scenario.kind == "project" {
+				if scenario.kind == "project" || scenario.kind == "quiet-project" {
 					barrier := <-batches
 					if !slices.Equal(barrier.ids, []string{"barrier"}) || barrier.elapsed != batch.elapsed {
 						t.Fatalf("incompatible backlog did not drain separately and immediately: %+v", barrier)

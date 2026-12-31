@@ -13,12 +13,13 @@ import (
 )
 
 const (
-	fixedDispatchMaxLanes      = 128
-	fixedDispatchMaxWaiters    = 64
-	fixedDispatchStartupWindow = 2500 * time.Microsecond
-	fixedDispatchBurstWindow   = 5500 * time.Microsecond
-	fixedDispatchBatchLimit    = 8
-	fixedDispatchBulkLimit     = 24
+	fixedDispatchMaxLanes       = 128
+	fixedDispatchMaxWaiters     = 64
+	fixedDispatchStartupWindow  = 2500 * time.Microsecond
+	fixedDispatchBurstWindow    = 5500 * time.Microsecond
+	fixedDispatchMaxBurstWindow = 9500 * time.Microsecond
+	fixedDispatchBatchLimit     = 8
+	fixedDispatchBulkLimit      = 24
 )
 
 // MongoDB's bucket, project and Runner fences still arbitrate across clients.
@@ -37,10 +38,10 @@ func (g *fixedDispatchLanes) batchLimit() int {
 }
 
 type fixedDispatchLane struct {
-	waiters         []*fixedDispatchRequest
-	startupUntil    time.Time
-	startupReady    chan struct{}
-	startupExtended bool
+	waiters        []*fixedDispatchRequest
+	startupUntil   time.Time
+	startupReady   chan struct{}
+	startupMinimum int
 }
 
 // Release the one-shot startup latch under the lane table mutex.
@@ -124,7 +125,7 @@ func (g *fixedDispatchLanes) submit(bucket string, request *fixedDispatchRequest
 		index := slices.Index(lane.waiters, request)
 		if index >= 0 {
 			lane.waiters = slices.Delete(lane.waiters, index, index+1)
-			if len(lane.waiters) == 0 || lane.startupExtended && len(lane.waiters) == 1 {
+			if len(lane.waiters) == 0 || len(lane.waiters) < lane.startupMinimum {
 				lane.finishStartup()
 			}
 		}
@@ -156,31 +157,58 @@ func (g *fixedDispatchLanes) flush(bucket string, lane *fixedDispatchLane, start
 }
 
 func (g *fixedDispatchLanes) waitStartup(lane *fixedDispatchLane, ready <-chan struct{}, burstUntil time.Time) {
-	timer := time.NewTimer(time.Until(lane.startupUntil))
+	baseUntil := lane.startupUntil
+	maxUntil := burstUntil.Add(fixedDispatchMaxBurstWindow - fixedDispatchBurstWindow)
+	timer := time.NewTimer(time.Until(baseUntil))
 	defer timer.Stop()
-	select {
-	case <-ready:
-		return
-	case <-timer.C:
-	}
-
-	g.mu.Lock()
-	extended := lane.extendStartup(burstUntil, g.batchLimit())
-	g.mu.Unlock()
-	if extended {
-		timer.Reset(time.Until(burstUntil))
+	for {
 		select {
 		case <-ready:
+			return
 		case <-timer.C:
 		}
+		g.mu.Lock()
+		until, minimum := burstUntil, 2
+		if lane.startupMinimum != 0 {
+			until, minimum = lane.sustainedBurstDeadline(baseUntil, maxUntil), fixedDispatchBatchLimit
+		}
+		extended := lane.extendStartup(until, g.batchLimit(), minimum)
+		g.mu.Unlock()
+		if !extended {
+			return
+		}
+		timer.Reset(time.Until(until))
 	}
 }
 
-// Extend an observed compatible burst once, with the cutoff anchored to the
-// first arrival. Hold the lane table mutex while checking waiters and deadlines.
-func (l *fixedDispatchLane) extendStartup(until time.Time, limit int) bool {
+// A pair of arrivals after the base window distinguishes a continuing burst
+// from one late request. Wait for quiet only when enough work is already queued
+// for a legacy batch. The hard cutoff stays anchored to the first arrival.
+func (l *fixedDispatchLane) sustainedBurstDeadline(baseUntil, maxUntil time.Time) time.Time {
+	var latest time.Time
+	var arrivals int
+	for _, waiter := range l.waiters {
+		if waiter.queuedAt.After(baseUntil) {
+			arrivals++
+			if waiter.queuedAt.After(latest) {
+				latest = waiter.queuedAt
+			}
+		}
+	}
+	if arrivals < 2 {
+		return time.Time{}
+	}
+	until := latest.Add(fixedDispatchBurstWindow)
+	if maxUntil.Before(until) {
+		return maxUntil
+	}
+	return until
+}
+
+// Hold the lane table mutex while checking waiters and deadlines.
+func (l *fixedDispatchLane) extendStartup(until time.Time, limit, minimum int) bool {
 	if l.startupReady == nil || limit <= fixedDispatchBatchLimit ||
-		len(l.waiters) < 2 || len(l.waiters) >= limit ||
+		len(l.waiters) < minimum || len(l.waiters) >= limit ||
 		!until.After(l.startupUntil) || !until.After(time.Now()) ||
 		fixedDispatchGroupWidth(l.waiters, limit) != len(l.waiters) {
 		return false
@@ -192,7 +220,7 @@ func (l *fixedDispatchLane) extendStartup(until time.Time, limit int) bool {
 		}
 	}
 	l.startupUntil = until
-	l.startupExtended = true
+	l.startupMinimum = minimum
 	return true
 }
 

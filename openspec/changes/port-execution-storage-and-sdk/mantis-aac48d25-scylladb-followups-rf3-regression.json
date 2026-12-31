@@ -1,0 +1,30 @@
+{
+  "source_commit": "aac48d259917a2116f2391b34c5ab9384bae8bf4",
+  "source_tree": "986a6fc920c109024edf5f3ae4b5efa1e7f9b597",
+  "workflow_commit": "ec85323d67565dba3f8c982db342d1d4112c6391",
+  "workflow_run": 52983390522,
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52983390522",
+  "conclusion": "success",
+  "artifact": {
+    "digest": "sha256:ccdac9599e664d8bc44d7e637836d2552e92e43e8d4021862bb1438876b62bf1",
+    "id": 18337229431,
+    "size_in_bytes": 14761
+  },
+  "raw_test_event_sha256": "bb288d27746282902cd86d80bc4264cb3feaa0a32966ef87a4f65d30e6d128b5",
+  "database_image": "scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682",
+  "topology": {
+    "replication_factor": 3,
+    "members_before": 3,
+    "members_after": 3
+  },
+  "passing_regressions": [
+    "TestScyllaExecutionFixedAdmissionAcknowledgedAttach/clock-mismatch-uses-fresh-serial",
+    "TestScyllaExecutionFixedAdmissionAcknowledgedAttach/fresh-submit-reads-clock-after-exact-q1",
+    "TestScyllaExecutionFixedAdmissionAcknowledgedAttach/rejected-guarded-cas-uses-fresh-serial",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/closing-and-fresh-fallback-reject-revocation",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences/offer-while-settling-then-attach-with-exact-proof"
+  ],
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "formal_capacity_evidence": false
+}

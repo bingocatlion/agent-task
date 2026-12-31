@@ -458,3 +458,5 @@ Windows ScyllaDB 用 `084464db` 在认证 TLS RF3 上对照 v25 和 v43。两组
 `fcb2ba01` 在 Windows 认证 TLS RF3 上完成 100 项新派发和 6 项预热，原 Runner 全部结算。派发服务端 p95/p99 为 302.231/315.448 ms。独立前次用 `084464db` 实测为 390.092/397.625 ms。100 项请求的 Runner 版本重试从 23 项降至 0 项。Run 命令、入队及票据绑定的阶段 p95 分别为 124.277、54.223 和 48.166 ms。已复核退出撤权，以及 4 个容器、4 个卷和 1 个网络的清理。 [新版 Windows 诊断回执](mantis-fcb2ba01-windows-scylladb-authority-trace-screen.json)
 
 候选 `fcb2ba01` 的 Platform 105 项全部通过。按对应原始合并覆盖率及逐文件统计独立复算，覆盖 147,295 / 173,634 条 Go 语句，比例为 84.8307%，达到 84.8% 门槛。 [覆盖率回执](mantis-fcb2ba01-platform-coverage-52976667474-receipt.json) · [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52976667474)
+
+候选 `aac48d25` 在 Run 命令持久化后，并行登记队列票据和结算工作流引用。响应先等两个操作确认。绑定票据时复用已确认的命令，保留版本与操作 ID 条件写入。三节点回归核对了并行顺序、原任务重放、撤权和条件写入冲突。Windows 诊断及同提交整仓验收仍在执行。 [三节点回归](mantis-aac48d25-scylladb-followups-rf3-regression.json) [Linux 制品](mantis-aac48d25-linux-amd64-build-receipt.json)

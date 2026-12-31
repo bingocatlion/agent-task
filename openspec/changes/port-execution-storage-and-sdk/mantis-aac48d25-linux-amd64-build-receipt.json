@@ -1,0 +1,20 @@
+{
+  "scope": "exact_source_and_uninstrumented_linux_amd64_release_binaries",
+  "source_commit": "aac48d259917a2116f2391b34c5ab9384bae8bf4",
+  "source_tree": "986a6fc920c109024edf5f3ae4b5efa1e7f9b597",
+  "build_workflow_commit": "7dc4593c40db7f58034a1205461cd0d1890f7bb3",
+  "workflow_run": 52982846672,
+  "workflow_conclusion": "failure",
+  "build_job": {
+    "id": 164045997128,
+    "name": "execution-capacity-build (candidate, aac48d259917a2116f2391b34c5ab9384bae8bf4)",
+    "conclusion": "success"
+  },
+  "artifact": 18338115233,
+  "artifact_digest": "sha256:a6b3b368b77bbfe39bfe6342c55144f3e1546a9dcae1f4876832b6ba8e819fc7",
+  "linux_amd64_archive_sha256": "8ef187ff625da1709a26706361948bc6b901c341aade6aa3d4c18908452f4117",
+  "execution_sha256": "7f69c653e8cc265a69d2bb34d1503d06d37c917a55994114adf4e7fba1d9b493",
+  "runner_sha256": "38612f8e7c934379961b8556991f215d6b181420b75083218e441f6dc240fc3b",
+  "binary_headers_and_build_metadata_verified": true,
+  "formal_capacity_evidence": false
+}

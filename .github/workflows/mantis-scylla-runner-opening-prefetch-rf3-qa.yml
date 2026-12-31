@@ -1,0 +1,53 @@
+name: ScyllaDB RF3 Runner opening prefetch and closing fence
+on:
+  push:
+    branches: [codex/mantis-scylla-runner-opening-prefetch-rf3-qa]
+permissions:
+  contents: read
+jobs:
+  prefetch-fence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SOURCE_COMMIT: ea53c008460612c1269881479810b0a738a65a71
+      SOURCE_TREE: fcd727d1c73d09f149039b16038504b465617e6f
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded Execution assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify early opening, fresh closing and unchanged HTTP behavior
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOVERSION)" = go1.26.12
+          original_aio=$(sysctl -n fs.aio-max-nr)
+          trap 'sudo sysctl -q -w fs.aio-max-nr="$original_aio"' EXIT
+          if (( original_aio < 262144 )); then sudo sysctl -q -w fs.aio-max-nr=262144; fi
+          evidence="$RUNNER_TEMP/scylla-runner-opening-prefetch"
+          bash e2e/mantis/execution-scylladb-runner-opening-prefetch-experiment.sh "$evidence"
+          grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
+          grep -Fx "tree=$SOURCE_TREE" "$evidence/provenance.txt"
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          go test -mod=readonly -p=2 -count=1 -timeout=6m -json ./internal/httpapi -run 'Native.*Dispatch|Dispatch.*Native' > "$evidence/http-test.jsonl"
+          jq -se 'any(.[]; .Test != null and .Action == "pass")' "$evidence/http-test.jsonl" > /dev/null
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-scylla-rf3-runner-opening-prefetch
+          path: ${{ runner.temp }}/scylla-runner-opening-prefetch/
+          if-no-files-found: error

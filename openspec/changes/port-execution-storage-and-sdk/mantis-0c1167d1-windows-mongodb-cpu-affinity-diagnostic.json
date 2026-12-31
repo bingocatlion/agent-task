@@ -1,0 +1,477 @@
+{
+  "scope": "100_run_concurrency_20_capacity_diagnostic",
+  "verified_package": {
+    "artifact": 18301941515,
+    "source_commit": "0c1167d1f332ec6866a19e5ae21b844e499d292c",
+    "source_tree": "ae2facc302eca8c3c616a06aec8d076925450ab6",
+    "zip_sha256": "9b011b325e3a8a5356c0f819c519a73520d830286ec40a64cb94c3445b75f03c",
+    "linux_amd64_archive_sha256": "86bdc2adaf8de77526cd53a9cd7f4e4608f9ab965fed4d95b3af9fe0c9c460f1",
+    "execution_sha256": "7f145cf9412945d737695194a83e6b791b33f1ebd5a05dbf19cf8bc858074955",
+    "runner_sha256": "8aa98f9e67bf8c2ecbbc01ad11d3ec984753301fe73a0805768cbce985e659bd",
+    "binary_headers_and_build_metadata_verified": true
+  },
+  "test_topology": "windows-docker-rf3-tls-majority",
+  "backend_version": "8.0.32",
+  "sample_count": 100,
+  "concurrency": 20,
+  "dispatch_create_service": {
+    "samples": 100,
+    "p50_ms": 102.631,
+    "p95_ms": 148.363,
+    "p99_ms": 148.759,
+    "max_ms": 150.657
+  },
+  "dispatch_replay_service": {
+    "samples": 100,
+    "p50_ms": 33.841,
+    "p95_ms": 42.961,
+    "p99_ms": 44.322,
+    "max_ms": 44.523
+  },
+  "dispatch_create_stage_timings": {
+    "execution_authentication": {
+      "samples": 100,
+      "p50_ms": 5.189,
+      "p95_ms": 11.109,
+      "p99_ms": 16.353,
+      "max_ms": 22.069
+    },
+    "execution_dispatch_prepare": {
+      "samples": 100,
+      "p50_ms": 21.934,
+      "p95_ms": 36.511,
+      "p99_ms": 41.515,
+      "max_ms": 45.017
+    },
+    "execution_dispatch_writer": {
+      "samples": 100,
+      "p50_ms": 2.966,
+      "p95_ms": 4.902,
+      "p99_ms": 5.974,
+      "max_ms": 6.733
+    },
+    "execution_dispatch_replay_lookup": {
+      "samples": 100,
+      "p50_ms": 7.999,
+      "p95_ms": 15.062,
+      "p99_ms": 20.639,
+      "max_ms": 23.006
+    },
+    "execution_dispatch_project": {
+      "samples": 100,
+      "p50_ms": 2.197,
+      "p95_ms": 7.054,
+      "p99_ms": 13.364,
+      "max_ms": 14.103
+    },
+    "execution_dispatch_workflow": {
+      "samples": 100,
+      "p50_ms": 2.941,
+      "p95_ms": 5.716,
+      "p99_ms": 8.905,
+      "max_ms": 14.527
+    },
+    "execution_dispatch_target": {
+      "samples": 100,
+      "p50_ms": 4.888,
+      "p95_ms": 8.741,
+      "p99_ms": 16.918,
+      "max_ms": 18.137
+    },
+    "execution_dispatch_engine": {
+      "samples": 100,
+      "p50_ms": 72.888,
+      "p95_ms": 116.294,
+      "p99_ms": 119.174,
+      "max_ms": 122.237
+    },
+    "execution_dispatch_engine_prepare": {
+      "samples": 100,
+      "p50_ms": 5.636,
+      "p95_ms": 12.324,
+      "p99_ms": 15.56,
+      "max_ms": 15.83
+    },
+    "execution_dispatch_engine_finalize": {
+      "samples": 100,
+      "p50_ms": 4.829,
+      "p95_ms": 8.238,
+      "p99_ms": 10.081,
+      "max_ms": 11.191
+    },
+    "execution_dispatch_mongo_admission_wait": {
+      "samples": 100,
+      "p50_ms": 17.495,
+      "p95_ms": 35.459,
+      "p99_ms": 39.086,
+      "max_ms": 39.106
+    },
+    "execution_dispatch_mongo_admission_batch": {
+      "samples": 98,
+      "p50_ms": 48.397,
+      "p95_ms": 64.423,
+      "p99_ms": 64.423,
+      "max_ms": 64.423
+    },
+    "execution_dispatch_mongo_transaction": {
+      "samples": 100,
+      "p50_ms": 48.397,
+      "p95_ms": 64.423,
+      "p99_ms": 64.423,
+      "max_ms": 64.423
+    },
+    "execution_dispatch_mongo_retry": {
+      "samples": 16,
+      "p50_ms": 15.91,
+      "p95_ms": 15.91,
+      "p99_ms": 15.91,
+      "max_ms": 15.91
+    },
+    "execution_dispatch_mongo_phase_reservation": {
+      "samples": 100,
+      "p50_ms": 1.794,
+      "p95_ms": 4.598,
+      "p99_ms": 8.565,
+      "max_ms": 8.565
+    },
+    "execution_dispatch_mongo_phase_bucket": {
+      "samples": 100,
+      "p50_ms": 1.014,
+      "p95_ms": 1.269,
+      "p99_ms": 5.711,
+      "max_ms": 5.711
+    },
+    "execution_dispatch_mongo_phase_project": {
+      "samples": 100,
+      "p50_ms": 1.188,
+      "p95_ms": 1.973,
+      "p99_ms": 2.821,
+      "max_ms": 6.532
+    },
+    "execution_dispatch_mongo_phase_workflow": {
+      "samples": 100,
+      "p50_ms": 1.133,
+      "p95_ms": 1.71,
+      "p99_ms": 1.71,
+      "max_ms": 1.96
+    },
+    "execution_dispatch_mongo_phase_admission": {
+      "samples": 100,
+      "p50_ms": 1.925,
+      "p95_ms": 3.66,
+      "p99_ms": 3.66,
+      "max_ms": 4.434
+    },
+    "execution_dispatch_mongo_phase_insert": {
+      "samples": 100,
+      "p50_ms": 6.676,
+      "p95_ms": 7.434,
+      "p99_ms": 7.434,
+      "max_ms": 7.434
+    },
+    "execution_dispatch_mongo_phase_commit": {
+      "samples": 100,
+      "p50_ms": 7.936,
+      "p95_ms": 10.372,
+      "p99_ms": 10.372,
+      "max_ms": 10.372
+    },
+    "execution_dispatch_mongo_phase_bulk_encode": {
+      "samples": 98,
+      "p50_ms": 0.635,
+      "p95_ms": 0.835,
+      "p99_ms": 0.835,
+      "max_ms": 0.835
+    },
+    "execution_dispatch_mongo_phase_runner_fence": {
+      "samples": 100,
+      "p50_ms": 1.282,
+      "p95_ms": 1.579,
+      "p99_ms": 2.019,
+      "max_ms": 6.014
+    },
+    "execution_dispatch_mongo_phase_runner_clock": {
+      "samples": 98,
+      "p50_ms": 18.38,
+      "p95_ms": 22.775,
+      "p99_ms": 22.775,
+      "max_ms": 22.775
+    },
+    "execution_dispatch_mongo_write_conflict_runner": {
+      "samples": 16,
+      "p50_ms": 15.91,
+      "p95_ms": 15.91,
+      "p99_ms": 15.91,
+      "max_ms": 15.91
+    }
+  },
+  "same_original_run_and_dispatch_key_verified_for_all_operations": true,
+  "original_runs_with_native_runner_proof": 100,
+  "native_runner_shutdown": {
+    "runnerExit": "exited (0)",
+    "credentialRevoked": true
+  },
+  "capacity_sha256": "8bdba42361cdfae8b15a974d7ff4343b29b24b745059ce16549450d104b94b2b",
+  "settlement_sha256": "3f395d002f7fc60df712d68d98de5ac4629bba27cfae7a5a66e92d98e2080895",
+  "latency_gate_passed": false,
+  "formal_capacity_complete": false,
+  "diagnostic_phase_samples_present": true,
+  "observed_phases_may_be_nested": true,
+  "measured_phases": {
+    "admission": {
+      "samples": 100,
+      "p50_ms": 1.925,
+      "p95_ms": 3.66,
+      "max_ms": 4.434
+    },
+    "bucket": {
+      "samples": 100,
+      "p50_ms": 1.014,
+      "p95_ms": 1.269,
+      "max_ms": 5.711
+    },
+    "bulk_encode": {
+      "samples": 98,
+      "p50_ms": 0.635,
+      "p95_ms": 0.835,
+      "max_ms": 0.835
+    },
+    "commit": {
+      "samples": 100,
+      "p50_ms": 7.936,
+      "p95_ms": 10.372,
+      "max_ms": 10.372
+    },
+    "insert": {
+      "samples": 100,
+      "p50_ms": 6.676,
+      "p95_ms": 7.434,
+      "max_ms": 7.434
+    },
+    "project": {
+      "samples": 100,
+      "p50_ms": 1.188,
+      "p95_ms": 1.973,
+      "max_ms": 6.532
+    },
+    "reservation": {
+      "samples": 100,
+      "p50_ms": 1.794,
+      "p95_ms": 4.598,
+      "max_ms": 8.565
+    },
+    "runner_clock": {
+      "samples": 98,
+      "p50_ms": 18.38,
+      "p95_ms": 22.775,
+      "max_ms": 22.775
+    },
+    "runner_fence": {
+      "samples": 100,
+      "p50_ms": 1.282,
+      "p95_ms": 1.579,
+      "max_ms": 6.014
+    },
+    "workflow": {
+      "samples": 100,
+      "p50_ms": 1.133,
+      "p95_ms": 1.71,
+      "max_ms": 1.96
+    }
+  },
+  "inferred_cohorts_by_shared_transaction_duration": [
+    {
+      "measured_requests": 16,
+      "shared_transaction_ms": 64.423,
+      "max_service_ms": 150.657,
+      "max_service_request_phases_ms": {
+        "admission": 1.663,
+        "bucket": 1.269,
+        "bulk_encode": 0.676,
+        "commit": 10.372,
+        "insert": 7.434,
+        "project": 1.78,
+        "reservation": 1.794,
+        "runner_clock": 18.38,
+        "runner_fence": 1.579,
+        "workflow": 1.263
+      }
+    },
+    {
+      "measured_requests": 20,
+      "shared_transaction_ms": 49.248,
+      "max_service_ms": 91.367,
+      "max_service_request_phases_ms": {
+        "admission": 1.925,
+        "bucket": 0.87,
+        "bulk_encode": 0.835,
+        "commit": 8.867,
+        "insert": 7.174,
+        "project": 0.847,
+        "reservation": 1.706,
+        "runner_clock": 22.775,
+        "runner_fence": 0.973,
+        "workflow": 0.848
+      }
+    },
+    {
+      "measured_requests": 19,
+      "shared_transaction_ms": 48.397,
+      "max_service_ms": 110.641,
+      "max_service_request_phases_ms": {
+        "admission": 1.872,
+        "bucket": 1.014,
+        "bulk_encode": 0.635,
+        "commit": 7.936,
+        "insert": 6.479,
+        "project": 1.25,
+        "reservation": 1.477,
+        "runner_clock": 22.224,
+        "runner_fence": 1.329,
+        "workflow": 1.194
+      }
+    },
+    {
+      "measured_requests": 19,
+      "shared_transaction_ms": 42.66,
+      "max_service_ms": 115.428,
+      "max_service_request_phases_ms": {
+        "admission": 3.66,
+        "bucket": 0.96,
+        "bulk_encode": 0.54,
+        "commit": 7.548,
+        "insert": 6.676,
+        "project": 0.988,
+        "reservation": 1.927,
+        "runner_clock": 16.152,
+        "runner_fence": 1.282,
+        "workflow": 1.133
+      }
+    },
+    {
+      "measured_requests": 4,
+      "shared_transaction_ms": 41.497,
+      "max_service_ms": 82.786,
+      "max_service_request_phases_ms": {
+        "admission": 2.332,
+        "bucket": 5.711,
+        "bulk_encode": 0.279,
+        "commit": 8.657,
+        "insert": 3.667,
+        "project": 2.821,
+        "reservation": 8.565,
+        "runner_clock": 4.914,
+        "runner_fence": 2.019,
+        "workflow": 1.572
+      }
+    },
+    {
+      "measured_requests": 15,
+      "shared_transaction_ms": 38.623,
+      "max_service_ms": 106.261,
+      "max_service_request_phases_ms": {
+        "admission": 2.846,
+        "bucket": 1.158,
+        "bulk_encode": 0.48,
+        "commit": 7.171,
+        "insert": 5.515,
+        "project": 1.188,
+        "reservation": 2.008,
+        "runner_clock": 14.446,
+        "runner_fence": 1.156,
+        "workflow": 1.068
+      }
+    },
+    {
+      "measured_requests": 5,
+      "shared_transaction_ms": 27.968,
+      "max_service_ms": 61.572,
+      "max_service_request_phases_ms": {
+        "admission": 2.443,
+        "bucket": 1.011,
+        "bulk_encode": 0.201,
+        "commit": 7.416,
+        "insert": 2.807,
+        "project": 1.973,
+        "reservation": 4.598,
+        "runner_clock": 4.026,
+        "runner_fence": 1.242,
+        "workflow": 1.71
+      }
+    },
+    {
+      "measured_requests": 1,
+      "shared_transaction_ms": 27.073,
+      "max_service_ms": 50.048,
+      "max_service_request_phases_ms": {
+        "admission": 2.029,
+        "bucket": 0.884,
+        "commit": 4.424,
+        "insert": 4.08,
+        "project": 6.532,
+        "reservation": 0.95,
+        "runner_fence": 6.014,
+        "workflow": 1.96
+      }
+    },
+    {
+      "measured_requests": 1,
+      "shared_transaction_ms": 25.875,
+      "max_service_ms": 65.528,
+      "max_service_request_phases_ms": {
+        "admission": 4.434,
+        "bucket": 5.423,
+        "commit": 6.563,
+        "insert": 4.429,
+        "project": 1.005,
+        "reservation": 1.424,
+        "runner_fence": 1.374,
+        "workflow": 0.997
+      }
+    }
+  ],
+  "cpu_affinity": {
+    "owner": "rf3-0c1167d1-1798689897616778000",
+    "project": "mantis-rf3-0c1167d1-1798689897616778000-mongo",
+    "affinity": {
+      "mongo1": "4,6,8,10",
+      "mongo2": "12,14,16,18",
+      "mongo3": "20,22,24,26",
+      "runtime": "28,30,32,34,36,38,40,42,44,46,48,50,52,54,56,58"
+    }
+  },
+  "cpu_affinity_plan": {
+    "owner": "rf3-0c1167d1-1798689897616778000",
+    "cpus": {
+      "mongo1": "4,6,8,10",
+      "mongo2": "12,14,16,18",
+      "mongo3": "20,22,24,26",
+      "runtime": "28,30,32,34,36,38,40,42,44,46,48,50,52,54,56,58"
+    },
+    "known_windows_wsl_sibling_map_sha256": "ac52b3d4570d6c30c646e128df3ea454b5a0e7b69d92f46a2081d75b9297bfe2",
+    "scope": "separate_cpu_affinity_with_unchanged_executable_and_workload",
+    "fixture_sha256": "081e43404770010541102a3ee031a4b961665cbd34414077f79c9ab90c501087"
+  },
+  "docker_cleanup": {
+    "owner": "rf3-0c1167d1-1798689897616778000",
+    "project": "mantis-rf3-0c1167d1-1798689897616778000-mongo",
+    "removed_containers": [
+      "mantis-rf3-0c1167d1-1798689897616778000-mongo-mongo1-1",
+      "mantis-rf3-0c1167d1-1798689897616778000-mongo-mongo2-1",
+      "mantis-rf3-0c1167d1-1798689897616778000-mongo-mongo3-1",
+      "mantis-rf3-0c1167d1-1798689897616778000-mongo-runtime-1"
+    ],
+    "removed_volumes": [
+      "mantis-rf3-0c1167d1-1798689897616778000-mongo_mongo1-data",
+      "mantis-rf3-0c1167d1-1798689897616778000-mongo_mongo2-data",
+      "mantis-rf3-0c1167d1-1798689897616778000-mongo_mongo3-data",
+      "mantis-rf3-0c1167d1-1798689897616778000-mongo_runtime-work-v2"
+    ],
+    "removed_networks": [
+      "mantis-rf3-0c1167d1-1798689897616778000-mongo_rf3"
+    ],
+    "owned_resources_remaining": 0
+  },
+  "evidence_archive": "mantis-0c1167d1-windows-mongodb-cpu-affinity-diagnostic-evidence.zip",
+  "evidence_archive_sha256": "07defc94feddcbddd700ef7a73016d099147398e1c8927211b157a47ccd6f2e1"
+}

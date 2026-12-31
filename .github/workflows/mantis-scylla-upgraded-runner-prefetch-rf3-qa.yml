@@ -1,4 +1,4 @@
-name: ScyllaDB RF3 atomic cold workflow reference
+name: ScyllaDB RF3 cold workflow reservation comparison
 on:
   push:
     branches: [codex/mantis-scylla-upgraded-runner-prefetch-rf3-qa]
@@ -9,8 +9,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: 7d1995560a438b67bb93d5c97792c1e451056303
-      SOURCE_TREE: 4d486a47eb618c54a1aaf8f763ece1a6274da519
+      SOURCE_COMMIT: b9608f62154767eb1c45b0df95fe8493f534eb33
+      SOURCE_TREE: 3808c2c694fef8e0fa04b71d7332c40831bc23f6
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -41,6 +41,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: scylla-rf3-atomic-cold-workflow
+          name: scylla-rf3-cold-workflow-reservation-timing
           path: ${{ runner.temp }}/scylla-command-attribution/
           if-no-files-found: error

@@ -79,6 +79,10 @@ type workflowReferenceReceipt struct {
 }
 
 func (f workflowReferenceFence) head(ctx context.Context, p workflowReferencePartition) (workflowReferenceHead, error) {
+	return f.readHead(ctx, p, gocql.LocalSerial)
+}
+
+func (f workflowReferenceFence) readHead(ctx context.Context, p workflowReferencePartition, consistency gocql.Consistency) (workflowReferenceHead, error) {
 	var h workflowReferenceHead
 	if !p.valid() {
 		return h, errWorkflowReferenceInvalid
@@ -86,7 +90,7 @@ func (f workflowReferenceFence) head(ctx context.Context, p workflowReferencePar
 	err := f.session.QueryWithContext(ctx, "SELECT epoch,closed,operation_id FROM "+f.table+
 		" WHERE workflow_id=? AND generation=? AND shard=? AND kind=? AND entry_key=?",
 		p.workflow, p.generation, p.shard, workflowReferenceHeadKind, workflowReferenceHeadKey).
-		Consistency(gocql.LocalSerial).Scan(&h.epoch, &h.closed, &h.op)
+		Consistency(consistency).Scan(&h.epoch, &h.closed, &h.op)
 	if err == nil && !h.valid() {
 		err = errWorkflowReferenceInvalid
 	}

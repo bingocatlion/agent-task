@@ -7,15 +7,19 @@ import (
 	"crypto/sha256"
 	"errors"
 	"strconv"
+	"sync"
+	"time"
 
 	"agentflow/internal/apperr"
 
 	"github.com/gocql/gocql"
 	"golang.org/x/sync/errgroup"
-	"golang.org/x/sync/semaphore"
 )
 
-const businessReportRunBuckets = 8
+const (
+	businessReportRunBuckets    = 8
+	businessReportRunBatchLimit = 8
+)
 
 var errBusinessReportRunCatalog = apperr.New(apperr.Unavailable, "项目运行目录完整性不可验证").
 	With("code", "business_report_run_catalog_unavailable")
@@ -23,15 +27,11 @@ var errBusinessReportRunCatalog = apperr.New(apperr.Unavailable, "项目运行�
 type businessReportRunIndex struct {
 	session      *gocql.Session
 	table        string
-	publishGates [256]*semaphore.Weighted
+	publishLanes [256]businessReportRunPublishLane
 }
 
 func newBusinessReportRunIndex(session *gocql.Session, keyspace string) *businessReportRunIndex {
-	index := &businessReportRunIndex{session: session, table: qualifiedTable(keyspace, businessReportRunTable)}
-	for stripe := range index.publishGates {
-		index.publishGates[stripe] = semaphore.NewWeighted(1)
-	}
-	return index
+	return &businessReportRunIndex{session: session, table: qualifiedTable(keyspace, businessReportRunTable)}
 }
 
 func businessReportRunBucket(address string) int {
@@ -64,17 +64,120 @@ func (r *businessReportRunIndex) prepareCandidate(ctx context.Context, project, 
 	if !validProjectID(project) {
 		return errBusinessReportRunCatalog
 	}
-	bucket := businessReportRunBucket(address)
-	projectHash := sha256.Sum256([]byte(project))
-	stripe := (int(projectHash[0])*businessReportRunBuckets + bucket) % len(r.publishGates)
-	gate := r.publishGates[stripe]
-	// Serialize local publishers that compete for one project bucket's
-	// counter. Replicas and other writers still arbitrate through the LWT.
-	mark := fixedAdmissionSubmitTimer(ctx)
-	if err := gate.Acquire(ctx, 1); err != nil {
+	if err := ctx.Err(); err != nil {
 		return errors.Join(errBusinessReportRunCatalog, err)
 	}
-	defer gate.Release(1)
-	mark("command_report_publish_wait")
-	return r.bucket(project, bucket).prepareCandidate(ctx, address)
+	bucket := businessReportRunBucket(address)
+	projectHash := sha256.Sum256([]byte(project))
+	stripe := (int(projectHash[0])*businessReportRunBuckets + bucket) % len(r.publishLanes)
+	lane := &r.publishLanes[stripe]
+	observe := fixedAdmissionSubmitObserver(ctx)
+	request := businessReportRunPublishRequest{
+		ctx: ctx, bucket: r.bucket(project, bucket), address: address, queuedAt: time.Now(),
+		timed: observe != nil, done: make(chan businessReportRunPublishResult, 1),
+	}
+	if !request.bucket.validID(address) {
+		return errBusinessReportRunCatalog
+	}
+	lane.mu.Lock()
+	lane.pending = append(lane.pending, request)
+	if !lane.active {
+		lane.active = true
+		go lane.publish()
+	}
+	lane.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return errors.Join(errBusinessReportRunCatalog, ctx.Err())
+	case result := <-request.done:
+		if observe != nil {
+			observe("command_report_publish_wait", result.wait)
+			for _, stage := range []string{"command_report_bucket_read", "command_report_entry_read", "command_report_cas"} {
+				observe(stage, result.timings[stage])
+			}
+		}
+		return result.err
+	}
+}
+
+type businessReportRunPublishLane struct {
+	mu      sync.Mutex
+	active  bool
+	pending []businessReportRunPublishRequest
+}
+
+type businessReportRunPublishRequest struct {
+	ctx      context.Context
+	bucket   businessReportCandidateBucket
+	address  string
+	queuedAt time.Time
+	timed    bool
+	done     chan businessReportRunPublishResult
+}
+
+type businessReportRunPublishResult struct {
+	err     error
+	wait    time.Duration
+	timings map[string]time.Duration
+}
+
+func (lane *businessReportRunPublishLane) nextBatch() []businessReportRunPublishRequest {
+	lane.mu.Lock()
+	defer lane.mu.Unlock()
+	if len(lane.pending) == 0 {
+		lane.active = false
+		return nil
+	}
+	// Keep each LWT within one CQL partition. A stripe may also hold
+	// an unrelated project bucket, whose work stays in arrival order.
+	key := lane.pending[0].bucket.key
+	count := 1
+	for count < min(businessReportRunBatchLimit, len(lane.pending)) && lane.pending[count].bucket.key == key {
+		count++
+	}
+	batch := lane.pending[:count:count]
+	lane.pending = lane.pending[count:]
+	if len(lane.pending) == 0 {
+		lane.pending = nil
+	}
+	return batch
+}
+
+func (lane *businessReportRunPublishLane) publish() {
+	for batch := lane.nextBatch(); len(batch) > 0; batch = lane.nextBatch() {
+		live := batch[:0]
+		ids := make([]string, 0, len(batch))
+		timed := false
+		for _, request := range batch {
+			if request.ctx.Err() == nil {
+				live = append(live, request)
+				ids = append(ids, request.address)
+				timed = timed || request.timed
+			}
+		}
+		if len(live) == 0 {
+			continue
+		}
+		started := time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+		var timings map[string]time.Duration
+		if timed {
+			timings = make(map[string]time.Duration, 3)
+			ctx = WithFixedAdmissionSubmitTiming(ctx, func(stage string, duration time.Duration) {
+				timings[stage] = duration
+			})
+		}
+		err := live[0].bucket.prepareCandidates(ctx, ids)
+		cancel()
+		for _, request := range live {
+			result := businessReportRunPublishResult{err: err, wait: started.Sub(request.queuedAt), timings: timings}
+			if err != nil && len(live) > 1 && request.ctx.Err() == nil {
+				// A failed shared attempt can have confirmed only some
+				// candidates. Recover each outcome in the same lane.
+				retryCtx := WithFixedAdmissionSubmitTiming(request.ctx, nil)
+				result.err = request.bucket.prepareCandidate(retryCtx, request.address)
+			}
+			request.done <- result
+		}
+	}
 }

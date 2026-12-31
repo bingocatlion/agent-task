@@ -5,7 +5,10 @@ package scylladb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -509,6 +512,53 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 		if err != nil || runs.supportsFixedDispatchMiss() || !runs.packedAdmission || runs.reportRuns == nil || runs.workflowReferences == nil {
 			t.Fatalf("expected the audited packed queue and reference authorities: %v", err)
 		}
+		t.Run("one-report-bucket-counts-duplicate-candidates-once", func(t *testing.T) {
+			const project = "packed-report-batch"
+			if err := runs.reportRuns.initializeProject(ctx, project); err != nil {
+				t.Fatal(err)
+			}
+			var addresses []string
+			for number := 0; len(addresses) < businessReportRunBatchLimit+1; number++ {
+				id, err := RunIDForDispatch(project, fmt.Sprintf("packed-report-candidate-%d", number))
+				if err != nil {
+					t.Fatal(err)
+				}
+				address := strings.TrimPrefix(id, runIDPrefix)
+				if businessReportRunBucket(address) == 0 {
+					addresses = append(addresses, address)
+				}
+			}
+			bucket := runs.reportRuns.bucket(project, 0)
+			lane := &businessReportRunPublishLane{active: true}
+			// Prequeue a duplicate, eight distinct tail entries, and check
+			// both batches against the persisted, counted catalog.
+			for _, address := range append([]string{addresses[0]}, addresses...) {
+				lane.pending = append(lane.pending, businessReportRunPublishRequest{
+					ctx: ctx, bucket: bucket, address: address, queuedAt: time.Now(),
+					done: make(chan businessReportRunPublishResult, 1),
+				})
+			}
+			pending := slices.Clone(lane.pending)
+			lane.publish()
+			for _, request := range pending {
+				select {
+				case result := <-request.done:
+					if result.err != nil {
+						t.Fatal(result.err)
+					}
+				default:
+					t.Fatal("report publication left a request pending")
+				}
+			}
+			var found []string
+			if err := bucket.walk(ctx, func(address string) { found = append(found, address) }); err != nil {
+				t.Fatal(err)
+			}
+			slices.Sort(addresses)
+			if !slices.Equal(found, addresses) {
+				t.Fatalf("report bucket contained %d distinct candidates, want %d", len(found), len(addresses))
+			}
+		})
 		draft, dispatch := coordinatorRun("packed-runner-prefetch", fixture.actor)
 		workflows, err := OpenWorkflowsRepo(ctx, session, keyspace, workflowstore.Lookups{})
 		if err != nil {
@@ -566,7 +616,7 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			if got.err != nil || !got.fresh || got.run.ID == "" {
 				t.Fatalf("packed dispatch failed after fresh closing authority: %+v", got)
 			}
-			for _, stage := range []string{"command_read", "command_report_index", "command_workflow_reserve", "command_workflow_settle"} {
+			for _, stage := range []string{"command_read", "command_report_index", "command_report_publish_wait", "command_workflow_reserve", "command_workflow_settle"} {
 				if !got.stages[stage] {
 					t.Fatalf("packed dispatch did not execute %s", stage)
 				}

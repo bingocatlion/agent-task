@@ -21,6 +21,7 @@ import (
 	"agentflow/internal/workflowstore"
 
 	"github.com/gocql/gocql"
+	"golang.org/x/sync/errgroup"
 )
 
 func TestScyllaExecutionWorkflowReferenceFences(t *testing.T) {
@@ -153,6 +154,50 @@ func TestScyllaExecutionWorkflowReferenceFences(t *testing.T) {
 			if err != nil || drained != (reserveErr != nil) {
 				t.Fatalf("contest did not serialize pending visibility: drained=%t freeze=%v reserve=%v read=%v", drained, freezeErr, reserveErr, err)
 			}
+		}
+	})
+	t.Run("compare-first-touch-reservation", func(t *testing.T) {
+		const samples = 80
+		for round, variant := range []string{"control", "candidate", "candidate", "control"} {
+			timings := make([]time.Duration, samples)
+			var group errgroup.Group
+			group.SetLimit(20)
+			for number := range samples {
+				group.Go(func() error {
+					part := workflowReferencePartition{workflow: fmt.Sprintf("cold-reserve-%d-%d", round, number), generation: 1, shard: 0}
+					command := referenceFenceCommand("cold-dispatch", part.shard)
+					started := time.Now()
+					var receipt workflowReferenceReceipt
+					var err error
+					if variant == "candidate" {
+						receipt, err = first.reserveOpenWorkflowReference(ctx, part, 0, command)
+					} else {
+						// The first attempt on a fresh partition follows
+						// the previous production path, including its checks.
+						_, err = first.reserve(ctx, part, 0, command)
+						if !errors.Is(err, errWorkflowReferenceStale) {
+							return fmt.Errorf("expected the previous cold guard refusal: %w", err)
+						}
+						_, err = first.head(ctx, part)
+						if !errors.Is(err, gocql.ErrNotFound) {
+							return fmt.Errorf("expected the previous cold head miss: %w", err)
+						}
+						receipt, err = first.reserveWithHead(ctx, part, 0, command, true)
+					}
+					timings[number] = time.Since(started)
+					if err != nil || receipt.command != command || receipt.settled {
+						return fmt.Errorf("cold receipt invalid: %w", err)
+					}
+					return nil
+				})
+			}
+			if err := group.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			slices.Sort(timings)
+			t.Logf("cold-workflow-reference round=%d arm=%s samples=%d concurrency=20 p95_ms=%.3f p99_ms=%.3f",
+				round+1, variant, samples, float64(timings[75])/float64(time.Millisecond),
+				float64(timings[79])/float64(time.Millisecond))
 		}
 	})
 	t.Run("workflow-authority-recovers-blockers-and-retains-original-deletion", func(t *testing.T) {

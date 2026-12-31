@@ -124,5 +124,7 @@ jq -se 'any(.[]; .Test == "TestScyllaExecutionFixedAdmissionPreparedRunnerOpenin
   and .Action == "pass")' "$evidence/test.jsonl" >/dev/null
 jq -se 'any(.[]; .Test == "TestScyllaExecutionWorkflowReferenceFences/concurrent-close-and-reservation-have-one-order"
   and .Action == "pass")' "$evidence/test.jsonl" >/dev/null
+jq -r 'select(.Test=="TestScyllaExecutionWorkflowReferenceFences/compare-first-touch-reservation" and .Output != null) | .Output'   "$evidence/test.jsonl" | sed -n 's/.*\(cold-workflow-reference round=.*\)/\1/p' > "$evidence/cold-reservation-timing.txt"
+test "$(wc -l < "$evidence/cold-reservation-timing.txt")" -eq 4
 docker_local 10s exec "${nodes[0]}" nodetool status > "$evidence/ring-after.txt"
 [[ $(awk '$1 == "UN" { count++ } END { print count+0 }' "$evidence/ring-after.txt") == 3 ]]

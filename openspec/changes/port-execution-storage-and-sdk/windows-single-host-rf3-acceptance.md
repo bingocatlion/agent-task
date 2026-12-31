@@ -2,7 +2,7 @@
 
 本轮以一台 Windows 主机上的 Docker Desktop Linux 引擎作为正式验收环境。MongoDB 和 ScyllaDB 各运行三个独立数据库容器，共用同一台宿主机。报告记录 Docker 主机身份、容器 ID、数据库成员身份和副本集或机架。三个容器的独立故障验证范围包括进程退出、选主和多数派失效。此前物理三机回执继续作为对应提交及环境的历史记录。
 
-**当前验收进度。** OpenSpec 4.3 仍开放。最新 ScyllaDB Windows 诊断的服务端 p95/p99 为 302.231/315.448 ms。门槛为 150/200 ms。MongoDB 最近正式四轮使用 `f3632889`，首个候选轮 p95 为 103.838 ms，门槛为 100 ms。`fcb2ba01` 的三节点定向回归和整仓 Platform 105 项均通过，Go 语句覆盖率为 84.8307%。
+**当前验收进度。** OpenSpec 4.3 仍开放。最新 ScyllaDB Windows 诊断的服务端 p95/p99 为 322.747/326.214 ms。门槛为 150/200 ms。MongoDB 最近正式四轮的首个候选轮 p95 为 103.838 ms，门槛为 100 ms。`fcb2ba01` 的 Platform 105 项和 Go 语句覆盖率 84.8307% 已通过。
 
 ## 发布候选与试验环境
 
@@ -460,3 +460,5 @@ Windows ScyllaDB 用 `084464db` 在认证 TLS RF3 上对照 v25 和 v43。两组
 候选 `fcb2ba01` 的 Platform 105 项全部通过。按对应原始合并覆盖率及逐文件统计独立复算，覆盖 147,295 / 173,634 条 Go 语句，比例为 84.8307%，达到 84.8% 门槛。 [覆盖率回执](mantis-fcb2ba01-platform-coverage-52976667474-receipt.json) · [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52976667474)
 
 候选 `aac48d25` 在 Run 命令持久化后，并行登记队列票据和结算工作流引用。响应先等两个操作确认。绑定票据时复用已确认的命令，保留版本与操作 ID 条件写入。三节点回归核对了并行顺序、原任务重放、撤权和条件写入冲突。Windows 诊断及同提交整仓验收仍在执行。 [三节点回归](mantis-aac48d25-scylladb-followups-rf3-regression.json) [Linux 制品](mantis-aac48d25-linux-amd64-build-receipt.json)
+
+`aac48d25` 的 Windows 认证 TLS 三容器 RF3 诊断已完成。100 项新派发和 6 项预热由原 Runner 结算。新版票据绑定 p95 为 27.400 ms，上轮为 48.166 ms。本轮完整服务端派发 p95/p99 为 322.747/326.214 ms，仍超过 150/200 ms 门槛。采样器未记录新增的结算等待阶段。Runner 退出撤权和本轮 4 个容器、4 个卷、1 个网络的清理已核对。 [Windows 诊断回执](mantis-aac48d25-windows-scylladb-followups-screen.json)

@@ -1,0 +1,66 @@
+{
+  "scope": "windows_authenticated_tls_rf3_packed_diagnostic",
+  "formal_capacity_complete": false,
+  "build": {
+    "scope": "exact_source_and_uninstrumented_linux_amd64_release_binaries",
+    "source_commit": "aac48d259917a2116f2391b34c5ab9384bae8bf4",
+    "source_tree": "986a6fc920c109024edf5f3ae4b5efa1e7f9b597",
+    "build_workflow_commit": "7dc4593c40db7f58034a1205461cd0d1890f7bb3",
+    "workflow_run": 52982846672,
+    "workflow_conclusion": "failure",
+    "build_job": {
+      "id": 164045997128,
+      "name": "execution-capacity-build (candidate, aac48d259917a2116f2391b34c5ab9384bae8bf4)",
+      "conclusion": "success"
+    },
+    "artifact": 18338115233,
+    "artifact_digest": "sha256:a6b3b368b77bbfe39bfe6342c55144f3e1546a9dcae1f4876832b6ba8e819fc7",
+    "linux_amd64_archive_sha256": "8ef187ff625da1709a26706361948bc6b901c341aade6aa3d4c18908452f4117",
+    "execution_sha256": "7f69c653e8cc265a69d2bb34d1503d06d37c917a55994114adf4e7fba1d9b493",
+    "runner_sha256": "38612f8e7c934379961b8556991f215d6b181420b75083218e441f6dc240fc3b",
+    "binary_headers_and_build_metadata_verified": true,
+    "formal_capacity_evidence": false
+  },
+  "measured_settlements": 100,
+  "warmup_settlements": 6,
+  "runner_exited_and_bearer_revoked": true,
+  "removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "owned_resources_remaining": 0,
+  "measurements": {
+    "write_gate": "failed",
+    "writes": {
+      "dispatch_create": {
+        "service_p95_ms": 322.747,
+        "service_p99_ms": 326.214,
+        "passed": false
+      },
+      "dispatch_replay": {
+        "service_p95_ms": 51.204,
+        "service_p99_ms": 57.161,
+        "passed": true
+      }
+    },
+    "original_runs_settled": 100,
+    "capacity_sha256": "5383e80860a69db9a190daa01b7cf5f1f7e1e52512242b4b47e87407d6223751",
+    "settlement_sha256": "2487bd412656b20f5e769ec4ef4811145ba6badd6805e99a1120232b6f689b33"
+  },
+  "service_stage_p95_ms": {
+    "command": 148.095,
+    "command_workflow_settle": 26.157,
+    "enqueue": 50.178,
+    "attach": 27.4,
+    "target": 66.808
+  },
+  "runner_authority_retry_requests": 0,
+  "workflow_settlement_join_sample_count": null,
+  "diagnostic_limitations": [
+    "The existing capacity driver did not record the new workflow_settle_join timing field.",
+    "The first launcher attempt was stopped by the cluster identity check before the execution service started. The recovered run used a fresh owned three-volume fixture."
+  ],
+  "evidence_archive": "mantis-aac48d25-windows-scylladb-followups-screen-evidence.zip",
+  "evidence_archive_sha256": "b96ed195728737c5dbf4f8a829b1b69fc51f563766fb0fe93214af012d3ebfcd"
+}

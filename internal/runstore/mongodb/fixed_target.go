@@ -41,6 +41,7 @@ func (settings FixedTargetSettings) bucket(runnerID string) string {
 }
 
 func (r *RunsRepo) lockDispatchProject(ctx context.Context, projectID string, userID int64) (domain.Project, error) {
+	defer startDispatchPhase(ctx).end(dispatchRetryProject)
 	runners := RunnersRepo{db: r.db}
 	project, err := runners.lockWritableRunnerProject(ctx, projectID, userID)
 	if errors.Is(err, runnerstore.ErrProjectDenied) {
@@ -127,7 +128,10 @@ func (r *RunsRepo) readFixedDispatchRunner(ctx context.Context, id string, locke
 			CheckedAt time.Time `bson:"clock"`
 		}
 		projection := bson.D{{Key: "_id", Value: 0}, {Key: "clock", Value: "$$NOW"}}
-		if err := collection.FindOne(ctx, filter, options.FindOne().SetProjection(projection)).Decode(&clock); err != nil {
+		phase := startDispatchPhase(ctx)
+		err := collection.FindOne(ctx, filter, options.FindOne().SetProjection(projection)).Decode(&clock)
+		phase.end(dispatchPhaseRunnerClock)
+		if err != nil {
 			return domain.Runner{}, time.Time{}, err
 		}
 		if clock.CheckedAt.IsZero() {
@@ -141,7 +145,10 @@ func (r *RunsRepo) readFixedDispatchRunner(ctx context.Context, id string, locke
 	}
 	fields := bson.D{{Key: "admission_checked_at", Value: "$$NOW"}, {Key: "admission_fence", Value: bson.NewObjectID()}}
 	opts := options.FindOneAndUpdate().SetReturnDocument(options.After)
-	if err := collection.FindOneAndUpdate(ctx, filter, mongo.Pipeline{setFields(fields)}, opts).Decode(&doc); err != nil {
+	phase := startDispatchPhase(ctx)
+	err := collection.FindOneAndUpdate(ctx, filter, mongo.Pipeline{setFields(fields)}, opts).Decode(&doc)
+	phase.end(dispatchPhaseRunnerFence)
+	if err != nil {
 		return domain.Runner{}, time.Time{}, err
 	}
 	return doc.Runner.runner(), doc.CheckedAt.UTC(), nil

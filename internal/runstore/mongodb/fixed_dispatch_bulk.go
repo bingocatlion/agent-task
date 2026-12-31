@@ -109,7 +109,9 @@ type dispatchBulkWriteResult struct {
 
 func (r *RunsRepo) insertFixedDispatchBulk(ctx context.Context, command bson.Raw, commandCount, historyCount int) error {
 	var result dispatchBulkWriteResult
+	phase := startDispatchPhase(ctx)
 	err := r.db.Client().Database("admin").RunCommand(ctx, command).Decode(&result)
+	phase.end(dispatchRetryInsert)
 	if err != nil {
 		var rejected mongo.CommandError
 		if errors.As(err, &rejected) && dispatchBulkUnsupported(rejected) {

@@ -134,6 +134,7 @@ type fixedDispatchReservations struct {
 }
 
 func readFixedDispatchReservations(ctx context.Context, commands *mongo.Collection, group []*fixedDispatchRequest) (fixedDispatchReservations, error) {
+	defer startDispatchPhase(ctx).end(dispatchRetryReservation)
 	keys := make([]dispatchID, 0, len(group))
 	runIDs := make([]string, 0, len(group))
 	for _, request := range group {
@@ -275,7 +276,10 @@ func (r *RunsRepo) applyNewFixedDispatchGroup(tx context.Context, commands *mong
 		results[i] = dispatchResult{command: request.entry, run: run, created: true}
 	}
 	if bulk := r.fixedDispatchBulk; bulk != nil && bulk.enabled.Load() {
-		if command := bulk.command(r.db.Name(), entries, snapshots, history); command != nil {
+		encodePhase := startDispatchPhase(tx)
+		command := bulk.command(r.db.Name(), entries, snapshots, history)
+		encodePhase.end(dispatchRetryBulkEncode)
+		if command != nil {
 			if err := r.insertFixedDispatchBulk(tx, command, len(entries), len(history)); err != nil {
 				return nil, dispatchOperationError(tx, dispatchRetryInsert, err)
 			}
@@ -285,6 +289,7 @@ func (r *RunsRepo) applyNewFixedDispatchGroup(tx context.Context, commands *mong
 	if len(group) > fixedDispatchBatchLimit {
 		return nil, errFixedDispatchNeedsNarrowBatch
 	}
+	defer startDispatchPhase(tx).end(dispatchRetryInsert)
 	if _, err := commands.InsertMany(tx, entries); err != nil {
 		if mongo.IsDuplicateKeyError(err) {
 			err = errWriteRace

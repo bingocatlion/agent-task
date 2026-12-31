@@ -493,3 +493,7 @@ MongoDB `4a9d8ae7` 在同一事务内为立即占位的批量任务共享已锁�
 MongoDB `4a9d8ae7` 完成 Windows 认证 TLS 三容器正式 A/B/B/A。候选两轮新派发服务端 p95/p99 分别为 102.571/103.139 和 99.869/102.168 ms，重放 p95 为 27.601 和 26.736 ms。第一轮候选超出门槛 2.571 ms，第二轮通过。两轮均未观测到事务重试。第一轮 20 个超限请求分布在三个事务，事务时长为 62.735、63.985 和 66.731 ms，准入等待 p95 为 8.559 ms。故障恢复通过单主下线、失去多数派拒写及恢复；原 Runner 完成 400 项任务、24 项预热及 1 项恢复探针，随后正常退出并撤权。已精确清理 4 个容器、4 个卷和 1 个网络，按 SHA-256 校验后移除两份暂存制品，共 115,431,865 字节。 [MongoDB 正式四轮与恢复回执](mantis-4a9d8ae7-windows-mongodb-rf3-preverification.json)
 
 同提交的整仓 Platform 105 项全部通过。核对覆盖率制品摘要后逐块与逐文件独立复算，Go 语句覆盖率 84.8305%（147,348 / 173,697）。 [整仓回执](mantis-4a9d8ae7-platform-coverage-53017638436.json) [Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/53017638436)
+
+MongoDB `109806b1` 优化提交后读回。上一轮两组候选的提交后处理阶段 p95 分别为 8.733 和 8.272 ms。小型 Run 通过一条快照查询读取头记录及已提交的节点和事件；较大的记录和有附件的 Run 从同一已固定快照切换到完整读取。真库通过 41 项具名测试，确认小型投影只发一条请求，较大投影可完整回退，并发删除也不会混用快照。未插桩制品已核验，Windows 正式四轮及整仓 Platform 已启动。 [真库回执](mantis-109806b1-mongodb-compact-readback-regression.json) [Linux 制品](mantis-109806b1-linux-amd64-build-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/53026347791)
+
+ScyllaDB `2aabb627` 在 packed Runner 的授权和存在性检查通过后，将只读队首预读取与 Run 命令创建重叠。队列仍只接收已持久化的命令，FIFO 位置由 Runner 分区的条件写入决定，旧队首提示仍走冲突复核。已启动独立 RF3 回归验证实际采用预读的 packed 队首以及原有授权和索引检查。 [ScyllaDB RF3](https://github.com/bingocatlion/agent-task/actions/runs/53026788594)

@@ -367,6 +367,8 @@ ScyllaDB 的八票原型继续在隔离 RF3 夹具验证版本围栏。新格式
 
 ScyllaDB 固定派发在确认原派发键未命中后，把 Runner 开场读取放到准备阶段。三成员真库和 HTTP 回归通过，收尾仍读取最新 Runner 权限，撤销共享时不留下可重放的任务，同键重放返回原 Run。该测试验证授权时序，Windows 全链路性能待测。 [Runner 开场预读与收尾权限回执](mantis-scylladb-fixed-dispatch-opening-prefetch-rf3-qa.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52913388583)
 
+集成候选 `d22f2448` 已核对发布模式 Linux amd64 Execution 和 Runner 的源码树、构建归档、ELF 与单独摘要。八票队列和 Runner 开场预读已进入同一制品。正式容量与覆盖门槛按这一源码单独核对。 [构建回执](mantis-d22f2448-linux-amd64-build-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52919436739)
+
 Windows 使用相同的 `8cca56db` 二进制、内网隔离和独占核配置运行 Linux AIO 对照。三成员保留认证 TLS、RF3 和多数派写入。使用现有内核配额，预算为 18,456 个 IOCB。每库分片的网络 IOCB 上限为 512。
 
 20 项、并发 20 的新派发服务端 p95/p99 为 314.767/315.184 ms。前一轮同样负载的 epoll 为 279.088/287.041 ms。本次没有采用 Linux AIO 作为验收配置。20 项均由真实 Runner 结算，凭证已撤销，4 个容器、4 个卷和 1 个网络已核对清理。 [Windows 对照回执](mantis-8cca56db-windows-scylladb-linux-aio-diagnostic.json)

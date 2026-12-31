@@ -1,0 +1,34 @@
+{
+  "scope": "scylladb_guarded_attachment_rf3_regression",
+  "expected_launch_ci": {
+    "conclusion": "success",
+    "headSha": "071913ee83d97e2e7532733042b4194faa819620",
+    "status": "completed",
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/52887384206"
+  },
+  "verified_binary": {
+    "artifact": 18297490715,
+    "source_commit": "ec22f2af5ca1b07d60d66b610a3bdc00d4e84a3f",
+    "source_tree": "7899a8aec7a598e1b4c5ea83d77ae27402a2b935",
+    "zip_sha256": "f91f6185df16ede0fe3c3a85c2e52c6af5dbce7eb04d344530afc5a1bb45cad2",
+    "linux_amd64_archive_sha256": "46ca48e6d193b833af02dc85b44678e916375e7511530fb7108ed008fb3db612",
+    "execution_sha256": "7d59e26607837bba579764b40e72fca59fbeec69dd70bad71dd4c448cf022592",
+    "runner_sha256": "33e738236f2883e16d3acfd4fc8b53d4442fb87c73eee5f9aac187c48bba5a98",
+    "binary_headers_and_build_metadata_verified": true
+  },
+  "test_only_fixture_patch_sha256": "e9d17bca5a05f74035ba0b52de4998f54b202b5b8495fc11df286a748f65d3d7",
+  "ring_members_up": {
+    "before": 3,
+    "after": 3
+  },
+  "top_level_tests_passed": [
+    "TestScyllaExecutionFixedAdmissionAcknowledgedAttach",
+    "TestScyllaExecutionFixedAdmissionConcurrentOffersAndExactUnknownAck",
+    "TestScyllaExecutionFixedAdmissionCommandMissPreservesAuthority",
+    "TestScyllaExecutionFixedAdmissionSubmitClosingFence"
+  ],
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "windows_capacity_complete": false,
+  "release_gate_complete": false
+}

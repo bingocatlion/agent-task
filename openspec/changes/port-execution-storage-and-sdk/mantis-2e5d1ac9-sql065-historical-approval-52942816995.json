@@ -1,0 +1,63 @@
+{
+  "source_commit": "2e5d1ac93972ced3675dfc27eb7972ab788ddbee",
+  "workflow_commit": "599e506171ded412e13431a28f027a1513aa4e0f",
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52942816995",
+  "gitHub_artifact": 18321815738,
+  "artifact_digest": "sha256:bb16a7506d4a618ba2352a53772af14689bf9278c30aa2129243efd610efec0e",
+  "verdict": {
+    "approval_http_statuses": [],
+    "approval_error_codes": [],
+    "test": "TestMySQLScyllaProjectReverseRows",
+    "fixture_exit": 0,
+    "test_passes": 1,
+    "skipped": 0,
+    "checks": {
+      "ordinary_runtime": true,
+      "post_write_audit": true,
+      "history_applied": true,
+      "independent_readback": true,
+      "publication": true
+    },
+    "cleaned_up": true,
+    "cleanup_receipts": [
+      "owned_mysql_containers_remaining=0",
+      "owned_mysql_networks_remaining=0",
+      "scylla_cleanup=0",
+      "test_exit=0 harness_exit=0 cleanup_exit=0"
+    ],
+    "runtime_failures": [],
+    "fixture_phases": [
+      "candidate-bootstrap",
+      "reverse-stage-rollback-probes",
+      "reverse-stage-commit",
+      "reconciliation-preflight",
+      "runner-history-catalog",
+      "runner-history-materialization",
+      "reverse-candidate-fence",
+      "recovery-candidate-preparation",
+      "recovery-grant",
+      "recovery-publication",
+      "activation-baseline",
+      "ordinary-return-preparation",
+      "first-write-grants",
+      "runtime-authority",
+      "runtime-startup-probes",
+      "runtime-api-start",
+      "runtime-worker-start",
+      "runtime-runner-enrollment",
+      "runtime-first-dispatch",
+      "runtime-runner-result",
+      "runtime-approval-and-artifact",
+      "runtime-workspace-cleanup",
+      "runtime-restart-replay",
+      "runtime-post-write-audit",
+      "historical-restore-plan",
+      "historical-restore-apply",
+      "historical-restore-readback",
+      "historical-restore-publication"
+    ],
+    "last_fixture_phase": "historical-restore-publication",
+    "fixture_locations": [],
+    "passed": true
+  }
+}

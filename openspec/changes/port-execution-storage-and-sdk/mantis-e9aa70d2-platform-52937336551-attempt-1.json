@@ -1,0 +1,36 @@
+{
+  "source_commit": "e9aa70d260249a5b6a81727d74026a7d65f64b28",
+  "run": 52937336551,
+  "platform_status": "completed",
+  "platform_conclusion": "failure",
+  "jobs": {
+    "success": 102,
+    "failure": 3
+  },
+  "failed_jobs": [
+    {
+      "name": "execution-sql065-history-coverage / historical-restore",
+      "id": 163894641987,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52937336551/job/163894641987"
+    },
+    {
+      "name": "Go statement coverage",
+      "id": 163911564621,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52937336551/job/163911564621"
+    },
+    {
+      "name": "platform-required",
+      "id": 163913038189,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52937336551/job/163913038189"
+    }
+  ],
+  "coverage_verified": false,
+  "corrected_scylladb_timing_shard": {
+    "id": 163894641536,
+    "name": "Execution storage Go coverage (scylladb-store-1)",
+    "conclusion": "success",
+    "html_url": "https://github.com/bingocatlion/agent-task/actions/runs/52937336551/job/163894641536"
+  },
+  "go_coverage_gate_passed": false,
+  "release_eligible": false
+}

@@ -416,3 +416,5 @@ Windows v43 的 100 条原始派发中，逐条从报表索引耗时扣除已计
 候选 `e9aa70d2` 整仓 CI 的 SQL 065 历史回放在普通 MySQL 运行进入网页审批后失败，安全回执只定位到提交审批请求，夹具清理通过。已用更新候选安排独立真库复跑并补采经过限制的 HTTP 状态。 [SQL 065 失败回执](mantis-e9aa70d2-platform-sql065-approval-52937336551.json)
 
 Windows MongoDB 的 `2f86d75b` 制品已收齐 A/B/B/A 四轮 400 项、24 项预热及恢复探针。候选两轮新派发服务端 p95 为 119.777 和 109.966 ms，重放 p95 为 31.757 和 26.852 ms。两轮新派发均超过 100 ms，分别有 45 和 10 项达到或超过门槛。后一轮的 10 项慢请求共用 51.654 ms 的事务，其中含 17.140 ms 重试，准入等待超过 34 ms。此轮收集了重试总耗时，下一轮诊断需保留操作级归因。单成员掉线、失去多数派拒写与恢复后接续均通过。失去多数派时服务端最长拒绝耗时为 10.001 秒。Runner 正常退出，凭证撤销，已核对清理本轮 4 个容器、4 个卷和 1 个网络。 [MongoDB 四轮与恢复回执](mantis-2f86d75b-windows-mongodb-rf3-preverification.json)
+
+整仓候选 `e9aa70d2` 的 Platform 105 项中通过 102 项，其中 ScyllaDB 原计时分片已通过。SQL 065 历史恢复作业、Go 覆盖率作业和发布汇总失败。新版 `2e5d1ac9` 在独立真库复验中通过普通 MySQL Runner 执行、网页审批、历史记录读回与发布校验，专用资源已清理。已启动同提交的完整 Platform，整仓覆盖率仍待汇总。 [上一轮 Platform 回执](mantis-e9aa70d2-platform-52937336551-attempt-1.json) [SQL 065 真库复验](mantis-2e5d1ac9-sql065-historical-approval-52942816995.json) [新版 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52944651915)

@@ -1,0 +1,402 @@
+{
+  "scope": "offline_observed_scylladb_samples_and_modeled_overlap",
+  "method": "Recalculate nearest-rank percentiles after subtracting modeled overlap from each measured request.",
+  "assumptions": [
+    "Earlier reads are fully overlapped at no cost.",
+    "Width-eight uses the minimum number of turns at unchanged CAS costs.",
+    "Closing and attach remain in the width-eight estimate."
+  ],
+  "diagnostics_only": {
+    "queue_turns": "Inferred from shared timing, not server batch IDs.",
+    "operational_limits_changed": false,
+    "new_path_executed": false
+  },
+  "cases": [
+    {
+      "run": "b2-round-1",
+      "source_sha256": "2de3677a83e0b35bef6a8074ee88453cd53d19515b8e6ff92e32a11eb0c92128",
+      "verified_create": 100,
+      "verified_replay": 100,
+      "opening": {
+        "p95_ms": 130.586,
+        "p99_ms": 135.942
+      },
+      "project_accounts": {
+        "p95_ms": 27.634,
+        "p99_ms": 47.691
+      },
+      "closing": {
+        "p95_ms": 131.444,
+        "p99_ms": 136.518
+      },
+      "enqueue_wait": {
+        "p95_ms": 186.806,
+        "p99_ms": 215.91
+      },
+      "enqueue_warm_full_cas": {
+        "p95_ms": 89.878,
+        "p99_ms": 114.215
+      },
+      "estimated_turns_from_shared_timing": 40,
+      "estimated_turn_sizes": {
+        "1": 10,
+        "3": 30
+      },
+      "smallest_number_of_width8_turns": 13,
+      "replay": {
+        "p95_ms": 113.677,
+        "p99_ms": 115.981
+      },
+      "create": {
+        "observed": {
+          "p95_ms": 689.114,
+          "p99_ms": 701.757
+        },
+        "workflow_overlap": {
+          "p95_ms": 670.032,
+          "p99_ms": 683.92
+        },
+        "workflow_and_early_opening": {
+          "p95_ms": 578.949,
+          "p99_ms": 591.122
+        },
+        "workflow_opening_and_ideal_width8_wait": {
+          "p95_ms": 476.973,
+          "p99_ms": 487.608
+        },
+        "workflow_opening_and_zero_queue_wait": {
+          "p95_ms": 438.883,
+          "p99_ms": 448.091
+        },
+        "workflow_opening_and_zero_queue_wait_and_closing": {
+          "p95_ms": 330.87,
+          "p99_ms": 359.149
+        }
+      },
+      "source_file": "round-1.capacity.json",
+      "build": "b2eebb15ac37ea90400cbcac318da8a3114e133d"
+    },
+    {
+      "run": "b2-round-2",
+      "source_sha256": "265f3fbcac2e82a963474f83fae3159067093c2c939a3f579ae8b919c8916f1b",
+      "verified_create": 100,
+      "verified_replay": 100,
+      "opening": {
+        "p95_ms": 26.467,
+        "p99_ms": 26.568
+      },
+      "project_accounts": {
+        "p95_ms": 19.426,
+        "p99_ms": 19.489
+      },
+      "closing": {
+        "p95_ms": 59.766,
+        "p99_ms": 60.084
+      },
+      "enqueue_wait": {
+        "p95_ms": 89.141,
+        "p99_ms": 99.385
+      },
+      "enqueue_warm_full_cas": {
+        "p95_ms": 24.424,
+        "p99_ms": 26.418
+      },
+      "estimated_turns_from_shared_timing": 39,
+      "estimated_turn_sizes": {
+        "1": 7,
+        "2": 3,
+        "3": 29
+      },
+      "smallest_number_of_width8_turns": 13,
+      "replay": {
+        "p95_ms": 57.667,
+        "p99_ms": 58.46
+      },
+      "create": {
+        "observed": {
+          "p95_ms": 341.2,
+          "p99_ms": 347.209
+        },
+        "workflow_overlap": {
+          "p95_ms": 325.308,
+          "p99_ms": 331.424
+        },
+        "workflow_and_early_opening": {
+          "p95_ms": 298.74,
+          "p99_ms": 305.221
+        },
+        "workflow_opening_and_ideal_width8_wait": {
+          "p95_ms": 245.863,
+          "p99_ms": 252.519
+        },
+        "workflow_opening_and_zero_queue_wait": {
+          "p95_ms": 226.841,
+          "p99_ms": 232.557
+        },
+        "workflow_opening_and_zero_queue_wait_and_closing": {
+          "p95_ms": 169.475,
+          "p99_ms": 176.208
+        }
+      },
+      "source_file": "round-2.capacity.json",
+      "build": "b2eebb15ac37ea90400cbcac318da8a3114e133d"
+    },
+    {
+      "run": "b2-round-3",
+      "source_sha256": "c7404ec07586206ec378bb5583c96a56dba17ec3af919365ba52577cd4494a51",
+      "verified_create": 100,
+      "verified_replay": 100,
+      "opening": {
+        "p95_ms": 50.32,
+        "p99_ms": 50.409
+      },
+      "project_accounts": {
+        "p95_ms": 17.808,
+        "p99_ms": 17.927
+      },
+      "closing": {
+        "p95_ms": 41.553,
+        "p99_ms": 41.878
+      },
+      "enqueue_wait": {
+        "p95_ms": 114.903,
+        "p99_ms": 140.496
+      },
+      "enqueue_warm_full_cas": {
+        "p95_ms": 25.942,
+        "p99_ms": 30.257
+      },
+      "estimated_turns_from_shared_timing": 40,
+      "estimated_turn_sizes": {
+        "1": 9,
+        "2": 2,
+        "3": 29
+      },
+      "smallest_number_of_width8_turns": 13,
+      "replay": {
+        "p95_ms": 113.89,
+        "p99_ms": 116.809
+      },
+      "create": {
+        "observed": {
+          "p95_ms": 364.895,
+          "p99_ms": 394.922
+        },
+        "workflow_overlap": {
+          "p95_ms": 348.614,
+          "p99_ms": 380.039
+        },
+        "workflow_and_early_opening": {
+          "p95_ms": 318.472,
+          "p99_ms": 346.993
+        },
+        "workflow_opening_and_ideal_width8_wait": {
+          "p95_ms": 241.194,
+          "p99_ms": 252.158
+        },
+        "workflow_opening_and_zero_queue_wait": {
+          "p95_ms": 207.156,
+          "p99_ms": 211.257
+        },
+        "workflow_opening_and_zero_queue_wait_and_closing": {
+          "p95_ms": 179.051,
+          "p99_ms": 185.125
+        }
+      },
+      "source_file": "round-3.capacity.json",
+      "build": "b2eebb15ac37ea90400cbcac318da8a3114e133d"
+    },
+    {
+      "run": "b2-round-4",
+      "source_sha256": "57aae69f88ea265a17afe349cb778240ea7c7a49daf374a752ac1ebfb3158c21",
+      "verified_create": 100,
+      "verified_replay": 100,
+      "opening": {
+        "p95_ms": 137.896,
+        "p99_ms": 147.03
+      },
+      "project_accounts": {
+        "p95_ms": 28.556,
+        "p99_ms": 37.822
+      },
+      "closing": {
+        "p95_ms": 167.593,
+        "p99_ms": 286.829
+      },
+      "enqueue_wait": {
+        "p95_ms": 181.641,
+        "p99_ms": 186.24
+      },
+      "enqueue_warm_full_cas": {
+        "p95_ms": 83.989,
+        "p99_ms": 101.24
+      },
+      "estimated_turns_from_shared_timing": 40,
+      "estimated_turn_sizes": {
+        "1": 10,
+        "3": 30
+      },
+      "smallest_number_of_width8_turns": 13,
+      "replay": {
+        "p95_ms": 102.08,
+        "p99_ms": 122.079
+      },
+      "create": {
+        "observed": {
+          "p95_ms": 687.825,
+          "p99_ms": 704.836
+        },
+        "workflow_overlap": {
+          "p95_ms": 671.077,
+          "p99_ms": 694.807
+        },
+        "workflow_and_early_opening": {
+          "p95_ms": 592.034,
+          "p99_ms": 603.309
+        },
+        "workflow_opening_and_ideal_width8_wait": {
+          "p95_ms": 508.262,
+          "p99_ms": 514.387
+        },
+        "workflow_opening_and_zero_queue_wait": {
+          "p95_ms": 464.431,
+          "p99_ms": 477.002
+        },
+        "workflow_opening_and_zero_queue_wait_and_closing": {
+          "p95_ms": 305.069,
+          "p99_ms": 317.835
+        }
+      },
+      "source_file": "round-4.capacity.json",
+      "build": "b2eebb15ac37ea90400cbcac318da8a3114e133d"
+    },
+    {
+      "run": "8cca-exclusive",
+      "source_sha256": "06729e4e7a1693b5551ed1cb763dcf787976e6b54a84773b4d5b40c163b38329",
+      "verified_create": 20,
+      "verified_replay": 20,
+      "opening": {
+        "p95_ms": 21.201,
+        "p99_ms": 21.219
+      },
+      "project_accounts": {
+        "p95_ms": 13.801,
+        "p99_ms": 13.897
+      },
+      "closing": {
+        "p95_ms": 26.048,
+        "p99_ms": 26.462
+      },
+      "enqueue_wait": {
+        "p95_ms": 65.759,
+        "p99_ms": 82.311
+      },
+      "enqueue_warm_full_cas": {
+        "p95_ms": 18.785,
+        "p99_ms": 18.785
+      },
+      "estimated_turns_from_shared_timing": 8,
+      "estimated_turn_sizes": {
+        "1": 2,
+        "3": 6
+      },
+      "smallest_number_of_width8_turns": 3,
+      "replay": {
+        "p95_ms": 53.501,
+        "p99_ms": 54.644
+      },
+      "create": {
+        "observed": {
+          "p95_ms": 279.088,
+          "p99_ms": 287.041
+        },
+        "workflow_overlap": {
+          "p95_ms": 263.993,
+          "p99_ms": 271.976
+        },
+        "workflow_and_early_opening": {
+          "p95_ms": 242.96,
+          "p99_ms": 250.757
+        },
+        "workflow_opening_and_ideal_width8_wait": {
+          "p95_ms": 202.382,
+          "p99_ms": 203.131
+        },
+        "workflow_opening_and_zero_queue_wait": {
+          "p95_ms": 183.752,
+          "p99_ms": 184.115
+        },
+        "workflow_opening_and_zero_queue_wait_and_closing": {
+          "p95_ms": 166.845,
+          "p99_ms": 167.324
+        }
+      },
+      "source_file": "static-cpu-smoke.capacity.json",
+      "build": "8cca56dba922d373004830c1f4b5e7615631f208"
+    },
+    {
+      "run": "8cca-shared",
+      "source_sha256": "70c1901afe4becd9adbc735fb4bd5e37cc2746e8a6fa7813e95a958be4e54965",
+      "verified_create": 20,
+      "verified_replay": 20,
+      "opening": {
+        "p95_ms": 16.554,
+        "p99_ms": 16.65
+      },
+      "project_accounts": {
+        "p95_ms": 13.682,
+        "p99_ms": 13.782
+      },
+      "closing": {
+        "p95_ms": 32.62,
+        "p99_ms": 32.657
+      },
+      "enqueue_wait": {
+        "p95_ms": 57.341,
+        "p99_ms": 77.209
+      },
+      "enqueue_warm_full_cas": {
+        "p95_ms": 30.145,
+        "p99_ms": 30.145
+      },
+      "estimated_turns_from_shared_timing": 8,
+      "estimated_turn_sizes": {
+        "1": 2,
+        "3": 6
+      },
+      "smallest_number_of_width8_turns": 3,
+      "replay": {
+        "p95_ms": 52.621,
+        "p99_ms": 52.67
+      },
+      "create": {
+        "observed": {
+          "p95_ms": 292.543,
+          "p99_ms": 300.202
+        },
+        "workflow_overlap": {
+          "p95_ms": 280.355,
+          "p99_ms": 287.997
+        },
+        "workflow_and_early_opening": {
+          "p95_ms": 263.705,
+          "p99_ms": 271.558
+        },
+        "workflow_opening_and_ideal_width8_wait": {
+          "p95_ms": 227.196,
+          "p99_ms": 228.017
+        },
+        "workflow_opening_and_zero_queue_wait": {
+          "p95_ms": 206.605,
+          "p99_ms": 206.712
+        },
+        "workflow_opening_and_zero_queue_wait_and_closing": {
+          "p95_ms": 174.055,
+          "p99_ms": 174.688
+        }
+      },
+      "source_file": "static-cpu-smoke.capacity.json",
+      "build": "8cca56dba922d373004830c1f4b5e7615631f208"
+    }
+  ]
+}

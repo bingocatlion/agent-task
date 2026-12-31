@@ -113,8 +113,9 @@ fi
 export MANTIS_EXECUTION_TEST_SCYLLADB_HOST=127.0.0.1
 export MANTIS_EXECUTION_TEST_SCYLLADB_PORT=${BASH_REMATCH[1]}
 export MANTIS_EXECUTION_TEST_SCYLLADB_DATACENTER=datacenter1
+export MANTIS_EXECUTION_TEST_SCYLLADB_TARGET_FENCE_RF3=1
 tests='TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3|TestScyllaExecutionFixedAdmissionSubmitClosingFence|TestScyllaExecutionFixedAdmissionSharesFreshDispatchProjectRead'
-go test -mod=readonly -p=2 -count=1 -timeout=10m -json ./internal/runstore/scylladb -run "^($tests)$" \
+go test -mod=readonly -p=2 -count=1 -timeout=15m -json ./internal/runstore/scylladb -run "^($tests)$" \
   > "$evidence/test.jsonl" 2> "$evidence/test.stderr.log"
 for test_name in ${tests//|/ }; do
   jq -se --arg test "$test_name" 'any(.[]; .Test == $test and .Action == "pass")' "$evidence/test.jsonl" > /dev/null

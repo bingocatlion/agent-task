@@ -5,6 +5,7 @@ package scylladb
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -34,8 +35,16 @@ func waitForFixedTargetCohort[K comparable, V any](t *testing.T, ctx context.Con
 	}
 }
 
+func targetFenceCoordinatorFixture(t *testing.T) coordinatorFixture {
+	t.Helper()
+	if os.Getenv("MANTIS_EXECUTION_TEST_SCYLLADB_TARGET_FENCE_RF3") == "1" {
+		return testFixedAdmissionCoordinatorWithReplication(t, 3)
+	}
+	return testFixedAdmissionCoordinator(t)
+}
+
 func TestScyllaExecutionFixedAdmissionSharesFreshDispatchProjectRead(t *testing.T) {
-	f := testFixedAdmissionCoordinator(t)
+	f := targetFenceCoordinatorFixture(t)
 	projects := f.first.runners.projects
 	// Leave time for both paths to reach the read before the test releases it.
 	// ReadDispatchProject keeps its regular 12-second request deadline.
@@ -98,7 +107,7 @@ func TestScyllaExecutionFixedAdmissionSharesFreshDispatchProjectRead(t *testing.
 }
 
 func TestScyllaExecutionFixedAdmissionSubmitClosingFence(t *testing.T) {
-	f := testFixedAdmissionCoordinator(t)
+	f := targetFenceCoordinatorFixture(t)
 	cohort := &f.first.submitTargetReads
 	cohort.window = time.Hour // The test releases each physical read in order.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(f.ctx))
@@ -418,7 +427,7 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 				t.Fatalf("obtain original dispatch miss: %v", err)
 			}
 			cohort := &f.first.submitTargetReads
-			cohort.window = time.Hour
+			cohort.window = 8 * time.Second
 			prepared := f.first.PrefetchFixedDispatchRunner(ctx, miss, coordinatorRunner)
 			if prepared == miss || miss.opening != nil || prepared.opening == nil {
 				t.Fatal("the speculative read must belong to a copy of the request miss")
@@ -475,5 +484,7 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			}
 		})
 	}
-	t.Log("scylla-runner-prefetch request_local=true opening_before_prepare=true fresh_closing=true revoked_grant_rejected=true exact_replay=true")
+	if !t.Failed() {
+		t.Log("scylla-runner-prefetch request_local=true opening_before_prepare=true fresh_closing=true revoked_grant_rejected=true exact_replay=true")
+	}
 }

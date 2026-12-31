@@ -266,6 +266,7 @@ if shard == "fixed-dispatch":
     selected = sorted({
         "TestMongoExecutionDispatch",
         "TestMongoExecutionIndexedDispatchReplay",
+        "TestMongoFixedAdmissionRechecksGrantsAndExpiryAcrossConnections",
         "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry",
         "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
         "TestMongoFixedDispatchBatchRefreshesStaleReservations",

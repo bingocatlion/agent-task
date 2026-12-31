@@ -26,6 +26,16 @@ func TestMongoFixedAdmissionRechecksGrantsAndExpiryAcrossConnections(t *testing.
 	var settings = FixedTargetSettings{PlatformRunnerIDs: []string{runnerID}, PlatformRunLimit: 1}
 	first := openFixedAdmissionTestStore(t, f.runs.db, settings)
 	second := openFixedAdmissionTestStore(t, f.runs.db, settings)
+	bucketVersion := func() int64 {
+		t.Helper()
+		var state struct {
+			Version int64 `bson:"version"`
+		}
+		if err := f.runs.db.Collection(admissionGates).FindOne(ctx, idFilter(runstore.PlatformAdmissionBucketKey)).Decode(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state.Version
+	}
 	f.project(t, "role-project", 11, domain.ProjectMember{UserID: 12, Role: domain.ProjectRoleMember})
 	f.project(t, "valid-project", 21)
 	refresh := func(until time.Time, renew bool) {
@@ -60,8 +70,12 @@ func TestMongoFixedAdmissionRechecksGrantsAndExpiryAcrossConnections(t *testing.
 		t.Fatalf("initial FIFO promotion: %+v error=%v", got, err)
 	}
 	f.projectRole(t, "role-project", 12, domain.ProjectRoleViewer)
+	beforeRejection := bucketVersion()
 	if err := first.TryAcquireRunLease(removed.ID, "wrong-worker", removed.Generation, time.Minute); !errors.Is(err, runstore.ErrRunDispatchForbidden) {
 		t.Fatalf("grant revoked after promotion was still usable: %v", err)
+	}
+	if after := bucketVersion(); after != beforeRejection+1 {
+		t.Fatalf("rejecting the first claim changed the bucket version by %d, want 1", after-beforeRejection)
 	}
 	rejected, _ := first.RunState(removed.ID)
 	if rejected.Status != "failed" || rejected.AdmissionState != "unstarted" || rejected.OwnerInstanceID != "" {
@@ -77,8 +91,12 @@ func TestMongoFixedAdmissionRechecksGrantsAndExpiryAcrossConnections(t *testing.
 		t.Fatalf("new session did not reopen queue: %+v error=%v", got, err)
 	}
 	refresh(time.Now().Add(-time.Second), true)
+	beforeRequeue := bucketVersion()
 	if err := first.TryAcquireRunLease(tail.ID, "expired-worker", tail.Generation, time.Minute); !errors.Is(err, runstore.ErrRunTargetUnavailable) {
 		t.Fatalf("session expired after promotion could still acquire: %v", err)
+	}
+	if after := bucketVersion(); after != beforeRequeue+1 {
+		t.Fatalf("requeueing the first claim changed the bucket version by %d, want 1", after-beforeRequeue)
 	}
 	requeued, _ := second.RunState(tail.ID)
 	if requeued.Status != "queued" || !requeued.QueueEnteredAt.Truncate(time.Millisecond).Equal(tail.QueueEnteredAt.Truncate(time.Millisecond)) {
@@ -117,11 +135,15 @@ func TestMongoFixedAdmissionRechecksGrantsAndExpiryAcrossConnections(t *testing.
 	if !slices.Equal(promoted, []string{tail.ID}) {
 		t.Fatalf("multiple Mongo connections did not promote exactly the old head: %v", promoted)
 	}
+	beforeClaim := bucketVersion()
 	if err := first.TryAcquireRunLease(tail.ID, "winner-worker", tail.Generation, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	if err := second.TryAcquireRunLease(tail.ID, "loser-worker", tail.Generation, time.Minute); !errors.Is(err, runstore.ErrRunLeaseHeld) {
 		t.Fatalf("second worker completed same lease acquisition: %v", err)
+	}
+	if after := bucketVersion(); after != beforeClaim {
+		t.Fatalf("claiming an already held slot changed the bucket version by %d", after-beforeClaim)
 	}
 }
 

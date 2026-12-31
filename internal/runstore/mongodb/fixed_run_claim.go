@@ -19,6 +19,8 @@ type fixedLeaseResult struct {
 	rejected error
 }
 
+var errFixedClaimNeedsBucket = errors.New("first run claim needs its admission bucket")
+
 // TryAcquireRunLease revalidates the first worker claim. The queue transition
 // and worker claim may be handled by different instances, with a grant or
 // Runner session change between them. Existing execution leases retain their
@@ -27,7 +29,8 @@ func (r *FixedTargetLifecycle) TryAcquireRunLease(id, instanceID string, generat
 	if strings.TrimSpace(instanceID) == "" || ttl <= 0 {
 		return runstore.ErrRunLeaseLost
 	}
-	result, err := transaction(context.Background(), r.db.Client(), func(ctx context.Context) (fixedLeaseResult, error) {
+	lockBucket := false
+	claim := func(ctx context.Context) (fixedLeaseResult, error) {
 		var observed runSnapshot
 		err := r.db.Collection(runSnapshots).FindOne(ctx, idFilter(id)).Decode(&observed)
 		if errors.Is(err, mongo.ErrNoDocuments) {
@@ -43,8 +46,10 @@ func (r *FixedTargetLifecycle) TryAcquireRunLease(id, instanceID string, generat
 			if err != nil {
 				return fixedLeaseResult{}, err
 			}
-			if err := r.lockAdmissionBucket(ctx, observed.AdmissionBucket); err != nil {
-				return fixedLeaseResult{}, err
+			if lockBucket {
+				if err := r.lockAdmissionBucket(ctx, observed.AdmissionBucket); err != nil {
+					return fixedLeaseResult{}, err
+				}
 			}
 			if r.settings.bucket(run.ExecutionContext.ExecutionRunnerID) != observed.AdmissionBucket {
 				decisionErr = runstore.ErrRunTargetDenied
@@ -99,19 +104,34 @@ func (r *FixedTargetLifecycle) TryAcquireRunLease(id, instanceID string, generat
 			}
 		}
 		if needsFixedClaimAuthorization(locked) {
-			if !needsFixedClaimAuthorization(observed) {
+			if !needsFixedClaimAuthorization(observed) || locked.AdmissionBucket != observed.AdmissionBucket {
 				return fixedLeaseResult{}, errWriteRace
 			}
 			if decisionErr == nil && !policy.runnerSessionLiveAt(now) {
 				decisionErr = runstore.ErrRunTargetUnavailable
 			}
 			if decisionErr != nil {
+				if !lockBucket {
+					// Releasing or requeueing changes quota. Retry from a
+					// fresh snapshot with the bucket before the other locks.
+					return fixedLeaseResult{}, errFixedClaimNeedsBucket
+				}
 				return fixedLeaseResult{rejected: decisionErr}, r.deferOrRejectFixedClaim(ctx, locked, decisionErr)
 			}
 		}
 		update := setFields(bson.D{{Key: "lease", Value: persistedLease(lease)}, {Key: "fixed_first_claim", Value: false}})
 		return fixedLeaseResult{}, r.updateRunLease(ctx, idFilter(id), update)
-	})
+	}
+	// Claiming a held slot changes its owner, not the slot count or FIFO.
+	// Project and Runner write fences and the run lease still serialize
+	// authorization and acquisition for every first claim.
+	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
+	defer cancel()
+	result, err := transaction(ctx, r.db.Client(), claim)
+	if errors.Is(err, errFixedClaimNeedsBucket) {
+		lockBucket = true
+		result, err = transaction(ctx, r.db.Client(), claim)
+	}
 	if err != nil {
 		return err
 	}

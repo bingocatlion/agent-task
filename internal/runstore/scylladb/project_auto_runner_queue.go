@@ -48,7 +48,8 @@ type projectAutoQueueView interface {
 
 func (q *FixedAdmissionQueue) readProjectAutoTicket(ctx context.Context, runnerID, runID string) (FixedAdmissionTicket, int, bool, error) {
 	if q.packedLayout {
-		return q.readCurrentAdmissionTicket(ctx, runnerID, runID)
+		row, found, err := q.readCurrentAdmissionTicket(ctx, runnerID, runID)
+		return row.ticket, row.kind, found, err
 	}
 	ticket, found, err := q.ReadTicket(ctx, runnerID, runID)
 	return ticket, fixedAdmissionTicketKind, found, err

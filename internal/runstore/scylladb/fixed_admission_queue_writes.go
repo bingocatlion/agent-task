@@ -129,8 +129,11 @@ func (q *FixedAdmissionQueue) changeAdmissionTicketWithHead(ctx context.Context,
 		var actual FixedAdmissionTicket
 		var found bool
 		physicalKind := kind
+		var page int64
 		if current.packed {
-			actual, physicalKind, found, err = q.readCurrentAdmissionTicket(ctx, ticket.RunnerID, ticket.RunID)
+			var row currentAdmissionTicket
+			row, found, err = q.readCurrentAdmissionTicket(ctx, ticket.RunnerID, ticket.RunID)
+			actual, physicalKind, page = row.ticket, row.kind, row.pageFirst
 		} else {
 			actual, found, err = q.readAdmissionTicketAtKind(ctx, ticket.RunnerID, ticket.RunID, kind)
 		}
@@ -142,7 +145,9 @@ func (q *FixedAdmissionQueue) changeAdmissionTicketWithHead(ctx context.Context,
 			return checkFixedTransitionReplay(proof, evidence, err)
 		}
 		if current.packed && physicalKind == fixedAdmissionOperationKind {
-			batch, updated, err := q.planPackedAdmissionTransition(ctx, expected, to, op, limit)
+			// The batch still checks the observed head and ticket versions.
+			// A concurrent append or transition forces the existing retry.
+			batch, updated, err := q.planPackedAdmissionTransition(ctx, current, actual, page, to, op, limit)
 			if err != nil {
 				proof, found, readErr := q.readOperation(ctx, ticket.RunnerID, op)
 				if found || readErr != nil {

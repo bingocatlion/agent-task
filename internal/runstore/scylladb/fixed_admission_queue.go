@@ -170,8 +170,8 @@ func (q *FixedAdmissionQueue) readReceiptRow(ctx context.Context, runnerID strin
 
 func (q *FixedAdmissionQueue) ReadTicket(ctx context.Context, runnerID, runID string) (FixedAdmissionTicket, bool, error) {
 	if q.packedLayout {
-		ticket, _, found, err := q.readCurrentAdmissionTicket(ctx, runnerID, runID)
-		return ticket, found, err
+		row, found, err := q.readCurrentAdmissionTicket(ctx, runnerID, runID)
+		return row.ticket, found, err
 	}
 	return q.readAdmissionTicketAtKind(ctx, runnerID, runID, fixedAdmissionTicketKind)
 }

@@ -103,6 +103,54 @@ func TestScyllaExecutionPackedFixedAdmissionRuntimeRF3(t *testing.T) {
 		}
 	})
 
+	t.Run("packed-transition-retains-the-head-fence-across-pages", func(t *testing.T) {
+		const runner = "packed-runtime-transition-fence"
+		if err := ActivatePackedFixedAdmissionRunner(ctx, session, keyspace, runner); err != nil {
+			t.Fatal(err)
+		}
+		firstPage := queue.enqueueBatch(ctx, runner, entries(t, runner+"-first"))
+		if firstPage[0].err != nil {
+			t.Fatal(firstPage[0].err)
+		}
+		first := firstPage[0].ticket
+		head, err := queue.readHead(ctx, runner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row, found, err := queue.readCurrentAdmissionTicket(ctx, runner, first.RunID)
+		if err != nil || !found || row.ticket != first || row.pageFirst != first.Sequence {
+			t.Fatalf("first ticket did not resolve to the original page: %+v, found=%t, err=%v", row, found, err)
+		}
+
+		// An independent writer advances the head while the first ticket
+		// and its FIFO page still match the snapshot.
+		secondPage := peer.enqueueBatch(ctx, runner, entries(t, runner+"-second"))
+		if secondPage[0].err != nil {
+			t.Fatal(secondPage[0].err)
+		}
+		if _, err := queue.Reserve(ctx, secondPage[0].ticket, 1, fixedAdmissionTestOperation(t)); !errors.Is(err, ErrFixedAdmissionNotHead) {
+			t.Fatalf("the first ticket on a later page bypassed FIFO: %v", err)
+		}
+		op := fixedAdmissionTestOperation(t)
+		batch, _, err := queue.planPackedAdmissionTransition(ctx, head, row.ticket, row.pageFirst, FixedAdmissionHeld, op, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if applied, err := queue.executeAdmissionBatchCAS(batch); err != nil || applied {
+			t.Fatalf("the original head allowed a stale reservation: applied=%t err=%v", applied, err)
+		}
+		if _, found, err := peer.readOperation(ctx, runner, op); err != nil || found {
+			t.Fatalf("the rejected reservation published an operation receipt: found=%t err=%v", found, err)
+		}
+		if live, found, err := peer.Head(ctx, runner); err != nil || !found || live != first {
+			t.Fatalf("the rejected reservation changed the head: ticket=%+v found=%t err=%v", live, found, err)
+		}
+		held, err := queue.Reserve(ctx, first, 1, op)
+		if err != nil || !verifyRunTicket(held, FixedAdmissionHeld) {
+			t.Fatalf("reserving the original ticket with a fresh head failed: ticket=%+v err=%v", held, err)
+		}
+	})
+
 	t.Run("legacy-and-packed-auto-share-the-catalog-without-sharing-ticket-keys", func(t *testing.T) {
 		const oldRunner = "packed-runtime-legacy"
 		old := entries(t, "packed-runtime-legacy")

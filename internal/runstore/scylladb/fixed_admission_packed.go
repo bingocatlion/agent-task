@@ -146,8 +146,8 @@ func (q *FixedAdmissionQueue) readPackedAdmissionPage(ctx context.Context, runne
 	return page, nil
 }
 
-func (q *FixedAdmissionQueue) planPackedAdmissionTransition(ctx context.Context, ticket FixedAdmissionTicket, to string,
-	op gocql.UUID, limit int,
+func (q *FixedAdmissionQueue) planPackedAdmissionTransition(ctx context.Context, head fixedAdmissionHead,
+	ticket FixedAdmissionTicket, first int64, to string, op gocql.UUID, limit int,
 ) (*gocql.Batch, FixedAdmissionTicket, error) {
 	runner := ticket.RunnerID
 	queued := verifyRunTicket(ticket, FixedAdmissionQueued) && (to == FixedAdmissionHeld || to == FixedAdmissionRejected)
@@ -155,15 +155,7 @@ func (q *FixedAdmissionQueue) planPackedAdmissionTransition(ctx context.Context,
 	if (!queued && !release) || op == (gocql.UUID{}) || op == ticket.OperationID {
 		return nil, FixedAdmissionTicket{}, ErrFixedAdmissionConflict
 	}
-	head, err := q.readHead(ctx, runner)
-	if err != nil {
-		return nil, FixedAdmissionTicket{}, err
-	}
-	current, first, err := q.readPackedFixedTicket(ctx, runner, ticket.RunID)
-	if err != nil || current != ticket || first <= 0 {
-		return nil, FixedAdmissionTicket{}, errors.Join(ErrFixedAdmissionConflict, err)
-	}
-	if !head.packed || head.version == math.MaxInt64 {
+	if !head.packed || head.version == math.MaxInt64 || first <= 0 {
 		return nil, FixedAdmissionTicket{}, errFixedAdmissionCorrupt
 	}
 	next := head
@@ -221,23 +213,30 @@ func (q *FixedAdmissionQueue) unlinkPackedAdmissionPage(ctx context.Context, bat
 	first, nextVersion int64, reserve bool,
 ) error {
 	runner := ticket.RunnerID
-	page, err := q.readPackedAdmissionPage(ctx, runner, first)
+	requestedPage := first
+	if reserve {
+		requestedPage = 0
+	}
+	page, err := q.readPackedAdmissionPage(ctx, runner, requestedPage)
 	if err != nil {
 		return err
+	}
+	oldest := page.First
+	if reserve && oldest != first {
+		// Keep corruption detection for an invalid page locator when the
+		// ticket is not on the oldest page.
+		page, err = q.readPackedAdmissionPage(ctx, runner, first)
+		if err != nil {
+			return err
+		}
 	}
 	locator := packedAdmissionLocator{Sequence: ticket.Sequence, RunID: ticket.RunID}
 	index := slices.Index(page.Entries, locator)
 	if index < 0 {
 		return errFixedAdmissionCorrupt
 	}
-	if reserve {
-		oldest, err := q.readPackedAdmissionPage(ctx, runner, 0)
-		if err != nil {
-			return err
-		}
-		if oldest.Entries[0] != locator {
-			return ErrFixedAdmissionNotHead
-		}
+	if reserve && (oldest != first || index != 0) {
+		return ErrFixedAdmissionNotHead
 	}
 	page.Entries = slices.Delete(page.Entries, index, index+1)
 	if len(page.Entries) == 0 {
@@ -373,17 +372,24 @@ func decodePackedFixedTicket(runner, runID string, version, currentVersion, page
 	return ticket, page, nil
 }
 
+type currentAdmissionTicket struct {
+	ticket    FixedAdmissionTicket
+	kind      int
+	pageFirst int64
+}
+
 // Read all current-ticket shapes in one authoritative Runner-partition read.
 // A packed Auto epoch can supersede a retained legacy terminal ticket only.
-func (q *FixedAdmissionQueue) readCurrentAdmissionTicket(ctx context.Context, runner, runID string) (FixedAdmissionTicket, int, bool, error) {
+func (q *FixedAdmissionQueue) readCurrentAdmissionTicket(ctx context.Context, runner, runID string) (currentAdmissionTicket, bool, error) {
 	if !validFixedAdmissionScope(runner, runID) {
-		return FixedAdmissionTicket{}, 0, false, errFixedAdmissionInvalid
+		return currentAdmissionTicket{}, false, errFixedAdmissionInvalid
 	}
 	statement := "SELECT kind,version,receipt,ticket_version,current_ticket,page_first_seq FROM " + q.table +
 		" WHERE runner_id=? AND (kind,sequence,run_id) IN ((?,0,?),(?,0,?),(?,0,?))"
 	rows := q.query(ctx, statement, runner, fixedAdmissionTicketKind, runID, packedAdmissionAutoTicketKind, runID,
 		fixedAdmissionOperationKind, packedAdmissionInitialOperation(runID).String()).Consistency(gocql.LocalSerial).Iter()
 	var legacy, auto, fixed FixedAdmissionTicket
+	var fixedPage int64
 	for {
 		var kind int
 		var version, currentVersion, page int64
@@ -398,7 +404,7 @@ func (q *FixedAdmissionQueue) readCurrentAdmissionTicket(ctx context.Context, ru
 		case packedAdmissionAutoTicketKind:
 			auto, err = decodeFixedAdmissionTicket(receipt, runner, runID, version)
 		case fixedAdmissionOperationKind:
-			fixed, _, err = decodePackedFixedTicket(runner, runID, version, currentVersion, page, receipt, current)
+			fixed, fixedPage, err = decodePackedFixedTicket(runner, runID, version, currentVersion, page, receipt, current)
 			if errors.Is(err, gocql.ErrNotFound) {
 				err = nil
 			}
@@ -406,29 +412,29 @@ func (q *FixedAdmissionQueue) readCurrentAdmissionTicket(ctx context.Context, ru
 			err = errFixedAdmissionCorrupt
 		}
 		if err != nil {
-			return FixedAdmissionTicket{}, 0, false, errors.Join(err, rows.Close())
+			return currentAdmissionTicket{}, false, errors.Join(err, rows.Close())
 		}
 	}
 	if err := rows.Close(); err != nil {
-		return FixedAdmissionTicket{}, 0, false, catalogFailure(ctx, "could not read ScyllaDB fixed admission ticket variants")
+		return currentAdmissionTicket{}, false, catalogFailure(ctx, "could not read ScyllaDB fixed admission ticket variants")
 	}
 	if fixed.Version != 0 {
 		if legacy.Version != 0 || auto.Version != 0 {
-			return FixedAdmissionTicket{}, 0, false, errFixedAdmissionCorrupt
+			return currentAdmissionTicket{}, false, errFixedAdmissionCorrupt
 		}
-		return fixed, fixedAdmissionOperationKind, true, nil
+		return currentAdmissionTicket{ticket: fixed, kind: fixedAdmissionOperationKind, pageFirst: fixedPage}, true, nil
 	}
 	if auto.Version != 0 {
 		if legacy.Version != 0 && (legacy.State != FixedAdmissionReleased || legacy.Epoch >= auto.Epoch ||
 			legacy.OperationID != admissionOperation(runID, legacy.Epoch, "project-auto-unplace")) {
-			return FixedAdmissionTicket{}, 0, false, errFixedAdmissionCorrupt
+			return currentAdmissionTicket{}, false, errFixedAdmissionCorrupt
 		}
 		if err := q.verifyPackedAutoTicket(ctx, auto); err != nil {
-			return FixedAdmissionTicket{}, 0, false, err
+			return currentAdmissionTicket{}, false, err
 		}
-		return auto, packedAdmissionAutoTicketKind, true, nil
+		return currentAdmissionTicket{ticket: auto, kind: packedAdmissionAutoTicketKind}, true, nil
 	}
-	return legacy, fixedAdmissionTicketKind, legacy.Version != 0, nil
+	return currentAdmissionTicket{ticket: legacy, kind: fixedAdmissionTicketKind}, legacy.Version != 0, nil
 }
 
 func (q *FixedAdmissionQueue) verifyPackedAutoTicket(ctx context.Context, ticket FixedAdmissionTicket) error {

@@ -1,0 +1,66 @@
+{
+  "scope": "windows_authenticated_tls_rf3_packed_diagnostic",
+  "formal_capacity_complete": false,
+  "build": {
+    "source_commit": "27e823367eddf136e84b9c7d76913d2f825e55bf",
+    "source_tree": "1b6e881a9300073e2437bfcaffa28d4e50f3f4de",
+    "linux_amd64_archive_sha256": "8a902f0f5a456c2efd6f8a5c0321138e29bb769a06f8333c336050014837de93",
+    "execution_sha256": "c93032d1a12d22aae888afddb8e7b62087ecd37dc07fabc59891372ef2552585",
+    "runner_sha256": "b8098f386723fd4c4a1130561f389d26908050dbb07c46f5364d334fd7a37cb1",
+    "workflow_run": 53036437474,
+    "artifact": 18359586503,
+    "artifact_digest": "sha256:1f317d6cc11f59ebc556c5a065e48e2c76257cd30d08c62e2bd7ed34f7a89d5e",
+    "binary_headers_and_build_metadata_verified": true,
+    "formal_capacity_evidence": false
+  },
+  "measured_settlements": 100,
+  "warmup_settlements": 6,
+  "runner_exited_and_bearer_revoked": true,
+  "removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "owned_resources_remaining": 0,
+  "measurements": {
+    "write_gate": "failed",
+    "writes": {
+      "dispatch_create": {
+        "service_p95_ms": 369.187,
+        "service_p99_ms": 371.854,
+        "passed": false
+      },
+      "dispatch_replay": {
+        "service_p95_ms": 59.139,
+        "service_p99_ms": 77.625,
+        "passed": true
+      }
+    },
+    "original_runs_settled": 100,
+    "capacity_sha256": "cdc220bd544a35fa56e870e03f11365cc9c58e25d0667364bf60b28508e96152",
+    "settlement_sha256": "d5234bda4282780b5bb0d02b57c57675b3180d534b033f3719bd2e01cdce577e"
+  },
+  "observed_workflow_index_overlap_samples": 100,
+  "service_stage_p95_ms": {
+    "command_workflow_guard": 84.295,
+    "command_workflow_target": 36.214,
+    "command_workflow_target_join": 14.367,
+    "command_workflow_reserve": 84.306,
+    "command_run_index_join": 0.002,
+    "command": 148.713,
+    "command_workflow_settle": 44.886,
+    "workflow_settle_join": 1.643,
+    "enqueue": 72.403,
+    "attach": 30.328,
+    "target": 107.938
+  },
+  "observed_workflow_settlement_overlap_samples": 100,
+  "runner_authority_retry_requests": 0,
+  "evidence_archive": "mantis-27e82336-windows-scylladb-followups-screen-evidence.zip",
+  "evidence_archive_sha256": "418c846db9ed2dede763da8de37604dc157bc431dacafab5836ec144644c450f",
+  "staging_cleanup": {
+    "fixture_owner": "rf3-27e82336-1798751372605358000",
+    "staged_archives_removed": 2,
+    "staged_archive_bytes_removed": 115421350
+  }
+}

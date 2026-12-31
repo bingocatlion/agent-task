@@ -1,0 +1,301 @@
+{
+  "scope": "isolated_scylla_metrics_monitoring_windows",
+  "formal_capacity_evidence": false,
+  "windows": [
+    {
+      "from_sha256": "501de26aa8fcf48685be2b3e0eb43242f70efe41ccc40c659ce8f1c0647904e3",
+      "to_sha256": "6ecb8fe5ce4bb0fe81e0d505d410792ecefbbec89b803efb06ce04f7c096e9df",
+      "members": [
+        {
+          "member": "scylla1",
+          "from_utc": "2026-12-31T21:19:48.120369+00:00",
+          "to_utc": "2026-12-31T21:21:52.940172+00:00",
+          "seconds": 124.82,
+          "coordinator_latency": {
+            "cas_write_latency": {
+              "operations": 875,
+              "sum_microseconds": 23472110.0,
+              "p95_bucket_ms": [
+                98.304,
+                114.688
+              ]
+            },
+            "cas_read_latency": {
+              "operations": 7024,
+              "sum_microseconds": 143709000.0,
+              "p95_bucket_ms": [
+                81.92,
+                98.304
+              ]
+            },
+            "write_latency": {
+              "operations": 81744,
+              "sum_microseconds": 200948700.0,
+              "p95_bucket_ms": [
+                6.144,
+                7.168
+              ]
+            },
+            "read_latency": {
+              "operations": 127298,
+              "sum_microseconds": 82620940.0,
+              "p95_bucket_ms": [
+                0.0,
+                0.64
+              ]
+            }
+          },
+          "commitlog_flushes": 75489,
+          "commitlog_flush_limit_exceeded": 0,
+          "reactor_stalls": 47
+        },
+        {
+          "member": "scylla2",
+          "from_utc": "2026-12-31T21:19:49.137429+00:00",
+          "to_utc": "2026-12-31T21:21:53.942820+00:00",
+          "seconds": 124.805,
+          "coordinator_latency": {
+            "cas_write_latency": {
+              "operations": 530,
+              "sum_microseconds": 6303750.0,
+              "p95_bucket_ms": [
+                20.48,
+                24.576
+              ]
+            },
+            "cas_read_latency": {
+              "operations": 6047,
+              "sum_microseconds": 75196400.0,
+              "p95_bucket_ms": [
+                20.48,
+                24.576
+              ]
+            },
+            "write_latency": {
+              "operations": 80358,
+              "sum_microseconds": 197387300.0,
+              "p95_bucket_ms": [
+                7.168,
+                8.192
+              ]
+            },
+            "read_latency": {
+              "operations": 110140,
+              "sum_microseconds": 71739600.0,
+              "p95_bucket_ms": [
+                0.0,
+                0.64
+              ]
+            }
+          },
+          "commitlog_flushes": 76299,
+          "commitlog_flush_limit_exceeded": 0,
+          "reactor_stalls": 39
+        },
+        {
+          "member": "scylla3",
+          "from_utc": "2026-12-31T21:19:50.125820+00:00",
+          "to_utc": "2026-12-31T21:21:54.996520+00:00",
+          "seconds": 124.871,
+          "coordinator_latency": {
+            "cas_write_latency": {
+              "operations": 310,
+              "sum_microseconds": 3379198.0,
+              "p95_bucket_ms": [
+                20.48,
+                24.576
+              ]
+            },
+            "cas_read_latency": {
+              "operations": 2657,
+              "sum_microseconds": 37930480.0,
+              "p95_bucket_ms": [
+                32.768,
+                40.96
+              ]
+            },
+            "write_latency": {
+              "operations": 77499,
+              "sum_microseconds": 186703500.0,
+              "p95_bucket_ms": [
+                6.144,
+                7.168
+              ]
+            },
+            "read_latency": {
+              "operations": 86831,
+              "sum_microseconds": 56189300.0,
+              "p95_bucket_ms": [
+                0.0,
+                0.64
+              ]
+            }
+          },
+          "commitlog_flushes": 76328,
+          "commitlog_flush_limit_exceeded": 0,
+          "reactor_stalls": 28
+        }
+      ]
+    },
+    {
+      "from_sha256": "6ecb8fe5ce4bb0fe81e0d505d410792ecefbbec89b803efb06ce04f7c096e9df",
+      "to_sha256": "991f02009f9dbb71e7762dea6174a656283d3028ad6e6b2adf6854934adae005",
+      "members": [
+        {
+          "member": "scylla1",
+          "from_utc": "2026-12-31T21:21:52.940172+00:00",
+          "to_utc": "2026-12-31T21:23:57.269535+00:00",
+          "seconds": 124.329,
+          "coordinator_latency": {
+            "cas_write_latency": {
+              "operations": 1171,
+              "sum_microseconds": 41072700.0,
+              "p95_bucket_ms": [
+                114.688,
+                131.072
+              ]
+            },
+            "cas_read_latency": {
+              "operations": 10017,
+              "sum_microseconds": 255550000.0,
+              "p95_bucket_ms": [
+                98.304,
+                114.688
+              ]
+            },
+            "write_latency": {
+              "operations": 108066,
+              "sum_microseconds": 255319000.0,
+              "p95_bucket_ms": [
+                6.144,
+                7.168
+              ]
+            },
+            "read_latency": {
+              "operations": 163569,
+              "sum_microseconds": 105505880.0,
+              "p95_bucket_ms": [
+                0.0,
+                0.64
+              ]
+            }
+          },
+          "commitlog_flushes": 100930,
+          "commitlog_flush_limit_exceeded": 0,
+          "reactor_stalls": 103
+        },
+        {
+          "member": "scylla2",
+          "from_utc": "2026-12-31T21:21:53.942820+00:00",
+          "to_utc": "2026-12-31T21:23:58.316325+00:00",
+          "seconds": 124.374,
+          "coordinator_latency": {
+            "cas_write_latency": {
+              "operations": 505,
+              "sum_microseconds": 5586400.0,
+              "p95_bucket_ms": [
+                20.48,
+                24.576
+              ]
+            },
+            "cas_read_latency": {
+              "operations": 7455,
+              "sum_microseconds": 78151000.0,
+              "p95_bucket_ms": [
+                16.384,
+                20.48
+              ]
+            },
+            "write_latency": {
+              "operations": 103568,
+              "sum_microseconds": 240479000.0,
+              "p95_bucket_ms": [
+                6.144,
+                7.168
+              ]
+            },
+            "read_latency": {
+              "operations": 126816,
+              "sum_microseconds": 81727800.0,
+              "p95_bucket_ms": [
+                0.0,
+                0.64
+              ]
+            }
+          },
+          "commitlog_flushes": 101491,
+          "commitlog_flush_limit_exceeded": 0,
+          "reactor_stalls": 84
+        },
+        {
+          "member": "scylla3",
+          "from_utc": "2026-12-31T21:21:54.996520+00:00",
+          "to_utc": "2026-12-31T21:23:59.316058+00:00",
+          "seconds": 124.32,
+          "coordinator_latency": {
+            "cas_write_latency": {
+              "operations": 332,
+              "sum_microseconds": 3064830.0,
+              "p95_bucket_ms": [
+                16.384,
+                20.48
+              ]
+            },
+            "cas_read_latency": {
+              "operations": 3087,
+              "sum_microseconds": 43031100.0,
+              "p95_bucket_ms": [
+                32.768,
+                40.96
+              ]
+            },
+            "write_latency": {
+              "operations": 99136,
+              "sum_microseconds": 227720000.0,
+              "p95_bucket_ms": [
+                6.144,
+                7.168
+              ]
+            },
+            "read_latency": {
+              "operations": 97629,
+              "sum_microseconds": 62792100.0,
+              "p95_bucket_ms": [
+                0.0,
+                0.64
+              ]
+            }
+          },
+          "commitlog_flushes": 101078,
+          "commitlog_flush_limit_exceeded": 3,
+          "reactor_stalls": 96
+        }
+      ]
+    }
+  ],
+  "execution_window_utc": {
+    "packed.measure.child_started": "2026-12-31T21:20:38.652635+00:00",
+    "packed.measure.child_finished": "2026-12-31T21:20:43.435468+00:00",
+    "packed.settle.child_started": "2026-12-31T21:20:43.441698+00:00",
+    "packed.settle.child_finished": "2026-12-31T21:24:59.925050+00:00"
+  },
+  "source_commit": "27e823367eddf136e84b9c7d76913d2f825e55bf",
+  "packed_capacity_sha256": "cdc220bd544a35fa56e870e03f11365cc9c58e25d0667364bf60b28508e96152",
+  "scope_note": "First scrape window overlaps the HTTP measurement and Runner settlement. The second overlaps only Runner settlement. The counters cover each entire fixture node and cannot be attributed to individual HTTP requests.",
+  "runtime_cpu_placement": {
+    "scylla1": "4-7",
+    "scylla2": "8-11",
+    "scylla3": "12-15",
+    "runtime": "16-31"
+  },
+  "distinct_physical_cores_by_role": {
+    "scylla1": 2,
+    "scylla2": 2,
+    "scylla3": 2,
+    "runtime": 8
+  },
+  "cpu_siblings_sha256": "2e03b7f218041b4a6701ec24903747cd6a18a2e4ac20716ec992a89b4ae3cced",
+  "phase_progress_sha256": "abbad60b6674cb02120efd74f2747a806b5320d73cc22b654d1905f34126fe6e",
+  "evidence_archive": "mantis-27e82336-scylladb-coordinator-diagnostic-evidence.zip",
+  "evidence_archive_sha256": "ff140be1993d57e8326efd2d1c376ede5d9ad28703d4c0089b15423bea5ee4c5"
+}

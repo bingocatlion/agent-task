@@ -377,6 +377,8 @@ ScyllaDB 报表目录本进程降争用候选在并发 20 时完成 80 次独立
 
 整仓 ScyllaDB 按 keyspace 副本数分别执行测试。原有单副本用例使用原夹具，三个 RF3 用例在对应作业内单独使用三成员夹具。根据首次整仓 CI 的五个真实测试计划复算，221 项用例各分配一次，覆盖率门槛仍是 84.8%。两组修订后的真实作业仍在复验。 [221 项分配核对](mantis-scylladb-platform-replica-inventory.json)
 
+三成员 Linux 集群上的三副本对照中，仅降争用与合并报表目录读取的两组候选各完成 80 项并发命令写入，并通过项目、需求和 Run 报表目录回归。观测到的命令 p95 分别为 68.548 ms 和 64.521 ms，报表索引 p95 分别为 23.622 ms 和 15.272 ms。合并读取的候选进入 Windows 制品构建。该结果覆盖命令写入阶段，正式 Windows 服务端容量仍待验收。 [三副本对照回执](mantis-scylladb-report-snapshot-rf3-52927924132.json) [Linux CI](https://github.com/bingocatlion/agent-task/actions/runs/52927924132)
+
 Windows 使用相同的 `8cca56db` 二进制、内网隔离和独占核配置运行 Linux AIO 对照。三成员保留认证 TLS、RF3 和多数派写入。使用现有内核配额，预算为 18,456 个 IOCB。每库分片的网络 IOCB 上限为 512。
 
 20 项、并发 20 的新派发服务端 p95/p99 为 314.767/315.184 ms。前一轮同样负载的 epoll 为 279.088/287.041 ms。本次没有采用 Linux AIO 作为验收配置。20 项均由真实 Runner 结算，凭证已撤销，4 个容器、4 个卷和 1 个网络已核对清理。 [Windows 对照回执](mantis-8cca56db-windows-scylladb-linux-aio-diagnostic.json)

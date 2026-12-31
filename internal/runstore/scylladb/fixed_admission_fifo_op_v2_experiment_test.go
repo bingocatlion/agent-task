@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gocql/gocql"
@@ -47,6 +48,11 @@ func (q fifoOpV2Queue) planAppend(ctx context.Context, runner string, current fi
 	width := int64(len(entries))
 	if width < 1 || width > fifoOpV2Width || fixedEnqueueHeadAtLimit(current, width) {
 		return nil, nil, errFixedAdmissionInvalid
+	}
+	if q.fenced {
+		if err := q.checkLegacyTicketAliases(ctx, runner, entries); err != nil {
+			return nil, nil, err
+		}
 	}
 	first := current.sequence + 1
 	next := current
@@ -90,6 +96,27 @@ func (q fifoOpV2Queue) planAppend(ctx context.Context, runner string, current fi
 	return batch, tickets, nil
 }
 
+// Activation fences old appends after a zero-load drain. Existing V1 ticket
+// rows stay readable and must prevent an alias with a different initial
+// operation. This is one same-partition read for the entire eight-row batch.
+func (q fifoOpV2Queue) checkLegacyTicketAliases(ctx context.Context, runner string, entries []fixedAdmissionEnqueueEntry) error {
+	args := []any{runner, fixedAdmissionTicketKind}
+	for _, entry := range entries {
+		args = append(args, entry.runID)
+	}
+	stmt := "SELECT run_id FROM " + q.table + " WHERE runner_id=? AND kind=? AND sequence=0 AND run_id IN (?" +
+		strings.Repeat(",?", len(entries)-1) + ") LIMIT 1"
+	var oldRun string
+	err := q.query(ctx, stmt, args...).Consistency(gocql.LocalQuorum).Scan(&oldRun)
+	if errors.Is(err, gocql.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return ErrFixedAdmissionConflict
+}
+
 func (q fifoOpV2Queue) readCurrent(ctx context.Context, runner, runID string) (FixedAdmissionTicket, int64, error) {
 	initialOp := fifoOpV2InitialOperation(runID)
 	stmt := "SELECT version,receipt,ticket_version,current_ticket,page_first_seq FROM " + q.table +
@@ -98,6 +125,9 @@ func (q fifoOpV2Queue) readCurrent(ctx context.Context, runner, runID string) (F
 	var rawFirst, rawCurrent []byte
 	err := q.query(ctx, stmt, runner, fixedAdmissionOperationKind, initialOp.String()).Consistency(gocql.LocalSerial).
 		Scan(&firstVersion, &rawFirst, &version, &rawCurrent, &page)
+	if q.fenced && errors.Is(err, gocql.ErrNotFound) {
+		return q.readLegacyCurrent(ctx, runner, runID)
+	}
 	if err != nil {
 		return FixedAdmissionTicket{}, 0, err
 	}
@@ -109,6 +139,16 @@ func (q fifoOpV2Queue) readCurrent(ctx context.Context, runner, runID string) (F
 	if err != nil {
 		return FixedAdmissionTicket{}, 0, err
 	}
+	if q.fenced && version == 0 && page == 0 && len(rawCurrent) == 0 {
+		legacy, _, err := q.readLegacyCurrent(ctx, runner, runID)
+		if err != nil {
+			return FixedAdmissionTicket{}, 0, err
+		}
+		if legacy.Sequence != initial.Sequence || legacy.Epoch != initial.Epoch {
+			return FixedAdmissionTicket{}, 0, errFixedAdmissionCorrupt
+		}
+		return legacy, 0, nil
+	}
 	current, err := decodeFixedAdmissionTicket(rawCurrent, runner, runID, version)
 	if err != nil {
 		return FixedAdmissionTicket{}, 0, err
@@ -118,6 +158,20 @@ func (q fifoOpV2Queue) readCurrent(ctx context.Context, runner, runID string) (F
 		return FixedAdmissionTicket{}, 0, errFixedAdmissionCorrupt
 	}
 	return current, page, nil
+}
+
+func (q fifoOpV2Queue) readLegacyCurrent(ctx context.Context, runner, runID string) (FixedAdmissionTicket, int64, error) {
+	ticket, found, err := q.FixedAdmissionQueue.ReadTicket(ctx, runner, runID)
+	if err != nil {
+		return FixedAdmissionTicket{}, 0, err
+	}
+	if !found {
+		return FixedAdmissionTicket{}, 0, gocql.ErrNotFound
+	}
+	if ticket.State != FixedAdmissionRejected && ticket.State != FixedAdmissionReleased {
+		return FixedAdmissionTicket{}, 0, errFixedAdmissionCorrupt
+	}
+	return ticket, 0, nil
 }
 
 func (q fifoOpV2Queue) readPage(ctx context.Context, runner string, first int64) (fifoOpV2Page, error) {
@@ -151,7 +205,9 @@ func (q fifoOpV2Queue) planTransition(ctx context.Context, ticket FixedAdmission
 	op gocql.UUID,
 ) (*gocql.Batch, FixedAdmissionTicket, error) {
 	runner := ticket.RunnerID
-	if !verifyRunTicket(ticket, FixedAdmissionQueued) || to != FixedAdmissionHeld && to != FixedAdmissionRejected {
+	queued := verifyRunTicket(ticket, FixedAdmissionQueued) && (to == FixedAdmissionHeld || to == FixedAdmissionRejected)
+	release := verifyRunTicket(ticket, FixedAdmissionHeld) && to == FixedAdmissionReleased
+	if (!queued && !release) || op == (gocql.UUID{}) || op == ticket.OperationID {
 		return nil, FixedAdmissionTicket{}, ErrFixedAdmissionConflict
 	}
 	head, err := q.readHead(ctx, runner)
@@ -159,48 +215,31 @@ func (q fifoOpV2Queue) planTransition(ctx context.Context, ticket FixedAdmission
 		return nil, FixedAdmissionTicket{}, err
 	}
 	current, first, err := q.readCurrent(ctx, runner, ticket.RunID)
-	if err != nil || current != ticket || head.queued == 0 {
+	if err != nil || current != ticket || first <= 0 {
 		return nil, FixedAdmissionTicket{}, errors.Join(ErrFixedAdmissionConflict, err)
-	}
-	page, err := q.readPage(ctx, runner, first)
-	if err != nil {
-		return nil, FixedAdmissionTicket{}, err
-	}
-	locator := fifoOpV2Locator{Sequence: ticket.Sequence, RunID: ticket.RunID}
-	index := slices.Index(page.Entries, locator)
-	if index < 0 {
-		return nil, FixedAdmissionTicket{}, errFixedAdmissionCorrupt
-	}
-	if to == FixedAdmissionHeld {
-		oldest, err := q.readPage(ctx, runner, 0)
-		if err != nil {
-			return nil, FixedAdmissionTicket{}, err
-		}
-		if oldest.Entries[0] != locator {
-			return nil, FixedAdmissionTicket{}, ErrFixedAdmissionNotHead
-		}
 	}
 	next := head
 	next.version++
-	next.queued--
-	if to == FixedAdmissionHeld {
-		next.occupied++
-	}
 	batch := q.admissionBatch(ctx)
-	if err := q.writeAdmissionHead(batch, runner, head, next); err != nil {
-		return nil, FixedAdmissionTicket{}, err
-	}
-	page.Entries = slices.Delete(page.Entries, index, index+1)
-	if len(page.Entries) == 0 {
-		batch.Query("DELETE FROM "+q.table+" WHERE runner_id=? AND kind=? AND sequence=? AND run_id='' IF version=?",
-			runner, fifoOpV2PageKind, page.First, page.Version)
-	} else {
-		payload, err := json.Marshal(page.Entries)
-		if err != nil {
+	if queued {
+		if head.queued <= 0 {
+			return nil, FixedAdmissionTicket{}, errFixedAdmissionCorrupt
+		}
+		if err := q.unlinkFencedPage(ctx, batch, ticket, first, next.version, to == FixedAdmissionHeld); err != nil {
 			return nil, FixedAdmissionTicket{}, err
 		}
-		batch.Query("UPDATE "+q.table+" SET version=?,receipt=? WHERE runner_id=? AND kind=? AND sequence=? AND run_id='' IF version=?",
-			next.version, payload, runner, fifoOpV2PageKind, page.First, page.Version)
+		next.queued--
+		if to == FixedAdmissionHeld {
+			next.occupied++
+		}
+	} else {
+		if head.occupied <= 0 {
+			return nil, FixedAdmissionTicket{}, errFixedAdmissionCorrupt
+		}
+		next.occupied--
+	}
+	if err := q.writeAdmissionHead(batch, runner, head, next); err != nil {
+		return nil, FixedAdmissionTicket{}, err
 	}
 	updated := ticket
 	updated.Version, updated.State, updated.OperationID = ticket.Version+1, to, op
@@ -220,7 +259,48 @@ func (q fifoOpV2Queue) planTransition(ctx context.Context, ticket FixedAdmission
 	if to == FixedAdmissionHeld {
 		batch.Query(insert, runner, fixedAdmissionHeldKind, updated.Sequence, updated.RunID, updated.Version, payload)
 	}
+	if release {
+		batch.Query("DELETE FROM "+q.table+" WHERE runner_id=? AND kind=? AND sequence=? AND run_id=? IF version=?",
+			runner, fixedAdmissionHeldKind, ticket.Sequence, ticket.RunID, ticket.Version)
+	}
 	return batch, updated, nil
+}
+
+func (q fifoOpV2Queue) unlinkFencedPage(ctx context.Context, batch *gocql.Batch, ticket FixedAdmissionTicket,
+	first, nextVersion int64, reserve bool,
+) error {
+	runner := ticket.RunnerID
+	page, err := q.readPage(ctx, runner, first)
+	if err != nil {
+		return err
+	}
+	locator := fifoOpV2Locator{Sequence: ticket.Sequence, RunID: ticket.RunID}
+	index := slices.Index(page.Entries, locator)
+	if index < 0 {
+		return errFixedAdmissionCorrupt
+	}
+	if reserve {
+		oldest, err := q.readPage(ctx, runner, 0)
+		if err != nil {
+			return err
+		}
+		if oldest.Entries[0] != locator {
+			return ErrFixedAdmissionNotHead
+		}
+	}
+	page.Entries = slices.Delete(page.Entries, index, index+1)
+	if len(page.Entries) == 0 {
+		batch.Query("DELETE FROM "+q.table+" WHERE runner_id=? AND kind=? AND sequence=? AND run_id='' IF version=?",
+			runner, fifoOpV2PageKind, page.First, page.Version)
+		return nil
+	}
+	payload, err := json.Marshal(page.Entries)
+	if err != nil {
+		return err
+	}
+	batch.Query("UPDATE "+q.table+" SET version=?,receipt=? WHERE runner_id=? AND kind=? AND sequence=? AND run_id='' IF version=?",
+		nextVersion, payload, runner, fifoOpV2PageKind, page.First, page.Version)
+	return nil
 }
 
 func (q fifoOpV2Queue) execute(t *testing.T, batch *gocql.Batch, wantApplied bool) {

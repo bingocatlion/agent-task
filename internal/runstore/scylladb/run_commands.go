@@ -658,7 +658,7 @@ func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch
 				return runCommand{}, false, err
 			}
 		}
-		reference, err = r.reserveWorkflowRunReference(ctx, prepared, next.version)
+		reference, err = r.reserveWorkflowRunReference(ctx, prepared)
 		mark("command_workflow_reserve")
 		if err != nil {
 			return runCommand{}, false, err

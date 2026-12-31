@@ -403,8 +403,12 @@ func testWorkflowDeletionCoordinator(t *testing.T, ctx context.Context, session,
 					AutoSelectSandbox: true, Nodes: proposal.WorkflowSnapshot.Nodes})
 				proposal.WorkflowID, proposal.WorkflowSnapshot = wf.ID, wf
 				dispatch := runstore.Dispatch{ProjectID: project.ID, DispatchKey: name, Fingerprint: strings.Repeat("a", 64)}
-				ref, err := runs.reserveWorkflowRunReference(ctx, runCommand{run: proposal, version: 1,
+				prepared, err := runs.prepareWorkflowRunReference(ctx, runCommand{run: proposal, version: 1,
 					projectID: dispatch.ProjectID, key: dispatch.DispatchKey, fingerprint: dispatch.Fingerprint})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ref, err := runs.reserveWorkflowRunReference(ctx, prepared)
 				if err != nil || ref == nil || ref.receipt.settled {
 					t.Fatalf("could not prepare the original unresolved Run reference: %+v %v", ref, err)
 				}

@@ -57,6 +57,7 @@ type preparedWorkflowRunReference struct {
 	partition workflowReferencePartition
 	epoch     int64
 	command   workflowReferenceCommand
+	version   int64
 }
 
 func (r *RunsRepo) prepareWorkflowRunReference(ctx context.Context, next runCommand) (*preparedWorkflowRunReference, error) {
@@ -69,10 +70,10 @@ func (r *RunsRepo) prepareWorkflowRunReference(ctx context.Context, next runComm
 		return nil, err
 	}
 	_, part.shard = command.address()
-	return &preparedWorkflowRunReference{partition: part, epoch: epoch, command: command}, nil
+	return &preparedWorkflowRunReference{partition: part, epoch: epoch, command: command, version: next.version}, nil
 }
 
-func (r *RunsRepo) reserveWorkflowRunReference(ctx context.Context, prepared *preparedWorkflowRunReference, version int64) (*runWorkflowReference, error) {
+func (r *RunsRepo) reserveWorkflowRunReference(ctx context.Context, prepared *preparedWorkflowRunReference) (*runWorkflowReference, error) {
 	if prepared == nil {
 		return nil, nil
 	}
@@ -82,7 +83,7 @@ func (r *RunsRepo) reserveWorkflowRunReference(ctx context.Context, prepared *pr
 	if err != nil {
 		return nil, err
 	}
-	return &runWorkflowReference{partition: prepared.partition, receipt: receipt, version: version}, nil
+	return &runWorkflowReference{partition: prepared.partition, receipt: receipt, version: prepared.version}, nil
 }
 
 func (r *WorkflowsRepo) workflowReferenceTarget(ctx context.Context, id, project string,

@@ -442,3 +442,5 @@ Windows ScyllaDB 的 `7aefdd1b` 对照核对了 v25、v43 各 100 项、并发 2
 候选 `f3632889` 的正式 Platform 复跑已收齐 105/105 项，通过发布作业和 Go 覆盖率作业。相同提交的原始覆盖率合并文件独立复算为 147,260 / 173,581，即 84.8365%。 [正式 Platform](https://github.com/bingocatlion/agent-task/actions/runs/52951686190) [覆盖率回执](mantis-f3632889-platform-coverage-52951686190-receipt.json)
 
 Windows MongoDB 同一 `f3632889` 制品已完成正式 A/B/B/A 四轮。两组候选新派发 p95 为 103.838 和 95.926 ms，重放 p95 为 30.431 和 27.101 ms。首个候选轮达到或超过 100 ms 的 18 项来自同一个 68.197 ms 事务，该批记录了 11.252 ms 的 Runner 写围栏冲突重试。记录定位到冲突发生阶段，竞争写入的具体调用仍待核对。400 项正式任务、24 项预热和恢复探针均已验证，单成员下线、失去多数派拒写和恢复均通过。原 Runner 正常退出并撤权，已核对清理本轮 4 个容器、4 个卷和 1 个网络。两组候选需要同时低于 100 ms，容量验收仍开放。 [MongoDB 正式四轮与恢复](mantis-f3632889-windows-mongodb-rf3-preverification.json)
+
+已按原始 SHA-256 核对并移除 Windows 两轮 MongoDB 验收留下的 4 个候选制品及测试夹具暂存归档，共 116,339,696 字节。正式回执与原始样本仍可按已登记的摘要核验。

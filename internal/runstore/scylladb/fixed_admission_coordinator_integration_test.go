@@ -27,6 +27,7 @@ const (
 type coordinatorFixture struct {
 	ctx          context.Context
 	first, peer  *FixedAdmissionCoordinator
+	keyspace     string
 	project      domain.Project
 	owner, actor int64
 	hash         string
@@ -81,7 +82,7 @@ func testFixedAdmissionCoordinatorWithReplication(t *testing.T, replication int)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return coordinatorFixture{ctx: ctx, first: a, peer: b, project: project, owner: owner, actor: actor, hash: hash}
+	return coordinatorFixture{ctx: ctx, first: a, peer: b, keyspace: keyspace, project: project, owner: owner, actor: actor, hash: hash}
 }
 
 func coordinatorRun(key string, actor int64) (domain.Run, runstore.Dispatch) {

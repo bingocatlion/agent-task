@@ -5,17 +5,24 @@ package scylladb
 import (
 	"context"
 	"strings"
+	"time"
 
 	"agentflow/internal/domain"
+
+	"github.com/gocql/gocql"
 )
 
 // AttachFixedRunTicket records the exact persisted queue offer for the marked
 // run. Merely possessing a queue ticket does not authorize a worker claim.
 func (r *RunsRepo) AttachFixedRunTicket(ctx context.Context, ticket FixedAdmissionTicket) (domain.Run, error) {
-	if !verifyRunTicket(ticket, FixedAdmissionQueued) || ticket.Version != 1 {
+	return r.attachFixedRunTicket(ctx, ticket, nil)
+}
+
+func (r *RunsRepo) attachFixedRunTicket(ctx context.Context, ticket FixedAdmissionTicket, acknowledgedInsert *runCommand) (domain.Run, error) {
+	if !r.fixedAdmission || !verifyRunTicket(ticket, FixedAdmissionQueued) || ticket.Version != 1 {
 		return domain.Run{}, ErrFixedRunAdmissionConflict
 	}
-	return r.changeFixedRun(ctx, ticket, func(command runCommand, evidence fixedRunAdmissionEvidence) (runMutation, error) {
+	plan := fixedRunTicketPlan(ticket, func(command runCommand, evidence fixedRunAdmissionEvidence) (runMutation, error) {
 		if evidence.Queued != nil {
 			if *evidence.Queued == ticket {
 				return runMutation{run: command.run, unchanged: true}, nil
@@ -28,6 +35,31 @@ func (r *RunsRepo) AttachFixedRunTicket(ctx context.Context, ticket FixedAdmissi
 		evidence.Queued = &ticket
 		return fixedRunAdmissionEvent(command, evidence, ticket, "run.queue_ticket", "执行机器队列已接收派发票据"), nil
 	})
+	var firstRead func(context.Context) (runCommand, bool)
+	if command := acknowledgedInsert; command != nil && command.version == 1 && command.state == commandActive && command.operation != (gocql.UUID{}) &&
+		command.run.ID == ticket.RunID && command.fixedAdmission != nil && command.fixedAdmission.RunnerID == ticket.RunnerID &&
+		command.fixedAdmission.Auto == nil && command.fixedAdmission.Queued == nil && ticket.Epoch == 1 &&
+		ticket.OperationID == admissionOperation(ticket.RunID, 0, "enqueue") {
+		firstRead = func(ctx context.Context) (runCommand, bool) {
+			return r.readAcknowledgedAttachClock(ctx, *command)
+		}
+	}
+	return r.mutateRunContextWithFirstRead(ctx, ticket.RunID, false, plan, firstRead)
+}
+
+func (r *RunsRepo) readAcknowledgedAttachClock(ctx context.Context, command runCommand) (runCommand, bool) {
+	var state string
+	var version, millis int64
+	var operation gocql.UUID
+	query := "SELECT command_state,command_version,operation_id,toUnixTimestamp(now()) FROM " + r.table + " WHERE command_id = ?"
+	err := r.query(ctx, query, command.address).Consistency(gocql.LocalQuorum).Scan(&state, &version, &operation, &millis)
+	if err != nil || millis <= 0 || state != command.state || version != command.version || operation != command.operation {
+		return runCommand{}, false
+	}
+	// Q1 has already returned. This read supplies the database clock but
+	// cannot authorize a mutation. The LWT must match the original INSERT.
+	command.serverNow = time.UnixMilli(millis).UTC()
+	return command, true
 }
 
 // ConfirmFixedRunHeld records the exact held successor without retargeting the
@@ -154,14 +186,18 @@ func (r *RunsRepo) changeFixedRun(ctx context.Context, ticket FixedAdmissionTick
 	if !r.fixedAdmission {
 		return domain.Run{}, ErrFixedRunAdmissionConflict
 	}
-	return r.mutateRunContext(ctx, ticket.RunID, false, func(command runCommand) (runMutation, error) {
+	return r.mutateRunContext(ctx, ticket.RunID, false, fixedRunTicketPlan(ticket, change))
+}
+
+func fixedRunTicketPlan(ticket FixedAdmissionTicket, change func(runCommand, fixedRunAdmissionEvidence) (runMutation, error)) func(runCommand) (runMutation, error) {
+	return func(command runCommand) (runMutation, error) {
 		if command.fixedAdmission == nil || command.fixedAdmission.RunnerID != ticket.RunnerID ||
 			command.run.ExecutionContext.ExecutionRunnerID != ticket.RunnerID ||
 			command.fixedAdmission.Auto != nil && (command.fixedAdmission.Auto.Retiring || command.fixedAdmission.Auto.Epoch != ticket.Epoch) {
 			return runMutation{}, ErrFixedRunAdmissionConflict
 		}
 		return change(command, *command.fixedAdmission)
-	})
+	}
 }
 
 func fixedRunMatchesHeld(evidence fixedRunAdmissionEvidence, ticket FixedAdmissionTicket) bool {

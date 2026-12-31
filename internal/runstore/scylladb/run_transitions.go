@@ -27,12 +27,13 @@ const (
 )
 
 type runMutation struct {
-	run            domain.Run
-	state          string
-	condition      leaseCondition
-	unchanged      bool
-	fixedAdmission *fixedRunAdmissionEvidence
-	workerClaim    *workerClaimEvidence
+	run               domain.Run
+	state             string
+	condition         leaseCondition
+	expectedOperation gocql.UUID
+	unchanged         bool
+	fixedAdmission    *fixedRunAdmissionEvidence
+	workerClaim       *workerClaimEvidence
 }
 
 func validRunStatus(status string) bool {
@@ -175,12 +176,33 @@ func (r *RunsRepo) mutateRun(runID string, leaseOnly bool, plan func(runCommand)
 }
 
 func (r *RunsRepo) mutateRunContext(ctx context.Context, runID string, leaseOnly bool, plan func(runCommand) (runMutation, error)) (domain.Run, error) {
+	return r.mutateRunContextWithFirstRead(ctx, runID, leaseOnly, plan, nil)
+}
+
+func (r *RunsRepo) mutateRunContextWithFirstRead(ctx context.Context, runID string, leaseOnly bool, plan func(runCommand) (runMutation, error),
+	firstRead func(context.Context) (runCommand, bool),
+) (domain.Run, error) {
 	address, err := commandAddress(runID)
 	if err != nil {
 		return domain.Run{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
+	if firstRead != nil && !leaseOnly {
+		if current, ok := firstRead(ctx); ok && current.address == address && current.mySQLOrigin == nil &&
+			current.state == commandActive && current.operation != (gocql.UUID{}) {
+			mutation, err := plan(current)
+			if err == nil && !mutation.unchanged {
+				mutation.expectedOperation = current.operation
+				run, final, err := r.tryRunMutation(ctx, current, leaseOnly, mutation)
+				if final {
+					return run, err
+				}
+			}
+		}
+		// A failed observation, local plan or definitively rejected CAS
+		// uses the original serial lookup and retry budget.
+	}
 	for range 4 {
 		current, err := r.readCommandView(ctx, address, !leaseOnly)
 		if err != nil {
@@ -196,59 +218,68 @@ func (r *RunsRepo) mutateRunContext(ctx context.Context, runID string, leaseOnly
 		if err != nil || mutation.unchanged {
 			return mutation.run, err
 		}
-		if current.version == math.MaxInt64 {
-			return domain.Run{}, errors.New("ScyllaDB run command version exhausted")
-		}
-		var payload, header, admission []byte
-		if !leaseOnly {
-			payload, err = encodeRunGraph(mutation.run)
-			if err != nil {
-				return domain.Run{}, err
-			}
-			if r.runIndexEnabled() {
-				header, err = encodeRunHeader(mutation.run)
-				if err != nil {
-					return domain.Run{}, err
-				}
-			}
-		}
-		if mutation.fixedAdmission != nil {
-			if leaseOnly || !r.fixedAdmission {
-				return domain.Run{}, ErrFixedRunAdmissionConflict
-			}
-			admission, err = encodeFixedRunAdmission(mutation.fixedAdmission)
-			if err != nil {
-				return domain.Run{}, err
-			}
-		}
-		if mutation.workerClaim != nil {
-			if leaseOnly || !r.workerClaims {
-				return domain.Run{}, ErrFixedWorkerClaimConflict
-			}
-		}
-		operation, err := gocql.RandomUUID()
-		if err != nil {
-			return domain.Run{}, err
-		}
-		next := current
-		next.run, next.version, next.operation = mutation.run, current.version+1, operation
-		if mutation.state != "" {
-			next.state = mutation.state
-		}
-		applied, err := r.applyRunMutation(ctx, next, current.version, payload, header, admission, leaseOnly, mutation)
-		if err != nil {
-			if recovered := r.confirmOperation(ctx, next, err); recovered != nil {
-				return domain.Run{}, recovered
-			}
-			applied = true
-		}
-		if applied {
-			return next.run, nil
+		run, final, err := r.tryRunMutation(ctx, current, leaseOnly, mutation)
+		if final || err != nil {
+			return run, err
 		}
 		// This attempt certainly did not apply. Read again and only proceed
 		// if the original revision/control/lease expectations still hold.
 	}
 	return domain.Run{}, runstore.ErrRunDecisionStale
+}
+
+// A final result is either a committed mutation or an unknown CAS outcome.
+// Both stop retries. Local preparation errors and CAS rejections did not write.
+func (r *RunsRepo) tryRunMutation(ctx context.Context, current runCommand, leaseOnly bool, mutation runMutation) (domain.Run, bool, error) {
+	if current.version == math.MaxInt64 {
+		return domain.Run{}, false, errors.New("ScyllaDB run command version exhausted")
+	}
+	var payload, header, admission []byte
+	var err error
+	if !leaseOnly {
+		payload, err = encodeRunGraph(mutation.run)
+		if err != nil {
+			return domain.Run{}, false, err
+		}
+		if r.runIndexEnabled() {
+			header, err = encodeRunHeader(mutation.run)
+			if err != nil {
+				return domain.Run{}, false, err
+			}
+		}
+	}
+	if mutation.fixedAdmission != nil {
+		if leaseOnly || !r.fixedAdmission {
+			return domain.Run{}, false, ErrFixedRunAdmissionConflict
+		}
+		admission, err = encodeFixedRunAdmission(mutation.fixedAdmission)
+		if err != nil {
+			return domain.Run{}, false, err
+		}
+	}
+	if mutation.workerClaim != nil && (leaseOnly || !r.workerClaims) {
+		return domain.Run{}, false, ErrFixedWorkerClaimConflict
+	}
+	operation, err := gocql.RandomUUID()
+	if err != nil {
+		return domain.Run{}, false, err
+	}
+	next := current
+	next.run, next.version, next.operation = mutation.run, current.version+1, operation
+	if mutation.state != "" {
+		next.state = mutation.state
+	}
+	applied, err := r.applyRunMutation(ctx, next, current.version, payload, header, admission, leaseOnly, mutation)
+	if err != nil {
+		if recovered := r.confirmOperation(ctx, next, err); recovered != nil {
+			return domain.Run{}, true, recovered
+		}
+		applied = true
+	}
+	if applied {
+		return next.run, true, nil
+	}
+	return domain.Run{}, false, nil
 }
 
 func (r *RunsRepo) applyRunMutation(ctx context.Context, next runCommand, version int64,
@@ -278,7 +309,12 @@ func (r *RunsRepo) applyRunMutation(ctx context.Context, next runCommand, versio
 		fields += `, worker_claim = ?, worker_claim_until_ms = ?`
 		args = append(args, payload, mutation.workerClaim.DeadlineMS)
 	}
-	return r.cas(ctx, `UPDATE `+r.table+` SET `+fields+where, append(args, next.address, version)...)
+	args = append(args, next.address, version)
+	if mutation.expectedOperation != (gocql.UUID{}) {
+		where += " AND operation_id = ? AND command_state = ?"
+		args = append(args, mutation.expectedOperation, commandActive)
+	}
+	return r.cas(ctx, `UPDATE `+r.table+` SET `+fields+where, args...)
 }
 
 func runLease(run domain.Run) runstore.Lease {

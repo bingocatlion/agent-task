@@ -39,6 +39,12 @@ type scyllaFixedRunCommands struct {
 	checkpoints *scylladb.CheckpointArchivesRepo
 }
 
+type nativeDispatchWorkflowResult struct {
+	workflow domain.WorkflowDefinition
+	found    bool
+	err      error
+}
+
 func NewScyllaFixedRunCommands(runs *scylladb.RunsRepo, artifacts *scylladb.ArtifactsRepo, coordinator *scylladb.FixedAdmissionCoordinator, tasks *scylladb.RunnerTasksRepo, checkpoints *scylladb.CheckpointArchivesRepo) (NativeFixedRunCommands, error) {
 	if runs == nil || artifacts == nil || coordinator == nil || tasks == nil {
 		return nil, errors.New("ScyllaDB native commands require run, artifact, admission and Runner task storage")
@@ -180,6 +186,21 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 		return
 	}
 	dispatch := runstore.Dispatch{ProjectID: projectID, DispatchKey: input.DispatchKey, Fingerprint: fingerprint}
+	catalog := h.workflowCatalog()
+	catalogReader, contextualCatalog := catalog.(workflowstore.ContextReader)
+	var prefetchedWorkflow <-chan nativeDispatchWorkflowResult
+	if scylla && !auto && snapshot != nil && contextualCatalog {
+		// Published workflow lookup is independent of replay. A replay
+		// result still wins and cancels the speculative read.
+		workflowCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		result := make(chan nativeDispatchWorkflowResult, 1)
+		prefetchedWorkflow = result
+		go func() {
+			workflow, found, err := catalogReader.WorkflowContext(workflowCtx, workflowID)
+			result <- nativeDispatchWorkflowResult{workflow: workflow, found: found, err: err}
+		}()
+	}
 	stageStart = timing.markTime()
 	var existing domain.Run
 	var miss *scylladb.FixedDispatchMiss
@@ -226,12 +247,19 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 		return
 	}
 	stageStart = timing.markTime()
-	catalog := h.workflowCatalog()
 	var workflow domain.WorkflowDefinition
 	var workflowErr error
-	if catalogReader, ok := catalog.(workflowstore.ContextReader); ok {
+	switch {
+	case prefetchedWorkflow != nil:
+		select {
+		case result := <-prefetchedWorkflow:
+			workflow, found, workflowErr = result.workflow, result.found, result.err
+		case <-ctx.Done():
+			workflowErr = ctx.Err()
+		}
+	case contextualCatalog:
 		workflow, found, workflowErr = catalogReader.WorkflowContext(ctx, workflowID)
-	} else {
+	default:
 		workflow, found = catalog.Workflow(workflowID)
 	}
 	timing.recordElapsed("execution_dispatch_workflow", stageStart)

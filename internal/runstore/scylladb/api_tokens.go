@@ -31,11 +31,12 @@ var (
 )
 
 type TokensRepo struct {
-	session     *gocql.Session
-	accounts    accountstore.Store
-	tokens      string
-	identifiers string
-	owners      string
+	session      *gocql.Session
+	accounts     accountstore.Store
+	tokens       string
+	identifiers  string
+	owners       string
+	initialReads closedReadCohort[string, tokenRecord]
 }
 
 func OpenTokensRepo(ctx context.Context, session *gocql.Session, keyspace string, accounts accountstore.Store) (*TokensRepo, error) {
@@ -258,7 +259,11 @@ func (r *TokensRepo) LookupActiveAPITokenByHash(ctx context.Context, hash string
 	}
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	record, err := r.tokenByHash(ctx, hash, gocql.LocalQuorum)
+	// Only share the initial immutable row. Every caller evaluates its own
+	// clock and performs its own conditional touch and serial reconciliation.
+	record, err := r.initialReads.Do(ctx, hash, func(ctx context.Context, hash string) (tokenRecord, error) {
+		return r.tokenByHash(ctx, hash, gocql.LocalQuorum)
+	})
 	if errors.Is(err, gocql.ErrNotFound) {
 		return domain.APIToken{}, false, nil
 	}

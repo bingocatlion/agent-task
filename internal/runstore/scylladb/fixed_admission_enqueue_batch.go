@@ -59,6 +59,11 @@ func (q *FixedAdmissionQueue) enqueueBatchWithConfirmedHead(ctx context.Context,
 		return results
 	}
 	proposalReady := proposal.version != 0
+	if !proposalReady {
+		// A completed cold read may authoritatively observe that no head row
+		// exists. The proposal is usable once and still needs the same CAS.
+		proposal, proposalReady = ctx.Value(fixedAdmissionColdHeadKey{}).(fixedAdmissionHead)
+	}
 	for attempts := 0; len(pending) > 0; {
 		candidates := distinctFixedAdmissionEnqueues(entries, pending)
 		width := int64(len(candidates))

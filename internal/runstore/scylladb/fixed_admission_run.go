@@ -167,6 +167,12 @@ func (r *RunsRepo) CreateFixedAdmissionRun(ctx context.Context, run domain.Run, 
 }
 
 func (r *RunsRepo) createFixedAdmissionRun(ctx context.Context, run domain.Run, dispatch runstore.Dispatch, miss *FixedDispatchMiss) (domain.Run, bool, error) {
+	return r.createFixedAdmissionRunForSubmit(ctx, run, dispatch, miss, nil)
+}
+
+func (r *RunsRepo) createFixedAdmissionRunForSubmit(ctx context.Context, run domain.Run, dispatch runstore.Dispatch, miss *FixedDispatchMiss,
+	acknowledgedInsert *runCommand,
+) (domain.Run, bool, error) {
 	if !r.fixedAdmission || !validRunnerID(run.ExecutionContext.ExecutionRunnerID) ||
 		strings.TrimSpace(dispatch.Fingerprint) != dispatch.Fingerprint || dispatch.Fingerprint == "" || len(dispatch.Fingerprint) > 191 {
 		return domain.Run{}, false, runstore.ErrRunDispatchRequired
@@ -174,8 +180,12 @@ func (r *RunsRepo) createFixedAdmissionRun(ctx context.Context, run domain.Run, 
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	proposed := &fixedRunAdmissionEvidence{RunnerID: run.ExecutionContext.ExecutionRunnerID}
-	physicalMiss := miss != nil && miss.runs == r && miss.dispatch == dispatch && r.supportsFixedDispatchMiss()
-	command, created, err := r.reserveCommandWithMiss(ctx, dispatch, &run, proposed, physicalMiss)
+	ordinary := r.supportsFixedDispatchMiss()
+	physicalMiss := miss != nil && miss.runs == r && miss.dispatch == dispatch && ordinary
+	if !ordinary {
+		acknowledgedInsert = nil
+	}
+	command, created, err := r.reserveCommandWithMiss(ctx, dispatch, &run, proposed, physicalMiss, acknowledgedInsert)
 	if err != nil {
 		return domain.Run{}, false, err
 	}

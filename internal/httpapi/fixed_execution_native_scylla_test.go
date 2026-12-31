@@ -69,10 +69,14 @@ func (p *nativeDispatchSnapshotProjects) ReadProject(ctx context.Context, id str
 
 type nativeDispatchWorkflowCatalog struct {
 	*scylladb.WorkflowsRepo
-	readFails atomic.Bool
+	readFails  atomic.Bool
+	beforeRead atomic.Pointer[func(context.Context)]
 }
 
 func (catalog *nativeDispatchWorkflowCatalog) WorkflowContext(ctx context.Context, id string) (domain.WorkflowDefinition, bool, error) {
+	if beforeRead := catalog.beforeRead.Swap(nil); beforeRead != nil {
+		(*beforeRead)(ctx)
+	}
 	if catalog.readFails.Swap(false) {
 		return domain.WorkflowDefinition{}, false, context.DeadlineExceeded
 	}
@@ -346,9 +350,25 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 			t.Fatalf("%s lookup after retry: status=%q settled=%t revision=%d", key, lookup.Status, lookup.Settled, lookup.Revision)
 		}
 		var replay domain.Run
+		var readCanceled chan struct{}
+		if tc.key == "fixed-queued" {
+			readCanceled = make(chan struct{})
+			waitForReplay := func(readCtx context.Context) {
+				<-readCtx.Done()
+				close(readCanceled)
+			}
+			dispatchWorkflows.beforeRead.Store(&waitForReplay)
+		}
 		request(http.MethodPost, dispatchPath, payload, hub, http.StatusCreated, &replay)
 		if replay.ID != queued.ID || replay.Status != "cancelled" || replay.Revision != lookup.Revision {
 			t.Fatalf("%s dispatch replay changed the cancelled run", key)
+		}
+		if readCanceled != nil {
+			select {
+			case <-readCanceled:
+			case <-time.After(2 * time.Second):
+				t.Fatal("dispatch replay did not cancel the overlapping workflow read")
+			}
 		}
 	}
 	currentProject := func() domain.Project {

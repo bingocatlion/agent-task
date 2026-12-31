@@ -94,7 +94,11 @@ func (c *FixedAdmissionCoordinator) recoverPreparedRunsInScope(ctx context.Conte
 }
 
 func (c *FixedAdmissionCoordinator) attachFixedTicket(ctx context.Context, ticket FixedAdmissionTicket) (domain.Run, error) {
-	run, err := c.runs.AttachFixedRunTicket(ctx, ticket)
+	return c.attachFixedTicketAfterSubmit(ctx, ticket, nil)
+}
+
+func (c *FixedAdmissionCoordinator) attachFixedTicketAfterSubmit(ctx context.Context, ticket FixedAdmissionTicket, acknowledgedInsert *runCommand) (domain.Run, error) {
+	run, err := c.runs.attachFixedRunTicket(ctx, ticket, acknowledgedInsert)
 	if err != nil {
 		return run, err
 	}

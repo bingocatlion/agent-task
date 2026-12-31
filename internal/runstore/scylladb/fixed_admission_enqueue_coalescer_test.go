@@ -94,6 +94,83 @@ func TestFixedAdmissionEnqueueCoalescerDiscardsHeadWhenLaneDrains(t *testing.T) 
 	})
 }
 
+func TestFixedAdmissionEnqueueCoalescerPreparesOnlyOneIdleHead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const runner = "prepared-idle-runner"
+		readCtx := make(chan context.Context, 1)
+		readDone := make(chan struct{})
+		read := func(ctx context.Context, _ string) (fixedAdmissionHead, error) {
+			readCtx <- ctx
+			<-ctx.Done()
+			close(readDone)
+			return fixedAdmissionHead{}, ctx.Err()
+		}
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		c := newFixedAdmissionEnqueueCoalescer(func(_ context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry, _ *fixedAdmissionHead) []fixedAdmissionEnqueueResult {
+			close(entered)
+			<-release
+			return enqueueTestReceipts(runnerID, entries)
+		})
+		stop := c.prepareColdHead(t.Context(), runner, read)
+		if stop == nil {
+			t.Fatal("idle lane did not prepare a head")
+		}
+		prepared := <-readCtx
+		if c.prepareColdHead(t.Context(), runner, read) != nil || prepared.Err() != nil {
+			t.Fatal("concurrent preparation started another read")
+		}
+		stop()
+		<-readDone
+		if !errors.Is(prepared.Err(), context.Canceled) {
+			t.Fatal("abandoned command did not cancel its head read")
+		}
+		entry := startEnqueueTestCall(t.Context(), c, runner, enqueueTestEntry(t, "prepared-idle"))
+		<-entered
+		if c.prepareColdHead(t.Context(), runner, read) != nil {
+			t.Fatal("active lane started a cold read")
+		}
+		close(release)
+		if result := <-entry; result.err != nil {
+			t.Fatal(result.err)
+		}
+	})
+}
+
+func TestFixedAdmissionEnqueueCoalescerAdoptsPreparedHeadOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const runner = "prepared-adopted-runner"
+		ready, release := make(chan context.Context, 1), make(chan struct{})
+		observed := make(chan bool, 1)
+		c := newFixedAdmissionEnqueueCoalescer(func(ctx context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry, _ *fixedAdmissionHead) []fixedAdmissionEnqueueResult {
+			proposal, ok := ctx.Value(fixedAdmissionColdHeadKey{}).(fixedAdmissionHead)
+			observed <- ok && proposal == (fixedAdmissionHead{})
+			return enqueueTestReceipts(runnerID, entries)
+		})
+		stop := c.prepareColdHead(t.Context(), runner, func(ctx context.Context, _ string) (fixedAdmissionHead, error) {
+			ready <- ctx
+			<-release
+			return fixedAdmissionHead{}, ctx.Err()
+		})
+		prepared := <-ready
+		entry := startEnqueueTestCall(t.Context(), c, runner, enqueueTestEntry(t, "prepared-adopted"))
+		synctest.Wait()
+		stop()
+		if prepared.Err() != nil {
+			t.Fatal("original owner canceled the read after a durable lane adopted it")
+		}
+		close(release)
+		if got := <-entry; got.err != nil || !<-observed {
+			t.Fatalf("adopting lane did not get the proven absence: %+v", got)
+		}
+		synctest.Wait()
+		later := startEnqueueTestCall(t.Context(), c, runner, enqueueTestEntry(t, "prepared-adopted-later"))
+		if got := <-later; got.err != nil || <-observed {
+			t.Fatalf("a later lane inherited the consumed proof: %+v", got)
+		}
+	})
+}
+
 func TestFixedAdmissionEnqueueCoalescerRunnersFlushIndependently(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const runnerA, runnerB = "batch-a", "batch-b"

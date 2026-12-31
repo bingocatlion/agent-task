@@ -1,0 +1,30 @@
+{
+  "source_commit": "fcb2ba01571ffdd2a59e32c3fd9d3a1f2bff4103",
+  "source_tree": "0dbb2660dcb843a73364737581f3bc5417eea381",
+  "workflow_commit": "acfeecab78f99c7238ed79766439323cabe45c97",
+  "workflow_run": 52974211371,
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52974211371",
+  "conclusion": "success",
+  "artifact": {
+    "digest": "sha256:2823f4bf9a1f6939dd2e2681d215b0c6fb17aa056f53ed5f7636f427d35885b5",
+    "id": 18334411938,
+    "size_in_bytes": 13089
+  },
+  "raw_test_event_sha256": "d44dbd5b54ab1c42a711ed799ac14ea015f25ba097922104aa6815fe486baa3e",
+  "database_image": "scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682",
+  "topology": {
+    "replication_factor": 3,
+    "members_before": 3,
+    "members_after": 3
+  },
+  "passing_regressions": [
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/closing-and-fresh-fallback-reject-revocation",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/one-consecutive-heartbeat-preserves-authority",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences/requires-both-indexes-before-the-command-is-visible/report",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences/requires-both-indexes-before-the-command-is-visible/run",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/version-gap-still-rechecks-authority"
+  ],
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "formal_capacity_evidence": false
+}

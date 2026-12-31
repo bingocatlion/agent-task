@@ -1,0 +1,81 @@
+{
+  "scope": "One packed-catalog Windows RF3 diagnostic with trace instrumentation",
+  "build": {
+    "scope": "exact_source_and_uninstrumented_linux_amd64_release_binaries",
+    "source_commit": "fcb2ba01571ffdd2a59e32c3fd9d3a1f2bff4103",
+    "source_tree": "0dbb2660dcb843a73364737581f3bc5417eea381",
+    "build_workflow_commit": "31b5cbfada10c3490c8ba8c9951c811ce00308d0",
+    "workflow_run": 52973601187,
+    "artifact": 18333775810,
+    "artifact_digest": "sha256:467abf2db4f1188bd5942d2a82bb4ea3fb1744e0c33d37ffca40451ffbff01ab",
+    "linux_amd64_archive_sha256": "36f3c65bb11573bec00c58c59b882cf4e1e40dd946bfcb207c55d730177786f2",
+    "execution_sha256": "1195abc64242762579427ad3e1f5582ad7606099363c74b5859d2f3d29db683f",
+    "runner_sha256": "681025039f6f378e89c625252a53ceb8e8606f9acf81a5e99d983bca0d24273e",
+    "build_url": "https://github.com/bingocatlion/agent-task/actions/runs/52973601187",
+    "binary_headers_and_build_metadata_verified": true,
+    "formal_capacity_evidence": false
+  },
+  "authenticated_tls": true,
+  "durable_rf3": true,
+  "formal_capacity_complete": false,
+  "packed_catalog_version": 43,
+  "same_runner_and_original_tasks_verified": true,
+  "measured_settlements": 100,
+  "warmup_settlements": 6,
+  "runner_exited_and_bearer_revoked": true,
+  "measurements": {
+    "write_gate": "failed",
+    "writes": {
+      "dispatch_create": {
+        "service_p95_ms": 302.231,
+        "service_p99_ms": 315.448,
+        "passed": false
+      },
+      "dispatch_replay": {
+        "service_p95_ms": 61.854,
+        "service_p99_ms": 66.969,
+        "passed": true
+      }
+    },
+    "original_runs_settled": 100,
+    "capacity_sha256": "f96ddfa910bc12036b4f9a1d665f580e385f348c066855a0c307c5ff4f2f91e8",
+    "settlement_sha256": "5430e1f694697b268b49a91ce01e0006623a4a28d26387f64221de2f5ef0c31f"
+  },
+  "runner_authority_retry_requests": 0,
+  "runner_authority_retry_ms_range": null,
+  "runner_authority_trace": {
+    "observed_unique_commits": 399,
+    "observed_retry_events": 0,
+    "retry_events_by_closing_write_kind": {},
+    "unique_closing_writes": 0,
+    "scope": "Packed daemon fixture logs, joined by operation; operation IDs omitted"
+  },
+  "diagnostic_wrapper_exit": 0,
+  "diagnostic_wrapper_failure": null,
+  "service_stage_p95_ms": {
+    "target": 53.659,
+    "target_closing_wait": 6.911,
+    "target_closing_cql": 22.187,
+    "command": 124.277,
+    "command_report_index": 33.72,
+    "command_run_index": 15.636,
+    "command_run_index_join": null,
+    "enqueue": 54.223,
+    "attach": 48.166,
+    "command_read": 17.89,
+    "command_workflow_target": 26.999,
+    "command_workflow_guard": 31.201,
+    "command_workflow_settle": 27.043,
+    "command_insert_cas": 28.055,
+    "enqueue_wait": 30.088
+  },
+  "removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "remaining_owned_docker_resources": 0,
+  "retired_staging_archive_bytes": 115466950,
+  "report_count_snapshot_skips": 94,
+  "diagnostic_only_service_p95_without_command_ms": 189.097
+}

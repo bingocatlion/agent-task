@@ -1,0 +1,22 @@
+{
+  "scope": "exact_source_and_uninstrumented_linux_amd64_release_binaries",
+  "source_commit": "fcb2ba01571ffdd2a59e32c3fd9d3a1f2bff4103",
+  "source_tree": "0dbb2660dcb843a73364737581f3bc5417eea381",
+  "build_workflow_commit": "31b5cbfada10c3490c8ba8c9951c811ce00308d0",
+  "workflow_run": 52973601187,
+  "artifact": 18333775810,
+  "artifact_digest": "sha256:467abf2db4f1188bd5942d2a82bb4ea3fb1744e0c33d37ffca40451ffbff01ab",
+  "linux_amd64_archive_sha256": "36f3c65bb11573bec00c58c59b882cf4e1e40dd946bfcb207c55d730177786f2",
+  "execution_sha256": "1195abc64242762579427ad3e1f5582ad7606099363c74b5859d2f3d29db683f",
+  "runner_sha256": "681025039f6f378e89c625252a53ceb8e8606f9acf81a5e99d983bca0d24273e",
+  "build_url": "https://github.com/bingocatlion/agent-task/actions/runs/52973601187",
+  "binary_headers_and_build_metadata_verified": true,
+  "formal_capacity_evidence": false,
+  "build_job": {
+    "id": 164015291970,
+    "name": "execution-capacity-build (candidate, fcb2ba01571ffdd2a59e32c3fd9d3a1f2bff4103)",
+    "conclusion": "success"
+  },
+  "workflow_conclusion": "failure",
+  "workflow_conclusion_scope": "The exact build job succeeded. The separate RF3 job referenced an incorrect harness path and was rerun against the same source commit."
+}

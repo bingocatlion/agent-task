@@ -1,0 +1,70 @@
+{
+  "scope": "One packed-catalog Windows RF3 diagnostic with trace instrumentation",
+  "build": {
+    "scope": "exact_source_and_uninstrumented_linux_amd64_release_binaries",
+    "source_commit": "084464dbbf9b725c90f4b92f7e4bf9a159871cd9",
+    "source_tree": "38946cb402dc57b20dee253ecb01181e37b5aaaf",
+    "build_workflow_commit": "937a3e9009192984d666c488732c82fd8a4e128d",
+    "workflow_run": 52962434343,
+    "artifact": 18328198403,
+    "artifact_digest": "sha256:e8f4d3aa889c7f3e43e5edaf99c137480fcce36ffbc96280b0450f47ca4f2951",
+    "linux_amd64_archive_sha256": "e38039e3a097ca8a49b42795102f3cce33e387bbecb717b771dd12ed64f61a76",
+    "execution_sha256": "153ded50221168394f147564138c069d577021e77c91659d8341b51efd0115d0",
+    "runner_sha256": "aad63324c9eb52d59f50a18e50d63ef99db00844624fb524a6bbfe2f7552b416",
+    "build_url": "https://github.com/bingocatlion/agent-task/actions/runs/52962434343",
+    "binary_headers_and_build_metadata_verified": true,
+    "formal_capacity_evidence": false
+  },
+  "authenticated_tls": true,
+  "durable_rf3": true,
+  "formal_capacity_complete": false,
+  "packed_catalog_version": 43,
+  "same_runner_and_original_tasks_verified": true,
+  "measured_settlements": 100,
+  "warmup_settlements": 6,
+  "runner_exited_and_bearer_revoked": true,
+  "measurements": {
+    "write_gate": "failed",
+    "writes": {
+      "dispatch_create": {
+        "service_p95_ms": 390.092,
+        "service_p99_ms": 397.625,
+        "passed": false
+      },
+      "dispatch_replay": {
+        "service_p95_ms": 45.092,
+        "service_p99_ms": 49.443,
+        "passed": true
+      }
+    },
+    "original_runs_settled": 100,
+    "capacity_sha256": "c1b209439743e2810806eb8e3add11c5bf9f947521848a10cd6f2a170105204b",
+    "settlement_sha256": "c3ff8e227174b8bf183cf626c76c66c497bbf06dce5fb95cbe67859fead50701"
+  },
+  "runner_authority_retry_requests": 23,
+  "runner_authority_retry_ms_range": [
+    51.494,
+    58.934
+  ],
+  "runner_authority_trace": null,
+  "diagnostic_wrapper_exit": 1,
+  "diagnostic_wrapper_failure": "Output summary referenced the removed legacy comparison",
+  "service_stage_p95_ms": {
+    "target": 83.909,
+    "target_closing_wait": 25.352,
+    "target_closing_cql": 30.779,
+    "command": 143.353,
+    "command_report_index": 39.517,
+    "command_run_index": 13.078,
+    "command_run_index_join": null,
+    "enqueue": 80.923,
+    "attach": 44.891
+  },
+  "removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "remaining_owned_docker_resources": 0,
+  "retired_staging_archive_bytes": 115465298
+}

@@ -2,7 +2,7 @@
 
 本轮以一台 Windows 主机上的 Docker Desktop Linux 引擎作为正式验收环境。MongoDB 和 ScyllaDB 各运行三个独立数据库容器，共用同一台宿主机。报告记录 Docker 主机身份、容器 ID、数据库成员身份和副本集或机架。三个容器的独立故障验证范围包括进程退出、选主和多数派失效。此前物理三机回执继续作为对应提交及环境的历史记录。
 
-**当前验收进度。** OpenSpec 4.3 仍开放。集成候选 `d22f2448` 的 Windows ScyllaDB 新派发未达到容量门槛。MongoDB 四轮派发已结束，原始样本和故障恢复仍需读回核对。两库的正式验收、整仓 105 项作业和至少 84.8% 的 Go 语句覆盖率都须绑定到同一最终制品。 [Windows 诊断](mantis-d22f2448-windows-scylladb-packed-capacity-diagnostic.json) [整仓 CI 回执](mantis-d22f2448-platform-52919436739-attempt-1.json)
+**当前验收进度。** OpenSpec 4.3 仍开放。集成候选 `d22f2448` 的 Windows ScyllaDB 新派发未达到容量门槛。MongoDB 四轮样本已读回，一轮候选超过 100 ms。宿主机重启中断了剩余故障恢复步骤。两库的正式验收、整仓 105 项作业和至少 84.8% 的 Go 语句覆盖率都须绑定到同一最终制品。 [Windows 诊断](mantis-d22f2448-windows-scylladb-packed-capacity-diagnostic.json) [整仓 CI 回执](mantis-d22f2448-platform-52919436739-attempt-1.json)
 
 ## 发布候选与试验环境
 
@@ -384,6 +384,8 @@ ScyllaDB 报表目录本进程降争用候选在并发 20 时完成 80 次独立
 整仓 ScyllaDB 的两个修订分片已通过。单副本用例分别通过 43 和 42 项，三副本用例分别通过 1 和 2 项。已核对原用例分配、三个成员的前后状态和夹具清理。 [两组分片回执](mantis-scylladb-platform-replica-recheck-52928940773.json)
 
 集成候选 `2f86d75b` 的 Linux amd64 Execution 和 Runner 发布构建已校验。ScyllaDB 和 MongoDB 的下一轮 Windows 夹具均已用这份制品准备。整仓 CI 使用同一源码。 [构建回执](mantis-2f86d75b-linux-amd64-build-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52931925150)
+
+Windows 重启后已读回 MongoDB 候选 `d22f2448` 的 400 项正式派发和 24 项预热。候选两轮新派发服务端 p95 分别为 93.426 ms 和 107.786 ms。第二轮 20 项超过门槛的请求共用一次 62.909 ms 的事务。单成员下线阶段核对了原 400 项 Run 和派发键，以及恢复探针尚未创建。随后 Windows 重启，剩余多数派拒绝、恢复和 Runner 退出未取得回执。已核对清理本轮 4 个容器、4 个卷和 1 个网络。 [原始样本复核与清理回执](mantis-d22f2448-windows-mongodb-prefault-capacity.json)
 
 Windows 使用相同的 `8cca56db` 二进制、内网隔离和独占核配置运行 Linux AIO 对照。三成员保留认证 TLS、RF3 和多数派写入。使用现有内核配额，预算为 18,456 个 IOCB。每库分片的网络 IOCB 上限为 512。
 

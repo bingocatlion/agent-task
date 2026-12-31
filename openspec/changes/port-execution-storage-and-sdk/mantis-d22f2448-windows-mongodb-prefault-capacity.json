@@ -1,0 +1,212 @@
+{
+  "scope": "authenticated Windows MongoDB capacity saved before interrupted fault recovery",
+  "source_commit": "d22f2448989c0f5463b10bf1b75f5d2c0e450ee9",
+  "original_run_settlements": 400,
+  "warmup_original_run_settlements": 24,
+  "recovery_completed": false,
+  "original_runtime_running_after_reboot": false,
+  "same_runner_across_capacity_rounds": true,
+  "candidate_rounds": [
+    {
+      "label": "round-2",
+      "variant": "B",
+      "write_gate": "passed",
+      "writes": {
+        "dispatch_create": {
+          "service_p95_ms": 93.426,
+          "passed": true,
+          "service_p99_ms": 94.335
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 24.526,
+          "passed": true,
+          "service_p99_ms": 24.733
+        }
+      },
+      "original_runs_settled": 100,
+      "capacity_sha256": "fe13a1dc1e1d29bf62ca86382ef4eed9716dfca266e7c1c1a6e72bc4e8e94acc",
+      "settlement_sha256": "a8e22e84651a6cfa02b376a247e3d4a3cd30770befbd3c9b52630e0f75846f15"
+    },
+    {
+      "label": "round-3",
+      "variant": "B",
+      "write_gate": "failed",
+      "writes": {
+        "dispatch_create": {
+          "service_p95_ms": 107.786,
+          "passed": false,
+          "service_p99_ms": 114.077
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 29.678,
+          "passed": true,
+          "service_p99_ms": 30.435
+        }
+      },
+      "original_runs_settled": 100,
+      "capacity_sha256": "77b12460f5ae254546989d0df95d5a1de32e8bed580d032f8dd74c4a61ed3122",
+      "settlement_sha256": "5446ae071f607444f14a2820892750c64b2167f3f698a812fb960e7dd67eaaaf"
+    }
+  ],
+  "samples": [
+    {
+      "round": 1,
+      "arm": "A",
+      "warmup": false,
+      "original_runs": 100,
+      "capacity_sha256": "7950136b3513c6403aaf5b7e8d16d5e8c21573319d93e631d3340fc1fcb9020a",
+      "settlement_sha256": "b3ea8f0d2ad8551644471261b59e164e794bbb04fceac3d18e4f7c8ffb33c357",
+      "write_metrics": {
+        "dispatch_create": {
+          "service_p95_ms": 361.483,
+          "passed": false,
+          "service_p99_ms": 405.99
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 40.877,
+          "passed": true,
+          "service_p99_ms": 44.497
+        }
+      }
+    },
+    {
+      "round": 1,
+      "arm": "A",
+      "warmup": true,
+      "original_runs": 6,
+      "capacity_sha256": "adef8f844bd8256450021437b986929b7cea39be456f599b89c6675865217848",
+      "settlement_sha256": "6306e093f08ab5cc4ff115fcdce2968b7c678f6cfd6fa9dd853200e83ecdf63b",
+      "write_metrics": {}
+    },
+    {
+      "round": 2,
+      "arm": "B",
+      "warmup": false,
+      "original_runs": 100,
+      "capacity_sha256": "fe13a1dc1e1d29bf62ca86382ef4eed9716dfca266e7c1c1a6e72bc4e8e94acc",
+      "settlement_sha256": "a8e22e84651a6cfa02b376a247e3d4a3cd30770befbd3c9b52630e0f75846f15",
+      "write_metrics": {
+        "dispatch_create": {
+          "service_p95_ms": 93.426,
+          "passed": true,
+          "service_p99_ms": 94.335
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 24.526,
+          "passed": true,
+          "service_p99_ms": 24.733
+        }
+      }
+    },
+    {
+      "round": 2,
+      "arm": "B",
+      "warmup": true,
+      "original_runs": 6,
+      "capacity_sha256": "411030eb0a8a0711cc705545bb9708d4736681c13f41aa78b64fa439e9d8b420",
+      "settlement_sha256": "1aa4a4b3e8ffe70bc2610a53a6334f9e22c5203d9bfe01fb010cafcd6f45e9af",
+      "write_metrics": {}
+    },
+    {
+      "round": 3,
+      "arm": "B",
+      "warmup": false,
+      "original_runs": 100,
+      "capacity_sha256": "77b12460f5ae254546989d0df95d5a1de32e8bed580d032f8dd74c4a61ed3122",
+      "settlement_sha256": "5446ae071f607444f14a2820892750c64b2167f3f698a812fb960e7dd67eaaaf",
+      "write_metrics": {
+        "dispatch_create": {
+          "service_p95_ms": 107.786,
+          "passed": false,
+          "service_p99_ms": 114.077
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 29.678,
+          "passed": true,
+          "service_p99_ms": 30.435
+        }
+      }
+    },
+    {
+      "round": 3,
+      "arm": "B",
+      "warmup": true,
+      "original_runs": 6,
+      "capacity_sha256": "b7813dbe89f61afedafe75e55e37ffa4e9baf2a8e22534501e4749baa08e69af",
+      "settlement_sha256": "0bd38c3d2f2b6050d93a0983b408bc81306e892fb5b536a239d0c4cd9dcbc796",
+      "write_metrics": {}
+    },
+    {
+      "round": 4,
+      "arm": "A",
+      "warmup": false,
+      "original_runs": 100,
+      "capacity_sha256": "3cbcf20c25fb71db110801ea6069a89e369797147c7accd14856151c0416cfac",
+      "settlement_sha256": "76c4d6aa69329e65a6e4e3d811877b03a97fe3e4ecea8624c68c8a1e6b750b14",
+      "write_metrics": {
+        "dispatch_create": {
+          "service_p95_ms": 304.362,
+          "passed": false,
+          "service_p99_ms": 317.809
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 37.509,
+          "passed": true,
+          "service_p99_ms": 42.469
+        }
+      }
+    },
+    {
+      "round": 4,
+      "arm": "A",
+      "warmup": true,
+      "original_runs": 6,
+      "capacity_sha256": "e9566ab2bd1b7310f0c5f0b041fa952c2935fd8927068ca2c6e3db163561e5b9",
+      "settlement_sha256": "1083e5a3ef939849193c1306a96ca3e5e6bfcfa7fdf1a3535b6452a40cc30788",
+      "write_metrics": {}
+    }
+  ],
+  "terminal_sha256": "4b568662ba80f4dc20079e2f95a3f6ce07e7ff8560d5f786e866fb04d6629be9",
+  "degraded_probe": {
+    "outcome": "passed",
+    "original_run_and_key_reads_verified": 400,
+    "fresh_probe_absence_verified": true,
+    "sha256": "5a989f7774322e397d0cf8f589f826fbc3511483855ae0a022019a0ea3b64c39"
+  },
+  "owned_docker_retirement": {
+    "scope": "interrupted_mongodb_fixture_after_host_reboot",
+    "owner": "rf3-d22f2448-1798700483340325000",
+    "retired_containers": 4,
+    "retired_volumes": 4,
+    "retired_networks": 1,
+    "unrelated_running_set_unchanged": true,
+    "remaining_owned_resources": 0,
+    "formal_recovery_completed": false
+  },
+  "candidate_latency_diagnostics": {
+    "2": {
+      "phase_p95_ms": {
+        "mongo_admission_wait": 10.005,
+        "mongo_transaction": 58.045,
+        "engine_prepare": 3.477,
+        "engine_finalize": 7.469,
+        "prepare": 14.976
+      },
+      "dispatches_at_or_above_100_ms": 0,
+      "overlaps_by_equal_transaction_duration_ms": {}
+    },
+    "3": {
+      "phase_p95_ms": {
+        "mongo_admission_wait": 9.969,
+        "mongo_transaction": 62.909,
+        "engine_prepare": 5.587,
+        "engine_finalize": 9.815,
+        "prepare": 23.88
+      },
+      "dispatches_at_or_above_100_ms": 20,
+      "overlaps_by_equal_transaction_duration_ms": {
+        "62.909": 20
+      }
+    }
+  }
+}

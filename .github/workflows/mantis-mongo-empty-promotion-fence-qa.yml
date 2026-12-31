@@ -1,0 +1,38 @@
+name: MongoDB empty queue sweep and fixed admission fences
+on:
+  push:
+    branches: [codex/mantis-mongo-empty-promotion-fence-qa]
+permissions:
+  contents: read
+jobs:
+  heartbeat-conflict:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_COMMIT: 57d65b29626502f113810ce89338f1e35839b44d
+      SOURCE_TREE: 2038794d35842daa08f3df4fc9f96da70c10dd1d
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Reproduce the write conflict and verify exact retry
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOVERSION)" = go1.26.12
+          evidence="$RUNNER_TEMP/mantis-mongo-empty-promotion-fence"
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" fixed-dispatch
+          grep -Fxq "$SOURCE_COMMIT" "$evidence/provenance.txt"
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.passed and (.passed_tests | index("TestMongoFixedDispatchEmptyPromotionDoesNotContendForBucket") != null)' "$evidence/test-summary.json"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongo-empty-promotion-fence
+          path: ${{ runner.temp }}/mantis-mongo-empty-promotion-fence/
+          if-no-files-found: error

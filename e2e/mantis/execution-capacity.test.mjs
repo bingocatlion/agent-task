@@ -142,6 +142,11 @@ test('reads only present native dispatch stages and keeps malformed diagnostics 
   assert.deepEqual(readNativeDispatchTiming('execution_dispatch_attach;dur=-1'), {
     stages: {}, invalid: ['execution_dispatch_attach'],
   });
+  assert.deepEqual(readNativeDispatchTiming('execution_dispatch_command_run_index_join;dur=0.124, ' +
+    'execution_dispatch_workflow_settle_join;dur=1.350'), {
+    stages: { execution_dispatch_command_run_index_join: 0.124, execution_dispatch_workflow_settle_join: 1.35 },
+    invalid: [],
+  });
 });
 
 test('reads optional Scylla enqueue wait, write and confirmation stages', () => {

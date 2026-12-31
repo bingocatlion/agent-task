@@ -120,6 +120,16 @@ func (r *WorkflowsRepo) workflowReferenceTarget(ctx context.Context, id, project
 func (f workflowReferenceFence) reserveOpenWorkflowReference(ctx context.Context, part workflowReferencePartition,
 	epoch int64, command workflowReferenceCommand,
 ) (workflowReferenceReceipt, error) {
+	if epoch == 0 {
+		// The quorum read only picks a write path. A missing hint still
+		// needs the absent-head condition, including during a freeze.
+		if _, err := f.readHead(ctx, part, gocql.LocalQuorum); errors.Is(err, gocql.ErrNotFound) {
+			receipt, err := f.reserveWithHead(ctx, part, epoch, command, true)
+			if !errors.Is(err, errWorkflowReferenceStale) {
+				return receipt, err
+			}
+		}
+	}
 	receipt, err := f.reserve(ctx, part, epoch, command)
 	if errors.Is(err, errWorkflowReferenceStale) && epoch == 0 {
 		// An untouched shard starts at epoch zero. The conditional insert

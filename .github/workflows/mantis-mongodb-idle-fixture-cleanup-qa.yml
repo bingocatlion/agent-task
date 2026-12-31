@@ -1,0 +1,123 @@
+name: Mantis MongoDB idle fixture cleanup QA
+
+on:
+  push:
+    branches: [codex/mantis-mongo-idle-fixture-cleanup-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  mongodb-http-fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 0cded37f7fc98564bd2ce2c1535d7765ca147c64
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets for database HTTP tests
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+      - name: Verify timeout reconciliation and idle transaction cleanup
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 0cded37f7fc98564bd2ce2c1535d7765ca147c64
+          test "$(git rev-parse 'HEAD^{tree}')" = 7ab138a4a688c4ccc21a6576c7ecc08325c05f13
+          evidence="$RUNNER_TEMP/mongodb-http-fixtures"
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" http
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          jq -er '.fixed_http.test_results.TestMongoHTTPFixtureCleanupWaitsForIdleTransaction|select(.=="pass")' "$evidence/test-summary.json"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongodb-http-fixture-receipt
+          path: |
+            ${{ runner.temp }}/mongodb-http-fixtures/provenance.txt
+            ${{ runner.temp }}/mongodb-http-fixtures/status.txt
+            ${{ runner.temp }}/mongodb-http-fixtures/test-summary.json
+          if-no-files-found: error
+  mongodb-native-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      SOURCE_COMMIT: 0cded37f7fc98564bd2ce2c1535d7765ca147c64
+      SOURCE_TREE: 7ab138a4a688c4ccc21a6576c7ecc08325c05f13
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            mantis/go.sum
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Prepare the native sandbox and Playwright
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          google-chrome --version
+          npm --prefix e2e ci --no-audit --no-fund
+      - name: Build packaged native Execution, Runner and Hub
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+          go build -mod=readonly -trimpath -p=2 -cover -covermode=set \
+            -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+          go build -mod=readonly -trimpath -p=2 -cover -covermode=set \
+            -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+          go -C mantis build -mod=readonly -trimpath -p=2 -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
+      - name: Verify approval, rework, Issue lifecycle and Git HTTPS through Chrome and a real Runner
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          evidence="$RUNNER_TEMP/mongodb-native-browser"
+          MANTIS_EXECUTION_BIN="$RUNNER_TEMP/mantis-execution" \
+            MANTIS_RUNNER_BIN="$RUNNER_TEMP/mantis-runner" \
+            MANTIS_HUB_BIN="$RUNNER_TEMP/mantis-hub" \
+            MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" \
+            bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" http-native-browser
+          sha256sum "$evidence/coverage.out" | cut -d' ' -f1 > "$evidence/coverage.sha256"
+          go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+          python3 -B scripts/verify-native-workflow-coverage.py mongodb "$evidence" "$SOURCE_COMMIT" "$go_version"
+      - name: Publish validated counters and sanitized fixture evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-mongodb-native-browser-coverage
+          path: |
+            ${{ runner.temp }}/mongodb-native-browser/coverage.out
+            ${{ runner.temp }}/mongodb-native-browser/coverage.sha256
+            ${{ runner.temp }}/mongodb-native-browser/fixture-resources.txt
+            ${{ runner.temp }}/mongodb-native-browser/provenance.txt
+            ${{ runner.temp }}/mongodb-native-browser/status.txt
+            ${{ runner.temp }}/mongodb-native-browser/test-summary.json
+          if-no-files-found: error
+          overwrite: true
+      - name: Preserve failed fixture diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-mongodb-native-browser-failure-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/mongodb-native-browser/fixture-resources.txt
+            ${{ runner.temp }}/mongodb-native-browser/provenance.txt
+            ${{ runner.temp }}/mongodb-native-browser/status.txt
+            ${{ runner.temp }}/mongodb-native-browser/test-summary.json
+          if-no-files-found: ignore

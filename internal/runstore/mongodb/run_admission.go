@@ -147,11 +147,14 @@ func (r *RunsRepo) advanceQueuedHead(ctx context.Context, bucket string,
 ) (queueAdvance, error) {
 	return transaction(ctx, r.db.Client(), func(ctx context.Context) (queueAdvance, error) {
 		var zero queueAdvance
-		if err := r.lockAdmissionBucket(ctx, bucket); err != nil {
-			return zero, err
-		}
 		oldest, err := r.oldestQueuedRun(ctx, bucket)
 		if err != nil || oldest.ID == "" {
+			return zero, err
+		}
+		// A sweep of an empty queue need not contend with dispatch. If
+		// this snapshot contains a head, the bucket write still serializes
+		// its decision against insertions and other promotions.
+		if err := r.lockAdmissionBucket(ctx, bucket); err != nil {
 			return zero, err
 		}
 		run, err := oldest.decodeHeader()

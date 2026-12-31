@@ -258,6 +258,10 @@ MongoDB 候选 `bffa7220` 用单条快照聚合读取固定 Runner 与项目成�
 
 同提交的固定派发分片通过 36 个测试事件，HTTP 通过 24 项。Engine 首轮缺少 Bubblewrap，恢复原生沙箱环境后 8 项全部通过。三套夹具已清理，Linux amd64 制品已核对。 [Engine 复验](https://github.com/bingocatlion/agent-task/actions/runs/52864893986) [Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/52863904438)
 
+同提交在 Windows 认证 TLS 三容器短测完成 40 项，并发 20。新建派发服务端 p95/p99 为 85.196/88.839 ms，同键重放为 26.326/27.230 ms。40 项新建派发均低于 100 ms。回读所在阶段 p95 由 19.645 降至 6.693 ms，事务 p95 为 43.740 ms。
+
+40 项均由真实 Runner 结算，退出码为 0，凭证已撤销。4 个容器、4 个卷和 1 个网络已核对清理。四轮负载及故障恢复继续核验。 [Windows 短测回执](mantis-8176caa1-windows-mongodb-committed-readback-diagnostic.json)
+
 ScyllaDB 在隔离测试提交 `87caf3b7` 中验证四票分页的 CQL 批次。换页批次最多使用十条条件语句，保留每张票和操作的独立回执。首轮托管 CI 的第三个节点因 Linux AIO 配额不足未启动。隔离测试机调整配额后，三成员试验通过，清理退出码为 0。
 
 24 张就绪票的三票对照需要 8 次提交，用时 26.401 和 26.039 ms。四票分页需要 6 次提交，用时 21.802 和 62.737 ms。四票方案在真实换页提交的确认丢失后保留精确重放。它也通过了独立会话取消非队首票并预留队首的检查。

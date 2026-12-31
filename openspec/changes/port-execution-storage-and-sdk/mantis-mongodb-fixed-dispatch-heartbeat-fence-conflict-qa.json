@@ -1,0 +1,18 @@
+{
+  "scope": "controlled_runner_heartbeat_against_admission_transaction_on_isolated_mongodb_replica",
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52905845184",
+  "source_commit": "70532ef24c883b311b3f44866613e9976e9fe741",
+  "source_tree": "68f27fe155fd634a5843c07a19e1cab7f865a89d",
+  "workflow_commit": "9ecd3192a793ddd27514a40ff8141a84c6759235",
+  "artifact_id": 18304324806,
+  "artifact_digest": "sha256:cd012017be939b28db05b531d35931c9a4e4bba375ed67a678d95b3a16be1da4",
+  "tests_sha256": "25598c0e85cb91511b18f283a4efecae90a6448f460f624853cc6a2362e7b194",
+  "heartbeat_committed_before_first_runner_fence": true,
+  "collected_write_conflict_phase": "runner",
+  "retried_group_committed_once": true,
+  "fifo_and_exact_replay_preserved": true,
+  "fixture_exit": 0,
+  "fixture_cleanup_exit": 0,
+  "identifies_origin_of_windows_retry": false,
+  "formal_capacity_evidence": false
+}

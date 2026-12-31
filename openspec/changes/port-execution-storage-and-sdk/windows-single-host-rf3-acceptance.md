@@ -293,6 +293,8 @@ MongoDB 候选 `88833865` 在 Windows 单机认证 TLS 三容器完成四轮 A/B
 
 同一 MongoDB 制品在三容器 RF3 夹具启用限范围采样后，100 项新派发的服务端 p95 为 159.860 ms，重放 p95 为 33.611 ms。服务端记录 6 项分桶写入重试和同一批 20 项 Runner 围栏重试。数据库侧只留存测试开始约 91 秒后的 466 条操作，覆盖约 14.5 秒，其中有 51 次注册表写锁和 15 次心跳状态更新。采样未捕获派发授权围栏操作或冲突码，无法识别与之竞争的写入者。本轮带采样开销，仅用于诊断。100 项由真实 Runner 结算，探针的 4 个容器、4 个卷和 1 个网络已删除。 [MongoDB 注册表争用诊断回执](mantis-0c1167d1-windows-mongodb-runner-contention-diagnostic.json)
 
+独立 MongoDB 真库回归暂停首次派发授权写，让正常 Runner 心跳先提交，再发送授权围栏。服务端在 Runner 围栏记录写冲突，整批只重试一次，按原顺序持久化，并能按两个原派发键重放。该回归证明心跳可在此时序触发争用。Windows 32 MiB 采样短测取证时 Docker Desktop 的 WSL 后端停止，仍需恢复原夹具并核对采集窗口与清理。原 Windows 冲突涉及哪条写入路径尚待确认。 [MongoDB 心跳与围栏争用回执](mantis-mongodb-fixed-dispatch-heartbeat-fence-conflict-qa.json) [独立 MongoDB CI](https://github.com/bingocatlion/agent-task/actions/runs/52905845184)
+
 ScyllaDB 在隔离测试提交 `87caf3b7` 中验证四票分页的 CQL 批次。换页批次最多使用十条条件语句，保留每张票和操作的独立回执。首轮托管 CI 的第三个节点因 Linux AIO 配额不足未启动。隔离测试机调整配额后，三成员试验通过，清理退出码为 0。
 
 24 张就绪票的三票对照需要 8 次提交，用时 26.401 和 26.039 ms。四票分页需要 6 次提交，用时 21.802 和 62.737 ms。四票方案在真实换页提交的确认丢失后保留精确重放。它也通过了独立会话取消非队首票并预留队首的检查。

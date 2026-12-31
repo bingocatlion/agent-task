@@ -32,7 +32,7 @@ func isRunFamilyChildrenRelease(release executionstorage.Migration) bool {
 }
 
 func hasRunFamilyChildrenRelease(release executionstorage.Migration) bool {
-	return isRunFamilyChildrenRelease(release) || isRunFamilyHandoffRelease(release)
+	return isRunFamilyChildrenRelease(release) || hasRunFamilyHandoffRelease(release)
 }
 
 func extendRunFamilyChildrenPlan(base []catalogMigration) ([]catalogMigration, error) {

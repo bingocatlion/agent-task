@@ -98,7 +98,7 @@ func OpenRunsRepo(ctx context.Context, session *gocql.Session, keyspace string) 
 		repo.families.children = qualifiedTable(keyspace, runFamilyChildrenTable)
 		repo.families.workflows = repo.workflowReferences
 	}
-	if isRunFamilyHandoffRelease(audit.History[audit.Version-1]) {
+	if hasRunFamilyHandoffRelease(audit.History[audit.Version-1]) {
 		repo.familyHandoff = true
 		repo.families.requireSource = true
 	}

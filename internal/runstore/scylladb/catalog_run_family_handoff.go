@@ -25,6 +25,10 @@ func isRunFamilyHandoffRelease(release executionstorage.Migration) bool {
 	return release.Filename == runFamilyHandoffFilename(release.Version)
 }
 
+func hasRunFamilyHandoffRelease(release executionstorage.Migration) bool {
+	return isRunFamilyHandoffRelease(release) || isPackedFixedAdmissionCatalogRelease(release)
+}
+
 func extendRunFamilyHandoffPlan(base []catalogMigration) ([]catalogMigration, error) {
 	if len(base) == 0 || !isRunFamilyChildrenRelease(base[len(base)-1].Migration) {
 		return nil, errors.New("unsupported ScyllaDB run family handoff catalog predecessor")

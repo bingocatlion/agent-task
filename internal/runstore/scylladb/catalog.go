@@ -145,6 +145,12 @@ func ApplyRunFamilyExecutionCatalog(ctx context.Context, session *gocql.Session,
 	return audit, nil
 }
 
+// ApplyPackedFixedAdmissionCatalog prepares the columns for the packed queue
+// while all execution writers are offline. It never activates any Runner.
+func ApplyPackedFixedAdmissionCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, packedFixedAdmissionCatalogSuffix)
+}
+
 func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize bool, extension string) (executionstorage.Audit, error) {
 	db, plan, audit, err := catalogConfiguration(ctx, session, keyspace)
 	if err != nil {
@@ -335,7 +341,7 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			plan, err = extendRunFamilyChildrenPlan(plan)
 		}
 	case runFamilyHandoffSuffix:
-		if !isRunFamilyHandoffRelease(plan[len(plan)-1].Migration) {
+		if !hasRunFamilyHandoffRelease(plan[len(plan)-1].Migration) {
 			state, inspectErr := db.inspect(ctx, plan)
 			if inspectErr != nil {
 				return state.audit, inspectErr
@@ -344,6 +350,20 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 				return state.audit, errors.New("ScyllaDB run family handoff requires a fully upgraded child lookup catalog")
 			}
 			plan, err = extendRunFamilyHandoffPlan(plan)
+		}
+	case packedFixedAdmissionCatalogSuffix:
+		if !isPackedFixedAdmissionCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB packed fixed admission requires a fully upgraded run family handoff catalog")
+			}
+			plan, err = extendPackedFixedAdmissionCatalogPlan(plan)
+			if err != nil {
+				return state.audit, err
+			}
 		}
 	}
 	if err != nil {
@@ -418,6 +438,8 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			exclusiveUpgrade = "run family child lookup"
 		} else if isRunFamilyHandoffRelease(step.Migration) {
 			exclusiveUpgrade = "run family handoff"
+		} else if isPackedFixedAdmissionCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "packed fixed admission"
 		}
 		if exclusiveUpgrade != "" {
 			if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
@@ -756,6 +778,12 @@ func catalogConfiguration(ctx context.Context, session *gocql.Session, keyspace 
 		filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
 		if err == nil && filename == runFamilyHandoffFilename(len(plan)+1) {
 			plan, err = extendRunFamilyHandoffPlan(plan)
+		}
+	}
+	if err == nil && isRunFamilyHandoffRelease(plan[len(plan)-1].Migration) {
+		filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+		if err == nil && filename == packedFixedAdmissionCatalogFilename(len(plan)+1) {
+			plan, err = extendPackedFixedAdmissionCatalogPlan(plan)
 		}
 	}
 	return db, plan, newCatalogAudit(plan), err

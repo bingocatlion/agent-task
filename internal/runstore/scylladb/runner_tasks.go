@@ -70,7 +70,7 @@ func OpenRunnerTasksRepo(ctx context.Context, session *gocql.Session, keyspace s
 		repo.nativeRuns.nativeCleanup = audit.Version >= catalogNativeCleanupVersion
 		repo.nativeRuns.nativeApprovals = audit.Version >= catalogNativeApprovalVersion
 	}
-	if isRunFamilyHandoffRelease(audit.History[audit.Version-1]) {
+	if hasRunFamilyHandoffRelease(audit.History[audit.Version-1]) {
 		runs, err := OpenRunsRepo(ctx, session, keyspace)
 		if err != nil {
 			return nil, err

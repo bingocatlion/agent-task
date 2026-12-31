@@ -1,0 +1,29 @@
+{
+  "scope": "scylladb_rf3_live_packed_fixed_and_project_auto_admission",
+  "source_commit": "2c85ab8a10210325e4348787726d5713cb30021a",
+  "source_tree": "b1e295e2f1278ec38fa105c7856e912a11769d30",
+  "workflow_commit": "1c3531edf197e48287b5dddee9a2b1fd607975a7",
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52916801092",
+  "artifact_id": 18310875237,
+  "artifact_digest": "sha256:8910135401c334374c84f33a605b881b2ea97e3fd55933cf3bf49f28f09b48bf",
+  "test_log_sha256": "65d06aae6a7492eaca6de3a64ba27be4829723f9ce8ea7919aae988354a82970",
+  "passed_tests": [
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3/eight-tickets-and-fixed-lifecycle-use-the-migrated-catalog",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3/legacy-and-packed-auto-share-the-catalog-without-sharing-ticket-keys"
+  ],
+  "checks": [
+    "migrated_catalog",
+    "eight_entry_batch",
+    "fixed_fifo_and_release",
+    "legacy_batch_preserved",
+    "auto_current_row_isolated",
+    "shared_runner_capacity"
+  ],
+  "ring_before_members": 3,
+  "ring_after_members": 3,
+  "cli_compiled": true,
+  "fixture_exit": 0,
+  "fixture_cleanup_exit": 0,
+  "formal_capacity_evidence": false
+}

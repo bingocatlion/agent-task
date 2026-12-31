@@ -1,0 +1,15 @@
+{
+  "scope": "active_windows_scylladb_v43_control_round_observation",
+  "fixture_owner": "rf3-e4b43fff-1798757612075606000",
+  "comparison_complete": false,
+  "control_source_commit": "7eb100a3ba1df7444275eb47447b1341f1e0ec4a",
+  "candidate_source_commit": "e4b43fff544cce8e84abdfb2da0053687f143d86",
+  "observed_utc": "2026-12-31T23:06:15.401688+00:00",
+  "observer_output_sha256": "4dd2d98ded9250d0699aeafce8371362a8c7d71855e1115b6ea0baa697800fbd",
+  "first_control_round": {
+    "samples": 100,
+    "dispatch_create_service_p95_ms": 330.398,
+    "dispatch_replay_service_p95_ms": 71.743,
+    "write_gate": "failed"
+  }
+}

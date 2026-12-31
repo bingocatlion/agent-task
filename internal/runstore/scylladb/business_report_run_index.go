@@ -5,12 +5,14 @@ package scylladb
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"strconv"
 
 	"agentflow/internal/apperr"
 
 	"github.com/gocql/gocql"
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/semaphore"
 )
 
 const businessReportRunBuckets = 8
@@ -19,12 +21,17 @@ var errBusinessReportRunCatalog = apperr.New(apperr.Unavailable, "项目运行�
 	With("code", "business_report_run_catalog_unavailable")
 
 type businessReportRunIndex struct {
-	session *gocql.Session
-	table   string
+	session      *gocql.Session
+	table        string
+	publishGates [256]*semaphore.Weighted
 }
 
 func newBusinessReportRunIndex(session *gocql.Session, keyspace string) *businessReportRunIndex {
-	return &businessReportRunIndex{session: session, table: qualifiedTable(keyspace, businessReportRunTable)}
+	index := &businessReportRunIndex{session: session, table: qualifiedTable(keyspace, businessReportRunTable)}
+	for stripe := range index.publishGates {
+		index.publishGates[stripe] = semaphore.NewWeighted(1)
+	}
+	return index
 }
 
 func businessReportRunBucket(address string) int {
@@ -57,5 +64,15 @@ func (r *businessReportRunIndex) prepareCandidate(ctx context.Context, project, 
 	if !validProjectID(project) {
 		return errBusinessReportRunCatalog
 	}
-	return r.bucket(project, businessReportRunBucket(address)).prepareCandidate(ctx, address)
+	bucket := businessReportRunBucket(address)
+	projectHash := sha256.Sum256([]byte(project))
+	stripe := (int(projectHash[0])*businessReportRunBuckets + bucket) % len(r.publishGates)
+	gate := r.publishGates[stripe]
+	// Serialize local publishers that compete for one project bucket's
+	// counter. Replicas and other writers still arbitrate through the LWT.
+	if err := gate.Acquire(ctx, 1); err != nil {
+		return errors.Join(errBusinessReportRunCatalog, err)
+	}
+	defer gate.Release(1)
+	return r.bucket(project, bucket).prepareCandidate(ctx, address)
 }

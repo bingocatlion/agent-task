@@ -1,0 +1,6 @@
+--- a/internal/runstore/scylladb/catalog_integration_test.go
++++ b/internal/runstore/scylladb/catalog_integration_test.go
+@@ -42,0 +43,3 @@
++	if os.Getenv("MANTIS_EXECUTION_TEST_SCYLLADB_ATTACH_RF3") == "1" {
++		replication = 3
++	}

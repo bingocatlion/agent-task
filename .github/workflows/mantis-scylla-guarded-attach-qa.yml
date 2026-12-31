@@ -2,7 +2,7 @@ name: ScyllaDB RF3 guarded command attachment
 
 on:
   push:
-    branches: [codex/mantis-scylla-guarded-attach-ec22f2af-qa]
+    branches: [codex/mantis-scylla-guarded-attach-ec22f2af-rf3-qa]
 
 permissions:
   contents: read
@@ -49,7 +49,14 @@ jobs:
           test "$(git rev-parse FETCH_HEAD)" = "$wrapper"
           harness=e2e/mantis/mantis-scylla-guarded-attach-fixture.sh
           git show "FETCH_HEAD:.github/mantis-scylla-guarded-attach-fixture.sh" > "$harness"
+          patch="$RUNNER_TEMP/scylla-rf3-catalog.patch"
+          git show "FETCH_HEAD:.github/mantis-scylla-guarded-attach-rf3-catalog.patch" > "$patch"
+          printf '%s  %s\n' '3ed6a201833985553f5a956e8980f52a45d26993bc8319bfc65e4f80895d8a29' 'internal/runstore/scylladb/catalog_integration_test.go' | sha256sum -c -
+          git apply --unidiff-zero --check "$patch"
+          git apply --unidiff-zero "$patch"
+          test "$(git diff --name-only)" = internal/runstore/scylladb/catalog_integration_test.go
           bash "$harness" "$evidence"
+          sha256sum "$patch" > "$evidence/test-only-fixture-patch.sha256"
           grep -Fx TestScyllaExecutionFixedAdmissionAcknowledgedAttach "$evidence/passed-tests.txt"
           grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
           grep -Fx "tree=$SOURCE_TREE" "$evidence/provenance.txt"

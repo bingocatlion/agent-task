@@ -313,3 +313,7 @@ Platform 的覆盖汇总已新增两项工作区恢复合同校验。最初专�
 测试提交 `fd1cf9d6` 已在真实 ScyllaDB 三成员中复现八票十语句。丢确认后的八个原回执均可独立读取，同操作键指向另一 Run 时整批拒绝。另一会话取消非队首票和占用队首成功，陈旧写入被拒绝。
 
 混用结果阻挡上线。旧写入端能读取初始回执，却会漏读新版当前票据，跳过较早的队首，并可能用另一个操作键重复加入同一 Run。启用新版前需要隔离旧写入端并验证迁移期间的读取。本轮真库夹具已清理。 [真库回执](mantis-fd1cf9d6-scylladb-rf3-fifo-v2-proof.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52870189690)
+
+Windows 使用相同的 `8cca56db` 二进制、内网隔离和独占核配置运行 Linux AIO 对照。三成员保留认证 TLS、RF3 和多数派写入。使用现有内核配额，预算为 18,456 个 IOCB。每库分片的网络 IOCB 上限为 512。
+
+20 项、并发 20 的新派发服务端 p95/p99 为 314.767/315.184 ms。前一轮同样负载的 epoll 为 279.088/287.041 ms。本次没有采用 Linux AIO 作为验收配置。20 项均由真实 Runner 结算，凭证已撤销，4 个容器、4 个卷和 1 个网络已核对清理。 [Windows 对照回执](mantis-8cca56db-windows-scylladb-linux-aio-diagnostic.json)

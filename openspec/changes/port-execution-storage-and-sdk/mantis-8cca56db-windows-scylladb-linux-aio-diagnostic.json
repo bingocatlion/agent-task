@@ -1,0 +1,338 @@
+{
+  "scope": "20_run_concurrency_20_static_cpu_capacity_diagnostic",
+  "verified_package": {
+    "artifact": 18283554242,
+    "source_commit": "8cca56dba922d373004830c1f4b5e7615631f208",
+    "source_tree": "8ed90c45d747064c167f978498c7edd9f2cb2969",
+    "zip_sha256": "0a7bb6a6e50d57756426b8f65f734347dc32e058e29ec82ffcdf81a4cfff25ed",
+    "linux_amd64_archive_sha256": "c4cef6bf919677c6048062aa1f1cb939eda6e380f52b497139e8c10a049bce47",
+    "execution_sha256": "4ba854b83803371e13ebc45ea548ec9f998cfb46f334d48ab1e066b013d13cad",
+    "runner_sha256": "f06bb55ab8fa49751f4452b59a276fb4b726800b9d5864da5213fa469f5819ac",
+    "binary_headers_and_build_metadata_verified": true
+  },
+  "test_topology": "windows-docker-rf3-tls-majority",
+  "backend_version": "2025.1.17",
+  "reactor_backend": "linux-aio",
+  "max_networking_iocbs_per_shard": 512,
+  "logical_cpu_placement": {
+    "scylla1": "4,6,8,10",
+    "scylla2": "12,14,16,18",
+    "scylla3": "20,22,24,26",
+    "runtime": "28,30,32,34,36,38,40,42,44,46,48,50,52,54,56,58"
+  },
+  "durable_tls_rf3_members_and_volumes_verified": true,
+  "sample_count": 20,
+  "concurrency": 20,
+  "service_latency": {
+    "dispatch_create": {
+      "samples": 20,
+      "p50_ms": 280.293,
+      "p95_ms": 314.767,
+      "p99_ms": 315.184,
+      "max_ms": 315.184
+    },
+    "read_run": {
+      "samples": 20,
+      "p50_ms": 183.671,
+      "p95_ms": 314.21,
+      "p99_ms": 324.317,
+      "max_ms": 324.317
+    },
+    "dispatch_replay": {
+      "samples": 20,
+      "p50_ms": 62.396,
+      "p95_ms": 66.334,
+      "p99_ms": 66.361,
+      "max_ms": 66.361
+    },
+    "read_dispatch_key": {
+      "samples": 20,
+      "p50_ms": 80.988,
+      "p95_ms": 101.263,
+      "p99_ms": 102.842,
+      "max_ms": 102.842
+    }
+  },
+  "candidate_dispatch_create_stage_timings": {
+    "execution_authentication": {
+      "samples": 20,
+      "p50_ms": 41.509,
+      "p95_ms": 41.831,
+      "p99_ms": 41.854,
+      "max_ms": 41.854
+    },
+    "execution_dispatch_prepare": {
+      "samples": 20,
+      "p50_ms": 68.006,
+      "p95_ms": 69.794,
+      "p99_ms": 69.968,
+      "max_ms": 69.968
+    },
+    "execution_dispatch_writer": {
+      "samples": 20,
+      "p50_ms": 16.529,
+      "p95_ms": 17.013,
+      "p99_ms": 17.077,
+      "max_ms": 17.077
+    },
+    "execution_dispatch_replay_lookup": {
+      "samples": 20,
+      "p50_ms": 14.39,
+      "p95_ms": 15.717,
+      "p99_ms": 16.559,
+      "max_ms": 16.559
+    },
+    "execution_dispatch_project": {
+      "samples": 20,
+      "p50_ms": 0.052,
+      "p95_ms": 0.09,
+      "p99_ms": 0.405,
+      "max_ms": 0.405
+    },
+    "execution_dispatch_workflow": {
+      "samples": 20,
+      "p50_ms": 24.853,
+      "p95_ms": 35.384,
+      "p99_ms": 38.01,
+      "max_ms": 38.01
+    },
+    "execution_dispatch_sandbox": {
+      "samples": 20,
+      "p50_ms": 12.047,
+      "p95_ms": 12.776,
+      "p99_ms": 12.82,
+      "max_ms": 12.82
+    },
+    "execution_dispatch_target": {
+      "samples": 20,
+      "p50_ms": 56.087,
+      "p95_ms": 61.065,
+      "p99_ms": 61.135,
+      "max_ms": 61.135
+    },
+    "execution_dispatch_target_opening": {
+      "samples": 20,
+      "p50_ms": 19.488,
+      "p95_ms": 22.838,
+      "p99_ms": 22.849,
+      "max_ms": 22.849
+    },
+    "execution_dispatch_target_project_accounts": {
+      "samples": 20,
+      "p50_ms": 8.379,
+      "p95_ms": 13.222,
+      "p99_ms": 13.222,
+      "max_ms": 13.222
+    },
+    "execution_dispatch_target_closing": {
+      "samples": 20,
+      "p50_ms": 27.701,
+      "p95_ms": 28.683,
+      "p99_ms": 28.703,
+      "max_ms": 28.703
+    },
+    "execution_dispatch_target_opening_wait": {
+      "samples": 20,
+      "p50_ms": 2.867,
+      "p95_ms": 6.837,
+      "p99_ms": 6.859,
+      "max_ms": 6.859
+    },
+    "execution_dispatch_target_opening_cql": {
+      "samples": 20,
+      "p50_ms": 16.297,
+      "p95_ms": 16.297,
+      "p99_ms": 16.297,
+      "max_ms": 16.297
+    },
+    "execution_dispatch_target_opening_overhead": {
+      "samples": 20,
+      "p50_ms": 0.286,
+      "p95_ms": 0.389,
+      "p99_ms": 0.428,
+      "max_ms": 0.428
+    },
+    "execution_dispatch_target_closing_wait": {
+      "samples": 20,
+      "p50_ms": 13.193,
+      "p95_ms": 13.25,
+      "p99_ms": 13.311,
+      "max_ms": 13.311
+    },
+    "execution_dispatch_target_closing_cql": {
+      "samples": 20,
+      "p50_ms": 14.227,
+      "p95_ms": 21.239,
+      "p99_ms": 21.239,
+      "max_ms": 21.239
+    },
+    "execution_dispatch_target_closing_overhead": {
+      "samples": 20,
+      "p50_ms": 0.429,
+      "p95_ms": 1.243,
+      "p99_ms": 1.244,
+      "max_ms": 1.244
+    },
+    "execution_dispatch_command": {
+      "samples": 20,
+      "p50_ms": 30.692,
+      "p95_ms": 50.258,
+      "p99_ms": 50.472,
+      "max_ms": 50.472
+    },
+    "execution_dispatch_enqueue": {
+      "samples": 20,
+      "p50_ms": 45.884,
+      "p95_ms": 71.978,
+      "p99_ms": 72.099,
+      "max_ms": 72.099
+    },
+    "execution_dispatch_enqueue_wait": {
+      "samples": 20,
+      "p50_ms": 36.39,
+      "p95_ms": 51.93,
+      "p99_ms": 51.975,
+      "max_ms": 51.975
+    },
+    "execution_dispatch_enqueue_batch": {
+      "samples": 20,
+      "p50_ms": 12.845,
+      "p95_ms": 19.98,
+      "p99_ms": 38.409,
+      "max_ms": 38.409
+    },
+    "execution_dispatch_enqueue_head": {
+      "samples": 20,
+      "p50_ms": 0,
+      "p95_ms": 0.004,
+      "p99_ms": 3.277,
+      "max_ms": 3.277
+    },
+    "execution_dispatch_enqueue_cas": {
+      "samples": 20,
+      "p50_ms": 12.741,
+      "p95_ms": 19.657,
+      "p99_ms": 35.066,
+      "max_ms": 35.066
+    },
+    "execution_dispatch_attach": {
+      "samples": 20,
+      "p50_ms": 34.478,
+      "p95_ms": 44.066,
+      "p99_ms": 46.204,
+      "max_ms": 46.204
+    }
+  },
+  "candidate_dispatch_replay_stage_timings": {
+    "execution_authentication": {
+      "samples": 20,
+      "p50_ms": 24.614,
+      "p95_ms": 24.988,
+      "p99_ms": 25.095,
+      "max_ms": 25.095
+    },
+    "execution_dispatch_prepare": {
+      "samples": 20,
+      "p50_ms": 35.404,
+      "p95_ms": 41.397,
+      "p99_ms": 41.574,
+      "max_ms": 41.574
+    },
+    "execution_dispatch_writer": {
+      "samples": 20,
+      "p50_ms": 12.545,
+      "p95_ms": 12.824,
+      "p99_ms": 12.85,
+      "max_ms": 12.85
+    },
+    "execution_dispatch_replay_lookup": {
+      "samples": 20,
+      "p50_ms": 22.691,
+      "p95_ms": 28.824,
+      "p99_ms": 28.859,
+      "max_ms": 28.859
+    }
+  },
+  "same_original_run_and_dispatch_key_verified_for_all_operations": true,
+  "original_runs_with_native_runner_proof": 20,
+  "native_runner_shutdown": {
+    "runnerExit": "exited (0)",
+    "credentialRevoked": true
+  },
+  "capacity_sha256": "59c93d7437e8d0c859e3211e7d8fa357992f4c552a2151d0ff67cec143fe4c86",
+  "settlement_sha256": "e51e20c943d40640cfa897f3fbe9bbe35fac48d6ad0915819c31dcb6343b3bad",
+  "deployment_topology_sha256": "161b4edf2de1ec0405991e7682a50446f11cae9fbc12018ce3e3e662ec10ad41",
+  "latency_gate_passed": false,
+  "formal_capacity_complete": false,
+  "paired_epoll_receipt": "mantis-8cca56db-windows-scylladb-exclusive-core-diagnostic.json",
+  "same_build_and_cpu_placement_comparison": {
+    "dispatch_create": {
+      "epoll": {
+        "samples": 20,
+        "p50_ms": 243.05,
+        "p95_ms": 279.088,
+        "p99_ms": 287.041,
+        "max_ms": 287.041
+      },
+      "linux_aio": {
+        "samples": 20,
+        "p50_ms": 280.293,
+        "p95_ms": 314.767,
+        "p99_ms": 315.184,
+        "max_ms": 315.184
+      },
+      "change_in_p95_ms": 35.679,
+      "change_in_p99_ms": 28.143
+    },
+    "dispatch_replay": {
+      "epoll": {
+        "samples": 20,
+        "p50_ms": 40.392,
+        "p95_ms": 53.501,
+        "p99_ms": 54.644,
+        "max_ms": 54.644
+      },
+      "linux_aio": {
+        "samples": 20,
+        "p50_ms": 62.396,
+        "p95_ms": 66.334,
+        "p99_ms": 66.361,
+        "max_ms": 66.361
+      },
+      "change_in_p95_ms": 12.833,
+      "change_in_p99_ms": 11.717
+    }
+  },
+  "aio_budget": {
+    "aio_max_nr": 65536,
+    "aio_nr_before": 0,
+    "requested_iocbs": 18456,
+    "minimum_extra_iocbs": 8192,
+    "scylla_backend": "linux-aio",
+    "per_shard_network_iocbs": 512,
+    "same_cpu_placement_and_image": true,
+    "host_sysctl_changed": false
+  },
+  "docker_cleanup": {
+    "owner": "rf3-8cca56db-1798676182747838000",
+    "project": "mantis-rf3-8cca56db-1798676182747838000-scylla",
+    "removed_containers": [
+      "mantis-rf3-8cca56db-1798676182747838000-scylla-scylla1-1",
+      "mantis-rf3-8cca56db-1798676182747838000-scylla-scylla2-1",
+      "mantis-rf3-8cca56db-1798676182747838000-scylla-scylla3-1",
+      "mantis-rf3-8cca56db-1798676182747838000-scylla-runtime-1"
+    ],
+    "removed_volumes": [
+      "mantis-rf3-8cca56db-1798676182747838000-scylla_scylla1-data",
+      "mantis-rf3-8cca56db-1798676182747838000-scylla_scylla2-data",
+      "mantis-rf3-8cca56db-1798676182747838000-scylla_scylla3-data",
+      "mantis-rf3-8cca56db-1798676182747838000-scylla_runtime-work-v2"
+    ],
+    "removed_networks": [
+      "mantis-rf3-8cca56db-1798676182747838000-scylla_rf3"
+    ],
+    "owned_resources_remaining": 0
+  },
+  "evidence_archive": "mantis-8cca56db-windows-scylladb-linux-aio-diagnostic-evidence.zip",
+  "evidence_archive_sha256": "4517ebd4f318e839afef6c72ae9e7a3af26f06b338e386ec7cebc4b13776fb16"
+}

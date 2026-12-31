@@ -1,0 +1,83 @@
+{
+  "scope": "Linux three-member ScyllaDB command timing plus live workflow deletion and replay fences",
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52930159672",
+  "workflow_commit": "747f13d9e367ea0ec576f6adda4ee9ec258aefcd",
+  "qa_source": "890a263afde0bbeb2e81c1974a223ae7ca2847df",
+  "qa_tree": "d5dc986ffe097122548b619e814c83c5e300e51c",
+  "product_candidate": "177212c32bd5313a592a4cf4bd2f6fde0a224f04",
+  "integrated_candidate": "2f86d75b93373b7d9dbcdb0f4851aefcf9e1ecc6",
+  "replication_factor": 3,
+  "healthy_members_before_and_after": [
+    3,
+    3
+  ],
+  "sample_count": 80,
+  "concurrency": 20,
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "formal_windows_capacity_evidence": false,
+  "artifact_id": 18315661449,
+  "artifact_digest": "sha256:031eed0ea0cdaaadbd34a4cc038a186b9317a7d5bb21b0698d5d12dba658a0ac",
+  "go_test_events_sha256": "958e9e1749497ea101b7ba2e7251ee759cb78388a28da0fad520ed828e9021bb",
+  "passed_go_cases": [
+    "TestScyllaExecutionWorkflowReferenceFences",
+    "TestScyllaExecutionWorkflowReferenceFences/concurrent-close-and-reservation-have-one-order",
+    "TestScyllaExecutionWorkflowReferenceFences/replay-retains-outcome-through-close-and-reopen",
+    "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion",
+    "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/issue-binding-recovery-seals-only-the-original-edit",
+    "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/issue-binding-recovery-seals-only-the-original-edit/binding-published-false",
+    "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/issue-binding-recovery-seals-only-the-original-edit/binding-published-true",
+    "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority",
+    "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority/recovery-published-false",
+    "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority/recovery-published-true",
+    "TestScyllaPackedCommandAttributionRF3"
+  ],
+  "phases": {
+    "elapsed": {
+      "p50_ms": 46.014853,
+      "p95_ms": 68.755443
+    },
+    "command_read": {
+      "p50_ms": 3.895639,
+      "p95_ms": 6.744056
+    },
+    "command_run_index": {
+      "p50_ms": 3.437571,
+      "p95_ms": 4.98899
+    },
+    "command_report_index": {
+      "p50_ms": 11.995639,
+      "p95_ms": 34.894457
+    },
+    "command_report_bucket_read": {
+      "p50_ms": 2.716016,
+      "p95_ms": 9.067393
+    },
+    "command_report_cas": {
+      "p50_ms": 2.911311,
+      "p95_ms": 8.258959
+    },
+    "command_workflow_reserve": {
+      "p50_ms": 15.948964,
+      "p95_ms": 29.665076
+    },
+    "command_workflow_target": {
+      "p50_ms": 4.326586,
+      "p95_ms": 6.012618
+    },
+    "command_workflow_guard": {
+      "p50_ms": 10.906975,
+      "p95_ms": 24.990739
+    },
+    "command_insert_cas": {
+      "p50_ms": 2.952492,
+      "p95_ms": 4.259895
+    },
+    "command_workflow_settle": {
+      "p50_ms": 2.936788,
+      "p95_ms": 4.551012
+    }
+  },
+  "previous_snapshot_command_p95_ms": 64.521448,
+  "previous_snapshot_workflow_read_p95_ms": 33.412954
+}

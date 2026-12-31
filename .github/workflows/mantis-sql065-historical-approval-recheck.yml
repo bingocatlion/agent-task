@@ -12,6 +12,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 50
     env:
+      SOURCE_COMMIT: 2e5d1ac93972ced3675dfc27eb7972ab788ddbee
       SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
       MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
     steps:
@@ -57,9 +58,9 @@ jobs:
           work="$RUNNER_TEMP/sql065-history"
           umask 077
           mkdir -p "$work/evidence" "$work/native" "$work/process-counters"
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           {
-            printf 'commit=%s\nscylla_image=%s\nmysql_image=%s\n' "$GITHUB_SHA" "$SCYLLA_IMAGE" "$MYSQL_IMAGE"
+            printf 'commit=%s\nscylla_image=%s\nmysql_image=%s\n' "$SOURCE_COMMIT" "$SCYLLA_IMAGE" "$MYSQL_IMAGE"
             go version
           } > "$work/evidence/provenance.txt"
           go build -mod=readonly -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \

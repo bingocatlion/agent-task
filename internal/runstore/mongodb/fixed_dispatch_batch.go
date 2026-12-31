@@ -275,7 +275,10 @@ func (r *RunsRepo) applyNewFixedDispatchGroup(tx context.Context, commands *mong
 		results[i] = dispatchResult{command: request.entry, run: run, created: true}
 	}
 	if bulk := r.fixedDispatchBulk; bulk != nil && bulk.enabled.Load() {
-		if command := bulk.command(r.db.Name(), entries, snapshots, history); command != nil {
+		encodePhase := startDispatchPhase(tx)
+		command := bulk.command(r.db.Name(), entries, snapshots, history)
+		encodePhase.end(dispatchRetryBulkEncode)
+		if command != nil {
 			if err := r.insertFixedDispatchBulk(tx, command, len(entries), len(history)); err != nil {
 				return nil, dispatchOperationError(tx, dispatchRetryInsert, err)
 			}

@@ -22,6 +22,7 @@ const (
 	dispatchRetryAdmission
 	dispatchRetryInsert
 	dispatchRetryCommit
+	dispatchRetryBulkEncode
 )
 
 var dispatchRetryNames = [...]string{
@@ -34,6 +35,7 @@ var dispatchRetryNames = [...]string{
 	dispatchRetryAdmission:   "admission",
 	dispatchRetryInsert:      "insert",
 	dispatchRetryCommit:      "commit",
+	dispatchRetryBulkEncode:  "bulk_encode",
 }
 
 type dispatchRetryTimingsKey struct{}

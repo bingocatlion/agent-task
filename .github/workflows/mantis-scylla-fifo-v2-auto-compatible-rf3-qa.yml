@@ -12,8 +12,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      SOURCE_COMMIT: 5bcb5e131546f5bc0a5c70a6735cb975403424e4
-      SOURCE_TREE: be3a3a0ef51c20cdfba91128e1307605436cec78
+      SOURCE_COMMIT: 4739a7814ec45e4c28dbd215c2e97f8efd7b6dd0
+      SOURCE_TREE: 476c5756f46794fe4bda13b600b171b542faf362
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -43,7 +43,7 @@ jobs:
           if (( original_aio < 262144 )); then
             sudo sysctl -q -w fs.aio-max-nr=262144
           fi
-          evidence="$RUNNER_TEMP/scylla-fifo-v2-auto-compatible"
+          evidence="$RUNNER_TEMP/scylla-fifo-v2-auto-compatibleible"
           bash e2e/mantis/execution-scylladb-fifo-op-v2-lifecycle-experiment.sh "$evidence"
           grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
           grep -Fx "tree=$SOURCE_TREE" "$evidence/provenance.txt"
@@ -51,6 +51,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: mantis-scylla-rf3-fifo-v2-auto-compatible
-          path: ${{ runner.temp }}/scylla-fifo-v2-auto-compatible/
+          name: mantis-scylla-rf3-fifo-v2-auto-compatibleible
+          path: ${{ runner.temp }}/scylla-fifo-v2-auto-compatibleible/
           if-no-files-found: error

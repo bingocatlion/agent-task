@@ -1,0 +1,12 @@
+{
+  "source_commit": "7fb703be54e7ca5b95683146ae121175fba10d0b",
+  "source_tree": "599a3ad321dbc51406c56c83a7eec0e32dac9248",
+  "workflow_run": 53049400694,
+  "job": 164267781117,
+  "artifact": 18364532331,
+  "artifact_digest": "sha256:2d6eed68e5b8481b4388150b62629e6a7f0d4b2555758289f36575eb19a2af00",
+  "passed": 15,
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "native_dispatch_http_contract_verified": true
+}

@@ -1,0 +1,117 @@
+{
+  "scope": "windows_authenticated_tls_rf3_single_round_service_time_attribution",
+  "source_commit": "27e823367eddf136e84b9c7d76913d2f825e55bf",
+  "source_receipt": "mantis-27e82336-windows-scylladb-exclusive-core-screen.json",
+  "raw_capacity_sha256": "523abfc3012a731f171826976193974307254e2aa2f0fd84b057857f89b17ac0",
+  "metric": "execution_system",
+  "samples": 100,
+  "observed": {
+    "p95_ms": 299.787,
+    "p99_ms": 330.229
+  },
+  "observed_dispatch_phases": {
+    "prepare": {
+      "p95_ms": 59.66,
+      "p99_ms": 59.81
+    },
+    "sandbox": {
+      "p95_ms": 35.652,
+      "p99_ms": 36.099
+    },
+    "command": {
+      "p95_ms": 98.77,
+      "p99_ms": 148.016
+    },
+    "command_run_index_join": {
+      "p95_ms": 0.002,
+      "p99_ms": 1.137
+    },
+    "command_report_index": {
+      "p95_ms": 37.998,
+      "p99_ms": 42.059
+    },
+    "command_workflow_target_join": {
+      "p95_ms": 17.413,
+      "p99_ms": 21.894
+    },
+    "target": {
+      "p95_ms": 66.678,
+      "p99_ms": 87.631
+    },
+    "enqueue": {
+      "p95_ms": 88.303,
+      "p99_ms": 95.727
+    },
+    "enqueue_wait": {
+      "p95_ms": 56.154,
+      "p99_ms": 63.336
+    },
+    "attach": {
+      "p95_ms": 27.976,
+      "p99_ms": 33.447
+    }
+  },
+  "counterfactual_arithmetic": {
+    "method": "Subtract the listed phases from each original request and recompute nearest-rank percentiles",
+    "measured_capacity_evidence": false,
+    "cases": [
+      {
+        "removed_phases": [
+          "sandbox"
+        ],
+        "remaining": {
+          "p95_ms": 286.996,
+          "p99_ms": 296.667
+        }
+      },
+      {
+        "removed_phases": [
+          "enqueue_wait"
+        ],
+        "remaining": {
+          "p95_ms": 290.319,
+          "p99_ms": 301.939
+        }
+      },
+      {
+        "removed_phases": [
+          "command"
+        ],
+        "remaining": {
+          "p95_ms": 226.955,
+          "p99_ms": 254.873
+        }
+      },
+      {
+        "removed_phases": [
+          "enqueue"
+        ],
+        "remaining": {
+          "p95_ms": 256.218,
+          "p99_ms": 261.746
+        }
+      },
+      {
+        "removed_phases": [
+          "command",
+          "enqueue"
+        ],
+        "remaining": {
+          "p95_ms": 148.633,
+          "p99_ms": 191.215
+        }
+      },
+      {
+        "removed_phases": [
+          "command",
+          "enqueue",
+          "target"
+        ],
+        "remaining": {
+          "p95_ms": 97.691,
+          "p99_ms": 107.176
+        }
+      }
+    ]
+  }
+}

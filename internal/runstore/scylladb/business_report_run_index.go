@@ -104,6 +104,11 @@ type businessReportRunPublishLane struct {
 	mu      sync.Mutex
 	active  bool
 	pending []businessReportRunPublishRequest
+
+	// Only the active publisher owns the hint. nextBatch releases ownership
+	// under mu when the lane empties.
+	countedScope any
+	counted      int64
 }
 
 type businessReportRunPublishRequest struct {
@@ -167,7 +172,13 @@ func (lane *businessReportRunPublishLane) publish() {
 				timings[stage] = duration
 			})
 		}
-		err := live[0].bucket.prepareCandidates(ctx, ids)
+		bucket := live[0].bucket
+		countHint := int64(-1)
+		if lane.countedScope == bucket.key {
+			countHint = lane.counted
+		}
+		count, err := bucket.prepareCandidates(ctx, ids, countHint)
+		lane.countedScope, lane.counted = bucket.key, count
 		cancel()
 		for _, request := range live {
 			result := businessReportRunPublishResult{err: err, wait: started.Sub(request.queuedAt), timings: timings}

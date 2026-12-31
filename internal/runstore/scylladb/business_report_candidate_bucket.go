@@ -108,13 +108,16 @@ func (r businessReportCandidateBucket) candidateSnapshot(ctx context.Context, id
 // prepareCandidate must finish before the corresponding authority row can
 // first be published. A losing authority CAS leaves a safe extra candidate.
 func (r businessReportCandidateBucket) prepareCandidate(ctx context.Context, id string) error {
-	return r.prepareCandidates(ctx, []string{id})
+	_, err := r.prepareCandidates(ctx, []string{id}, -1)
+	return err
 }
 
-func (r businessReportCandidateBucket) prepareCandidates(ctx context.Context, ids []string) error {
+// A nonnegative hint comes from a prior acknowledged operation for this
+// bucket. The ledger and all candidate absence conditions still enter one CAS.
+func (r businessReportCandidateBucket) prepareCandidates(ctx context.Context, ids []string, countHint int64) (int64, error) {
 	for _, id := range ids {
 		if !r.validID(id) {
-			return r.unavailable
+			return -1, r.unavailable
 		}
 	}
 	var bucketRead, entryRead, write time.Duration
@@ -132,40 +135,73 @@ func (r businessReportCandidateBucket) prepareCandidates(ctx context.Context, id
 			observe("command_report_cas", write)
 		}()
 	}
+	if countHint >= 0 && int64(len(ids)) <= math.MaxInt64-countHint {
+		unique := make(map[string]struct{}, len(ids))
+		candidates := make([]string, 0, len(ids))
+		for _, id := range ids {
+			if _, exists := unique[id]; !exists {
+				unique[id] = struct{}{}
+				candidates = append(candidates, id)
+			}
+		}
+		count, applied, err := r.insertCandidates(ctx, countHint, candidates)
+		mark(&write)
+		if applied && err == nil {
+			return count, nil
+		}
+		if err != nil {
+			count, err := r.confirmCandidates(ctx, ids, err)
+			mark(&entryRead)
+			return count, err
+		}
+		// A competing writer or an existing candidate rejected the hint.
+		// Recover with the normal serial snapshot.
+	}
 	for range maxProjectCASAttempts {
 		count, missing, err := r.candidateSnapshot(ctx, ids)
 		mark(&bucketRead)
 		if err != nil {
-			return err
+			return -1, err
 		}
 		if count == math.MaxInt64 || int64(len(missing)) > math.MaxInt64-count {
-			return r.unavailable
+			return -1, r.unavailable
 		}
 		if len(missing) == 0 {
-			return nil
+			return count, nil
 		}
-		batch := newBusinessCatalogBatch(r.session, ctx)
-		batch.Query("UPDATE "+r.table+" SET entry_count=? WHERE "+r.partition+"=? AND entry_kind=? AND "+r.idColumn+"=? IF entry_count=?",
-			count+int64(len(missing)), r.key, businessReportProjectLedger, businessReportProjectCountKey, count)
-		for _, id := range missing {
-			batch.Query("INSERT INTO "+r.table+" ("+r.partition+",entry_kind,"+r.idColumn+") VALUES (?,?,?) IF NOT EXISTS",
-				r.key, businessReportProjectCandidate, id)
-		}
-		applied, err := applyBusinessCatalogBatch(r.session, batch)
+		nextCount, applied, err := r.insertCandidates(ctx, count, missing)
 		mark(&write)
 		if applied && err == nil {
-			return nil
+			return nextCount, nil
 		}
 		if err != nil {
-			_, unconfirmed, readErr := r.candidateSnapshot(ctx, ids)
+			count, err := r.confirmCandidates(ctx, ids, err)
 			mark(&entryRead)
-			if readErr == nil && len(unconfirmed) == 0 {
-				return nil
-			}
-			return errors.Join(r.unavailable, err, readErr)
+			return count, err
 		}
 	}
-	return r.unavailable
+	return -1, r.unavailable
+}
+
+func (r businessReportCandidateBucket) insertCandidates(ctx context.Context, count int64, ids []string) (int64, bool, error) {
+	nextCount := count + int64(len(ids))
+	batch := newBusinessCatalogBatch(r.session, ctx)
+	batch.Query("UPDATE "+r.table+" SET entry_count=? WHERE "+r.partition+"=? AND entry_kind=? AND "+r.idColumn+"=? IF entry_count=?",
+		nextCount, r.key, businessReportProjectLedger, businessReportProjectCountKey, count)
+	for _, id := range ids {
+		batch.Query("INSERT INTO "+r.table+" ("+r.partition+",entry_kind,"+r.idColumn+") VALUES (?,?,?) IF NOT EXISTS",
+			r.key, businessReportProjectCandidate, id)
+	}
+	applied, err := applyBusinessCatalogBatch(r.session, batch)
+	return nextCount, applied, err
+}
+
+func (r businessReportCandidateBucket) confirmCandidates(ctx context.Context, ids []string, writeErr error) (int64, error) {
+	count, missing, readErr := r.candidateSnapshot(ctx, ids)
+	if readErr == nil && len(missing) == 0 {
+		return count, nil
+	}
+	return -1, errors.Join(r.unavailable, writeErr, readErr)
 }
 
 func (r businessReportCandidateBucket) walk(ctx context.Context, visit func(string)) error {

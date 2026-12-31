@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -127,6 +128,9 @@ func TestScyllaExecutionBusinessReportRunCatalogProvesNativeMembership(t *testin
 				t.Fatalf("new catalog removed the existing staging capability: %v", err)
 			}
 
+			t.Run("count-hint", func(t *testing.T) {
+				checkBusinessReportRunCountHint(t, ctx, index, newBusinessReportRunIndex(peer, keyspace))
+			})
 			reader, err := OpenBusinessReportRunCatalogRepo(ctx, peer, keyspace)
 			if err != nil {
 				t.Fatal(err)
@@ -235,6 +239,59 @@ func TestScyllaExecutionBusinessReportRunCatalogProvesNativeMembership(t *testin
 			}
 			expectUnavailable(f.project.ID, errBusinessReportRunCatalog)
 		})
+	}
+}
+
+func checkBusinessReportRunCountHint(t *testing.T, ctx context.Context, writer, peer *businessReportRunIndex) {
+	t.Helper()
+	const project = "count-hint-fixture"
+	var candidates []string
+	for i := 0; len(candidates) < 5; i++ {
+		id, err := RunIDForDispatch(project, fmt.Sprintf("count-hint-%d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		address := strings.TrimPrefix(id, runIDPrefix)
+		if businessReportRunBucket(address) == 0 {
+			candidates = append(candidates, address)
+		}
+	}
+	bucket, peerBucket := writer.bucket(project, 0), peer.bucket(project, 0)
+	if err := bucket.initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	appendCandidate := func(address string, wantRead bool) {
+		t.Helper()
+		var bucketRead time.Duration
+		timed := WithFixedAdmissionSubmitTiming(ctx, func(stage string, duration time.Duration) {
+			if stage == "command_report_bucket_read" {
+				bucketRead = duration
+			}
+		})
+		if err := writer.prepareCandidate(timed, project, address); err != nil {
+			t.Fatal(err)
+		}
+		if (bucketRead > 0) != wantRead {
+			t.Fatalf("candidate %q read time %v, expected serial read %t", address, bucketRead, wantRead)
+		}
+	}
+	appendCandidate(candidates[0], true)
+	appendCandidate(candidates[1], false)
+	if err := peerBucket.prepareCandidate(ctx, candidates[2]); err != nil {
+		t.Fatal(err)
+	}
+	appendCandidate(candidates[3], true) // Peer invalidated the lane's count.
+	appendCandidate(candidates[3], true) // An existing candidate rejects the absence condition.
+	if count, err := bucket.prepareCandidates(ctx, []string{candidates[4], candidates[4]}, 4); err != nil || count != 5 {
+		t.Fatalf("duplicate members in the hinted batch changed the count: %d, %v", count, err)
+	}
+	var actual []string
+	if err := peerBucket.walk(ctx, func(id string) { actual = append(actual, id) }); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(candidates)
+	if !slices.Equal(candidates, actual) {
+		t.Fatalf("peer saw different membership: got %v, want %v", actual, candidates)
 	}
 }
 

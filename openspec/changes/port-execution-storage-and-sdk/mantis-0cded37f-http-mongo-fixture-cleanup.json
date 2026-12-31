@@ -1,0 +1,34 @@
+{
+  "source_commit": "0cded37f7fc98564bd2ce2c1535d7765ca147c64",
+  "source_tree": "7ab138a4a688c4ccc21a6576c7ecc08325c05f13",
+  "workflow_run": 53019095163,
+  "job": 164167555087,
+  "artifact": 18353115245,
+  "artifact_digest": "sha256:7ec1ada48634057b2fdfac4f489b83d0a2602b6f12bdebe49aa2b5ddd0df912a",
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "cleanup_cases": {
+    "TestMongoHTTPFixtureCleanupChecksAmbiguousDrop/drop_did_not_apply": "pass",
+    "TestMongoHTTPFixtureCleanupChecksAmbiguousDrop/drop_applied_before_timeout": "pass",
+    "TestMongoHTTPFixtureCleanupChecksAmbiguousDrop": "pass",
+    "TestMongoHTTPFixtureCleanupWaitsForIdleTransaction": "pass"
+  },
+  "native_browser": {
+    "job": 164167555558,
+    "artifact": 18352842812,
+    "artifact_digest": "sha256:86102667c1a9a3059b1c8aca03cc245e5248d9adc959a110b142ab763fd25ad6",
+    "passed_top_level_tests": [
+      "TestMongoExecutionBinaryAuditsThenRunsHubApproval",
+      "TestMongoExecutionBinaryChecksOutPrivateGitThenApprovesHub",
+      "TestMongoExecutionBinarySeparateWorkerChecksOutPrivateGit",
+      "TestMongoExecutionBinaryBrowserRejectsAndReworks",
+      "TestMongoExecutionBinaryBrowserDispatchesIssue",
+      "TestMongoExecutionBinaryWorkerReconcilesHistoricalIssueTask",
+      "TestMongoExecutionBinaryBrowserClosesAndReopensIssue",
+      "TestMongoExecutionBinaryBrowserDeletesSettledIssue"
+    ],
+    "separate_worker_private_checkout_database_verified_absent": true,
+    "fixture_exit": 0,
+    "cleanup_exit": 0
+  }
+}

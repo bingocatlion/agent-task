@@ -1,0 +1,13 @@
+{
+  "source_commit": "14a2246ed8227f6e26d610f1c8f84cdc66f88e77",
+  "source_tree": "ebb72ff4c18829ae07a22be4b02d68e005052c4b",
+  "workflow_run": 53017227803,
+  "job": 164161323788,
+  "artifact": 18351202114,
+  "artifact_digest": "sha256:d440e8b569938dd84c9dce49882c3ef06cf6b949f0dc8eb443912804e60ad93e",
+  "test": "TestAPIRetryIsClaimedOnlyByBoundWorker",
+  "passed": 30,
+  "failed": 0,
+  "linux_native_sandbox": true,
+  "race_detector": true
+}

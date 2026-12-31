@@ -341,4 +341,8 @@ Windows 使用相同的 `8cca56db` 二进制、内网隔离和独占核配置运
 
 测试提交 11325dc8 在独立 ScyllaDB RF3 中对比入队确认后的命令读取。并发 20 的两轮全量 LOCAL_SERIAL 读取 p95 分别为 6.504 和 7.812 ms，同一小投影的 LOCAL_QUORUM 为 2.031 和 2.012 ms。对端取消后旧版本 CAS 被拒绝。测试丢弃 CAS 成功回执后，通过既有精确确认读回唯一事件。该结果用于验证单次读取，Windows 完整派发尚未测量。 [独立真库回执](mantis-11325dc8-scylladb-rf3-attach-clock-projection-qa.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52880865345)
 
-ScyllaDB 候选 `ec22f2af` 在三成员 RF3 真库通过已确认挂接、失效围栏和回退读取的专项用例。同一作业中，三个关联用例在建表阶段超过旧夹具的 45 秒时限。复跑让各项使用 RF3 夹具及三分钟初始化时限，四项全部通过。复跑前后均为三个在线节点，夹具已清理。Linux amd64 制品已核对，Windows 容量仍待复验。 [首轮 CI](https://github.com/bingocatlion/agent-task/actions/runs/52885613545) [RF3 复跑](https://github.com/bingocatlion/agent-task/actions/runs/52887384206) [专项回执](mantis-ec22f2af-scylladb-guarded-attach-rf3-ci-receipt.json)
+ScyllaDB 候选 `ec22f2af` 在三成员 RF3 真库通过已确认挂接、失效围栏和回退读取的专项用例。同一作业中，三个关联用例在建表阶段超过旧夹具的 45 秒时限。复跑让各项使用 RF3 夹具及三分钟初始化时限，四项全部通过。复跑前后均为三个在线节点，夹具已清理。Linux amd64 制品已核对。 [首轮 CI](https://github.com/bingocatlion/agent-task/actions/runs/52885613545) [RF3 复跑](https://github.com/bingocatlion/agent-task/actions/runs/52887384206) [专项回执](mantis-ec22f2af-scylladb-guarded-attach-rf3-ci-receipt.json)
+
+ScyllaDB 同候选 `ec22f2af` 在 Windows 认证 TLS 三容器完成 20 项、并发 20 短测。新建派发服务端 p95/p99 为 205.039/214.951 ms，重放为 74.376/74.414 ms。同绑核基线的新建派发为 279.088/287.041 ms。本轮新建派发仍超过 150/200 ms。20 项均由真实 Runner 结算，凭证已撤销，已核对清理本轮 4 个容器、4 个卷和 1 个网络。 [Windows 短测回执](mantis-ec22f2af-windows-scylladb-dispatch-phases.json)
+
+本轮入队等待 p95 为 68.003 ms，挂接 p95 为 21.642 ms。逐项扣除全部入队等待后，重算的新建 p95 为 143.003 ms。该推算用于定位耗时，容量门槛继续使用完整服务端时间。

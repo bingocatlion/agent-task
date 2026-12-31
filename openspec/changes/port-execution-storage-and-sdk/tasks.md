@@ -410,6 +410,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
     - 候选 `88833865` 对同项目固定派发先查最新项目成员权限。批内首项保持 Runner 授权围栏写入，后续逐项读取主库时钟并重新核验会话到期。真实 MongoDB 固定派发 37 项、HTTP 25 项、原生 Runner 8 项通过，已验证批内到期在提交前回滚。Linux amd64 制品已构建，Windows 四轮容量继续复验。 [专项回执](mantis-88833865-mongodb-writer-clock-ci-receipt.json)
     - MongoDB 同一候选的 Windows 四轮及故障恢复已完成。两轮候选新建派发 p95 为 79.331 和 139.336 ms，容量项仍开放。 [四轮回执](mantis-88833865-windows-mongodb-rf3-preverification.json)
     - ScyllaDB 候选 `ec22f2af` 四项 RF3 挂接与并发权限回归全部通过，Linux amd64 制品已核对，Windows 容量仍开放。 [专项回执](mantis-ec22f2af-scylladb-guarded-attach-rf3-ci-receipt.json)
+    - ScyllaDB 同一候选的 Windows 短测 p95/p99 为 205.039/214.951 ms，容量项仍开放。已核对 Runner 撤权和本轮 Docker 清理。 [Windows 短测回执](mantis-ec22f2af-windows-scylladb-dispatch-phases.json)
     - `2f5c622c` 的正式 Platform 汇总与 Linux amd64 容量制品构建从同一集成候选并行执行。构建固定源码提交和树并核查 ELF、构建身份和归档摘要。物理三节点实际运行需用核验后的制品。 [整仓门禁](https://github.com/bingocatlion/agent-task/actions/runs/52290634089) · [Linux 制品构建](https://github.com/bingocatlion/agent-task/actions/runs/52290567863)
     - `2f5c622c` 的预验制品已下载核对外层 ZIP、归档 SHA-256、源码树及未插桩的 Execution 和 Runner。该回执绑定当前制品，最终版本仍需按同一提交执行物理三节点复验。 [制品回执](mantis-integrated-rf3-build-52290567863-receipt.json)
     - 同提交的 MongoDB 认证 HTTP 恢复作业有一个测试未通过。证据记录自动派发子测试的数据库清理 `context_deadline`，外层夹具清理已通过。独立 API 与 Worker、父子运行和 Runner 检查点恢复测试通过。整仓覆盖率门禁继续核验。 [MongoDB 作业](https://github.com/bingocatlion/agent-task/actions/runs/52290634089/job/161713051151)

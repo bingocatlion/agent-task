@@ -1,0 +1,289 @@
+{
+  "scope": "20_run_concurrency_20_static_cpu_capacity_diagnostic",
+  "verified_package": {
+    "artifact": 18297490715,
+    "source_commit": "ec22f2af5ca1b07d60d66b610a3bdc00d4e84a3f",
+    "source_tree": "7899a8aec7a598e1b4c5ea83d77ae27402a2b935",
+    "zip_sha256": "f91f6185df16ede0fe3c3a85c2e52c6af5dbce7eb04d344530afc5a1bb45cad2",
+    "linux_amd64_archive_sha256": "46ca48e6d193b833af02dc85b44678e916375e7511530fb7108ed008fb3db612",
+    "execution_sha256": "7d59e26607837bba579764b40e72fca59fbeec69dd70bad71dd4c448cf022592",
+    "runner_sha256": "33e738236f2883e16d3acfd4fc8b53d4442fb87c73eee5f9aac187c48bba5a98",
+    "binary_headers_and_build_metadata_verified": true
+  },
+  "test_topology": "windows-docker-rf3-tls-majority",
+  "backend_version": "2025.1.17",
+  "logical_cpu_placement": {
+    "scylla1": "4,6,8,10",
+    "scylla2": "12,14,16,18",
+    "scylla3": "20,22,24,26",
+    "runtime": "28,30,32,34,36,38,40,42,44,46,48,50,52,54,56,58"
+  },
+  "cpu_comparison_baseline": "mantis-8cca56db-windows-scylladb-exclusive-core-diagnostic.json",
+  "durable_tls_rf3_members_and_volumes_verified": true,
+  "sample_count": 20,
+  "concurrency": 20,
+  "service_latency": {
+    "dispatch_create": {
+      "samples": 20,
+      "p50_ms": 173.796,
+      "p95_ms": 205.039,
+      "p99_ms": 214.951,
+      "max_ms": 214.951
+    },
+    "read_run": {
+      "samples": 20,
+      "p50_ms": 257.665,
+      "p95_ms": 448.176,
+      "p99_ms": 455.933,
+      "max_ms": 455.933
+    },
+    "dispatch_replay": {
+      "samples": 20,
+      "p50_ms": 66.525,
+      "p95_ms": 74.376,
+      "p99_ms": 74.414,
+      "max_ms": 74.414
+    },
+    "read_dispatch_key": {
+      "samples": 20,
+      "p50_ms": 43.913,
+      "p95_ms": 62.208,
+      "p99_ms": 63.752,
+      "max_ms": 63.752
+    }
+  },
+  "candidate_dispatch_create_stage_timings": {
+    "execution_authentication": {
+      "samples": 20,
+      "p50_ms": 8.452,
+      "p95_ms": 9.479,
+      "p99_ms": 9.533,
+      "max_ms": 9.533
+    },
+    "execution_dispatch_prepare": {
+      "samples": 20,
+      "p50_ms": 36.178,
+      "p95_ms": 41.664,
+      "p99_ms": 41.684,
+      "max_ms": 41.684
+    },
+    "execution_dispatch_writer": {
+      "samples": 20,
+      "p50_ms": 8.951,
+      "p95_ms": 9.446,
+      "p99_ms": 9.458,
+      "max_ms": 9.458
+    },
+    "execution_dispatch_replay_lookup": {
+      "samples": 20,
+      "p50_ms": 16.262,
+      "p95_ms": 19.594,
+      "p99_ms": 19.696,
+      "max_ms": 19.696
+    },
+    "execution_dispatch_project": {
+      "samples": 20,
+      "p50_ms": 0.047,
+      "p95_ms": 0.138,
+      "p99_ms": 0.415,
+      "max_ms": 0.415
+    },
+    "execution_dispatch_workflow": {
+      "samples": 20,
+      "p50_ms": 2.491,
+      "p95_ms": 5.292,
+      "p99_ms": 9.107,
+      "max_ms": 9.107
+    },
+    "execution_dispatch_sandbox": {
+      "samples": 20,
+      "p50_ms": 8.197,
+      "p95_ms": 12.403,
+      "p99_ms": 12.449,
+      "max_ms": 12.449
+    },
+    "execution_dispatch_target": {
+      "samples": 20,
+      "p50_ms": 26.004,
+      "p95_ms": 46.115,
+      "p99_ms": 46.163,
+      "max_ms": 46.163
+    },
+    "execution_dispatch_target_opening": {
+      "samples": 20,
+      "p50_ms": 8.929,
+      "p95_ms": 10.443,
+      "p99_ms": 10.532,
+      "max_ms": 10.532
+    },
+    "execution_dispatch_target_project_accounts": {
+      "samples": 20,
+      "p50_ms": 10.117,
+      "p95_ms": 11.713,
+      "p99_ms": 11.837,
+      "max_ms": 11.837
+    },
+    "execution_dispatch_target_closing": {
+      "samples": 20,
+      "p50_ms": 6.949,
+      "p95_ms": 23.815,
+      "p99_ms": 23.905,
+      "max_ms": 23.905
+    },
+    "execution_dispatch_target_opening_wait": {
+      "samples": 20,
+      "p50_ms": 1.32,
+      "p95_ms": 4.551,
+      "p99_ms": 4.577,
+      "max_ms": 4.577
+    },
+    "execution_dispatch_target_opening_cql": {
+      "samples": 20,
+      "p50_ms": 7.322,
+      "p95_ms": 7.322,
+      "p99_ms": 7.322,
+      "max_ms": 7.322
+    },
+    "execution_dispatch_target_opening_overhead": {
+      "samples": 20,
+      "p50_ms": 0.311,
+      "p95_ms": 0.361,
+      "p99_ms": 0.361,
+      "max_ms": 0.361
+    },
+    "execution_dispatch_target_closing_wait": {
+      "samples": 20,
+      "p50_ms": 1.183,
+      "p95_ms": 1.225,
+      "p99_ms": 1.28,
+      "max_ms": 1.28
+    },
+    "execution_dispatch_target_closing_cql": {
+      "samples": 20,
+      "p50_ms": 5.31,
+      "p95_ms": 22.449,
+      "p99_ms": 22.449,
+      "max_ms": 22.449
+    },
+    "execution_dispatch_target_closing_overhead": {
+      "samples": 20,
+      "p50_ms": 0.413,
+      "p95_ms": 0.566,
+      "p99_ms": 0.57,
+      "max_ms": 0.57
+    },
+    "execution_dispatch_command": {
+      "samples": 20,
+      "p50_ms": 37.044,
+      "p95_ms": 40.177,
+      "p99_ms": 40.335,
+      "max_ms": 40.335
+    },
+    "execution_dispatch_enqueue": {
+      "samples": 20,
+      "p50_ms": 47.998,
+      "p95_ms": 78.643,
+      "p99_ms": 80.743,
+      "max_ms": 80.743
+    },
+    "execution_dispatch_enqueue_wait": {
+      "samples": 20,
+      "p50_ms": 32.052,
+      "p95_ms": 68.003,
+      "p99_ms": 72.225,
+      "max_ms": 72.225
+    },
+    "execution_dispatch_enqueue_batch": {
+      "samples": 20,
+      "p50_ms": 11.24,
+      "p95_ms": 15.765,
+      "p99_ms": 15.765,
+      "max_ms": 15.765
+    },
+    "execution_dispatch_enqueue_head": {
+      "samples": 20,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "p99_ms": 0.002,
+      "max_ms": 0.002
+    },
+    "execution_dispatch_enqueue_cas": {
+      "samples": 20,
+      "p50_ms": 11.162,
+      "p95_ms": 15.658,
+      "p99_ms": 15.658,
+      "max_ms": 15.658
+    },
+    "execution_dispatch_attach": {
+      "samples": 20,
+      "p50_ms": 15.786,
+      "p95_ms": 21.642,
+      "p99_ms": 21.748,
+      "max_ms": 21.748
+    }
+  },
+  "candidate_dispatch_replay_stage_timings": {
+    "execution_authentication": {
+      "samples": 20,
+      "p50_ms": 40.662,
+      "p95_ms": 42.491,
+      "p99_ms": 42.51,
+      "max_ms": 42.51
+    },
+    "execution_dispatch_prepare": {
+      "samples": 20,
+      "p50_ms": 25.2,
+      "p95_ms": 31.802,
+      "p99_ms": 32.526,
+      "max_ms": 32.526
+    },
+    "execution_dispatch_writer": {
+      "samples": 20,
+      "p50_ms": 12.583,
+      "p95_ms": 12.977,
+      "p99_ms": 13.06,
+      "max_ms": 13.06
+    },
+    "execution_dispatch_replay_lookup": {
+      "samples": 20,
+      "p50_ms": 12.666,
+      "p95_ms": 19.142,
+      "p99_ms": 19.698,
+      "max_ms": 19.698
+    }
+  },
+  "same_original_run_and_dispatch_key_verified_for_all_operations": true,
+  "original_runs_with_native_runner_proof": 20,
+  "native_runner_shutdown": {
+    "runnerExit": "exited (0)",
+    "credentialRevoked": true
+  },
+  "capacity_sha256": "d4b09cfffce2995119e001f43557251332a49724329e3a1679ef8c70981e174c",
+  "settlement_sha256": "669f9b678587948f03017fc12509e6b5f6036ebf87d8bfb08db8af6cdf8c3f08",
+  "deployment_topology_sha256": "40e43fb248d3d59bf375cd5338f75c222e78e71f6955e24e026910b4c0bc9f45",
+  "latency_gate_passed": false,
+  "formal_capacity_complete": false,
+  "docker_cleanup": {
+    "owned_resources_remaining": 0,
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1,
+    "raw_cleanup_sha256": "f9b42e30f8c6ef6b47b69b90d0461987e65dfaaf051e0e5b52e3ab01458588c0"
+  },
+  "matched_cpu_diagnostic_comparison": {
+    "baseline": "mantis-8cca56db-windows-scylladb-exclusive-core-diagnostic.json",
+    "baseline_sha256": "30d012f6954cd4f9a19ee9db680d2e18859493893670446c416545fd8a014dff",
+    "candidate_minus_baseline_ms": {
+      "dispatch_create": {
+        "p95_ms": -74.049,
+        "p99_ms": -72.09
+      },
+      "dispatch_replay": {
+        "p95_ms": 20.875,
+        "p99_ms": 19.77
+      }
+    }
+  },
+  "evidence_archive": "mantis-ec22f2af-windows-scylladb-dispatch-phases-evidence.zip",
+  "evidence_archive_sha256": "c915f17b04213dfb1d7a083436a0ebef2c73df371cc181790a522f9eaf771566"
+}

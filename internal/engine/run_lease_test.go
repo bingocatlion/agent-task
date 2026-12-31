@@ -513,7 +513,7 @@ func TestAPIResumePausedIsClaimedOnlyByBoundWorker(t *testing.T) {
 func TestAPIRetryIsClaimedOnlyByBoundWorker(t *testing.T) {
 	t.Parallel()
 	s, _ := repo.OpenTest()
-	defer s.Close()
+	t.Cleanup(s.Close)
 	wf := domain.WorkflowDefinition{ID: "retry-sticky", Name: "retry", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{{
 		ID: "fail", Name: "fail", Type: "command", Command: "false", MaxAttempts: 1,
 	}}}
@@ -526,6 +526,14 @@ func TestAPIRetryIsClaimedOnlyByBoundWorker(t *testing.T) {
 	workerA.ConfigureExecution("worker-a", "worker-a-host", 30*time.Second, true)
 	workerB := leaseEngine(t, s, "worker-b")
 	workerB.ConfigureExecution("worker-b", "worker-b-host", 30*time.Second, true)
+	// Keep the store and workspace alive until the worker stops writing.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := workerA.Drain(ctx); err != nil {
+			t.Errorf("drain bound worker: %v", err)
+		}
+	})
 	heartbeatHost(t, s, "worker-a", "worker-a-host")
 
 	run, err := api.Start(wf.ID, "")
@@ -553,7 +561,6 @@ func TestAPIRetryIsClaimedOnlyByBoundWorker(t *testing.T) {
 	if claimed := workerA.ResumeInterruptedRuns(); len(claimed) != 1 || claimed[0] != run.ID {
 		t.Fatalf("worker-a did not reclaim retry: %v", claimed)
 	}
-	t.Cleanup(func() { _ = api.Cancel(run.ID) })
 	waitRun(t, s, run.ID, 2*time.Second, func(got domain.Run) bool {
 		return got.OwnerInstanceID == "worker-a"
 	})

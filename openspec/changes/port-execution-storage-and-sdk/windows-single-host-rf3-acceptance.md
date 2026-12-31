@@ -375,11 +375,15 @@ ScyllaDB 固定派发在确认原派发键未命中后，把 Runner 开场读取
 
 ScyllaDB 报表目录本进程降争用候选在并发 20 时完成 80 次独立命令写入，命令阶段 p95 为 45.559 ms。该测试在三成员 Linux 集群上使用单副本 keyspace。Go 用例通过，外围脚本因检查了另一个队列测试的标记而失败，夹具清理成功。后续比较已改为相同的三副本 keyspace，验证报表候选与计数的一次原子读取。Windows 正式容量门槛继续开放。 [命令阶段回执](mantis-scylladb-report-candidate-guard-52926453252.json) [Linux 专项](https://github.com/bingocatlion/agent-task/actions/runs/52926453252)
 
-整仓 ScyllaDB 按 keyspace 副本数分别执行测试。原有单副本用例使用原夹具，三个 RF3 用例在对应作业内单独使用三成员夹具。根据首次整仓 CI 的五个真实测试计划复算，221 项用例各分配一次，覆盖率门槛仍是 84.8%。两组修订后的真实作业仍在复验。 [221 项分配核对](mantis-scylladb-platform-replica-inventory.json)
+整仓 ScyllaDB 按 keyspace 副本数分别执行测试。原有单副本用例使用原夹具，三个 RF3 用例在对应作业内单独使用三成员夹具。根据首次整仓 CI 的五个真实测试计划复算，221 项用例各分配一次，覆盖率门槛仍是 84.8%。两组修订后的真实作业已通过，详情见下。 [221 项分配核对](mantis-scylladb-platform-replica-inventory.json)
 
 三成员 Linux 集群上的三副本对照中，仅降争用与合并报表目录读取的两组候选各完成 80 项并发命令写入，并通过项目、需求和 Run 报表目录回归。观测到的命令 p95 分别为 68.548 ms 和 64.521 ms，报表索引 p95 分别为 23.622 ms 和 15.272 ms。合并读取的候选进入 Windows 制品构建。该结果覆盖命令写入阶段，正式 Windows 服务端容量仍待验收。 [三副本对照回执](mantis-scylladb-report-snapshot-rf3-52927924132.json) [Linux CI](https://github.com/bingocatlion/agent-task/actions/runs/52927924132)
 
 工作流权威读取候选已通过 Linux 三成员、三副本复验。并发 20 的 80 项命令写入中，权威读取 p95 为 6.013 ms，上一候选观测值为 33.413 ms。命令阶段整体 p95 为 68.755 ms，上一候选为 64.521 ms。已核对并发删除、重放和原审批绑定恢复，并用集成源码构建下一轮候选制品。Windows 正式容量和故障恢复仍开放。 [工作流围栏与时延回执](mantis-scylladb-workflow-authority-rf3-52930159672.json) [Linux CI](https://github.com/bingocatlion/agent-task/actions/runs/52930159672)
+
+整仓 ScyllaDB 的两个修订分片已通过。单副本用例分别通过 43 和 42 项，三副本用例分别通过 1 和 2 项。已核对原用例分配、三个成员的前后状态和夹具清理。 [两组分片回执](mantis-scylladb-platform-replica-recheck-52928940773.json)
+
+集成候选 `2f86d75b` 的 Linux amd64 Execution 和 Runner 发布构建已校验。ScyllaDB 和 MongoDB 的下一轮 Windows 夹具均已用这份制品准备。整仓 CI 使用同一源码。 [构建回执](mantis-2f86d75b-linux-amd64-build-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52931925150)
 
 Windows 使用相同的 `8cca56db` 二进制、内网隔离和独占核配置运行 Linux AIO 对照。三成员保留认证 TLS、RF3 和多数派写入。使用现有内核配额，预算为 18,456 个 IOCB。每库分片的网络 IOCB 上限为 512。
 

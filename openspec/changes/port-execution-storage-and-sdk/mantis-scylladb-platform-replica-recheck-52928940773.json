@@ -1,0 +1,133 @@
+{
+  "source_commit": "5a4cbd235d85b6075a5532c6c454c9d282615b67",
+  "workflow_commit": "2e32b2fb428f7669dea4f4e1dfc9b78ebecc9520",
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52928940773",
+  "scope": "Platform store-3/store-4 split topology qualification, not official aggregate coverage",
+  "shards": {
+    "store-3": {
+      "single": {
+        "replicas": 1,
+        "selected_tests": [
+          "TestScyllaExecutionAccountsOperatorGrantClosesBootstrap",
+          "TestScyllaExecutionAssetRoleCatalogRollbackAndExactSnapshotRace",
+          "TestScyllaExecutionBoundedAdmissionLeavesForeignWorkUntouched",
+          "TestScyllaExecutionBusinessDomainsFenceVersionsAndNameClaims",
+          "TestScyllaExecutionBusinessReportEvidenceSealsRunMRAndInsight",
+          "TestScyllaExecutionBusinessReportRunCatalogProvesNativeMembership",
+          "TestScyllaExecutionCatalogRefusesUnownedAndCorruptSchemas",
+          "TestScyllaExecutionCatalogResumesV6PreservingV5ProjectExtensions",
+          "TestScyllaExecutionCheckpointArchiveStreamsAcrossBucketsAndChecksIdentity",
+          "TestScyllaExecutionFixedAdmissionCoordinatorFIFOAndPendingRecovery",
+          "TestScyllaExecutionFixedAdmissionEnqueueBatchAcrossProcesses",
+          "TestScyllaExecutionFixedAdmissionPreparedColdHeadPreservesFIFO",
+          "TestScyllaExecutionFixedAdmissionSubmitClosingFence",
+          "TestScyllaExecutionFixedAdmissionWorkerIndexRecoversHistoricalTickets",
+          "TestScyllaExecutionFixedNativeCancelPendingApproval",
+          "TestScyllaExecutionFixedNativeScriptDeniesStartAfterTaskCancellation",
+          "TestScyllaExecutionFixedRunnerLoadsDistinguishesReservationAndRunningState",
+          "TestScyllaExecutionFixedWorkerCoordinatorRevocationBeforeGrant",
+          "TestScyllaExecutionInsightProjectHistoryVerifiesRosterAndEverySource",
+          "TestScyllaExecutionIssueContentPatchRetriesExactRevision",
+          "TestScyllaExecutionIssueDispatchHistoryRequiresMatchingPublication",
+          "TestScyllaExecutionIssueDispatchRevocationClearsOwnPendingClaim",
+          "TestScyllaExecutionNativeCleanupRecoversExactAttemptBeforeReleasing",
+          "TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority",
+          "TestScyllaExecutionProjectAutoCancellationArbitratesFirstLease",
+          "TestScyllaExecutionProjectAutoDeletedRunPreservesDispatchReceipt",
+          "TestScyllaExecutionProjectCredentialPrivacyAndRotation",
+          "TestScyllaExecutionProjectMembershipProjectionArchiveAndABA",
+          "TestScyllaExecutionRepositoryTransferLifecycle",
+          "TestScyllaExecutionRunDetailReadsWaitingGateFromSealedReceipt",
+          "TestScyllaExecutionRunFamilyRunnerIntentAndClaim",
+          "TestScyllaExecutionRunLeaseDecisionAndTerminalEvidence",
+          "TestScyllaExecutionRunnerLoginModelCatalogOwnerAndSession",
+          "TestScyllaExecutionRunnerSessionRotationAndCurrentDaemonFence",
+          "TestScyllaExecutionRunnerTasksCancelAndDeregisterFencesCandidates",
+          "TestScyllaExecutionRunnerTasksResumeHiddenStageAndPagePastStaleHints",
+          "TestScyllaExecutionSandboxWorkflowQueuedReadsObserveShareRevocation",
+          "TestScyllaExecutionWorkerClaimProjectGuardWrites",
+          "TestScyllaExecutionWorkflowCalendarAuthorizedReservationSettlesDenial",
+          "TestScyllaExecutionWorkflowLargeSaveRetainsCompleteHistory",
+          "TestScyllaImportedFailedTaskConsumesOnlyItsWorkflow",
+          "TestScyllaIssueCalendarRepairsAbandonedHintsAndContinuesBoundedDueScan",
+          "TestScyllaNativeIssueProjectRestoreCatalogPreservesSealedSnapshot"
+        ],
+        "passed": 43,
+        "fixture_exit": 0,
+        "cleanup_exit": 0
+      },
+      "rf3": {
+        "replicas": 3,
+        "selected_tests": [
+          "TestScyllaExecutionPackedFixedAdmissionCatalogRF3"
+        ],
+        "passed": 1,
+        "fixture_exit": 0,
+        "cleanup_exit": 0
+      }
+    },
+    "store-4": {
+      "single": {
+        "replicas": 1,
+        "selected_tests": [
+          "TestScyllaExecutionAccountsRecoversReservedBootstrapAcrossSessions",
+          "TestScyllaExecutionAssetRoleSharesOwnedDependenciesAndKeepsHistoryScoped",
+          "TestScyllaExecutionBoundedAdmissionRecoversOnlyFixedNative",
+          "TestScyllaExecutionBusinessInsightEvidenceUsesOneAuthorizedWindow",
+          "TestScyllaExecutionBusinessReportIssueCatalogBackfillsAndVerifiesCurrentHeads",
+          "TestScyllaExecutionBusinessReportScopeRevalidatesBetweenAPIInstances",
+          "TestScyllaExecutionCatalogRejectsUnauditedOrOutOfOrderProjectColumns",
+          "TestScyllaExecutionCatalogV2PreservesV1RunAndAudit",
+          "TestScyllaExecutionEngineInstancesUseServerTTLAndIndependentReaders",
+          "TestScyllaExecutionFixedAdmissionCoordinatorLateHoldCannotResumeCancelledRun",
+          "TestScyllaExecutionFixedAdmissionEnqueueBatchIsolatesConflicts",
+          "TestScyllaExecutionFixedAdmissionSubmitMiddleCohorts",
+          "TestScyllaExecutionFixedNativeApprovalFencesDecisionAndReleasesAfterCleanup",
+          "TestScyllaExecutionFixedNativeCancelRequiresCapableRunner",
+          "TestScyllaExecutionFixedNativeScriptRecoversAuthoritativeReceipt",
+          "TestScyllaExecutionFixedWorkerClaimAbortAndGrantShareOneDecision",
+          "TestScyllaExecutionFixedWorkerClaimRecoversExpiryAndFencesOldEpoch",
+          "TestScyllaExecutionFixedWorkerLeaseRenewAndSurrender",
+          "TestScyllaExecutionInsightSourceHistoryProvesScopedSequenceCoverage",
+          "TestScyllaExecutionIssueContentPublishesImageSetAtomically",
+          "TestScyllaExecutionIssueDispatchRebindsOnlyUnchangedUnusedDefault",
+          "TestScyllaExecutionMySQLHistoricalRunAndDispatchIdentity",
+          "TestScyllaExecutionNativeCleanupRejectsPreCapabilityRunner",
+          "TestScyllaExecutionNativeWorkspaceCheckpointApprovalRetiresExpiredCapture",
+          "TestScyllaExecutionProjectAutoCancellationFencesDeferredOffer",
+          "TestScyllaExecutionProjectAutoFIFOReplayAndConcurrentSelection",
+          "TestScyllaExecutionProjectCredentialUsesCurrentProjectFence",
+          "TestScyllaExecutionProjectPointReadsObserveRevocationAndArchive",
+          "TestScyllaExecutionRepositoryTransferPublicationRacesRecovery",
+          "TestScyllaExecutionRunDispatchReplaySealAndScope",
+          "TestScyllaExecutionRunHTTPProjectsOriginalRunnerTimeline",
+          "TestScyllaExecutionRunLostAcknowledgementRequiresExactReceipt",
+          "TestScyllaExecutionRunnerPreferencesSurviveConcurrentAccountUpdates",
+          "TestScyllaExecutionRunnerTaskNativeSnapshotKeepsBindingsAndScrubsClaimSecrets",
+          "TestScyllaExecutionSandboxDockerMetadataAndStaleDirectory",
+          "TestScyllaExecutionTokenCandidatesNeverOverrideHashAuthority",
+          "TestScyllaExecutionWorkerClaimRunnerGuardWrites",
+          "TestScyllaExecutionWorkflowCalendarDispatchFences",
+          "TestScyllaExecutionWorkflowPointReadsObserveNewPublication",
+          "TestScyllaImportedIssueDispatchContinuesOriginalTask",
+          "TestScyllaIssueCalendarReplaysPublishedIssueAcrossLeaseTakeover",
+          "TestScyllaProjectRecommissionCatalogResume"
+        ],
+        "passed": 42,
+        "fixture_exit": 0,
+        "cleanup_exit": 0
+      },
+      "rf3": {
+        "replicas": 3,
+        "selected_tests": [
+          "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3",
+          "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3"
+        ],
+        "passed": 2,
+        "fixture_exit": 0,
+        "cleanup_exit": 0
+      }
+    }
+  },
+  "all_selected_tests": 88
+}

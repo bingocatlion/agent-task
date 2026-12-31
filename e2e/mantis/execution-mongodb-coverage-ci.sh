@@ -282,6 +282,7 @@ if shard == "fixed-dispatch":
         "TestMongoFixedDispatchLaneCapsCompatibleGroup",
         "TestMongoFixedDispatchLaneFIFOAndCancellation",
         "TestMongoFixedDispatchLaneStartupGather",
+        "TestMongoFixedDispatchRetryTimingAttributesRunnerWriteConflict",
         "TestMongoFixedDispatchTargetPreflightSnapshot",
         "TestMongoWorkflowLookupReadsEffectiveEntryOnce",
     })

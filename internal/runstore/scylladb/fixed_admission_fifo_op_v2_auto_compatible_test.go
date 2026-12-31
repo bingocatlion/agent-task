@@ -14,6 +14,9 @@ import (
 )
 
 func (q fifoOpV2Queue) ReadTicket(ctx context.Context, runner, runID string) (FixedAdmissionTicket, bool, error) {
+	if !q.fenced {
+		return q.FixedAdmissionQueue.ReadTicket(ctx, runner, runID)
+	}
 	if !validFixedAdmissionScope(runner, runID) {
 		return FixedAdmissionTicket{}, false, errFixedAdmissionInvalid
 	}
@@ -25,6 +28,9 @@ func (q fifoOpV2Queue) ReadTicket(ctx context.Context, runner, runID string) (Fi
 }
 
 func (q fifoOpV2Queue) Head(ctx context.Context, runner string) (FixedAdmissionTicket, bool, error) {
+	if !q.fenced {
+		return q.FixedAdmissionQueue.Head(ctx, runner)
+	}
 	if !validRunnerID(runner) {
 		return FixedAdmissionTicket{}, false, errFixedAdmissionInvalid
 	}

@@ -114,13 +114,15 @@ export MANTIS_EXECUTION_TEST_SCYLLADB_HOST=127.0.0.1
 export MANTIS_EXECUTION_TEST_SCYLLADB_PORT=${BASH_REMATCH[1]}
 export MANTIS_EXECUTION_TEST_SCYLLADB_DATACENTER=datacenter1
 export MANTIS_EXECUTION_TEST_SCYLLADB_REPORT_RF3=1
-tests='TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3|TestScyllaExecutionFixedAdmissionSubmitTiming'
+tests='TestScyllaExecutionWorkflowReferenceFences|TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3'
 go test -mod=readonly -p=2 -count=1 -timeout=15m -json ./internal/runstore/scylladb -run "^($tests)$" \
   > "$evidence/test.jsonl" 2> "$evidence/test.stderr.log"
 for test_name in ${tests//|/ }; do
   jq -se --arg test "$test_name" 'any(.[]; .Test == $test and .Action == "pass")' "$evidence/test.jsonl" > /dev/null
 done
 jq -se 'any(.[]; .Test == "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences"
+  and .Action == "pass")' "$evidence/test.jsonl" >/dev/null
+jq -se 'any(.[]; .Test == "TestScyllaExecutionWorkflowReferenceFences/concurrent-close-and-reservation-have-one-order"
   and .Action == "pass")' "$evidence/test.jsonl" >/dev/null
 docker_local 10s exec "${nodes[0]}" nodetool status > "$evidence/ring-after.txt"
 [[ $(awk '$1 == "UN" { count++ } END { print count+0 }' "$evidence/ring-after.txt") == 3 ]]

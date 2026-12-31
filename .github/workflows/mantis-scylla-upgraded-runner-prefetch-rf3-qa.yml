@@ -1,4 +1,4 @@
-name: ScyllaDB RF3 upgraded Runner prefetch verification
+name: ScyllaDB RF3 atomic cold workflow reference
 on:
   push:
     branches: [codex/mantis-scylla-upgraded-runner-prefetch-rf3-qa]
@@ -9,8 +9,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: a52e3846e2526a86e899005e9aeaa00555f7f666
-      SOURCE_TREE: adb0f075656850014d9610ac63fc90024cf3e3d9
+      SOURCE_COMMIT: 7d1995560a438b67bb93d5c97792c1e451056303
+      SOURCE_TREE: 4d486a47eb618c54a1aaf8f763ece1a6274da519
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -41,6 +41,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: scylla-rf3-upgraded-runner-prefetch
+          name: scylla-rf3-atomic-cold-workflow
           path: ${{ runner.temp }}/scylla-command-attribution/
           if-no-files-found: error

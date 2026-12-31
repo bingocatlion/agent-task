@@ -1,0 +1,25 @@
+{
+  "scope": "isolated_scylladb_rf3_packed_queue_project_auto_compatibility",
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52908308874",
+  "source_commit": "4739a7814ec45e4c28dbd215c2e97f8efd7b6dd0",
+  "source_tree": "476c5756f46794fe4bda13b600b171b542faf362",
+  "workflow_commit": "75239ce721f1f44584b1a92e9e7e5dbb34007414",
+  "artifact_id": 18306253320,
+  "artifact_digest": "sha256:7d88ca2ecf6140fab43384569b277de100337cb6b479ab89eec3662dff6b14ba",
+  "test_events_sha256": "c78f3aba16ca6a41f22ce34d4e5e8c4c11b24dc9cfd4a438c80f832c80aeb158",
+  "ring_members_before": 3,
+  "ring_members_after": 3,
+  "fixture_exit": 0,
+  "fixture_cleanup_exit": 0,
+  "checks": {
+    "epoch_retirement": true,
+    "exact_auto_replay": true,
+    "fixed_precedence": true,
+    "legacy_release_rejected": true,
+    "older_auto_reserves": true,
+    "shared_capacity": true,
+    "stale_epoch_preserved_current": true
+  },
+  "catalog_activation_and_route_integration_complete": false,
+  "evidence_for_formal_capacity": false
+}

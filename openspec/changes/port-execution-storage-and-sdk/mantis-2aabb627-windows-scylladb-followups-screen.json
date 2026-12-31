@@ -1,0 +1,65 @@
+{
+  "scope": "windows_authenticated_tls_rf3_packed_diagnostic",
+  "formal_capacity_complete": false,
+  "build": {
+    "source_commit": "2aabb627c572009e9831f1ad5b72b5ae07808635",
+    "source_tree": "574cf9da7a8a81db993862676c7ef867a975964a",
+    "linux_amd64_archive_sha256": "4af08b4739204813e8f1c7845bd8b98e94457cce593216b48683fde279bde9b8",
+    "execution_sha256": "07f897962c0985d71a06d964b24270c1a74ec9ca526ea0d0f292724f6cc2b784",
+    "runner_sha256": "51116bb5b2193875fd7532ab01240f847335d326e71d3da14dce059b2446daf8",
+    "workflow_run": 53028134372,
+    "artifact": 18355458133,
+    "artifact_digest": "sha256:30a8940579e70282d396743ebda41b8898abff8e2927721c01b0050f516879c5",
+    "binary_headers_and_build_metadata_verified": true,
+    "formal_capacity_evidence": false
+  },
+  "measured_settlements": 100,
+  "warmup_settlements": 6,
+  "runner_exited_and_bearer_revoked": true,
+  "removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "owned_resources_remaining": 0,
+  "measurements": {
+    "write_gate": "failed",
+    "writes": {
+      "dispatch_create": {
+        "service_p95_ms": 334.847,
+        "service_p99_ms": 342.172,
+        "passed": false
+      },
+      "dispatch_replay": {
+        "service_p95_ms": 55.48,
+        "service_p99_ms": 60.134,
+        "passed": true
+      }
+    },
+    "original_runs_settled": 100,
+    "capacity_sha256": "8f281d565fdfed01d737aadec55682f6c28a06cac05741ca94a3ab6a3b94be35",
+    "settlement_sha256": "9c081300a8ea7ba1ee1332c32216a8c3aa10957d3395f78580309bedfed68349"
+  },
+  "service_stage_p95_ms": {
+    "command_workflow_guard": 49.083,
+    "command_workflow_target": 36.753,
+    "command_workflow_reserve": 71.744,
+    "command_run_index_join": 0.002,
+    "command": 141.297,
+    "command_workflow_settle": 35.241,
+    "workflow_settle_join": 0.004,
+    "enqueue": 80.246,
+    "attach": 35.848,
+    "target": 78.104
+  },
+  "observed_workflow_settlement_overlap_samples": 100,
+  "runner_authority_retry_requests": 0,
+  "evidence_archive": "mantis-2aabb627-windows-scylladb-followups-screen-evidence.zip",
+  "evidence_archive_sha256": "e8dfff90d12872f128587663c62b4ecba1051346681e7af9a8b1cdf6800b6694",
+  "capacity_sample_service_p95_excluding_enqueue_ms": 307.698,
+  "staging_cleanup": {
+    "fixture_owner": "rf3-2aabb627-1798747752362310000",
+    "staged_archives_removed": 2,
+    "staged_archive_bytes_removed": 115417570
+  }
+}

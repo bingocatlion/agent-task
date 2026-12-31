@@ -1,0 +1,146 @@
+{
+  "scope": "test_only_scylladb_rf3_post_enqueue_command_read_projection",
+  "source_commit": "11325dc821559c4bed884d6a2fb79a150a46b4c5",
+  "source_tree": "a5929c8f1124078a306d562a753a2f302c74986f",
+  "workflow_commit": "2bf8a532a9cdae75ebf18fde89e08772819809f9",
+  "run_url": "https://github.com/bingocatlion/agent-task/actions/runs/52880865345",
+  "artifact_id": 18295226778,
+  "artifact_digest": "sha256:1b86464b8bcd601be546c7c2961a17636034c389fd6e8f3a40935c1a9b3e202f",
+  "rf3_fixture_cleanup_verified": true,
+  "operation_response_discarded_in_test": true,
+  "windows_capacity_tested": false,
+  "measurements": [
+    {
+      "pass": 1,
+      "arm": "full-LOCAL_SERIAL",
+      "concurrency": 1,
+      "samples": 60,
+      "p50": "2.435235ms",
+      "p95": "2.582773ms",
+      "p99": "2.719896ms",
+      "elapsed": "146.793791ms"
+    },
+    {
+      "pass": 1,
+      "arm": "small-LOCAL_SERIAL",
+      "concurrency": 1,
+      "samples": 60,
+      "p50": "2.277296ms",
+      "p95": "2.511485ms",
+      "p99": "3.709035ms",
+      "elapsed": "139.622742ms"
+    },
+    {
+      "pass": 1,
+      "arm": "small-LOCAL_QUORUM",
+      "concurrency": 1,
+      "samples": 60,
+      "p50": "1.438155ms",
+      "p95": "1.469333ms",
+      "p99": "1.485393ms",
+      "elapsed": "86.85626ms"
+    },
+    {
+      "pass": 1,
+      "arm": "full-LOCAL_SERIAL",
+      "concurrency": 20,
+      "samples": 60,
+      "p50": "5.966063ms",
+      "p95": "6.50354ms",
+      "p99": "6.878254ms",
+      "elapsed": "20.570406ms"
+    },
+    {
+      "pass": 1,
+      "arm": "small-LOCAL_SERIAL",
+      "concurrency": 20,
+      "samples": 60,
+      "p50": "4.550447ms",
+      "p95": "5.610941ms",
+      "p99": "5.681624ms",
+      "elapsed": "15.16929ms"
+    },
+    {
+      "pass": 1,
+      "arm": "small-LOCAL_QUORUM",
+      "concurrency": 20,
+      "samples": 60,
+      "p50": "1.963248ms",
+      "p95": "2.030534ms",
+      "p99": "2.043621ms",
+      "elapsed": "6.198779ms"
+    },
+    {
+      "pass": 2,
+      "arm": "small-LOCAL_QUORUM",
+      "concurrency": 20,
+      "samples": 60,
+      "p50": "1.912273ms",
+      "p95": "2.011848ms",
+      "p99": "2.018581ms",
+      "elapsed": "6.116288ms"
+    },
+    {
+      "pass": 2,
+      "arm": "small-LOCAL_SERIAL",
+      "concurrency": 20,
+      "samples": 60,
+      "p50": "4.98571ms",
+      "p95": "5.300413ms",
+      "p99": "5.312402ms",
+      "elapsed": "15.195941ms"
+    },
+    {
+      "pass": 2,
+      "arm": "full-LOCAL_SERIAL",
+      "concurrency": 20,
+      "samples": 60,
+      "p50": "6.04263ms",
+      "p95": "7.812175ms",
+      "p99": "7.959331ms",
+      "elapsed": "20.945548ms"
+    },
+    {
+      "pass": 2,
+      "arm": "small-LOCAL_QUORUM",
+      "concurrency": 1,
+      "samples": 60,
+      "p50": "1.438455ms",
+      "p95": "1.491374ms",
+      "p99": "1.727997ms",
+      "elapsed": "87.014637ms"
+    },
+    {
+      "pass": 2,
+      "arm": "small-LOCAL_SERIAL",
+      "concurrency": 1,
+      "samples": 60,
+      "p50": "2.292232ms",
+      "p95": "2.486999ms",
+      "p99": "3.633526ms",
+      "elapsed": "140.182575ms"
+    },
+    {
+      "pass": 2,
+      "arm": "full-LOCAL_SERIAL",
+      "concurrency": 1,
+      "samples": 60,
+      "p50": "2.444813ms",
+      "p95": "2.634847ms",
+      "p99": "4.086185ms",
+      "elapsed": "151.088102ms"
+    }
+  ],
+  "proof_lines": [
+    "    fixed_admission_clock_projection_experiment_test.go:143: attach-clock-projection proof=stale expected_version_cas_applied=false original_serial_read_retained_cancel=true unknown_stale_confirmed=false",
+    "    fixed_admission_clock_projection_experiment_test.go:166: attach-clock-projection proof=lost_ack existing_exact_confirm_operation=true persisted_events=1"
+  ],
+  "preserved_sha256": {
+    "projections.txt": "e841b7bdde22a4fb6f36d96d954559ae18375b010744858f09be24816b25cc1f",
+    "test.jsonl": "ebbe0c45452b89c5b65199db9b6b8af29fc668284579cb55296649a951b593dd",
+    "provenance.txt": "9e0f5f0d584a294ccb9310c569844d30df69b73e80e4e2f8f3fe0a843a49d053",
+    "status.txt": "921a6a10110f8977a963a07f1ce2bfe391aac00feaba34e1126e2eb85e3ca346",
+    "ring-before.txt": "1afa730273f6d6728ba34f98a997a8a117253a85e50e274b741da68fb1e5d57f",
+    "ring-after.txt": "ba81f3884e679dc725dc842bbfb3f6c81b713a8027d97c1794658bedfe140b53"
+  }
+}

@@ -274,6 +274,11 @@ MongoDB 候选 `bffa7220` 用单条快照聚合读取固定 Runner 与项目成�
 
 事务分段 p95 为 Runner 检查 19.688 ms、提交 9.872 ms、写入 7.046 ms、预约检查 1.719 ms 和批命令编码 0.614 ms。100 项均由真实 Runner 结算，已撤销凭证并核对资源清理。该探针的单轮结果需要由 `671f66ea` 制品的四轮测试复验。 [事务分段回执](mantis-5171b067-windows-mongodb-transaction-phase-diagnostic.json)
 
+
+未启用事务探针的 671f66ea 完成 Windows 四轮容量和故障恢复。两轮候选新派发服务端 p95/p99 为 121.282/122.578 和 119.820/120.993 ms，均超过新建派发 p95 100 ms 的要求。本轮保留 400 项及 24 项预热的真实 Runner 证据，恢复后复核原任务并撤销凭证，独占 Docker 资源已清理。 [四轮与故障恢复回执](mantis-671f66ea-windows-mongodb-rf3-preverification.json)
+
+两轮候选的准入等待 p95 为 20.795 和 20.357 ms，事务 p95 为 70.465 和 59.241 ms。将等待分别从原始样本中扣除后，两轮 p95 估计为 105.974 和 98.977 ms。这批样本同时指向事务和排队。后续需要在完整负载中采集分段耗时，验收继续使用未扣减的服务端样本。
+
 ScyllaDB 在隔离测试提交 `87caf3b7` 中验证四票分页的 CQL 批次。换页批次最多使用十条条件语句，保留每张票和操作的独立回执。首轮托管 CI 的第三个节点因 Linux AIO 配额不足未启动。隔离测试机调整配额后，三成员试验通过，清理退出码为 0。
 
 24 张就绪票的三票对照需要 8 次提交，用时 26.401 和 26.039 ms。四票分页需要 6 次提交，用时 21.802 和 62.737 ms。四票方案在真实换页提交的确认丢失后保留精确重放。它也通过了独立会话取消非队首票并预留队首的检查。
@@ -327,3 +332,5 @@ Windows 使用相同的 `8cca56db` 二进制、内网隔离和独占核配置运
 在 ScyllaDB 候选 c838a25f 中，同一 Bearer 凭证只可合并尚未开始的首次数据库读取。过期检查、触碰写入和撤销复核仍按请求执行。真实 RF3 测试通过了同批不同过期时间、取消等待和对端撤销后的新读取。三节点测试夹具已清理。
 
 首轮两个测试在建表阶段用完单副本夹具的 45 秒期限。复验采用已有 RF3 夹具的初始化配置，保持相同产品提交。此项尚未测量 Windows 容量。 [认证回执](mantis-c838a25f-scylladb-rf3-token-cohort-qa.json) [RF3 CI](https://github.com/bingocatlion/agent-task/actions/runs/52877822372)
+
+测试提交 11325dc8 在独立 ScyllaDB RF3 中对比入队确认后的命令读取。并发 20 的两轮全量 LOCAL_SERIAL 读取 p95 分别为 6.504 和 7.812 ms，同一小投影的 LOCAL_QUORUM 为 2.031 和 2.012 ms。对端取消后旧版本 CAS 被拒绝。测试丢弃 CAS 成功回执后，通过既有精确确认读回唯一事件。该结果用于验证单次读取，Windows 完整派发尚未测量。 [独立真库回执](mantis-11325dc8-scylladb-rf3-attach-clock-projection-qa.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52880865345)

@@ -78,7 +78,8 @@ func OpenIssuesRepo(ctx context.Context, session *gocql.Session, keyspace string
 	}
 	if hasWorkflowReferenceCatalogRelease(audit.History[audit.Version-1]) {
 		repo.workflowReferences = &WorkflowsRepo{session: session, authority: qualifiedTable(keyspace, workflowTable),
-			references: workflowReferenceFence{session: session, table: qualifiedTable(keyspace, workflowReferenceFenceTable)}}
+			references:     workflowReferenceFence{session: session, table: qualifiedTable(keyspace, workflowReferenceFenceTable)},
+			referenceReads: closedReadCohort[string, workflowAuthorityRows]{serializePerKey: true}}
 	}
 	return repo, nil
 }

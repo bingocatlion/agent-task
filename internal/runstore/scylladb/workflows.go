@@ -44,12 +44,13 @@ var (
 )
 
 type WorkflowsRepo struct {
-	session      *gocql.Session
-	authority    string
-	candidates   string
-	lookups      workflowstore.Lookups
-	references   workflowReferenceFence
-	currentReads closedReadCohort[string, workflowHeads]
+	session        *gocql.Session
+	authority      string
+	candidates     string
+	lookups        workflowstore.Lookups
+	references     workflowReferenceFence
+	currentReads   closedReadCohort[string, workflowHeads]
+	referenceReads closedReadCohort[string, workflowAuthorityRows]
 }
 
 func OpenWorkflowsRepo(ctx context.Context, session *gocql.Session, keyspace string, lookups workflowstore.Lookups) (*WorkflowsRepo, error) {
@@ -62,7 +63,8 @@ func OpenWorkflowsRepo(ctx context.Context, session *gocql.Session, keyspace str
 	}
 	repo := &WorkflowsRepo{session: session, authority: qualifiedTable(keyspace, workflowTable),
 		candidates: qualifiedTable(keyspace, workflowBucketTable), lookups: lookups,
-		currentReads: closedReadCohort[string, workflowHeads]{serializePerKey: true}}
+		currentReads:   closedReadCohort[string, workflowHeads]{serializePerKey: true},
+		referenceReads: closedReadCohort[string, workflowAuthorityRows]{serializePerKey: true}}
 	if hasWorkflowReferenceCatalogRelease(audit.History[audit.Version-1]) {
 		repo.references = workflowReferenceFence{session: session, table: qualifiedTable(keyspace, workflowReferenceFenceTable)}
 	}
@@ -170,27 +172,55 @@ func (h workflowHeads) effective() workflowRow {
 	return h.regular
 }
 
+type workflowAuthorityRows struct {
+	heads    workflowHeads
+	deletion *workflowRow
+}
+
 func (r *WorkflowsRepo) heads(ctx context.Context, id string) (workflowHeads, error) {
-	heads := workflowHeads{regular: workflowRow{id: id}, generic: workflowRow{id: id, generic: true}}
-	stmt := "SELECT generic," + workflowColumns + " FROM " + r.authority +
-		" WHERE workflow_id=? AND (generic,revision_key) IN ((true,0),(false,0))"
-	iter := r.session.Query(stmt, id).WithContext(ctx).Consistency(gocql.LocalSerial).Idempotent(true).Iter()
+	rows, err := r.readAuthorityRows(ctx, id, false)
+	return rows.heads, err
+}
+
+func (r *WorkflowsRepo) referenceAuthority(ctx context.Context, id string) (workflowAuthorityRows, error) {
+	return r.readAuthorityRows(ctx, id, true)
+}
+
+func (r *WorkflowsRepo) readAuthorityRows(ctx context.Context, id string, includeDeletion bool) (workflowAuthorityRows, error) {
+	rows := workflowAuthorityRows{heads: workflowHeads{
+		regular: workflowRow{id: id}, generic: workflowRow{id: id, generic: true},
+	}}
+	stmt := "SELECT generic,revision_key," + workflowColumns + " FROM " + r.authority +
+		" WHERE workflow_id=? AND (generic,revision_key) IN ((true,0),(false,0)"
+	args := []any{id}
+	if includeDeletion {
+		stmt += ",(false,?)"
+		args = append(args, workflowDeleteControlKey)
+	}
+	iter := r.session.Query(stmt+")", args...).WithContext(ctx).Consistency(gocql.LocalSerial).Idempotent(true).Iter()
 	for {
 		row := workflowRow{id: id}
-		if !iter.Scan(&row.generic, &row.version, &row.generation, &row.revision, &row.project,
+		if !iter.Scan(&row.generic, &row.key, &row.version, &row.generation, &row.revision, &row.project,
 			&row.deleted, &row.op, &row.updatedNS, &row.payload) {
 			break
 		}
+		if includeDeletion && row.key == workflowDeleteControlKey && !row.generic {
+			rows.deletion = &row
+			continue
+		}
+		if row.key != 0 {
+			return workflowAuthorityRows{}, errors.Join(errWorkflowRowInvalid, iter.Close())
+		}
 		if err := row.check(); err != nil {
-			return workflowHeads{}, errors.Join(err, iter.Close())
+			return workflowAuthorityRows{}, errors.Join(err, iter.Close())
 		}
 		if row.generic {
-			heads.generic = row
+			rows.heads.generic = row
 		} else {
-			heads.regular = row
+			rows.heads.regular = row
 		}
 	}
-	return heads, iter.Close()
+	return rows, iter.Close()
 }
 
 func workflowCatalogBucket(id string) int {

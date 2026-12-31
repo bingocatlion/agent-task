@@ -77,11 +77,13 @@ func (r *RunsRepo) reserveWorkflowRunReference(ctx context.Context, next runComm
 func (r *WorkflowsRepo) workflowReferenceTarget(ctx context.Context, id, project string,
 	expected *domain.WorkflowDefinition,
 ) (workflowReferencePartition, int64, error) {
-	heads, err := r.heads(ctx, id)
+	// The live heads and deletion control occupy the same partition. Share
+	// a single serial read only with callers present before it starts.
+	rows, err := r.referenceReads.Do(ctx, id, r.referenceAuthority)
 	if err != nil {
 		return workflowReferencePartition{}, 0, err
 	}
-	head := heads.effective()
+	head := rows.heads.effective()
 	current, err := head.definition()
 	if err != nil {
 		return workflowReferencePartition{}, 0, err
@@ -95,9 +97,16 @@ func (r *WorkflowsRepo) workflowReferenceTarget(ctx context.Context, id, project
 	if current.ProjectID != "" && current.ProjectID != project && !current.Shared {
 		return workflowReferencePartition{}, 0, runstore.ErrRunDispatchForbidden
 	}
-	control, err := r.readWorkflowDeletion(ctx, head.id, workflowDeleteControlKey)
-	if err != nil {
-		return workflowReferencePartition{}, 0, err
+	var control workflowDeletionRecord
+	if row := rows.deletion; row != nil {
+		control, err = decodeWorkflowDeletionRecord(workflowDeletionRecord{
+			workflowDeletionTicket: workflowDeletionTicket{id: row.id, operation: row.op,
+				generation: row.generation, revision: row.revision, project: row.project},
+			version: row.version,
+		}, workflowDeleteControlKey, row.payload)
+		if err != nil {
+			return workflowReferencePartition{}, 0, err
+		}
 	}
 	var epoch int64
 	if control.generation == head.generation && control.phase == workflowDeleteAborted {

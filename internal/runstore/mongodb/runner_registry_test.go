@@ -4,10 +4,12 @@ package mongodb
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"agentflow/internal/runnerstore"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/event"
 )
 
 func TestMongoRunnerRegistrySessionOwnershipAndExpiry(t *testing.T) {
@@ -207,6 +210,94 @@ func TestMongoRunnerRegistryHeartbeatPreferencesAndPresence(t *testing.T) {
 	checkRegistration(restoredAt, domain.RunnerStatusOnline)
 	if current, ok := store.Runner(runner.ID); !ok || current.RunnerVersion != "2.0.0" {
 		t.Fatal("empty heartbeat version cleared the recorded version")
+	}
+}
+
+func TestMongoRunnerRegistryHeartbeatWritesOnceAndRechecksChangedPreferences(t *testing.T) {
+	for _, scenario := range []string{"uncontended", "preference-changed", "revoked"} {
+		t.Run(scenario, func(t *testing.T) {
+			var heartbeatWrites atomic.Int32
+			var transactionalHeartbeat atomic.Bool
+			beforeWrite, proceed := make(chan struct{}), make(chan struct{})
+			defer close(proceed)
+			monitor := &event.CommandMonitor{Started: func(ctx context.Context, ev *event.CommandStartedEvent) {
+				if ev.CommandName != "update" || ev.Command.Lookup("update").StringValue() != runnerRegistryEntries {
+					return
+				}
+				updates, err := ev.Command.Lookup("updates").Array().Values()
+				if err != nil || len(updates) != 1 {
+					return
+				}
+				update, ok := updates[0].Document().Lookup("u").DocumentOK()
+				if !ok {
+					return
+				}
+				set, ok := update.Lookup("$set").DocumentOK()
+				if !ok || set.Lookup("session_expires_at_ns").Type == 0 {
+					return
+				}
+				if _, err := ev.Command.LookupErr("autocommit"); err == nil {
+					transactionalHeartbeat.Store(true)
+				}
+				concern, _ := ev.Command.Lookup("writeConcern").DocumentOK()
+				if w, _ := concern.Lookup("w").StringValueOK(); w != "majority" {
+					t.Error("heartbeat write did not use majority write concern")
+				}
+				if heartbeatWrites.Add(1) == 1 && scenario != "uncontended" {
+					close(beforeWrite)
+					select {
+					case <-proceed:
+					case <-ctx.Done():
+					}
+				}
+			}}
+			ctx, store, _ := newMongoRunnerTaskFixture(t, monitor)
+			now := time.Now().UTC()
+			runner := domain.Runner{ID: "registry-heartbeat-race", OwnerUserID: 53, Status: domain.RunnerStatusOnline,
+				Runtimes: []domain.RunnerRuntime{{Provider: "codex", Status: domain.RuntimeStatusOnline, AuthMode: domain.RuntimeAuthLocal}}}
+			if err := store.RegisterRunner(runner, false); err != nil {
+				t.Fatal(err)
+			}
+			result := make(chan error, 1)
+			go func() {
+				result <- store.RunnerHeartbeat(runner.ID, runner.Runtimes, "2.0.0", true, now, now.Add(time.Hour))
+			}()
+			switch scenario {
+			case "preference-changed":
+				waitForFixedDispatchResult(t, beforeWrite)
+				pref := runnerstore.RuntimePreference{Provider: "codex", Status: domain.RuntimeStatusDisabled, AuthMode: domain.RuntimeAuthPersonal}
+				if _, err := store.SetOwnedRunnerRuntimePreference(ctx, runner.ID, runner.OwnerUserID, pref, now); err != nil {
+					t.Fatal(err)
+				}
+				proceed <- struct{}{}
+			case "revoked":
+				waitForFixedDispatchResult(t, beforeWrite)
+				if err := store.DeregisterRunner(runner.ID, now); err != nil {
+					t.Fatal(err)
+				}
+				proceed <- struct{}{}
+			}
+			err := waitForFixedDispatchResult(t, result)
+			if transactionalHeartbeat.Load() {
+				t.Fatal("heartbeat held a transaction open on the Runner row")
+			}
+			current, found := store.Runner(runner.ID)
+			switch scenario {
+			case "uncontended":
+				if err != nil || !found || heartbeatWrites.Load() != 1 || current.RunnerVersion != "2.0.0" {
+					t.Fatalf("heartbeat did not publish once: found=%t writes=%d err=%v", found, heartbeatWrites.Load(), err)
+				}
+			case "preference-changed":
+				if err != nil || !found || heartbeatWrites.Load() != 2 || len(current.Runtimes) != 1 ||
+					current.Runtimes[0].Status != domain.RuntimeStatusDisabled || current.Runtimes[0].AuthMode != domain.RuntimeAuthPersonal {
+					t.Fatalf("heartbeat did not preserve the concurrent runtime preference: found=%t writes=%d err=%v", found, heartbeatWrites.Load(), err)
+				}
+			case "revoked":
+				if !errors.Is(err, runnerstore.ErrNotFound) || found || heartbeatWrites.Load() != 1 {
+					t.Fatalf("revoked Runner was refreshed: found=%t writes=%d err=%v", found, heartbeatWrites.Load(), err)
+				}
+			}
+		})
 	}
 }
 

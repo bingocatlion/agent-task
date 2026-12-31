@@ -16,6 +16,8 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
+	"go.mongodb.org/mongo-driver/v2/mongo/writeconcern"
 )
 
 const runnerRegistryEntries = "execution_runners"
@@ -189,14 +191,31 @@ func (r *RunnersRepo) lockRunnerRegistry(ctx context.Context, filter bson.D, doc
 
 func (r *RunnersRepo) RunnerHeartbeat(id string, runtimes []domain.RunnerRuntime, version string, nativeSandboxAvailable bool, now, sessionExpiresAt time.Time) error {
 	id, version = strings.TrimSpace(id), strings.TrimSpace(version)
-	_, err := transaction(context.Background(), r.db.Client(), func(ctx context.Context) (struct{}, error) {
-		filter := append(idFilter(id), activeRunnerRegistryEntries())
-		var current runnerRegistryDoc
-		if err := r.lockRunnerRegistry(ctx, filter, &current); err != nil {
-			return struct{}{}, err
+	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
+	defer cancel()
+	collection := r.db.Collection(runnerRegistryEntries, options.Collection().
+		SetReadPreference(readpref.Primary()).SetWriteConcern(writeconcern.Majority()))
+	filter := append(idFilter(id), activeRunnerRegistryEntries())
+	projection := options.FindOne().SetProjection(bson.D{{Key: "runtimes", Value: 1}})
+	for {
+		var current bson.Raw
+		if err := collection.FindOne(ctx, filter, projection).Decode(&current); err != nil {
+			return runnerRegistryWriteError(err)
 		}
+		var existing []domain.RunnerRuntime
+		runtimeMatch := bson.D{{Key: "$exists", Value: false}}
+		if raw, err := current.LookupErr("runtimes"); err == nil {
+			if err := raw.Unmarshal(&existing); err != nil {
+				return err
+			}
+			runtimeMatch = bson.D{{Key: "$eq", Value: raw}}
+		}
+		// The original runtime array contains the owner-managed choices.
+		// Compare it as stored, including historical fields not modeled here.
+		// The active predicate and comparison run in the same majority write.
+		writeFilter := append(filter, bson.E{Key: "runtimes", Value: runtimeMatch})
 		fields := bson.D{
-			{Key: "runtimes", Value: runnerstore.NormalizeRuntimes(runtimes, current.Runtimes)},
+			{Key: "runtimes", Value: runnerstore.NormalizeRuntimes(runtimes, existing)},
 			{Key: "native_sandbox_available", Value: nativeSandboxAvailable}, {Key: "status", Value: domain.RunnerStatusOnline},
 			{Key: "last_seen_at_ns", Value: now.UnixNano()}, {Key: "updated_at_ns", Value: now.UnixNano()},
 			{Key: "session_expires_at_ns", Value: timeToUnixNS(&sessionExpiresAt)},
@@ -204,10 +223,16 @@ func (r *RunnersRepo) RunnerHeartbeat(id string, runtimes []domain.RunnerRuntime
 		if version != "" {
 			fields = append(fields, bson.E{Key: "runner_version", Value: version})
 		}
-		_, err := r.db.Collection(runnerRegistryEntries).UpdateOne(ctx, filter, bson.D{{Key: "$set", Value: fields}})
-		return struct{}{}, err
-	})
-	return runnerRegistryWriteError(err)
+		result, err := collection.UpdateOne(ctx, writeFilter, bson.D{{Key: "$set", Value: fields}})
+		if err != nil {
+			return runnerRegistryWriteError(err)
+		}
+		if result.MatchedCount == 1 {
+			return nil
+		}
+		// A concurrent preference change invalidated the projection, or a
+		// revocation removed the active row. Read the latest before retrying.
+	}
 }
 
 func (r *RunnersRepo) MarkOfflineRunners(threshold time.Duration, now time.Time) {

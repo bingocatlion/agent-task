@@ -1,0 +1,20 @@
+{
+  "source_commit": "7dfa675e8419428570aaf43c87b769b695a840f4",
+  "run": 52889922411,
+  "platform_status": "completed",
+  "platform_conclusion": "success",
+  "jobs": {
+    "success": 105
+  },
+  "failed_jobs": [],
+  "coverage_job": 163759078012,
+  "covered_statements": 146790,
+  "total_statements": 173008,
+  "required_statements": 146711,
+  "required_percent": 84.8,
+  "additional_statements_required": 0,
+  "statement_coverage_percent": 84.8458,
+  "artifact_id": 18301852063,
+  "artifact_digest": "sha256:7f4d88f02ab98f75c0c7133726b412c15082652103fb2cfd1787fe46f2c027c0",
+  "coverage_verified": true
+}

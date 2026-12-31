@@ -48,9 +48,12 @@ func (r *FixedTargetLifecycle) RunStateAfterDispatch(id string, committedRevisio
 	if !r.snapshotRead {
 		return r.RunState(id)
 	}
-	// A fresh snapshot session selects the primary's latest majority-committed
-	// state. The driver pins the header timestamp for the entries and blobs.
+	// The driver pins the first majority-committed snapshot for the header,
+	// entries and any blobs, including when the bounded read falls back.
 	run, err := readExecutionSnapshot(context.Background(), r.db.Client(), func(ctx context.Context) (domain.Run, error) {
+		if run, found, err := r.readCompactDispatchState(ctx, id); found || err != nil {
+			return run, err
+		}
 		return r.readRun(ctx, id, runState)
 	})
 	if err == nil && run.ID != "" && run.Revision >= committedRevision {

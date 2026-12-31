@@ -4,9 +4,11 @@ package mongodb
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 
@@ -14,19 +16,76 @@ import (
 	"go.mongodb.org/mongo-driver/v2/event"
 )
 
+func TestMongoCommittedDispatchReadbackUsesBoundedSnapshot(t *testing.T) {
+	var commands []string
+	var recording bool
+	monitor := &event.CommandMonitor{Started: func(_ context.Context, command *event.CommandStartedEvent) {
+		if !recording || command.CommandName != "aggregate" && command.CommandName != "find" {
+			return
+		}
+		target, _ := command.Command.Lookup(command.CommandName).StringValueOK()
+		commands = append(commands, command.CommandName+":"+target)
+		concern, _ := command.Command.Lookup("readConcern", "level").StringValueOK()
+		if concern != "snapshot" {
+			t.Errorf("%s %s did not use a snapshot", command.CommandName, target)
+		}
+	}}
+	ctx, repo := testRepo(t, monitor)
+	if !repo.snapshotRead {
+		t.Skip("requires MongoDB 8.0 snapshot sessions")
+	}
+	lifecycle, err := NewFixedTargetLifecycle(repo, FixedTargetSettings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := createTransferRun(t, ctx, repo, "bounded-readback", "bounded-readback")
+	read := func(expected domain.Run, want []string) {
+		t.Helper()
+		commands = nil
+		recording = true
+		got, found := lifecycle.RunStateAfterDispatch(created.ID, created.Revision)
+		recording = false
+		if !found || !sameRun(got, expected) {
+			t.Fatalf("readback changed the persisted graph, status or revision: found=%t revision=%d", found, got.Revision)
+		}
+		if !slices.Equal(commands, want) {
+			t.Fatalf("readback commands: got %v, want %v", commands, want)
+		}
+	}
+	initial, ok := repo.RunState(created.ID)
+	if !ok {
+		t.Fatal("fixture did not return its initial state")
+	}
+	read(initial, []string{"aggregate:" + runSnapshots})
+
+	updated := initial
+	updated.Status = "succeeded"
+	updated.Events = append(updated.Events, domain.RunEvent{ID: "large-event", RunID: created.ID,
+		Type: "run.finished", Message: strings.Repeat("x", compactDispatchEntryBytes+1), Timestamp: time.Now().UTC()})
+	if err := repo.PutRun(updated); err != nil {
+		t.Fatal(err)
+	}
+	complete, ok := repo.RunState(created.ID)
+	if !ok || complete.Revision <= initial.Revision {
+		t.Fatal("fixture did not publish the oversized entry")
+	}
+	read(complete, []string{"aggregate:" + runSnapshots, "find:" + runSnapshots, "find:" + runEntries})
+}
+
 func TestMongoCommittedDispatchReadbackPinsSnapshot(t *testing.T) {
 	type snapshotFind struct {
+		method     string
 		collection string
 		level      string
 		at         bson.Timestamp
 		startsTxn  bool
 	}
 	var armed atomic.Bool
-	var headerRequestID int64
+	var aggregateRequestID int64
 	var commands []snapshotFind
 	var commits int
 	var initialTimestamp bson.Timestamp
-	var afterHeader func() error
+	var afterSnapshot func() error
 	var updateErr error
 	monitor := &event.CommandMonitor{
 		Started: func(_ context.Context, command *event.CommandStartedEvent) {
@@ -36,21 +95,21 @@ func TestMongoCommittedDispatchReadbackPinsSnapshot(t *testing.T) {
 			if command.CommandName == "commitTransaction" {
 				commits++
 			}
-			if command.CommandName != "find" {
+			if command.CommandName != "find" && command.CommandName != "aggregate" {
 				return
 			}
-			collection, _ := command.Command.Lookup("find").StringValueOK()
+			collection, _ := command.Command.Lookup(command.CommandName).StringValueOK()
 			concern, _ := command.Command.Lookup("readConcern").DocumentOK()
 			level, _ := concern.Lookup("level").StringValueOK()
 			seconds, increment, _ := concern.Lookup("atClusterTime").TimestampOK()
 			startsTxn, _ := command.Command.Lookup("startTransaction").BooleanOK()
-			commands = append(commands, snapshotFind{collection, level, bson.Timestamp{T: seconds, I: increment}, startsTxn})
-			if collection == runSnapshots {
-				headerRequestID = command.RequestID
+			commands = append(commands, snapshotFind{command.CommandName, collection, level, bson.Timestamp{T: seconds, I: increment}, startsTxn})
+			if command.CommandName == "aggregate" && collection == runSnapshots {
+				aggregateRequestID = command.RequestID
 			}
 		},
 		Succeeded: func(_ context.Context, command *event.CommandSucceededEvent) {
-			if !armed.Load() || afterHeader == nil || command.CommandName != "find" || command.RequestID != headerRequestID {
+			if !armed.Load() || afterSnapshot == nil || command.CommandName != "aggregate" || command.RequestID != aggregateRequestID {
 				return
 			}
 			cursor, _ := command.Reply.Lookup("cursor").DocumentOK()
@@ -62,8 +121,8 @@ func TestMongoCommittedDispatchReadbackPinsSnapshot(t *testing.T) {
 			// The writer has its own transaction. Suppress its monitor events
 			// while recording the reader's subsequent snapshot commands.
 			armed.Store(false)
-			updateErr = afterHeader()
-			afterHeader = nil
+			updateErr = afterSnapshot()
+			afterSnapshot = nil
 			armed.Store(true)
 		},
 	}
@@ -111,27 +170,29 @@ func TestMongoCommittedDispatchReadbackPinsSnapshot(t *testing.T) {
 	}
 
 	commands, commits = nil, 0
-	afterHeader = func() error { return repo.DeleteRun(created.ID) }
+	afterSnapshot = func() error { return repo.DeleteRun(created.ID) }
 	armed.Store(true)
 	current, found := lifecycle.RunStateAfterDispatch(created.ID, created.Revision)
 	armed.Store(false)
-	if updateErr != nil || afterHeader != nil {
-		t.Fatalf("concurrent majority delete did not complete after the header read: %v", updateErr)
+	if updateErr != nil || afterSnapshot != nil {
+		t.Fatalf("concurrent majority delete did not complete after the compact read: %v", updateErr)
 	}
 	if !found || !sameRun(current, settled) || len(current.Artifacts) != 1 || current.Artifacts[0].Content != contents {
 		t.Fatalf("readback lost the refreshed state or mixed projections: found=%t status=%q revision=%d artifacts=%d",
 			found, current.Status, current.Revision, len(current.Artifacts))
 	}
-	collections := []string{runSnapshots, runEntries, artifactBlobs, artifactChunks}
+	collections := []string{runSnapshots, runSnapshots, runEntries, artifactBlobs, artifactChunks}
 	if initialTimestamp == (bson.Timestamp{}) || commits != 0 || len(commands) != len(collections) {
 		t.Fatalf("expected a single pinned read-only session: initial=%v reads=%v commits=%d", initialTimestamp, commands, commits)
 	}
 	for index, command := range commands {
 		want := bson.Timestamp{}
+		method := "aggregate"
 		if index > 0 {
 			want = initialTimestamp
+			method = "find"
 		}
-		if command.collection != collections[index] || command.level != "snapshot" || command.startsTxn || command.at != want {
+		if command.method != method || command.collection != collections[index] || command.level != "snapshot" || command.startsTxn || command.at != want {
 			t.Fatalf("read %d did not use the header snapshot: got %+v want collection=%s atClusterTime=%v", index, command, collections[index], want)
 		}
 	}

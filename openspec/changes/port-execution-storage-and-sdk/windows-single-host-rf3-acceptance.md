@@ -343,6 +343,8 @@ ScyllaDB 的八票原型继续在隔离 RF3 夹具验证版本围栏。新格式
 
 新版队列在三成员真库保留历史终态票据，并拒绝使用同一历史 Run 另建票据。旧 Worker 跳过无法核验的新版名额条目，新版 Worker 列表使用新版当前票据核对持久索引。释放提交确认丢失后，另一会话可按原操作键读回精确结果。陈旧确认未移除新版待确认项，实际占用与索引均已释放。本次核对覆盖隔离真库夹具，尚待接入完整执行流程并做容量复验。 [Worker、历史票据与释放回执](mantis-scylladb-fifo-v2-worker-ticket-bridge-rf3-qa.json)
 
+同一 Runner 分区的 20 项入队对照在 ScyllaDB 三成员真库完成。两种格式按 A/B/B/A 顺序各测 12 次，八票格式每批仍核验一次历史别名。每轮顺序提交次数从 8 降到 4，入队 p95 从 25.325 ms 降到 17.855 ms。六个对照块的入队总耗时中位数均缩短。三个成员在测试前后均存活，夹具已清理。此结果只覆盖队列，Windows 完整服务端容量仍待验证。 [ScyllaDB 批次真库对照回执](mantis-scylladb-fifo-v2-batch-timing-rf3-qa.json)
+
 Windows 使用相同的 `8cca56db` 二进制、内网隔离和独占核配置运行 Linux AIO 对照。三成员保留认证 TLS、RF3 和多数派写入。使用现有内核配额，预算为 18,456 个 IOCB。每库分片的网络 IOCB 上限为 512。
 
 20 项、并发 20 的新派发服务端 p95/p99 为 314.767/315.184 ms。前一轮同样负载的 epoll 为 279.088/287.041 ms。本次没有采用 Linux AIO 作为验收配置。20 项均由真实 Runner 结算，凭证已撤销，4 个容器、4 个卷和 1 个网络已核对清理。 [Windows 对照回执](mantis-8cca56db-windows-scylladb-linux-aio-diagnostic.json)

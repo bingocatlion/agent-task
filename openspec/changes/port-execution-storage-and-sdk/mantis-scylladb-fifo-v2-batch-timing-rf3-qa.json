@@ -1,0 +1,44 @@
+{
+  "scope": "rf3_same_runner_queue_only_comparison",
+  "run": 52900665170,
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52900665170",
+  "qa_source_commit": "401889251eeca067e02fb750e648d3df624bf45e",
+  "qa_source_tree": "6a51c7f62d88a3bbc6c2c50335a8d78a20d08dba",
+  "workflow_commit": "e0cca645d85e0c34198a312a477d078412a0bc72",
+  "artifact_id": 18303790936,
+  "raw_timing_sha256": "9d4992acb48649819ae99134d76e6278c00dfc22077903ffd837b12590617857",
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "live_ring_nodes": {
+    "before": 3,
+    "after": 3
+  },
+  "requests_per_trial": 20,
+  "timing_origin": "Requests eligible in one Runner partition after the first singleton turn begins",
+  "compared_layouts": {
+    "v1": {
+      "trials": 12,
+      "conditional_batch_turns_per_trial": 8,
+      "enqueue_p95_ms": 25.325,
+      "total_median_ms": 25.29,
+      "total_p95_ms": 33.789
+    },
+    "v2": {
+      "trials": 12,
+      "conditional_batch_turns_per_trial": 4,
+      "enqueue_p95_ms": 17.855,
+      "total_median_ms": 17.549,
+      "total_p95_ms": 25.684
+    }
+  },
+  "median_v2_minus_v1_ms_across_abba_blocks": -7.801,
+  "v2_minus_v1_ms_per_abba_block": [
+    -8.059,
+    -7.757,
+    -7.45,
+    -8.042,
+    -7.697,
+    -7.846
+  ],
+  "windows_release_capacity_evidence": false
+}

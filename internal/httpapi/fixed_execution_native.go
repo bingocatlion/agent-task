@@ -43,6 +43,13 @@ type nativeDispatchWorkflowResult struct {
 	workflow domain.WorkflowDefinition
 	found    bool
 	err      error
+	sandbox  <-chan nativeDispatchSandboxResult
+}
+
+type nativeDispatchSandboxResult struct {
+	profile domain.SandboxProfile
+	found   bool
+	err     error
 }
 
 func NewScyllaFixedRunCommands(runs *scylladb.RunsRepo, artifacts *scylladb.ArtifactsRepo, coordinator *scylladb.FixedAdmissionCoordinator, tasks *scylladb.RunnerTasksRepo, checkpoints *scylladb.CheckpointArchivesRepo) (NativeFixedRunCommands, error) {
@@ -190,15 +197,24 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 	catalogReader, contextualCatalog := catalog.(workflowstore.ContextReader)
 	var prefetchedWorkflow <-chan nativeDispatchWorkflowResult
 	if scylla && !auto && snapshot != nil && contextualCatalog {
-		// Published workflow lookup is independent of replay. A replay
-		// result still wins and cancels the speculative read.
-		workflowCtx, cancel := context.WithCancel(ctx)
+		// Replay still wins over catalog results and cancels either read.
+		catalogCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		result := make(chan nativeDispatchWorkflowResult, 1)
 		prefetchedWorkflow = result
+		sandboxes := h.sandboxStorage()
 		go func() {
-			workflow, found, err := catalogReader.WorkflowContext(workflowCtx, workflowID)
-			result <- nativeDispatchWorkflowResult{workflow: workflow, found: found, err: err}
+			workflow, found, err := catalogReader.WorkflowContext(catalogCtx, workflowID)
+			prepared := nativeDispatchWorkflowResult{workflow: workflow, found: found, err: err}
+			if err != nil || !found || catalogCtx.Err() != nil || !nativeDispatchCanReadSandbox(workflow, projectID) {
+				result <- prepared
+				return
+			}
+			sandbox := make(chan nativeDispatchSandboxResult, 1)
+			prepared.sandbox = sandbox
+			result <- prepared
+			profile, found, err := sandboxes.LookupWorkflowSandbox(catalogCtx, workflow.SandboxProfileID)
+			sandbox <- nativeDispatchSandboxResult{profile: profile, found: found, err: err}
 		}()
 	}
 	stageStart = timing.markTime()
@@ -254,11 +270,13 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 	stageStart = timing.markTime()
 	var workflow domain.WorkflowDefinition
 	var workflowErr error
+	var prefetchedSandbox <-chan nativeDispatchSandboxResult
 	switch {
 	case prefetchedWorkflow != nil:
 		select {
 		case result := <-prefetchedWorkflow:
 			workflow, found, workflowErr = result.workflow, result.found, result.err
+			prefetchedSandbox = result.sandbox
 		case <-ctx.Done():
 			workflowErr = ctx.Err()
 		}
@@ -280,7 +298,7 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "the selected workflow must be published", "code": "workflow_unpublished"})
 		return
 	}
-	if workflow.Generic || workflow.AutoSelectSandbox || workflow.SandboxProfileID == "" {
+	if !nativeDispatchUsesFixedSandbox(workflow) {
 		fixedExecutionUnavailable(c)
 		return
 	}
@@ -294,7 +312,17 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 		return
 	}
 	stageStart = timing.markTime()
-	profile, found, err := h.sandboxStorage().LookupWorkflowSandbox(ctx, workflow.SandboxProfileID)
+	var profile domain.SandboxProfile
+	if prefetchedSandbox == nil {
+		profile, found, err = h.sandboxStorage().LookupWorkflowSandbox(ctx, workflow.SandboxProfileID)
+	} else {
+		select {
+		case result := <-prefetchedSandbox:
+			profile, found, err = result.profile, result.found, result.err
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
+	}
 	timing.recordElapsed("execution_dispatch_sandbox", stageStart)
 	if err != nil {
 		respondDispatchRun(c, err)
@@ -352,6 +380,15 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 	default:
 		respondDispatchRun(c, err)
 	}
+}
+
+func nativeDispatchCanReadSandbox(workflow domain.WorkflowDefinition, projectID string) bool {
+	return (workflow.Shared || workflow.ProjectID == projectID) && workflow.Status == "published" &&
+		nativeDispatchUsesFixedSandbox(workflow)
+}
+
+func nativeDispatchUsesFixedSandbox(workflow domain.WorkflowDefinition) bool {
+	return !workflow.Generic && !workflow.AutoSelectSandbox && workflow.SandboxProfileID != ""
 }
 
 func (h *runsHandlers) nativeDispatchWriter(ctx context.Context, projectID, actorLogin string, actorID int64,

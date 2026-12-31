@@ -83,6 +83,18 @@ func (catalog *nativeDispatchWorkflowCatalog) WorkflowContext(ctx context.Contex
 	return catalog.WorkflowsRepo.WorkflowContext(ctx, id)
 }
 
+type nativeDispatchSandboxCatalog struct {
+	*scylladb.SandboxRepo
+	readFails atomic.Bool
+}
+
+func (catalog *nativeDispatchSandboxCatalog) LookupWorkflowSandbox(ctx context.Context, id string) (domain.SandboxProfile, bool, error) {
+	if catalog.readFails.Swap(false) {
+		return domain.SandboxProfile{}, false, context.DeadlineExceeded
+	}
+	return catalog.SandboxRepo.LookupWorkflowSandbox(ctx, id)
+}
+
 func requireNativeHTTPStore[T any](t *testing.T, open func() (T, error)) T {
 	t.Helper()
 	v, err := open()
@@ -143,9 +155,10 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 	})
 	dispatchProjects := &nativeDispatchSnapshotProjects{ProjectsRepo: projects}
 	dispatchWorkflows := &nativeDispatchWorkflowCatalog{WorkflowsRepo: workflows}
+	dispatchSandboxes := &nativeDispatchSandboxCatalog{SandboxRepo: sandboxes}
 	router, background, err := NewScyllaExecutionServer(ctx, ExecutionHTTPStorage{
 		Runs: httpRuns, Projects: dispatchProjects, Accounts: accounts, Tokens: tokens, Workflows: dispatchWorkflows, Issues: issues, IssueClosure: issueClosure,
-		Repositories: repositories, ProjectCredentials: credentials, Assets: assets, Sandboxes: sandboxes,
+		Repositories: repositories, ProjectCredentials: credentials, Assets: assets, Sandboxes: dispatchSandboxes,
 	}, nativeHTTPRunnerStore{runners, tasks}, actions)
 	if err != nil {
 		t.Fatal(err)
@@ -290,6 +303,15 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 			request(http.MethodPost, dispatchPath, payload, hub, http.StatusServiceUnavailable, &response)
 			if response.Code != "dispatch_association_unavailable" || fault.Load() {
 				t.Fatalf("%s did not report its dependency read failure: %+v", key, response)
+			}
+			request(http.MethodGet, "/api/runs/by-dispatch-key/"+key+"?projectId="+projectID, nil, member, http.StatusNotFound, nil)
+		}
+		if tc.key == "fixed-queued" {
+			dispatchSandboxes.readFails.Store(true)
+			var response struct{ Code string }
+			request(http.MethodPost, dispatchPath, payload, hub, http.StatusServiceUnavailable, &response)
+			if response.Code != "dispatch_association_unavailable" || dispatchSandboxes.readFails.Load() {
+				t.Fatalf("fixed dispatch ignored the sandbox read failure: %+v", response)
 			}
 			request(http.MethodGet, "/api/runs/by-dispatch-key/"+key+"?projectId="+projectID, nil, member, http.StatusNotFound, nil)
 		}

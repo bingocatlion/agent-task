@@ -114,6 +114,53 @@ func TestMongoFixedDispatchRetryTimingAttributesRunnerWriteConflict(t *testing.T
 	requireCount(t, f.ctx, f.runs.db.Collection(dispatchCommands), bson.D{}, 2)
 }
 
+func TestMongoFixedDispatchEmptyPromotionDoesNotContendForBucket(t *testing.T) {
+	var pause atomic.Bool
+	atBucketFence, resume := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
+	monitor := &event.CommandMonitor{Started: func(ctx context.Context, cmd *event.CommandStartedEvent) {
+		if cmd.CommandName != "update" || cmd.Command.Lookup("update").StringValue() != admissionGates ||
+			!pause.CompareAndSwap(true, false) {
+			return
+		}
+		close(atBucketFence)
+		select {
+		case <-resume:
+		case <-ctx.Done():
+		}
+	}}
+	f := newMongoFixedTargetFixture(t, monitor)
+	const project, runner = "empty-sweep-project", "empty-sweep-runner"
+	const owner int64 = 34
+	f.project(t, project, owner)
+	f.runner(t, runner, owner, 2)
+	f.share(t, runner, owner, project)
+	bucket := runstore.RunnerAdmissionBucketKey(runner)
+	if err := f.runs.lockAdmissionBucket(f.ctx, bucket); err != nil {
+		t.Fatal(err)
+	}
+	group := []*fixedDispatchRequest{
+		testFixedDispatchRequest(f.ctx, project, "sweep-first", "sweep-first", runner, owner),
+		testFixedDispatchRequest(runstore.WithDispatchTimingDetails(f.ctx), project, "sweep-second", "sweep-second", runner, owner),
+	}
+	pause.Store(true)
+	go f.runs.executeFixedDispatchGroup(bucket, group)
+	waitForFixedDispatchResult(t, atBucketFence)
+	if promoted, err := f.runs.PromoteQueuedRun(f.ctx, bucket, FixedTargetSettings{}); err != nil || promoted != "" {
+		t.Fatalf("concurrent sweep did not observe the empty queue: promoted=%q err=%v", promoted, err)
+	}
+	release()
+	for _, request := range group {
+		outcome := waitForFixedDispatchResult(t, request.done)
+		if outcome.err != nil || !outcome.result.created || outcome.result.run.ID != request.run.ID || outcome.retry != 0 {
+			t.Fatalf("empty sweep interfered with dispatch: id=%q created=%t retry=%s err=%v",
+				outcome.result.run.ID, outcome.result.created, outcome.retry, outcome.err)
+		}
+	}
+	requireCount(t, f.ctx, f.runs.db.Collection(dispatchCommands), bson.D{}, 2)
+}
+
 func TestMongoDispatchRetryDetailSeparatesNativeConflictFromOtherRetries(t *testing.T) {
 	timing := &dispatchRetryTimings{}
 	ctx := context.WithValue(t.Context(), dispatchRetryTimingsKey{}, timing)

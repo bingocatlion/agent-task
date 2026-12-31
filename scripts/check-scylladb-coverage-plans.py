@@ -18,11 +18,16 @@ def test_names(plan, field):
     return set(names)
 
 
-def read_plan(root, shard, package):
-    path = root / f"execution-storage-go-coverage-scylladb-{shard}" / "test-plan.json"
+def read_plan(root, shard, package, topology="single"):
+    directory = root / f"execution-storage-go-coverage-scylladb-{shard}"
+    if topology == "rf3":
+        directory /= "rf3"
+    path = directory / "test-plan.json"
     plan = json.loads(path.read_text(encoding="utf-8"))
     if plan["shard"] != shard or plan["package"] != package:
         raise ValueError(f"wrong shard or package in {path.name} for {shard}")
+    if plan.get("topology", "single") != topology:
+        raise ValueError(f"{shard} reported the wrong {topology} topology")
     eligible = test_names(plan, "eligible_tests")
     selected = test_names(plan, "selected_tests")
     if not selected <= eligible:
@@ -35,7 +40,16 @@ def main(root):
     inventory = None
     accounted = set()
     for offset in range(5):
-        eligible, selected = read_plan(root, f"store-{offset}", package)
+        shard = f"store-{offset}"
+        eligible, selected = read_plan(root, shard, package)
+        replica_plan = root / f"execution-storage-go-coverage-scylladb-{shard}" / "rf3" / "test-plan.json"
+        if replica_plan.exists():
+            replica_eligible, replica_selected = read_plan(root, shard, package, "rf3")
+            if replica_eligible != eligible:
+                raise ValueError(f"{shard} topologies disagree about eligible tests")
+            if selected & replica_selected:
+                raise ValueError(f"{shard} topologies selected duplicate tests")
+            selected.update(replica_selected)
         if inventory is None:
             inventory = eligible
         if inventory != eligible:

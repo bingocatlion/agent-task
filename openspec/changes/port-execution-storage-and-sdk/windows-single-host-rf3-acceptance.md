@@ -2,7 +2,7 @@
 
 本轮以一台 Windows 主机上的 Docker Desktop Linux 引擎作为正式验收环境。MongoDB 和 ScyllaDB 各运行三个独立数据库容器，共用同一台宿主机。报告记录 Docker 主机身份、容器 ID、数据库成员身份和副本集或机架。三个容器的独立故障验证范围包括进程退出、选主和多数派失效。此前物理三机回执继续作为对应提交及环境的历史记录。
 
-**当前验收进度。** OpenSpec 4.3 仍开放。最新 ScyllaDB Windows 诊断的新派发服务端 p95/p99 为 369.187/371.854 ms。门槛为 150/200 ms。MongoDB 最新正式四轮的两组候选新派发 p95 为 119.366 和 93.601 ms，门槛为 100 ms。`7eb100a3` 的整仓 Platform 105 项和 Go 语句覆盖率 84.8480% 已通过。 [整仓回执](mantis-7eb100a3-platform-coverage-53032007035.json)
+**当前验收进度。** OpenSpec 4.3 仍开放。最新 ScyllaDB Windows 诊断的新派发服务端 p95/p99 为 369.187/371.854 ms。门槛为 150/200 ms。MongoDB 最新完成的正式四轮使用 `fa2b44cc`，两组候选新派发 p95 为 103.820 和 123.336 ms，门槛为 100 ms。`fa2b44cc` 的整仓 Platform 105 项和 Go 语句覆盖率 84.8447% 已通过。 [整仓回执](mantis-fa2b44cc-platform-coverage-53038554650.json)
 
 ## 发布候选与试验环境
 
@@ -504,7 +504,11 @@ MongoDB `109806b1` 完成 Windows 认证 TLS RF3 正式四轮。两组候选新�
 
 MongoDB `7eb100a3` 完成 Windows 认证 TLS RF3 的 A/B/B/A 四轮，各 100 项、并发 20。两轮候选新派发服务端 p95/p99 为 85.104/86.234 和 128.766/129.307 ms，重放 p95 为 27.818 和 35.857 ms。第二轮 61 项达到或超过 100 ms。两轮准入等待 p95 分别为 10.281 和 9.964 ms，事务 p95 为 50.143 和 82.094 ms，均未记录事务重试。原 Runner 结算 400 项、24 项预热和 1 项恢复探针。停主、失去多数派拒写、恢复、原 Runner 退出撤权及本轮资源清理均已核验。移除 4 个容器、4 个卷、1 个网络，并按摘要清理两份暂存制品，共 115,426,075 字节。 [四轮与恢复回执](mantis-7eb100a3-windows-mongodb-rf3-preverification.json)
 
-MongoDB 候选 `fa2b44cc` 在详细计时中分别记录事务体与多数派提交耗时。本次改动沿用原有事务、提交重试和 HTTP 默认返回，MongoDB 真库通过 41 项，核对同批详细请求取得两段计时、常规请求省略细项，以及原有 Runner 写冲突归因。未插桩 Linux 制品已核验，最新候选完整 Platform 已入队。ScyllaDB 短测资源已清理，带分段计时的 MongoDB 四轮复验已启动。 [最新整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/53038554650) [MongoDB 回执](mantis-fa2b44cc-mongodb-transaction-phases-regression.json) [Linux 制品](mantis-fa2b44cc-linux-amd64-build-receipt.json) [真库与同提交 Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/53037442502)
+MongoDB 候选 `fa2b44cc` 在详细计时中分别记录事务体与多数派提交耗时。本次改动沿用原有事务、提交重试和 HTTP 默认返回，MongoDB 真库通过 41 项，核对同批详细请求取得两段计时、常规请求省略细项，以及原有 Runner 写冲突归因。未插桩 Linux 制品已核验，完整 Platform 同提交 105 项全部通过，Go 覆盖率独立复算为 84.8447%（147,416 / 173,748）。带分段计时的四轮及恢复已完成。 [整仓回执](mantis-fa2b44cc-platform-coverage-53038554650.json) [最新整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/53038554650) [MongoDB 回执](mantis-fa2b44cc-mongodb-transaction-phases-regression.json) [Linux 制品](mantis-fa2b44cc-linux-amd64-build-receipt.json) [真库与同提交 Linux 构建](https://github.com/bingocatlion/agent-task/actions/runs/53037442502)
+
+MongoDB `fa2b44cc` 完成 Windows 认证 TLS RF3 四轮。两轮候选的新派发服务端 p95/p99 为 103.820/105.737 和 123.336/125.464 ms。事务体 p95 分别为 56.170 和 56.796 ms，多数派提交 p95 分别为 10.869 和 10.941 ms。第一轮 19 项超限，无重试记录。第二轮 49 项超限，其中 40 项有重试归因，21 项为 Runner 写围栏冲突，19 项为项目写围栏冲突。400 项正式任务、24 项预热、停主、多数派拒写和 401 项恢复核对全部通过。Runner 正常退出并撤权，清理本轮 4 个容器、4 个卷、1 个网络及两份暂存制品。 [四轮与恢复回执](mantis-fa2b44cc-windows-mongodb-rf3-preverification.json)
+
+候选 `e4b43fff` 在 MongoDB 固定 Runner 批量派发的原事务中，用一次有界聚合读取原队列及已占名额。继续使用原配额锁、已排队优先规则、计数上限和授权围栏。真库通过 46 项，已覆盖空队列、直接排队、项目自动排队和有限名额。成对核验了对照 `7eb100a3` 和候选 `e4b43fff` 的未插桩 Linux 制品。已核对两个提交的 MongoDB 与 ScyllaDB 目录代码及迁移一致，供后续在同一目录版本中执行 A/B/B/A。 [MongoDB 真库回执](mantis-e4b43fff-mongodb-combined-dispatch-admission-regression.json) [成对制品](mantis-e4b43fff-linux-amd64-comparison-build-receipt.json) [最新整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/53044960050)
 
 ScyllaDB 候选 `27e82336` 在精确读取 Run 命令后，并行读取工作流权威记录及准备运行、报表索引。两项索引确认后才执行工作流引用的 open-epoch 条件写入，再发布原 Run；工作流分片在读回后冻结时应拒绝发布。按上一轮 100 项的逐请求时长估算，两段完全重叠时服务端 p95 为 314.308 ms。该估算用于判断改动幅度，实际耗时由新制品复验。首版已有一处恢复用例依赖旧函数签名，真库作业在编译用例时退出，夹具清理成功。修正后，ScyllaDB 认证三成员真库通过 30 项。已证明只读工作流校验与索引准备重叠，索引阻塞期间没有写引用，工作流分片冻结后拒绝发布原 Run。精确 Linux 制品已核验，Windows 短测完成。 [真库回执](mantis-27e82336-scylladb-parallel-workflow-regression.json) [Linux 制品](mantis-27e82336-linux-amd64-build-receipt.json) [首轮真库作业](https://github.com/bingocatlion/agent-task/actions/runs/53035147220) [三节点真库复验](https://github.com/bingocatlion/agent-task/actions/runs/53036437462) [同提交 Linux 制品](https://github.com/bingocatlion/agent-task/actions/runs/53036437474)
 

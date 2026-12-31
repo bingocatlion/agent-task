@@ -1,0 +1,132 @@
+{
+  "source_commit": "fa2b44ccb611e9f319435f8f5a1fc9e507ae5dd0",
+  "verified_package": {
+    "source_commit": "fa2b44ccb611e9f319435f8f5a1fc9e507ae5dd0",
+    "source_tree": "cc6f017c68c4ba2cbe900f5b125f2a702d6ff3ae",
+    "linux_amd64_archive_sha256": "b72d6b217f38645234ca912db8e07506ec55d04f04250ef6deb6c1d4eb62d9d7",
+    "execution_sha256": "02b107da5f7ce0daff5b9d12387b2dc333ac5b1d02f4f792e290cb1662fe39a1",
+    "runner_sha256": "320756a4c96421fc8478418b4902a503c023d588847205cde993d5b3fd8e9727",
+    "workflow_run": 53037442502,
+    "artifact": 18360430679,
+    "artifact_digest": "sha256:e3418a285d6c69e6039942c2a20219fb102d25c6d2574b7f6673d1de5a546bf0",
+    "binary_headers_and_build_metadata_verified": true,
+    "formal_capacity_evidence": false
+  },
+  "scope": "mongodb_windows_rf3_four_rounds_and_recovery",
+  "mongodb_candidate_capacity_passed": false,
+  "measured_settlements": 400,
+  "warmup_settlements": 24,
+  "recovered_settlements": 401,
+  "comparison_rounds": [
+    {
+      "round": 1,
+      "variant": "A",
+      "create": {
+        "service_p95_ms": 337.171,
+        "passed": false,
+        "service_p99_ms": 405.264
+      },
+      "replay": {
+        "service_p95_ms": 48.968,
+        "passed": true,
+        "service_p99_ms": 51.354
+      },
+      "capacity_sha256": "db4b83063179f5a589a55685365531d9931d5cfefa580430958979e28f8bdecf",
+      "settlement_sha256": "e084b2bd4c2c3669f98d9d812a7a5972818820c84853dc8589b4559d7e0b5854"
+    },
+    {
+      "round": 2,
+      "variant": "B",
+      "create": {
+        "service_p95_ms": 103.82,
+        "passed": false,
+        "service_p99_ms": 105.737
+      },
+      "replay": {
+        "service_p95_ms": 28.338,
+        "passed": true,
+        "service_p99_ms": 28.816
+      },
+      "capacity_sha256": "127d99101d54ccde8bef776718a7c785ba16544f47b99fb9d48113a65686cfaa",
+      "settlement_sha256": "f3250ec82e37f0930ba6c243391287c1ac890b4ffaf6657eda90261503239641"
+    },
+    {
+      "round": 3,
+      "variant": "B",
+      "create": {
+        "service_p95_ms": 123.336,
+        "passed": false,
+        "service_p99_ms": 125.464
+      },
+      "replay": {
+        "service_p95_ms": 32.437,
+        "passed": true,
+        "service_p99_ms": 34.319
+      },
+      "capacity_sha256": "dec62d79273725218631b495fa774e9c4f52dd8f7500d309be805b514413af6d",
+      "settlement_sha256": "e62fb01a7a0ca5dbd4aa89e06ff61c449fbefd99b402f05c23c4a455d3df8a0d"
+    },
+    {
+      "round": 4,
+      "variant": "A",
+      "create": {
+        "service_p95_ms": 386.866,
+        "passed": false,
+        "service_p99_ms": 399.531
+      },
+      "replay": {
+        "service_p95_ms": 40.064,
+        "passed": true,
+        "service_p99_ms": 42.872
+      },
+      "capacity_sha256": "5f76bf2c2e18c6b1bd8f7cc7d850581d8f62aa86c835235e6c974b14fcb86f30",
+      "settlement_sha256": "2b4415eb72d1c389b978ca73459fa10f39631f14f2c9f5ada5c974593ef02998"
+    }
+  ],
+  "transaction_phase_attribution": [
+    {
+      "label": "round-2",
+      "samples": 100,
+      "body_p95_ms": 56.17,
+      "commit_p95_ms": 10.869,
+      "transaction_p95_ms": 67.074,
+      "capacity_sha256": "127d99101d54ccde8bef776718a7c785ba16544f47b99fb9d48113a65686cfaa",
+      "requests_at_or_above_100_ms": 19,
+      "tail_requests_with_retry_attribution": 0,
+      "write_conflict_requests_by_phase": {}
+    },
+    {
+      "label": "round-3",
+      "samples": 100,
+      "body_p95_ms": 56.796,
+      "commit_p95_ms": 10.941,
+      "transaction_p95_ms": 77.559,
+      "capacity_sha256": "dec62d79273725218631b495fa774e9c4f52dd8f7500d309be805b514413af6d",
+      "requests_at_or_above_100_ms": 49,
+      "tail_requests_with_retry_attribution": 40,
+      "write_conflict_requests_by_phase": {
+        "runner": 21,
+        "project": 19
+      }
+    }
+  ],
+  "quorum_refusal_timing": {
+    "request_timeout_ms": 45000,
+    "max_service_ms": 10001.384,
+    "max_client_round_trip_ms": 10075.339403
+  },
+  "same_runner_exited_with_credentials_revoked": true,
+  "docker_removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "evidence_archive": "mantis-fa2b44cc-windows-mongodb-rf3-preverification-evidence.zip",
+  "evidence_archive_sha256": "63c405074cbdcb3cec57edfa77e8245a7d8dca0cbd447848e226df759e6e771a",
+  "release_eligible": false,
+  "staging_cleanup": {
+    "fixture_owner": "rf3-fa2b44cc-1798752498411846000",
+    "staged_archives_removed": 2,
+    "staged_archive_bytes_removed": 115450938
+  }
+}

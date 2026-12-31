@@ -572,6 +572,19 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 		if err != nil || runs.supportsFixedDispatchMiss() || !runs.packedAdmission || runs.reportRuns == nil || runs.workflowReferences == nil {
 			t.Fatalf("expected the audited packed queue and reference authorities: %v", err)
 		}
+		coldHeadUsed := make(chan fixedAdmissionHead, 1)
+		writeQueue := coordinator.coalescer.write
+		coordinator.coalescer.write = func(ctx context.Context, runner string, entries []fixedAdmissionEnqueueEntry,
+			confirmed *fixedAdmissionHead,
+		) []fixedAdmissionEnqueueResult {
+			if proposal, ok := ctx.Value(fixedAdmissionColdHeadKey{}).(fixedAdmissionHead); ok && runner == coordinatorRunner {
+				select {
+				case coldHeadUsed <- proposal:
+				default:
+				}
+			}
+			return writeQueue(ctx, runner, entries, confirmed)
+		}
 		t.Run("one-report-bucket-counts-duplicate-candidates-once", func(t *testing.T) {
 			const project = "packed-report-batch"
 			if err := runs.reportRuns.initializeProject(ctx, project); err != nil {
@@ -675,6 +688,14 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 		case got := <-finished:
 			if got.err != nil || !got.fresh || got.run.ID == "" {
 				t.Fatalf("packed dispatch failed after fresh closing authority: %+v", got)
+			}
+			select {
+			case proposal := <-coldHeadUsed:
+				if !proposal.packed || proposal.version <= 0 {
+					t.Fatalf("prefetch did not read the activated packed Runner head: %+v", proposal)
+				}
+			default:
+				t.Fatal("first packed queue CAS did not receive its prefetched head")
 			}
 			for _, stage := range []string{"command_read", "command_run_index", "command_run_index_join", "command_report_index",
 				"command_report_publish_wait", "command_workflow_reserve", "command_workflow_settle"} {

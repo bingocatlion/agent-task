@@ -143,7 +143,10 @@ func (c *FixedAdmissionCoordinator) SubmitPreparedDispatch(ctx context.Context, 
 	if !projectMatches {
 		return domain.Run{}, false, ErrDispatchProjectChanged
 	}
-	if snapshot != nil && miss != nil && miss.runs == c.runs && miss.dispatch == dispatch && c.runs.supportsFixedDispatchMiss() {
+	if snapshot != nil && miss != nil && miss.runs == c.runs && miss.dispatch == dispatch &&
+		(c.runs.packedAdmission || c.runs.supportsFixedDispatchMiss()) {
+		// This read only seeds the queue CAS. A packed dispatch still reads
+		// its canonical command before staging either of its indexes.
 		stop := c.coalescer.prepareColdHead(ctx, proposed.ExecutionContext.ExecutionRunnerID, c.queue.readHead)
 		if stop != nil {
 			defer stop()

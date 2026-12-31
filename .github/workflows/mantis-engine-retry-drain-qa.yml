@@ -22,12 +22,18 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - name: Install the Platform native sandbox
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap
       - name: Repeat the bound worker retry through workspace teardown
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
           test "$(go env GOVERSION)" = go1.26.12
+          original_userns=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)
+          trap 'sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns="$original_userns"' EXIT
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --unshare-user --ro-bind / / -- /bin/true
           evidence="$RUNNER_TEMP/retry-workspace-cleanup"
           mkdir -p "$evidence"
           git log -1 --format='source_commit=%H%nsource_tree=%T' > "$evidence/provenance.txt"

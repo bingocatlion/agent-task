@@ -1,0 +1,15 @@
+{
+  "source_commit": "aac48d259917a2116f2391b34c5ab9384bae8bf4",
+  "run": 52986533684,
+  "covered_statements": 147308,
+  "total_statements": 173652,
+  "coverage_percent": 84.8294,
+  "go_statement_coverage_gate_passed": true,
+  "artifact": 18342036364,
+  "artifact_digest": "sha256:489eebad08237fa4876404715c10443e52e9f56d894636bc40417b2b3827ab73",
+  "run_attempt": 2,
+  "platform_conclusion": "success",
+  "platform_jobs_passed": 105,
+  "coverage_job": 164086493359,
+  "full_platform_gate_passed": true
+}

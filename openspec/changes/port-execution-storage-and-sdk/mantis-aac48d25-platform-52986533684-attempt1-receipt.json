@@ -21,11 +21,7 @@
       "conclusion": "failure"
     }
   ],
-  "covered_statements": 147308,
-  "total_statements": 173652,
-  "coverage_percent": 84.8294,
   "go_statement_coverage_gate_passed": true,
   "full_platform_gate_passed": false,
-  "artifact": 18342036364,
-  "artifact_digest": "sha256:489eebad08237fa4876404715c10443e52e9f56d894636bc40417b2b3827ab73"
+  "coverage_evidence": "The first attempt coverage job succeeded. Available raw coverage is linked to attempt 2 by its upload log."
 }

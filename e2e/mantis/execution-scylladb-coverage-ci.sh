@@ -4,8 +4,8 @@ set +x
 set -euo pipefail
 umask 077
 
-if (( $# != 2 )); then
-  printf 'usage: %s evidence-directory {store-0|store-1|store-2|store-3|store-4|http|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker|historical-catalogs}\n' "${0##*/}" >&2
+if (( $# < 2 || $# > 3 )); then
+  printf 'usage: %s evidence-directory {store-0|store-1|store-2|store-3|store-4|http|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker|historical-catalogs} [single|rf3]\n' "${0##*/}" >&2
   exit 2
 fi
 shard=$2
@@ -34,16 +34,29 @@ docker_local() {
 }
 
 scratch=$(mktemp -d)
+network=
+topology=${3:-single}
+rf3=false
+case "$topology:$shard" in
+  single:*) ;;
+  rf3:store-3|rf3:store-4) rf3=true ;;
+  *) printf 'Invalid ScyllaDB topology for this coverage shard.\n' >&2; exit 2 ;;
+esac
 phase=prerequisites
 cleanup() {
   local result=$? cleanup_status=0
   trap - EXIT
   trap '' INT TERM
-  if [[ -s $scratch/container.id ]]; then
-    local container
-    container=$(<"$scratch/container.id")
-    docker_local 15s logs --tail 200 "$container" > "$evidence/scylla.log" 2>&1 || true
-    docker_local 30s rm --force --volumes "$container" > "$evidence/cleanup.log" 2>&1 || cleanup_status=$?
+  local container id_file log_file
+  for id_file in "$scratch"/container*.id; do
+    [[ -s $id_file ]] || continue
+    container=$(<"$id_file")
+    log_file="scylla${id_file##*/container}"
+    docker_local 15s logs --tail 200 "$container" > "$evidence/${log_file%.id}.log" 2>&1 || true
+    docker_local 30s rm --force --volumes "$container" >> "$evidence/cleanup.log" 2>&1 || cleanup_status=$?
+  done
+  if [[ -n $network ]]; then
+    docker_local 20s network rm "$network" >> "$evidence/cleanup.log" 2>&1 || cleanup_status=$?
   fi
   rm -rf -- "$scratch" || cleanup_status=$?
   printf 'fixture_exit=%s\ncleanup_exit=%s\n' "$result" "$cleanup_status" > "$evidence/status.txt"
@@ -80,11 +93,66 @@ printf 'reference=%s\n' "$image" > "$evidence/image.txt"
 docker_local 15s image inspect "$image" --format '{{.Os}}/{{.Architecture}} {{.Id}} {{json .RepoDigests}}' >> "$evidence/image.txt"
 grep -q '^linux/amd64 ' "$evidence/image.txt"
 phase=startup
-printf 'Starting the loopback ScyllaDB fixture for %s.\n' "$shard"
-docker_local 30s run --detach --pull never --platform linux/amd64 --cidfile "$scratch/container.id" \
-  --publish 127.0.0.1::9042 "$image" \
-  --rpc-address 0.0.0.0 --broadcast-rpc-address 127.0.0.1 \
-  --smp 2 --memory 1536M --overprovisioned 1 --developer-mode 1 > "$evidence/container-start.log" 2>&1
+if [[ $rf3 == true ]]; then
+  printf 'Starting the three-member ScyllaDB fixture for %s.\n' "$shard"
+  fixture_name="mantis-scylla-coverage-${scratch##*.}"
+  network=$(docker_local 20s network create "$fixture_name")
+  first_node=
+  seed=
+  for index in 1 2 3; do
+    publish=()
+    addresses=()
+    id_file="$scratch/container-$index.id"
+    if [[ $index == 1 ]]; then
+      publish=(--publish 127.0.0.1::9042)
+      addresses=(--rpc-address 0.0.0.0 --broadcast-rpc-address 127.0.0.1)
+      id_file="$scratch/container.id"
+    else
+      addresses=(--seeds "$seed")
+    fi
+    docker_local 35s run --detach --pull never --platform linux/amd64 --cidfile "$id_file" \
+      --network "$network" --name "$fixture_name-$index" "${publish[@]}" "$image" \
+      --smp 1 --memory 1024M --overprovisioned 1 --developer-mode 1 "${addresses[@]}" \
+      >> "$evidence/container-start.log" 2>&1
+    node=$(<"$id_file")
+    if [[ $index == 1 ]]; then
+      first_node=$node
+      seed=$(docker_local 15s inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$node")
+    fi
+    ready=false
+    for ((attempt = 0; attempt < 40; attempt++)); do
+      if docker_local 5s logs "$node" 2>&1 | grep -F 'Starting listening for CQL clients' > /dev/null; then
+        ready=true
+        break
+      fi
+      sleep 2
+    done
+    if [[ $ready != true ]]; then
+      printf 'ScyllaDB fixture member %s did not start CQL.\n' "$index" >&2
+      exit 1
+    fi
+  done
+  ready=false
+  for ((attempt = 0; attempt < 40; attempt++)); do
+    if docker_local 10s exec "$first_node" nodetool status > "$evidence/ring-before.txt" 2>&1 &&
+      [[ $(awk '$1 == "UN" { count++ } END { print count+0 }' "$evidence/ring-before.txt") == 3 ]]; then
+      ready=true
+      break
+    fi
+    sleep 2
+  done
+  if [[ $ready != true ]]; then
+    printf 'The coverage fixture did not establish a three-member ring.\n' >&2
+    exit 1
+  fi
+  printf 'datacenter1_members_up_normal=3\n' > "$evidence/fixture-resources.txt"
+else
+  printf 'Starting the loopback ScyllaDB fixture for %s.\n' "$shard"
+  docker_local 30s run --detach --pull never --platform linux/amd64 --cidfile "$scratch/container.id" \
+    --publish 127.0.0.1::9042 "$image" \
+    --rpc-address 0.0.0.0 --broadcast-rpc-address 127.0.0.1 \
+    --smp 2 --memory 1536M --overprovisioned 1 --developer-mode 1 > "$evidence/container-start.log" 2>&1
+fi
 container=$(<"$scratch/container.id")
 mapping=$(docker_local 10s port "$container" 9042/tcp)
 if [[ ! $mapping =~ ^127\.0\.0\.1:([0-9]+)$ ]]; then
@@ -121,7 +189,7 @@ tests='^(TestScyllaExecution|TestScyllaNativeExecutionHTTPDispatchApprovalAndSco
 external='^TestScyllaExecution(Binary|WorkerBinary|NativeWorkerProcessTakeover$|NativeRunner(PersistsTerminalOutput|MaintenanceThroughFixedHTTP|UsesFrozenSandboxAndCurrentCredential|RemovesOriginalRunWorkspace)$|NativeWorkspaceCleanupAndReleaseRecovery$|FixedAdmissionEnqueueBatchProcessPeer$)'
 unset MANTIS_EXECUTION_PLAYWRIGHT
 phase=go-tests
-python3 -u - "$evidence" "$scratch" "$shard" "$package" "$tests" "$external" <<'PY'
+python3 -u - "$evidence" "$scratch" "$shard" "$package" "$tests" "$external" "$topology" <<'PY'
 import json
 import re
 import subprocess
@@ -130,7 +198,15 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 evidence, scratch = map(Path, sys.argv[1:3])
-shard, package, include, exclude = sys.argv[3:]
+shard, package, include, exclude, topology = sys.argv[3:]
+rf3_by_shard = {
+    "store-3": {"TestScyllaExecutionPackedFixedAdmissionCatalogRF3"},
+    "store-4": {
+        "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3",
+        "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3",
+    },
+}
+rf3_tests = set.union(*rf3_by_shard.values())
 storage_anchors = {
     "store-0": "TestScyllaExecutionFixedNativeIntermediateApprovalFencesResume",
     "store-1": "TestScyllaExecutionAccountsConcurrentBootstrapAndPrivacy",
@@ -238,7 +314,7 @@ go = [
     "-covermode=set", "-coverpkg=agentflow/internal/...", "-skip", exclude,
 ]
 target = "./" + package.removeprefix("agentflow/")
-summary = {"shard": shard, "package": package, "required_test": anchor}
+summary = {"shard": shard, "package": package, "required_test": anchor, "topology": topology}
 
 
 def write_json(filename, value):
@@ -274,7 +350,7 @@ def collect_name(event):
 
 print(f"Compiling and listing Go tests for {shard} ({package}).")
 list_status = read_events(["-list", include], "test-list", collect_name)
-expected_inventory = required | historical_catalog_tests if shard in storage_anchors else required
+expected_inventory = required | historical_catalog_tests | rf3_tests if shard in storage_anchors else required
 if list_status or not expected_inventory <= eligible:
     summary.update(phase="list", go_exit=list_status, missing_anchors=sorted(expected_inventory - eligible))
     write_json("test-summary.json", summary)
@@ -286,12 +362,19 @@ else:
     # Each shard owns a real test and one disjoint share of the remaining inventory.
     offset = list(storage_anchors).index(shard)
     remaining = sorted(eligible - required)
-    selected = sorted([anchor, *remaining[offset::len(storage_anchors)]])
+    selected = sorted(set([anchor, *remaining[offset::len(storage_anchors)]]) - rf3_tests)
+if topology == "rf3":
+    selected = sorted(rf3_by_shard[shard])
+    required = set(selected)
+    anchor = selected[0]
+    focused = True
+    summary["required_test"] = anchor
 write_json("test-plan.json", {
     "shard": shard,
     "package": package,
     "eligible_tests": sorted(eligible),
     "selected_tests": selected,
+    "topology": topology,
 })
 print(f"Running {len(selected)} of {len(eligible)} eligible Go tests for {shard}.")
 
@@ -461,5 +544,10 @@ if ! grep -qx 'mode: set' "$scratch/coverage.out" ||
   ! grep -Eq '^agentflow/internal/runstore/scylladb/.* [1-9][0-9]*$' "$scratch/coverage.out"; then
   printf 'Expected set-mode coverage containing an exercised ScyllaDB storage block.\n' >&2
   exit 1
+fi
+if [[ $rf3 == true ]]; then
+  docker_local 10s exec "$container" nodetool status > "$evidence/ring-after.txt"
+  [[ $(awk '$1 == "UN" { count++ } END { print count+0 }' "$evidence/ring-after.txt") == 3 ]]
+  printf 'datacenter1_members_after_up_normal=3\n' >> "$evidence/fixture-resources.txt"
 fi
 mv "$scratch/coverage.out" "$evidence/coverage.out"

@@ -91,7 +91,9 @@ func OpenRunsRepo(ctx context.Context, session *gocql.Session, keyspace string) 
 	repo.packedAdmission = isPackedFixedAdmissionCatalogRelease(audit.History[audit.Version-1])
 	if hasWorkflowReferenceCatalogRelease(audit.History[audit.Version-1]) {
 		repo.workflowReferences = &WorkflowsRepo{session: session, authority: qualifiedTable(keyspace, workflowTable),
-			references:     workflowReferenceFence{session: session, table: qualifiedTable(keyspace, workflowReferenceFenceTable)},
+			references: workflowReferenceFence{
+				session: session, table: qualifiedTable(keyspace, workflowReferenceFenceTable), headHints: &workflowReferenceHeadHints{},
+			},
 			referenceReads: closedReadCohort[string, workflowAuthorityRows]{serializePerKey: true}}
 	}
 	if hasRunFamilyCatalogRelease(audit.History[audit.Version-1]) {

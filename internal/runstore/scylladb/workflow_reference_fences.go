@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gocql/gocql"
@@ -29,8 +30,9 @@ var (
 )
 
 type workflowReferenceFence struct {
-	session *gocql.Session
-	table   string
+	session   *gocql.Session
+	table     string
+	headHints *workflowReferenceHeadHints
 }
 
 type workflowReferencePartition struct {
@@ -41,6 +43,41 @@ type workflowReferencePartition struct {
 
 func (p workflowReferencePartition) valid() bool {
 	return validProjectID(p.workflow) && p.generation > 0 && p.shard >= 0 && p.shard < workflowReferenceShards
+}
+
+// A hint only says that the head row has existed. The conditional batch
+// still checks the open epoch, including after a concurrent workflow freeze.
+type workflowReferenceHeadHints struct {
+	mu    sync.Mutex
+	known map[workflowReferencePartition]struct{}
+}
+
+func (h *workflowReferenceHeadHints) contains(part workflowReferencePartition) bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, known := h.known[part]
+	return known
+}
+
+func (h *workflowReferenceHeadHints) record(part workflowReferencePartition) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, known := h.known[part]; known {
+		return
+	}
+	const limit = 8 * workflowReferenceShards
+	if h.known == nil {
+		h.known = make(map[workflowReferencePartition]struct{})
+	} else if len(h.known) == limit {
+		clear(h.known)
+	}
+	h.known[part] = struct{}{}
 }
 
 type workflowReferenceHead struct {
@@ -93,6 +130,9 @@ func (f workflowReferenceFence) readHead(ctx context.Context, p workflowReferenc
 		Consistency(consistency).Scan(&h.epoch, &h.closed, &h.op)
 	if err == nil && !h.valid() {
 		err = errWorkflowReferenceInvalid
+	}
+	if err == nil {
+		f.headHints.record(p)
 	}
 	return h, err
 }
@@ -197,6 +237,7 @@ func (f workflowReferenceFence) reserveWithHead(ctx context.Context, p workflowR
 		p.workflow, p.generation, p.shard, workflowReferencePendingKind, key, command.op)
 	applied, err := f.apply(batch)
 	if applied && err == nil {
+		f.headHints.record(p)
 		return workflowReferenceReceipt{command: command}, nil
 	}
 	return f.resolveReceipt(ctx, p, key, command, err)

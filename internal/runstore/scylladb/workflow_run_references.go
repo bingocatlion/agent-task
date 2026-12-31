@@ -120,7 +120,7 @@ func (r *WorkflowsRepo) workflowReferenceTarget(ctx context.Context, id, project
 func (f workflowReferenceFence) reserveOpenWorkflowReference(ctx context.Context, part workflowReferencePartition,
 	epoch int64, command workflowReferenceCommand,
 ) (workflowReferenceReceipt, error) {
-	if epoch == 0 {
+	if epoch == 0 && !f.headHints.contains(part) {
 		// The quorum read only picks a write path. A missing hint still
 		// needs the absent-head condition, including during a freeze.
 		if _, err := f.readHead(ctx, part, gocql.LocalQuorum); errors.Is(err, gocql.ErrNotFound) {

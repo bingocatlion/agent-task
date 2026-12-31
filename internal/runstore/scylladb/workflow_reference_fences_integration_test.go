@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,8 +24,19 @@ import (
 	"github.com/gocql/gocql"
 )
 
+type workflowReferenceHeadReadObserver struct {
+	reads atomic.Int32
+}
+
+func (o *workflowReferenceHeadReadObserver) ObserveQuery(_ context.Context, query gocql.ObservedQuery) {
+	if strings.HasPrefix(query.Statement, "SELECT epoch,closed,operation_id FROM ") &&
+		strings.Contains(query.Statement, "."+workflowReferenceFenceTable+" WHERE ") {
+		o.reads.Add(1)
+	}
+}
+
 func TestScyllaExecutionWorkflowReferenceFences(t *testing.T) {
-	_, session, keyspace := testScyllaCatalog(t)
+	_, session, keyspace := testScyllaReportCatalog(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	base, err := ApplyCatalog(ctx, session, keyspace, true)
@@ -48,6 +60,60 @@ func TestScyllaExecutionWorkflowReferenceFences(t *testing.T) {
 	t.Cleanup(peer.Close)
 	first := workflowReferenceFence{session: session, table: qualifiedTable(keyspace, workflowReferenceFenceTable)}
 	second := workflowReferenceFence{session: peer, table: first.table}
+
+	t.Run("warm-head-skips-probe-but-fences-peer-freeze", func(t *testing.T) {
+		cluster, err := testScyllaConnection(t, keyspace).cluster()
+		if err != nil {
+			t.Fatal(err)
+		}
+		observer := &workflowReferenceHeadReadObserver{}
+		cluster.QueryObserver = observer
+		client, err := cluster.CreateSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(client.Close)
+		repo, err := OpenRunsRepo(ctx, client, keyspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writer := repo.workflowReferences.references
+		part := workflowReferencePartition{workflow: "warm-run-reference", generation: 1, shard: 0}
+		cold := referenceFenceCommand("initial", part.shard)
+		if receipt, err := writer.reserveOpenWorkflowReference(ctx, part, 0, cold); err != nil || receipt.command != cold {
+			t.Fatalf("cold reservation did not retain its command: %+v %v", receipt, err)
+		}
+		probes := observer.reads.Load()
+		if probes < 1 {
+			t.Fatal("cold reservation did not exercise the head probe")
+		}
+		warm := referenceFenceCommand("warm", part.shard)
+		if receipt, err := writer.reserveOpenWorkflowReference(ctx, part, 0, warm); err != nil || receipt.command != warm {
+			t.Fatalf("warm reservation did not retain its command: %+v %v", receipt, err)
+		}
+		if got := observer.reads.Load(); got != probes {
+			t.Fatalf("warm reservation sent %d redundant head probes", got-probes)
+		}
+		frozen, err := second.transition(ctx, part, workflowReferenceHead{}, gocql.TimeUUID())
+		if err != nil || !frozen.closed {
+			t.Fatalf("peer could not freeze the same partition: %+v %v", frozen, err)
+		}
+		fresh := referenceFenceCommand("after-freeze", part.shard)
+		if _, err := writer.reserveOpenWorkflowReference(ctx, part, 0, fresh); !errors.Is(err, errWorkflowReferenceStale) {
+			t.Fatalf("warm hint bypassed the peer freeze: %v", err)
+		}
+		if receipt, err := writer.reserveOpenWorkflowReference(ctx, part, 0, warm); err != nil || receipt.command != warm || receipt.settled {
+			t.Fatalf("the original receipt was lost after the peer freeze: %+v %v", receipt, err)
+		}
+		part.generation++
+		probes = observer.reads.Load()
+		if receipt, err := writer.reserveOpenWorkflowReference(ctx, part, 0, fresh); err != nil || receipt.command != fresh {
+			t.Fatalf("a new generation could not reserve its first command: %+v %v", receipt, err)
+		}
+		if observer.reads.Load() <= probes {
+			t.Fatal("the previous generation's hint skipped the new generation's head probe")
+		}
+	})
 
 	t.Run("replay-retains-outcome-through-close-and-reopen", func(t *testing.T) {
 		command := referenceFenceCommand("first-dispatch", 0)

@@ -34,6 +34,7 @@ http_package=agentflow/internal/httpapi
 engine_package=agentflow/internal/engine
 http_tests=(
   TestMongoHTTPFixtureCleanupChecksAmbiguousDrop
+  TestMongoHTTPFixtureCleanupWaitsForIdleTransaction
   TestMongoNotificationHTTPSetupWorkflowAndPermissions
   TestMongoFixedExecutionTAPDIssues
   TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing
@@ -683,7 +684,7 @@ def read_events(path, target_package):
                     locations[name].add(source)
                     if message == "HTTP execution fixture namespace verified absent":
                         diagnostics[name].add("drop:verified_absent")
-                    cleanup = re.match(r"drop HTTP execution fixture: attempt=([1-3]) commands_sent=([0-9]{1,2}) namespace=(present|unverified): ", message)
+                    cleanup = re.match(r"drop HTTP execution fixture: attempt=([1-4]) commands_sent=([0-9]{1,2}) namespace=(present|unverified): ", message)
                     if cleanup:
                         attempts, sent, namespace = cleanup.groups()
                         diagnostics[name].add(f"drop:attempts={attempts}:commands_sent={sent}:namespace={namespace}")

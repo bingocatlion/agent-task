@@ -291,7 +291,11 @@ func newHTTPMongoExecutionDatabase(t *testing.T) (context.Context, *mongo.Databa
 	return ctx, db
 }
 
-func dropHTTPMongoExecutionDatabase(uri, name string) (cleanupErr error) {
+func dropHTTPMongoExecutionDatabase(uri, name string) error {
+	return dropHTTPMongoExecutionDatabaseWithTimeout(uri, name, 10*time.Second)
+}
+
+func dropHTTPMongoExecutionDatabaseWithTimeout(uri, name string, retryTimeout time.Duration) (cleanupErr error) {
 	if !strings.HasPrefix(name, "mantis_http_execution_fixture_") {
 		return errors.New("refusing to drop a database outside the HTTP execution fixture namespace")
 	}
@@ -311,15 +315,27 @@ func dropHTTPMongoExecutionDatabase(uri, name string) (cleanupErr error) {
 	}
 	defer func() {
 		if cleanupErr != nil {
-			cleanupErr = fmt.Errorf("%w; %s", cleanupErr, httpMongoFixtureTransactionState(client))
+			cleanupErr = fmt.Errorf("%w; %s", cleanupErr, readHTTPMongoFixtureTransactions(client))
 		}
 		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
 		cleanupErr = errors.Join(cleanupErr, client.Disconnect(ctx))
 	}()
 
-	for attemptNumber := 1; attemptNumber <= 3; attemptNumber++ {
-		attempt, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	cleanupStarted := time.Now()
+	for attemptNumber := 1; attemptNumber <= 4; attemptNumber++ {
+		timeout := retryTimeout
+		if attemptNumber == 4 {
+			// Expired transactions are aborted by a periodic server task.
+			// A verified idle transaction can outlive the three short
+			// drop attempts after the native Worker has already exited.
+			window := httpMongoFixtureIdleTransactionWindow(client)
+			if window == 0 {
+				return err
+			}
+			timeout = max(retryTimeout, window-time.Since(cleanupStarted))
+		}
+		attempt, stop := context.WithTimeout(context.Background(), timeout)
 		dropErr := client.Database(name).Drop(attempt)
 		stop()
 		probe, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -344,20 +360,46 @@ func dropHTTPMongoExecutionDatabase(uri, name string) (cleanupErr error) {
 	return err
 }
 
-// A timed-out drop can be blocked by a transaction even after the workload
-// client disconnects. Report counters only, without server or session details.
-func httpMongoFixtureTransactionState(client *mongo.Client) string {
+type httpMongoFixtureTransactions struct {
+	Open     int64 `bson:"currentOpen"`
+	Active   int64 `bson:"currentActive"`
+	Inactive int64 `bson:"currentInactive"`
+}
+
+func (s *httpMongoFixtureTransactions) String() string {
+	if s == nil {
+		return "mongo_transactions=unverified"
+	}
+	return fmt.Sprintf("mongo_transactions=open:%d,active:%d,inactive:%d", s.Open, s.Active, s.Inactive)
+}
+
+// Report only counters, without server or session details.
+func readHTTPMongoFixtureTransactions(client *mongo.Client) *httpMongoFixtureTransactions {
 	ctx, stop := context.WithTimeout(context.Background(), 3*time.Second)
 	defer stop()
 	var snapshot struct {
-		Transactions *struct {
-			Open     int64 `bson:"currentOpen"`
-			Active   int64 `bson:"currentActive"`
-			Inactive int64 `bson:"currentInactive"`
-		} `bson:"transactions"`
+		Transactions *httpMongoFixtureTransactions `bson:"transactions"`
 	}
-	if err := client.Database("admin").RunCommand(ctx, bson.D{{Key: "serverStatus", Value: 1}}).Decode(&snapshot); err != nil || snapshot.Transactions == nil {
-		return "mongo_transactions=unverified"
+	if err := client.Database("admin").RunCommand(ctx, bson.D{{Key: "serverStatus", Value: 1}}).Decode(&snapshot); err != nil {
+		return nil
 	}
-	return fmt.Sprintf("mongo_transactions=open:%d,active:%d,inactive:%d", snapshot.Transactions.Open, snapshot.Transactions.Active, snapshot.Transactions.Inactive)
+	return snapshot.Transactions
+}
+
+func httpMongoFixtureIdleTransactionWindow(client *mongo.Client) time.Duration {
+	if transactions := readHTTPMongoFixtureTransactions(client); transactions == nil || transactions.Inactive == 0 {
+		return 0
+	}
+	ctx, stop := context.WithTimeout(context.Background(), 3*time.Second)
+	defer stop()
+	var parameters struct {
+		LifetimeSeconds int64 `bson:"transactionLifetimeLimitSeconds"`
+	}
+	query := bson.D{{Key: "getParameter", Value: 1}, {Key: "transactionLifetimeLimitSeconds", Value: 1}}
+	if err := client.Database("admin").RunCommand(ctx, query).Decode(&parameters); err != nil ||
+		parameters.LifetimeSeconds <= 0 || parameters.LifetimeSeconds > 120 {
+		return 0
+	}
+	lifetime := time.Duration(parameters.LifetimeSeconds) * time.Second
+	return lifetime + min(lifetime/2, time.Minute) + 5*time.Second
 }

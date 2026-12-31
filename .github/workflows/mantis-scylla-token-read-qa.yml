@@ -49,6 +49,13 @@ jobs:
           git fetch --no-tags --depth=1 origin "$wrapper"
           test "$(git rev-parse FETCH_HEAD)" = "$wrapper"
           git show "FETCH_HEAD:.github/mantis-scylla-token-read-fixture.sh" > "$harness"
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          test = Path("internal/runstore/scylladb/api_tokens_integration_test.go")
+          source = test.read_text()
+          assert source.count("testScyllaCatalog(t)") == 2
+          test.write_text(source.replace("testScyllaCatalog(t)", "testScyllaCatalogWithReplication(t, 3)"))
+          PYTHON
           bash "$harness" "$evidence" pages
           grep -Fx 'TestScyllaExecutionTokenCandidatesNeverOverrideHashAuthority' "$evidence/token-proofs.txt"
           grep -Fx 'TestScyllaExecutionTokenInitialReadCohortKeepsExpiryAndRevocationFresh' "$evidence/token-proofs.txt"

@@ -434,3 +434,7 @@ MongoDB 的 `2e5d1ac9` 用同一制品完成 100 项、并发 20 的单轮诊断
 MongoDB `de488af0` 的空队列扫尾修订已通过真库并发回归。测试在派发事务获取分桶写锁前插入一次空队列扫尾，两个原请求均按原 ID 提交且无重试。Runner 写冲突和现有批处理回归同次通过。已清理专用夹具。 [MongoDB 真库回归回执](mantis-de488af0-mongo-empty-queue-sweep-regression-52950122541.json)
 
 Windows ScyllaDB 的 `7aefdd1b` 对照核对了 v25、v43 各 100 项、并发 20 和同一 Runner 结算。v43 新派发服务端 p95/p99 为 346.976/354.326 ms，上一候选为 404.346/454.533 ms，仍超过 150/200 ms 门槛。工作流围栏 p95 从 147.756 ms 降至 29.051 ms，整个 Run 命令阶段从 265.981 ms 降至 177.576 ms。逐请求扣除整个命令阶段后，估算 p95 仍为 181.171 ms。已核对 200 项结算、Runner 退出和撤权，本轮 4 个容器、4 个卷和 1 个网络已清理。 [Windows 对照回执](mantis-7aefdd1b-windows-scylladb-packed-capacity-diagnostic.json) [同源码构建](mantis-7aefdd1b-linux-amd64-build-receipt.json)
+
+最新候选 `f3632889` 的 Linux amd64 发布制品已校验。Windows MongoDB 的 100 项并发 20 诊断中，新派发 p95/p99 为 87.637/93.027 ms，重放 p95 为 28.176 ms。本轮未观测到事务重试，原 Runner 结算、退出撤权及精确清理都通过。已启动同制品的正式 A/B/B/A 四轮及恢复检查。 [制品摘要](mantis-f3632889-linux-amd64-build-receipt.json) [单轮诊断回执](mantis-f3632889-windows-mongodb-transaction-100-diagnostic.json)
+
+按原始 Platform `52944651915` 的真实制品输入复算，修订清册后的 Go 语句覆盖率为 147,251 / 173,575，即 84.8342%，达到 84.8% 门槛。该结果绑定 `2e5d1ac9` 的原始覆盖率，最新候选仍需同源码的整仓回执。最新候选的 ScyllaDB Hub 三机架 TLS 审计曾在整仓启动阶段失败。同源码独立复跑的 7 项测试均通过，整仓随后将重跑受影响作业。 [覆盖复算](mantis-2e5d1ac9-platform-coverage-replay-52952451309.json) [Hub 独立复验](mantis-f3632889-hub-scylladb-team-recheck-52955049747.json)

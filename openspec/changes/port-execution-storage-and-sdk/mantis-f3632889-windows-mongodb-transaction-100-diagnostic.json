@@ -1,0 +1,148 @@
+{
+  "scope": "100_run_concurrency_20_transaction_attribution",
+  "verified_package": {
+    "scope": "exact_source_and_uninstrumented_linux_amd64_release_binaries",
+    "source_commit": "f3632889a3e2b8ce600e5fc5c6c1c59d73f7f285",
+    "source_tree": "5180eb9ba4e201a560e27e6063e1cd094610c4d4",
+    "build_workflow_commit": "366803814e58a64f1aec86ebadddd400f71808c5",
+    "workflow_run": 52951686981,
+    "artifact": 18323573643,
+    "artifact_digest": "sha256:95540e32230276405217f0814ee66ab3fb020987630dab6374504f7e398be428",
+    "linux_amd64_archive_sha256": "5f4395254dccd04e025a3232b2fb9e234d0377de70bde6a6cb215ed7d542f0ea",
+    "execution_sha256": "fa1dbb901ede1d0ba91f6fe4e5b5969961ec8ecc81d90946bef84d7de5d4d1fc",
+    "runner_sha256": "626f3369f4942cd03ef32a6d3c8e4a4a524a95399efdb2ee2b2fcaa866f9dee1",
+    "build_url": "https://github.com/bingocatlion/agent-task/actions/runs/52951686981",
+    "binary_headers_and_build_metadata_verified": true,
+    "formal_capacity_evidence": false,
+    "zip_sha256": "95540e32230276405217f0814ee66ab3fb020987630dab6374504f7e398be428"
+  },
+  "test_topology": "windows-docker-rf3-tls-majority",
+  "backend_version": "8.0.32",
+  "sample_count": 100,
+  "concurrency": 20,
+  "dispatch_create_service": {
+    "samples": 100,
+    "p50_ms": 73.743,
+    "p95_ms": 87.637,
+    "p99_ms": 93.027,
+    "max_ms": 93.165
+  },
+  "dispatch_replay_service": {
+    "samples": 100,
+    "p50_ms": 22.246,
+    "p95_ms": 28.176,
+    "p99_ms": 33.325,
+    "max_ms": 33.567
+  },
+  "dispatch_create_stage_timings": {
+    "execution_authentication": {
+      "samples": 100,
+      "p50_ms": 3.149,
+      "p95_ms": 5.066,
+      "p99_ms": 6.739,
+      "max_ms": 8.521
+    },
+    "execution_dispatch_prepare": {
+      "samples": 100,
+      "p50_ms": 11.914,
+      "p95_ms": 20.866,
+      "p99_ms": 22.815,
+      "max_ms": 23.7
+    },
+    "execution_dispatch_writer": {
+      "samples": 100,
+      "p50_ms": 1.363,
+      "p95_ms": 3.206,
+      "p99_ms": 4.562,
+      "max_ms": 5.969
+    },
+    "execution_dispatch_replay_lookup": {
+      "samples": 100,
+      "p50_ms": 3.581,
+      "p95_ms": 8.908,
+      "p99_ms": 9.505,
+      "max_ms": 10.553
+    },
+    "execution_dispatch_project": {
+      "samples": 100,
+      "p50_ms": 1.198,
+      "p95_ms": 3.377,
+      "p99_ms": 4.965,
+      "max_ms": 5.989
+    },
+    "execution_dispatch_workflow": {
+      "samples": 100,
+      "p50_ms": 1.833,
+      "p95_ms": 4.679,
+      "p99_ms": 5.19,
+      "max_ms": 5.211
+    },
+    "execution_dispatch_target": {
+      "samples": 100,
+      "p50_ms": 3.225,
+      "p95_ms": 6.708,
+      "p99_ms": 7.634,
+      "max_ms": 9.241
+    },
+    "execution_dispatch_engine": {
+      "samples": 100,
+      "p50_ms": 57.697,
+      "p95_ms": 65.761,
+      "p99_ms": 67.707,
+      "max_ms": 68.225
+    },
+    "execution_dispatch_engine_prepare": {
+      "samples": 100,
+      "p50_ms": 2.696,
+      "p95_ms": 6.373,
+      "p99_ms": 6.836,
+      "max_ms": 8.672
+    },
+    "execution_dispatch_engine_finalize": {
+      "samples": 100,
+      "p50_ms": 4.376,
+      "p95_ms": 9.345,
+      "p99_ms": 12.205,
+      "max_ms": 12.302
+    },
+    "execution_dispatch_mongo_admission_wait": {
+      "samples": 100,
+      "p50_ms": 7.505,
+      "p95_ms": 9.979,
+      "p99_ms": 10.154,
+      "max_ms": 10.223
+    },
+    "execution_dispatch_mongo_admission_batch": {
+      "samples": 100,
+      "p50_ms": 41.558,
+      "p95_ms": 45.449,
+      "p99_ms": 45.449,
+      "max_ms": 45.449
+    },
+    "execution_dispatch_mongo_transaction": {
+      "samples": 100,
+      "p50_ms": 41.558,
+      "p95_ms": 45.449,
+      "p99_ms": 45.449,
+      "max_ms": 45.449
+    }
+  },
+  "same_original_run_and_dispatch_key_verified_for_all_operations": true,
+  "original_runs_with_native_runner_proof": 100,
+  "native_runner_shutdown": {
+    "runnerExit": "exited (0)",
+    "credentialRevoked": true
+  },
+  "capacity_sha256": "432c128bba2bca324bb10bf3e4dd9406ec0a6215a009be2c5489b3f74c20babe",
+  "settlement_sha256": "ddb38a846ab3c83cd3eb15881889404c49311b40d479987925fb88ecf4124767",
+  "latency_gate_passed": true,
+  "formal_capacity_complete": false,
+  "operation_retry_timing_samples": {},
+  "retry_total_timing_samples": 0,
+  "exact_docker_removal_counts": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "same_digest_staging_archives_removed": true
+}

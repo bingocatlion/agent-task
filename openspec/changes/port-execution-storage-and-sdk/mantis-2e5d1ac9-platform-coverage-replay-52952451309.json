@@ -1,0 +1,18 @@
+{
+  "scope": "isolated_replay_of_completed_platform_prerequisites",
+  "source_commit": "2e5d1ac93972ced3675dfc27eb7972ab788ddbee",
+  "original_platform_run": 52944651915,
+  "validator_commit": "f3632889a3e2b8ce600e5fc5c6c1c59d73f7f285",
+  "replay_run": 52952451309,
+  "artifact": 18324328102,
+  "workflow_commit": "309c59161bbec69e06eb5428126c0ad42d55b99b",
+  "per_file_report_sha256": "1fe7ceacee73ba274bee6d6c3e9e714387d1bd251ed54ccd6a310cf29aacdea2",
+  "merged_profile_sha256": "a05385681ffd375c5e67b7dd288f0f541e24792d002177cd99609737590ce735",
+  "files": 1402,
+  "total_statements": 173575,
+  "covered_statements": 147251,
+  "coverage_percent": 84.83422151807576,
+  "minimum_percent": 84.8,
+  "replayed_coverage_gate_passed": true,
+  "official_candidate_release_gate_passed": false
+}

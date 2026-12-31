@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "fixture": "53133634a38c",
+  "topology": "scylladb-three-rack-tls-rf3-two-process-one-host",
+  "storage": {
+    "engine": "scylladb",
+    "engine_version": "2025.1.17-0.20261111.ba0acfcb6d74",
+    "schema_version": 4,
+    "target_version": 4
+  },
+  "storage_topology": {
+    "engine": "scylladb",
+    "engine_version": "2025.1.17-0.20261111.ba0acfcb6d74",
+    "write_data_center": "mantis_dc",
+    "reported_members": 3,
+    "reported_racks": 3,
+    "development": false,
+    "tls_verified": true,
+    "schema_agreement": true,
+    "keyspace_replication_verified": true,
+    "replication_factor": 3
+  },
+  "binary_sha256": "de6be68b946a87e2a680242444862b2a0a190f504afc9e2af552e95e14d12f98",
+  "ci": {
+    "source_sha": "f3632889a3e2b8ce600e5fc5c6c1c59d73f7f285",
+    "run_id": "52955049747"
+  },
+  "passed": 7,
+  "failed": 0,
+  "skipped": 0,
+  "cases": [
+    {
+      "name": "same-task contention and lease-generation fencing",
+      "status": "passed"
+    },
+    {
+      "name": "authoritative dependency and stable queue order",
+      "status": "passed"
+    },
+    {
+      "name": "commit survives response disconnect, stable key rejects different input",
+      "status": "passed"
+    },
+    {
+      "name": "read-only and cross-project authorization",
+      "status": "passed"
+    },
+    {
+      "name": "versioned document receipt survives peers and fences stale leases",
+      "status": "passed"
+    },
+    {
+      "name": "memory receipt recovers the original version and respects deletion",
+      "status": "passed"
+    },
+    {
+      "name": "project-scoped cursor and rejected mutations publish no partial effects",
+      "status": "passed"
+    }
+  ],
+  "hub_startup": [
+    {
+      "hub": 1,
+      "schema_mode": "auto",
+      "status": "ready",
+      "elapsed_ms": 7219,
+      "timeout_ms": 60000,
+      "migration_stage": "audit-passed"
+    },
+    {
+      "hub": 2,
+      "schema_mode": "audit",
+      "status": "ready",
+      "elapsed_ms": 67,
+      "timeout_ms": 15000,
+      "migration_stage": "audit-passed"
+    }
+  ],
+  "scylladb_quorum": {
+    "active_members": [
+      3,
+      2,
+      1,
+      3
+    ],
+    "minority_http_status": 503,
+    "minority_code": "STORAGE_UNAVAILABLE",
+    "minority_elapsed_ms": 4,
+    "minority_task_count_before_retry": 0,
+    "original_receipts_replayed": 2,
+    "created_events": 3
+  }
+}

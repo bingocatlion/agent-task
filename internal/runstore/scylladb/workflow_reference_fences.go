@@ -165,13 +165,27 @@ func (f workflowReferenceFence) apply(batch *gocql.Batch) (bool, error) {
 func (f workflowReferenceFence) reserve(ctx context.Context, p workflowReferencePartition,
 	epoch int64, command workflowReferenceCommand,
 ) (workflowReferenceReceipt, error) {
+	return f.reserveWithHead(ctx, p, epoch, command, false)
+}
+
+func (f workflowReferenceFence) reserveWithHead(ctx context.Context, p workflowReferencePartition,
+	epoch int64, command workflowReferenceCommand, initialize bool,
+) (workflowReferenceReceipt, error) {
 	key, shard := command.address()
-	if !p.valid() || shard != p.shard || epoch < 0 || epoch%2 != 0 || !command.valid() {
+	if !p.valid() || shard != p.shard || epoch < 0 || epoch%2 != 0 || !command.valid() || initialize && epoch != 0 {
 		return workflowReferenceReceipt{}, errWorkflowReferenceInvalid
 	}
 	batch := f.batch(ctx)
-	batch.Query("UPDATE "+f.table+" SET epoch=? WHERE workflow_id=? AND generation=? AND shard=? AND kind=? AND entry_key=? IF epoch=? AND closed=false",
-		epoch, p.workflow, p.generation, p.shard, workflowReferenceHeadKind, workflowReferenceHeadKey, epoch)
+	if initialize {
+		// A cold shard can create its head and reserve the first command in
+		// one decision. The head condition prevents reopening a frozen shard.
+		batch.Query("INSERT INTO "+f.table+
+			" (workflow_id,generation,shard,kind,entry_key,epoch,closed,operation_id) VALUES (?,?,?,?,?,0,false,?) IF NOT EXISTS",
+			p.workflow, p.generation, p.shard, workflowReferenceHeadKind, workflowReferenceHeadKey, gocql.UUID{})
+	} else {
+		batch.Query("UPDATE "+f.table+" SET epoch=? WHERE workflow_id=? AND generation=? AND shard=? AND kind=? AND entry_key=? IF epoch=? AND closed=false",
+			epoch, p.workflow, p.generation, p.shard, workflowReferenceHeadKind, workflowReferenceHeadKey, epoch)
+	}
 	batch.Query("INSERT INTO "+f.table+" (workflow_id,generation,shard,kind,entry_key,operation_id,command_kind,command_key,fingerprint,settled)"+
 		" VALUES (?,?,?,?,?,?,?,?,?,false) IF NOT EXISTS", p.workflow, p.generation, p.shard, workflowReferenceReceiptKind,
 		key, command.op, command.kind, command.key, command.fingerprint)

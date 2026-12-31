@@ -70,9 +70,11 @@ func (r *businessReportRunIndex) prepareCandidate(ctx context.Context, project, 
 	gate := r.publishGates[stripe]
 	// Serialize local publishers that compete for one project bucket's
 	// counter. Replicas and other writers still arbitrate through the LWT.
+	mark := fixedAdmissionSubmitTimer(ctx)
 	if err := gate.Acquire(ctx, 1); err != nil {
 		return errors.Join(errBusinessReportRunCatalog, err)
 	}
 	defer gate.Release(1)
+	mark("command_report_publish_wait")
 	return r.bucket(project, bucket).prepareCandidate(ctx, address)
 }

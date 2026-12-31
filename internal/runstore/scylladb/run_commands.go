@@ -610,24 +610,16 @@ func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch
 	values := []any{address, next.projectID, next.key, next.fingerprint, next.state, next.version,
 		next.operation, next.run.Status, "", int64(0), int64(0), payload}
 	mark("command_prepare")
-	if r.runIndexEnabled() && next.state == commandActive {
+	writeRunIndex := r.runIndexEnabled() && next.state == commandActive
+	if writeRunIndex {
 		header, err := encodeRunHeader(next.run)
-		if err != nil {
-			return runCommand{}, false, err
-		}
-		err = r.stageRunIndex(ctx, next)
-		mark("command_run_index")
 		if err != nil {
 			return runCommand{}, false, err
 		}
 		columns, bindings, values = columns+", run_header", bindings+", ?", append(values, header)
 	}
-	if r.reportRuns != nil {
-		err = r.reportRuns.prepareCandidate(ctx, next.projectID, next.address)
-		mark("command_report_index")
-		if err != nil {
-			return runCommand{}, false, err
-		}
+	if err := r.stageDispatchIndexes(ctx, next, writeRunIndex, mark); err != nil {
+		return runCommand{}, false, err
 	}
 	if next.fixedAdmission != nil {
 		if next.fixedAdmission.Auto != nil {
@@ -695,6 +687,47 @@ func (r *RunsRepo) reserveAuthorizedCommandAttempt(ctx context.Context, dispatch
 		err = r.settleWorkflowRunReference(ctx, reference, current)
 	}
 	return current, false, err
+}
+
+func (r *RunsRepo) stageDispatchIndexes(ctx context.Context, command runCommand, writeRunIndex bool, mark func(string)) error {
+	if writeRunIndex && r.reportRuns != nil && r.packedAdmission && command.fixedAdmission != nil && command.fixedAdmission.Auto == nil {
+		// Each index stages an idempotent candidate. Neither makes a Run
+		// visible without its command, which still waits for both writes.
+		type indexResult struct {
+			err     error
+			elapsed time.Duration
+		}
+		indexed := make(chan indexResult, 1)
+		started := time.Now()
+		go func() {
+			err := r.stageRunIndex(ctx, command)
+			indexed <- indexResult{err: err, elapsed: time.Since(started)}
+		}()
+		reportErr := r.reportRuns.prepareCandidate(ctx, command.projectID, command.address)
+		mark("command_report_index")
+		runIndex := <-indexed
+		mark("command_run_index_join")
+		if observe := fixedAdmissionSubmitObserver(ctx); observe != nil {
+			observe("command_run_index", runIndex.elapsed)
+		}
+		if runIndex.err != nil {
+			return runIndex.err
+		}
+		return reportErr
+	}
+	if writeRunIndex {
+		err := r.stageRunIndex(ctx, command)
+		mark("command_run_index")
+		if err != nil {
+			return err
+		}
+	}
+	if r.reportRuns != nil {
+		err := r.reportRuns.prepareCandidate(ctx, command.projectID, command.address)
+		mark("command_report_index")
+		return err
+	}
+	return nil
 }
 
 func (r *RunsRepo) cas(ctx context.Context, statement string, values ...any) (bool, error) {

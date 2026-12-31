@@ -616,7 +616,8 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			if got.err != nil || !got.fresh || got.run.ID == "" {
 				t.Fatalf("packed dispatch failed after fresh closing authority: %+v", got)
 			}
-			for _, stage := range []string{"command_read", "command_report_index", "command_report_publish_wait", "command_workflow_reserve", "command_workflow_settle"} {
+			for _, stage := range []string{"command_read", "command_run_index", "command_run_index_join", "command_report_index",
+				"command_report_publish_wait", "command_workflow_reserve", "command_workflow_settle"} {
 				if !got.stages[stage] {
 					t.Fatalf("packed dispatch did not execute %s", stage)
 				}
@@ -632,6 +633,56 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 		case <-request.Done():
 			t.Fatal(request.Err())
 		}
+		t.Run("requires-both-indexes-before-the-command-is-visible", func(t *testing.T) {
+			peer, err := OpenRunsRepo(ctx, fixture.peer.runs.session, keyspace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, brokenIndex := range []string{"run", "report"} {
+				t.Run(brokenIndex, func(t *testing.T) {
+					writer, err := OpenRunsRepo(ctx, session, keyspace)
+					if err != nil {
+						t.Fatal(err)
+					}
+					switch brokenIndex {
+					case "run":
+						writer.indexBuckets = qualifiedTable(keyspace, "missing_packed_run_index")
+					case "report":
+						writer.reportRuns.table = qualifiedTable(keyspace, "missing_packed_report_index")
+					}
+					attempt := dispatch
+					attempt.DispatchKey = "packed-index-unavailable-" + brokenIndex
+					id, err := RunIDForDispatch(attempt.ProjectID, attempt.DispatchKey)
+					if err != nil {
+						t.Fatal(err)
+					}
+					address := strings.TrimPrefix(id, runIDPrefix)
+					bucket := peer.reportRuns.bucket(attempt.ProjectID, businessReportRunBucket(address))
+					if _, created, err := writer.createFixedAdmissionRun(ctx, draft, attempt, nil); err == nil || created {
+						t.Fatalf("publishing with the %s index unavailable: created=%t err=%v", brokenIndex, created, err)
+					}
+					if _, err := peer.readDispatchCommand(ctx, attempt.ProjectID, attempt.DispatchKey); !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+						t.Fatalf("peer observed a partially indexed command: %v", err)
+					}
+					if found, err := bucket.contains(ctx, address); err != nil || found != (brokenIndex == "run") {
+						t.Fatalf("independent report stage: found=%t broken=%s err=%v", found, brokenIndex, err)
+					}
+					if run, created, err := runs.createFixedAdmissionRun(ctx, draft, attempt, nil); err != nil || !created || run.ID != id {
+						t.Fatalf("healthy retry did not publish the original address: created=%t err=%v", created, err)
+					}
+					if saved, err := peer.readDispatchCommand(ctx, attempt.ProjectID, attempt.DispatchKey); err != nil || saved.run.ID != id {
+						t.Fatalf("peer did not observe the authorized command after both index writes: %v", err)
+					}
+					if found, err := bucket.contains(ctx, address); err != nil || !found {
+						t.Fatalf("published command is missing from its report bucket: %v", err)
+					}
+					indexed, err := peer.listRunIndex(ctx, addRunIndexPartitions(nil, runIndexFixedSubmitPrefix+coordinatorRunner, runIndexProjectShards), 0)
+					if err != nil || !slices.ContainsFunc(indexed, func(run domain.Run) bool { return run.ID == id }) {
+						t.Fatalf("published command is missing from the Runner recovery index: %v", err)
+					}
+				})
+			}
+		})
 	})
 	if !t.Failed() {
 		t.Log("scylla-runner-prefetch request_local=true opening_before_prepare=true fresh_closing=true revoked_grant_rejected=true exact_replay=true")

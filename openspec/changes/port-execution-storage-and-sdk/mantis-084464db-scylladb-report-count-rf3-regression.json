@@ -1,0 +1,34 @@
+{
+  "source_commit": "084464dbbf9b725c90f4b92f7e4bf9a159871cd9",
+  "source_tree": "38946cb402dc57b20dee253ecb01181e37b5aaaf",
+  "workflow_commit": "6ac2c0d911cf474c1246da40a90956c69eea71d9",
+  "workflow_run": 52963277819,
+  "workflow_url": "https://github.com/bingocatlion/agent-task/actions/runs/52963277819",
+  "conclusion": "success",
+  "artifact": {
+    "digest": "sha256:4d23615f5a5f210664701488c49d2886fe0dc39400b30c90856bd04114f6266a",
+    "id": 18328958221,
+    "size_in_bytes": 12947
+  },
+  "raw_test_event_sha256": "60d6a142b4af4c1414e6a5a13bdf0471d6f661f8a95cb4b0046226c6b751696e",
+  "database_image": "scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682",
+  "topology": {
+    "replication_factor": 3,
+    "members_up_normal_before": 3,
+    "members_up_normal_after": 3
+  },
+  "verified": {
+    "verified_count_hint_skips_serial_read": true,
+    "peer_count_change_retries_serial_read": true,
+    "exact_replay_preserves_count": true,
+    "duplicates_within_batch_preserve_count": true,
+    "peer_readback_matches_all_candidates": true
+  },
+  "passing_regressions": [
+    "TestScyllaExecutionBusinessReportRunCatalogProvesNativeMembership/issue-import/count-hint",
+    "TestScyllaExecutionBusinessReportRunCatalogProvesNativeMembership/ordinary/count-hint"
+  ],
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "windows_formal_capacity_evidence": false
+}

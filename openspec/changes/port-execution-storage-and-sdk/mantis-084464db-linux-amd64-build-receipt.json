@@ -1,0 +1,22 @@
+{
+  "scope": "exact_source_and_uninstrumented_linux_amd64_release_binaries",
+  "source_commit": "084464dbbf9b725c90f4b92f7e4bf9a159871cd9",
+  "source_tree": "38946cb402dc57b20dee253ecb01181e37b5aaaf",
+  "build_workflow_commit": "937a3e9009192984d666c488732c82fd8a4e128d",
+  "workflow_run": 52962434343,
+  "artifact": 18328198403,
+  "artifact_digest": "sha256:e8f4d3aa889c7f3e43e5edaf99c137480fcce36ffbc96280b0450f47ca4f2951",
+  "linux_amd64_archive_sha256": "e38039e3a097ca8a49b42795102f3cce33e387bbecb717b771dd12ed64f61a76",
+  "execution_sha256": "153ded50221168394f147564138c069d577021e77c91659d8341b51efd0115d0",
+  "runner_sha256": "aad63324c9eb52d59f50a18e50d63ef99db00844624fb524a6bbfe2f7552b416",
+  "build_url": "https://github.com/bingocatlion/agent-task/actions/runs/52962434343",
+  "binary_headers_and_build_metadata_verified": true,
+  "formal_capacity_evidence": false,
+  "build_job": {
+    "id": 163978301549,
+    "name": "execution-capacity-build (candidate, 084464dbbf9b725c90f4b92f7e4bf9a159871cd9)",
+    "conclusion": "success"
+  },
+  "workflow_conclusion": "failure",
+  "workflow_conclusion_scope": "The build job succeeded. The separate RF3 regression job in the combined workflow failed to compile without embedded assets."
+}

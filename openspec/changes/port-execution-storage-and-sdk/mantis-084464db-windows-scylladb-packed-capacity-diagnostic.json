@@ -1,0 +1,260 @@
+{
+  "build": {
+    "scope": "exact_source_and_uninstrumented_linux_amd64_release_binaries",
+    "source_commit": "084464dbbf9b725c90f4b92f7e4bf9a159871cd9",
+    "source_tree": "38946cb402dc57b20dee253ecb01181e37b5aaaf",
+    "build_workflow_commit": "937a3e9009192984d666c488732c82fd8a4e128d",
+    "workflow_run": 52962434343,
+    "artifact": 18328198403,
+    "artifact_digest": "sha256:e8f4d3aa889c7f3e43e5edaf99c137480fcce36ffbc96280b0450f47ca4f2951",
+    "linux_amd64_archive_sha256": "e38039e3a097ca8a49b42795102f3cce33e387bbecb717b771dd12ed64f61a76",
+    "execution_sha256": "153ded50221168394f147564138c069d577021e77c91659d8341b51efd0115d0",
+    "runner_sha256": "aad63324c9eb52d59f50a18e50d63ef99db00844624fb524a6bbfe2f7552b416",
+    "build_url": "https://github.com/bingocatlion/agent-task/actions/runs/52962434343",
+    "binary_headers_and_build_metadata_verified": true,
+    "formal_capacity_evidence": false
+  },
+  "scylladb_members_before": 3,
+  "authenticated_tls": true,
+  "durable_rf3": true,
+  "formal_capacity_complete": false,
+  "same_runner_state_and_original_tasks_verified": true,
+  "legacy_catalog_version": 25,
+  "packed_catalog_version": 43,
+  "measurements": {
+    "legacy": {
+      "write_gate": "failed",
+      "writes": {
+        "dispatch_create": {
+          "service_p95_ms": 250.644,
+          "service_p99_ms": 270.076,
+          "passed": false
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 44.627,
+          "service_p99_ms": 47.893,
+          "passed": true
+        }
+      },
+      "original_runs_settled": 100,
+      "capacity_sha256": "18996acfd046ac37386f8a6fce19e3ad5ac4a500eceb5fe455a945437af3ee01",
+      "settlement_sha256": "fc36f41507bad7c4da83576f1e11c6619ca50a19d0f379e0cfc63b0b109103ea"
+    },
+    "packed": {
+      "write_gate": "failed",
+      "writes": {
+        "dispatch_create": {
+          "service_p95_ms": 356.558,
+          "service_p99_ms": 361.436,
+          "passed": false
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 56.84,
+          "service_p99_ms": 62.102,
+          "passed": true
+        }
+      },
+      "original_runs_settled": 100,
+      "capacity_sha256": "6e1497f668013fb156095f2052a93f7f610b9d0e4e5a1a65bbc69e3c0ca2efa7",
+      "settlement_sha256": "0d9280e2ea65b8b7d2c1f586699e3d0e52c6993ff965091f348257b911747ab7"
+    }
+  },
+  "warmup_settlements": 12,
+  "measured_settlements": 200,
+  "original_control_started_before_upgrade": true,
+  "original_control_started_after_upgrade": false,
+  "original_control_after_upgrade_exit_code": 1,
+  "original_control_after_upgrade_failure_class": "original_control_rejected_unsupported_catalog_ledger_version",
+  "runner_exited_and_bearer_revoked": true,
+  "removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "remaining_owned_docker_resources": 0,
+  "retired_same_digest_staging_bytes": 115464756,
+  "service_stages": {
+    "legacy": {
+      "command": {
+        "samples": 100,
+        "p50_ms": 22.709,
+        "p95_ms": 37.781,
+        "p99_ms": 38.739,
+        "max_ms": 38.867
+      },
+      "command_read": {
+        "samples": 100,
+        "p50_ms": 0.008,
+        "p95_ms": 0.023,
+        "p99_ms": 0.052,
+        "max_ms": 0.062
+      },
+      "command_workflow_settle": {
+        "samples": 100,
+        "p50_ms": 0.001,
+        "p95_ms": 0.002,
+        "p99_ms": 0.003,
+        "max_ms": 0.005
+      },
+      "enqueue_wait": {
+        "samples": 100,
+        "p50_ms": 39.436,
+        "p95_ms": 111.516,
+        "p99_ms": 114.055,
+        "max_ms": 138.922
+      },
+      "enqueue": {
+        "samples": 100,
+        "p50_ms": 53.488,
+        "p95_ms": 126.183,
+        "p99_ms": 142.925,
+        "max_ms": 159.021
+      },
+      "target": {
+        "samples": 100,
+        "p50_ms": 35.715,
+        "p95_ms": 56.45,
+        "p99_ms": 63.508,
+        "max_ms": 63.542
+      },
+      "attach": {
+        "samples": 100,
+        "p50_ms": 14.111,
+        "p95_ms": 20.957,
+        "p99_ms": 21.428,
+        "max_ms": 21.485
+      }
+    },
+    "packed": {
+      "command": {
+        "samples": 100,
+        "p50_ms": 111.132,
+        "p95_ms": 143.137,
+        "p99_ms": 181.602,
+        "max_ms": 182.204
+      },
+      "command_read": {
+        "samples": 100,
+        "p50_ms": 13.675,
+        "p95_ms": 18.973,
+        "p99_ms": 22.089,
+        "max_ms": 22.864
+      },
+      "command_workflow_reserve": {
+        "samples": 100,
+        "p50_ms": 37.876,
+        "p95_ms": 57.494,
+        "p99_ms": 103.526,
+        "max_ms": 109.632
+      },
+      "command_workflow_guard": {
+        "samples": 100,
+        "p50_ms": 17.029,
+        "p95_ms": 35.412,
+        "p99_ms": 77.344,
+        "max_ms": 94.29
+      },
+      "command_workflow_settle": {
+        "samples": 100,
+        "p50_ms": 14.26,
+        "p95_ms": 24.228,
+        "p99_ms": 36.015,
+        "max_ms": 44.225
+      },
+      "command_report_index": {
+        "samples": 100,
+        "p50_ms": 19.428,
+        "p95_ms": 37.716,
+        "p99_ms": 41.035,
+        "max_ms": 45.11
+      },
+      "command_report_bucket_read": {
+        "samples": 100,
+        "p50_ms": 0,
+        "p95_ms": 0,
+        "p99_ms": 19.582,
+        "max_ms": 21.108
+      },
+      "command_report_cas": {
+        "samples": 100,
+        "p50_ms": 13.207,
+        "p95_ms": 22.524,
+        "p99_ms": 28.663,
+        "max_ms": 28.663
+      },
+      "command_report_publish_wait": {
+        "samples": 100,
+        "p50_ms": 0.572,
+        "p95_ms": 17.249,
+        "p99_ms": 28.168,
+        "max_ms": 30.896
+      },
+      "enqueue_wait": {
+        "samples": 100,
+        "p50_ms": 14.285,
+        "p95_ms": 31.543,
+        "p99_ms": 37.355,
+        "max_ms": 48.549
+      },
+      "enqueue": {
+        "samples": 100,
+        "p50_ms": 34.691,
+        "p95_ms": 55.258,
+        "p99_ms": 64.491,
+        "max_ms": 78.109
+      },
+      "target": {
+        "samples": 100,
+        "p50_ms": 41.859,
+        "p95_ms": 101.88,
+        "p99_ms": 102.092,
+        "max_ms": 115.736
+      },
+      "attach": {
+        "samples": 100,
+        "p50_ms": 27.305,
+        "p95_ms": 39.95,
+        "p99_ms": 40.804,
+        "max_ms": 48.244
+      }
+    }
+  },
+  "matched_phase_observations": {
+    "prior_7aefdd1b_windows": {
+      "samples": 100,
+      "report_partition_read_skipped": 0,
+      "stage_p95_ms": {
+        "command_report_index": 65.995,
+        "command_report_bucket_read": 20.539,
+        "target": 41.295,
+        "target_closing_wait": 1.4,
+        "target_closing_cql": 17.607
+      },
+      "runner_authority_retry_requests": 0,
+      "runner_authority_retry_elapsed_range_ms": null,
+      "requests_at_or_above_service_p95": 6,
+      "requests_at_or_above_service_p95_with_runner_authority_retry": 0
+    },
+    "candidate_084464db_windows": {
+      "samples": 100,
+      "report_partition_read_skipped": 96,
+      "stage_p95_ms": {
+        "command_report_index": 37.716,
+        "command_report_bucket_read": 0,
+        "target": 101.88,
+        "target_closing_wait": 18.992,
+        "target_closing_cql": 37.241
+      },
+      "runner_authority_retry_requests": 18,
+      "runner_authority_retry_elapsed_range_ms": [
+        55.904,
+        68.513
+      ],
+      "requests_at_or_above_service_p95": 6,
+      "requests_at_or_above_service_p95_with_runner_authority_retry": 6,
+      "requests_without_runner_authority_retry": 82,
+      "no_runner_authority_retry_subset_service_p95_ms": 308.013
+    },
+    "scope": "Two separately run diagnostic samples on Windows. Lane timing identifies serial reads and Runner version retries; the competing committed write type was not traced."
+  }
+}

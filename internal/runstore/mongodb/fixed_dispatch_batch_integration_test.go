@@ -20,6 +20,63 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
+func TestMongoFixedBatchAdmissionCombinesQueueAndHeldCount(t *testing.T) {
+	ctx, repo := testRepo(t, nil)
+	if repo.fixedDispatchBulk == nil || !repo.fixedDispatchBulk.enabled.Load() {
+		t.Skip("transactional bulk dispatch requires MongoDB 8.0")
+	}
+	for _, test := range []struct {
+		name     string
+		held     int
+		queue    string
+		wantHeld int64
+	}{
+		{name: "empty"},
+		{name: "bounded-count", held: 3, queue: projectAutoQueuePrefix + "unshared", wantHeld: 2},
+		{name: "private-queue", held: 3, queue: "runner:private-queue"},
+		{name: "eligible-project-auto-queue", held: 3, queue: projectAutoQueuePrefix + "shared"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			bucket := "runner:" + test.name
+			snapshots := repo.db.Collection(runSnapshots)
+			for i := range test.held {
+				if _, err := snapshots.InsertOne(ctx, runSnapshot{
+					ID: fmt.Sprintf("%s-held-%d", test.name, i), AdmissionBucket: bucket, AdmissionState: "held",
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.queue != "" {
+				queued := runSnapshot{ID: test.name + "-head", AdmissionBucket: test.queue, AdmissionState: "queued"}
+				if validAutoQueueBucket(test.queue) {
+					queued.QueueKind = domain.ExecutionPoolProjectAuto
+				}
+				if _, err := snapshots.InsertOne(ctx, queued); err != nil {
+					t.Fatal(err)
+				}
+			}
+			projects := []string{"shared"}
+			got, err := transaction(ctx, repo.db.Client(), func(tx context.Context) (dispatchAdmissionSnapshot, error) {
+				if err := repo.lockAdmissionBucket(tx, bucket); err != nil {
+					return dispatchAdmissionSnapshot{}, err
+				}
+				return repo.readFixedBatchAdmission(tx, bucket, 2, projects)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantQueued := test.queue == bucket || test.queue == projectAutoQueuePrefix+"shared"
+			if !got.matches(bucket, 2, projects) || got.queued != wantQueued || got.held != test.wantHeld {
+				t.Fatalf("combined admission read returned %+v, want queued=%t held=%d", got, wantQueued, test.wantHeld)
+			}
+			previous, err := repo.readDispatchAdmission(ctx, bucket, 2, projects)
+			if err != nil || previous.queued != got.queued || previous.held != got.held {
+				t.Fatalf("combined and original admission reads disagree: combined=%+v original=%+v error=%v", got, previous, err)
+			}
+		})
+	}
+}
+
 func TestMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T) {
 	testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t, 3)
 }
@@ -111,7 +168,7 @@ func testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T, batchSi
 	t.Helper()
 	var enabled, firstBucket atomic.Bool
 	var commits, queueReads, reservationReads, groupedReads, reservationGetMores atomic.Int32
-	var runnerFences, runnerClockReads, bulkWrites, bulkInserts atomic.Int32
+	var runnerFences, runnerClockReads, bulkWrites, bulkInserts, admissionAggregates atomic.Int32
 	var insertsMu sync.Mutex
 	inserts := map[string][]int{}
 	leaderEntered, allowLeader := make(chan struct{}), make(chan struct{})
@@ -161,6 +218,8 @@ func testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T, batchSi
 			if _, combined := filter.Lookup("$or").ArrayOK(); combined {
 				queueReads.Add(1)
 			}
+		case cmd.CommandName == "aggregate" && cmd.Command.Lookup("aggregate").StringValue() == admissionGates:
+			admissionAggregates.Add(1)
 		case cmd.CommandName == "findAndModify" && cmd.Command.Lookup("findAndModify").StringValue() == runnerRegistryEntries:
 			runnerFences.Add(1)
 		case cmd.CommandName == "find" && cmd.Command.Lookup("find").StringValue() == runnerRegistryEntries:
@@ -240,8 +299,13 @@ func testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T, batchSi
 		t.Fatalf("fixture leader did not reserve its slot: %+v", result)
 	}
 	waitForFixedDispatchResult(t, groupCommit)
-	if queueReads.Load() != 2 {
-		t.Fatalf("leader and new group should each read the combined queue once: got %d", queueReads.Load())
+	expectedQueueReads, expectedAggregates := int32(2), int32(0)
+	if useBulk {
+		expectedQueueReads, expectedAggregates = 1, 1
+	}
+	if queueReads.Load() != expectedQueueReads || admissionAggregates.Load() != expectedAggregates {
+		t.Fatalf("leader and new group should each read the combined queue once: find=%d aggregate=%d",
+			queueReads.Load(), admissionAggregates.Load())
 	}
 	if reservationReads.Load() != 2 || groupedReads.Load() != 1 || reservationGetMores.Load() != 0 {
 		t.Fatalf("leader and new group should each read dispatch reservations once: total=%d grouped=%d getMore=%d",

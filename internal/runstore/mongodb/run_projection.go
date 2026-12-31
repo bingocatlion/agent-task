@@ -112,13 +112,8 @@ func (s *dispatchAdmissionSnapshot) recordInsert(state string) {
 func (r *RunsRepo) readDispatchAdmission(ctx context.Context, bucket string, limit int, autoProjects []string) (dispatchAdmissionSnapshot, error) {
 	snapshot := dispatchAdmissionSnapshot{bucket: bucket, limit: limit, autoProjects: autoProjects}
 	snapshots := r.db.Collection(runSnapshots)
-	queue := admissionFilter(bucket, "queued")
-	if len(autoProjects) != 0 {
-		// For slot admission we only need to know whether either queue has
-		// work. The scheduler still chooses the oldest compatible head.
-		queue = bson.D{{Key: "$or", Value: bson.A{queue, autoQueueFilter(autoProjects)}}}
-	}
-	err := snapshots.FindOne(ctx, queue, options.FindOne().SetProjection(bson.D{{Key: "_id", Value: 1}})).Err()
+	err := snapshots.FindOne(ctx, dispatchQueueFilter(bucket, autoProjects),
+		options.FindOne().SetProjection(bson.D{{Key: "_id", Value: 1}})).Err()
 	if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
 		return dispatchAdmissionSnapshot{}, err
 	}
@@ -132,15 +127,79 @@ func (r *RunsRepo) readDispatchAdmission(ctx context.Context, bucket string, lim
 	return snapshot, nil
 }
 
+func dispatchQueueFilter(bucket string, autoProjects []string) bson.D {
+	queue := admissionFilter(bucket, "queued")
+	if len(autoProjects) == 0 {
+		return queue
+	}
+	// Slot admission only needs to know whether either queue has work.
+	// The scheduler still chooses the oldest compatible head.
+	return bson.D{{Key: "$or", Value: bson.A{queue, autoQueueFilter(autoProjects)}}}
+}
+
+func dispatchAutoProjects(runner domain.Runner) []string {
+	if runner.OwnerUserID > 0 && slices.ContainsFunc(runner.SharedProjectIDs, func(id string) bool { return id != "" }) {
+		return runner.SharedProjectIDs
+	}
+	return nil
+}
+
+// The fixed bulk dispatcher already holds this gate in the same transaction.
+// Each lookup keeps its original indexed filter and bound. A queued head
+// short-circuits the held count before a later member can take a slot.
+func (r *RunsRepo) readFixedBatchAdmission(ctx context.Context, bucket string, limit int, autoProjects []string) (dispatchAdmissionSnapshot, error) {
+	queue := mongo.Pipeline{
+		{{Key: "$match", Value: dispatchQueueFilter(bucket, autoProjects)}},
+		{{Key: "$limit", Value: int64(1)}},
+		{{Key: "$project", Value: bson.D{{Key: "_id", Value: 1}}}},
+	}
+	heldFilter := append(admissionFilter(bucket, "held"), bson.E{Key: "$expr", Value: "$$queueEmpty"})
+	held := mongo.Pipeline{
+		{{Key: "$match", Value: heldFilter}},
+		{{Key: "$limit", Value: int64(limit)}},
+		{{Key: "$count", Value: "count"}},
+	}
+	queueEmpty := bson.D{{Key: "$eq", Value: bson.A{bson.D{{Key: "$size", Value: "$waiting"}}, 0}}}
+	pipeline := mongo.Pipeline{
+		{{Key: "$match", Value: idFilter(bucket)}},
+		{{Key: "$lookup", Value: bson.D{
+			{Key: "from", Value: runSnapshots}, {Key: "pipeline", Value: queue}, {Key: "as", Value: "waiting"},
+		}}},
+		{{Key: "$lookup", Value: bson.D{
+			{Key: "from", Value: runSnapshots}, {Key: "let", Value: bson.D{{Key: "queueEmpty", Value: queueEmpty}}},
+			{Key: "pipeline", Value: held}, {Key: "as", Value: "held"},
+		}}},
+		{{Key: "$project", Value: bson.D{{Key: "_id", Value: 0}, {Key: "waiting", Value: 1}, {Key: "held", Value: 1}}}},
+	}
+	rows, err := r.db.Collection(admissionGates).Aggregate(ctx, pipeline)
+	if err != nil {
+		return dispatchAdmissionSnapshot{}, err
+	}
+	var result []struct {
+		Waiting []bson.Raw `bson:"waiting"`
+		Held    []struct {
+			Count int64 `bson:"count"`
+		} `bson:"held"`
+	}
+	if err := rows.All(ctx, &result); err != nil {
+		return dispatchAdmissionSnapshot{}, err
+	}
+	if len(result) != 1 {
+		return dispatchAdmissionSnapshot{}, errors.New("MongoDB dispatch admission gate was not found after locking")
+	}
+	snapshot := dispatchAdmissionSnapshot{bucket: bucket, limit: limit, autoProjects: autoProjects, queued: len(result[0].Waiting) != 0}
+	if len(result[0].Held) != 0 {
+		snapshot.held = result[0].Held[0].Count
+	}
+	return snapshot, nil
+}
+
 // admitDispatch runs after the caller obtains the quota bucket lock.
 func (r *RunsRepo) admitDispatch(ctx context.Context, run *domain.Run, policy dispatchAdmission, batch *dispatchAdmissionSnapshot) error {
 	if err := checkAdmissionPolicy(*run, policy); err != nil {
 		return err
 	}
-	var autoProjects []string
-	if policy.Runner.OwnerUserID > 0 && slices.ContainsFunc(policy.Runner.SharedProjectIDs, func(id string) bool { return id != "" }) {
-		autoProjects = policy.Runner.SharedProjectIDs
-	}
+	autoProjects := dispatchAutoProjects(policy.Runner)
 	var observed dispatchAdmissionSnapshot
 	if batch != nil && batch.matches(policy.Bucket, policy.Limit, autoProjects) {
 		observed = *batch

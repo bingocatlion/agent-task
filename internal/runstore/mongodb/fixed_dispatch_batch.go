@@ -258,6 +258,12 @@ func (r *RunsRepo) applyNewFixedDispatchGroup(tx context.Context, commands *mong
 		if err != nil {
 			return nil, err
 		}
+		if i == 0 && policy.Limit > 0 && r.fixedDispatchBulk != nil && r.fixedDispatchBulk.enabled.Load() {
+			admission, err = r.readFixedBatchAdmission(tx, policy.Bucket, policy.Limit, dispatchAutoProjects(policy.Runner))
+			if err != nil {
+				return nil, dispatchOperationError(tx, dispatchRetryAdmission, err)
+			}
+		}
 		run, err := r.stageAdmittedRun(tx, request.run, policy.CheckedAt, policy, &admission)
 		if err != nil {
 			return nil, err

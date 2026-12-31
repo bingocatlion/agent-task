@@ -299,6 +299,8 @@ Docker Desktop 恢复后从原 Windows 三容器 MongoDB 夹具取回 100 项、
 
 对照同一制品的原始样本，达标短测按共享事务耗时归组为 5 组，每组 20 项，服务端未记录写冲突重试。准入等待 p95 为 9.137 ms。上一轮 159.860 ms 的短测中，准入等待 p95 为 63.348 ms，共有 26 项携带两个批次的重试记录。该差异仍需在四轮正式负载中复现。
 
+Windows 上对整仓候选 `7dfa675e` 的官方 Linux amd64 制品完成了 MongoDB A/B/B/A 容量与故障恢复复验。两个候选轮次新派发服务端 p95 为 99.991 和 93.791 ms，重放 p95 为 29.455 和 26.090 ms，均低于 100 ms。400 项正式负载和 24 项预热均由真实 Runner 结算。四轮审定了降级、失去多数派及恢复，失去多数派时服务端最长约 10.002 秒返回。Runner 正常退出、凭证撤销及专用 Docker 资源移除已核对。候选第二轮距门槛 0.009 ms，20 项共享一个事务重试标记。双库最终验收仍需要在同一份最终制品上通过 ScyllaDB。 [MongoDB 四轮与恢复回执](mantis-7dfa675e-windows-mongodb-rf3-preverification.json) [候选轮次耗时阶段](mantis-7dfa675e-windows-mongodb-rf3-preverification-phase-summary.json)
+
 ScyllaDB 在隔离测试提交 `87caf3b7` 中验证四票分页的 CQL 批次。换页批次最多使用十条条件语句，保留每张票和操作的独立回执。首轮托管 CI 的第三个节点因 Linux AIO 配额不足未启动。隔离测试机调整配额后，三成员试验通过，清理退出码为 0。
 
 24 张就绪票的三票对照需要 8 次提交，用时 26.401 和 26.039 ms。四票分页需要 6 次提交，用时 21.802 和 62.737 ms。四票方案在真实换页提交的确认丢失后保留精确重放。它也通过了独立会话取消非队首票并预留队首的检查。
@@ -356,6 +358,8 @@ ScyllaDB 的八票原型继续在隔离 RF3 夹具验证版本围栏。新格式
 项目自动派发与固定派发共用同一 Runner 名额。三成员真库验证，仍有自动派发占用或待确认释放时，启用八票格式会被拒绝。排空后启用，已释放票据和既有原操作回执仍可读。旧版自动派发无法在八票队列头上提交新名额，且没有写入票据、操作回执或 epoch 围栏。新版自动派发兼容仍是上线条件。三个成员在测试前后均在线，夹具已清理。 [项目自动派发专项回执](mantis-scylladb-fifo-v2-project-auto-boundary-rf3-qa.json) [三成员专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52904172082)
 
 隔离三成员真库中，格式感知候选沿用同一套自动派发占用、撤销和回执写入。较新的自动派发无法越过固定队首，较早的自动派发可获得名额，固定派发会计入这一占用。对端能核对自动派发的原始回执和 Worker 候选。释放后同一 Run 可进入下一 epoch，重放旧释放不改变新名额。旧读端仅使用原票据结构，旧释放无法跨过八票格式围栏。五项回归通过，三个成员及夹具清理均已核对。目录升级、正式 API 和 Worker 接线以及 Windows 容量仍待完成。 [固定派发与项目自动派发兼容回执](mantis-scylladb-fifo-v2-project-auto-compatibility-rf3-qa.json) [三成员专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52908308874)
+
+八票格式的自动派发活动票据已改用独立行类型。三节点复验确认，旧 Worker 的当前票据查询和候选列表均无法识别新版 Auto 票据。已有旧版历史的 Run 可进入新版下一 epoch，旧终态仍可读，固定派发也不能用同一 Run 重复入队。五项专项回归通过，三个成员与夹具清理均已核对。正式目录、API、Worker 和容量接线继续推进。 [新版 Auto 票据与旧 Worker 围栏回执](mantis-scylladb-fifo-v2-auto-current-row-rf3-qa.json) [三节点 CI](https://github.com/bingocatlion/agent-task/actions/runs/52910849113)
 
 Windows 使用相同的 `8cca56db` 二进制、内网隔离和独占核配置运行 Linux AIO 对照。三成员保留认证 TLS、RF3 和多数派写入。使用现有内核配额，预算为 18,456 个 IOCB。每库分片的网络 IOCB 上限为 512。
 

@@ -1,0 +1,28 @@
+{
+  "scope": "isolated_scylladb_rf3_packed_auto_current_row_and_legacy_worker_guard",
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52910849113",
+  "source_commit": "0be725a487602c3bad7752603960f201470b1b88",
+  "source_tree": "7310d83a5d4f9d964a62cfe2719226690611bba9",
+  "workflow_commit": "5ab6af0684967237bdfdf39763a4eca8b23f07c8",
+  "artifact_id": 18307666495,
+  "artifact_digest": "sha256:7ad258cca1f354bf25e02ec1d019c88aa059f5350e70b98ef262fd7ee2fc9743",
+  "test_events_sha256": "8af3f7f3cf1953a9d41829e40a5696cd72089ba234677f553562fd7e680f04a2",
+  "ring_members_before": 3,
+  "ring_members_after": 3,
+  "fixture_exit": 0,
+  "fixture_cleanup_exit": 0,
+  "checks": {
+    "epoch_retirement": true,
+    "exact_auto_replay": true,
+    "fixed_precedence": true,
+    "legacy_auto_index_hidden": true,
+    "legacy_release_rejected": true,
+    "migrated_legacy_epoch_preserves_history": true,
+    "older_auto_reserves": true,
+    "packed_fixed_rejects_auto_alias": true,
+    "shared_capacity": true,
+    "stale_epoch_preserved_current": true
+  },
+  "catalog_activation_and_route_integration_complete": false,
+  "evidence_for_formal_capacity": false
+}

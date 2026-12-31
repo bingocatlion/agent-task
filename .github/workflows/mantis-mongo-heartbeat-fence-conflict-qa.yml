@@ -1,0 +1,38 @@
+name: MongoDB Runner heartbeat and admission fence
+on:
+  push:
+    branches: [codex/mantis-mongodb-heartbeat-fence-conflict-qa]
+permissions:
+  contents: read
+jobs:
+  heartbeat-conflict:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_COMMIT: 70532ef24c883b311b3f44866613e9976e9fe741
+      SOURCE_TREE: 68f27fe155fd634a5843c07a19e1cab7f865a89d
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Reproduce the write conflict and verify exact retry
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOVERSION)" = go1.26.12
+          evidence="$RUNNER_TEMP/mantis-mongo-heartbeat-fence-conflict"
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" fixed-dispatch
+          grep -Fxq "$SOURCE_COMMIT" "$evidence/provenance.txt"
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.passed and (.passed_tests | index("TestMongoFixedDispatchHeartbeatConflictsWithRunnerFence") != null)' "$evidence/test-summary.json"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongo-heartbeat-fence-conflict
+          path: ${{ runner.temp }}/mantis-mongo-heartbeat-fence-conflict/
+          if-no-files-found: error

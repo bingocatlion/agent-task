@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package scylladb
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"agentflow/internal/domain"
+)
+
+func TestScyllaExecutionPackedFixedAdmissionRuntimeRF3(t *testing.T) {
+	_, session, keyspace := testScyllaCatalogWithReplication(t, 3)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
+	defer cancel()
+	base, err := ApplyCatalog(ctx, session, keyspace, true)
+	assertScyllaCatalogInstalled(t, base, base.TargetVersion, err)
+	installTestWorkflowReferenceCatalog(t, ctx, session, keyspace)
+	before, err := ApplyRunFamilyExecutionCatalog(ctx, session, keyspace)
+	assertScyllaCatalogInstalled(t, before, before.TargetVersion, err)
+	installed, err := ApplyPackedFixedAdmissionCatalog(ctx, session, keyspace)
+	assertScyllaCatalogInstalled(t, installed, before.Version+1, err)
+	queue, err := OpenFixedAdmissionQueue(ctx, session, keyspace)
+	if err != nil || !queue.packedLayout {
+		t.Fatalf("could not open the packed-capable queue: %v", err)
+	}
+	peerSession, err := OpenConnection(ctx, testScyllaConnection(t, keyspace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(peerSession.Close)
+	peer, err := OpenFixedAdmissionQueue(ctx, peerSession, keyspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := &FixedAdmissionQueue{session: peerSession, table: peer.table, heldIndex: true}
+
+	entries := func(t *testing.T, prefix string) []fixedAdmissionEnqueueEntry {
+		t.Helper()
+		group := make([]fixedAdmissionEnqueueEntry, packedAdmissionWidth)
+		for i := range group {
+			id := fixedAdmissionTestRun(t, fmt.Sprintf("%s-%d", prefix, i))
+			group[i] = fixedAdmissionEnqueueEntry{runID: id, op: packedAdmissionInitialOperation(id)}
+		}
+		return group
+	}
+
+	t.Run("eight-tickets-and-fixed-lifecycle-use-the-migrated-catalog", func(t *testing.T) {
+		const runner = "packed-runtime-fixed"
+		if err := ActivatePackedFixedAdmissionRunner(ctx, session, keyspace, runner); err != nil {
+			t.Fatal(err)
+		}
+		group := entries(t, "packed-runtime-fixed")
+		var confirmed fixedAdmissionHead
+		results := queue.enqueueBatchWithConfirmedHead(ctx, runner, group, &confirmed)
+		if !confirmed.packed || confirmed.queued != int64(len(group)) || confirmed.sequence != int64(len(group)) || confirmed.version != int64(len(group))+1 {
+			t.Fatalf("packed append cannot confirm one eight-ticket head: %+v", confirmed)
+		}
+		for i, result := range results {
+			if result.err != nil || result.ticket.Sequence != int64(i+1) || result.ticket.RunID != group[i].runID {
+				t.Fatalf("packed batch member %d: %+v", i, result)
+			}
+			if ticket, found, err := peer.ReadTicket(ctx, runner, group[i].runID); !found || err != nil || ticket != result.ticket {
+				t.Fatalf("peer did not read new ticket %d: found=%t, err=%v", i, found, err)
+			}
+		}
+		first := results[0].ticket
+		if got, found, err := peer.Head(ctx, runner); !found || err != nil || got != first {
+			t.Fatalf("expected packed FIFO head: found=%t, err=%v", found, err)
+		}
+		if _, err := queue.Reserve(ctx, results[1].ticket, 1, fixedAdmissionTestOperation(t)); !errors.Is(err, ErrFixedAdmissionNotHead) {
+			t.Fatalf("packed reservation bypassed an older head: %v", err)
+		}
+		held, err := queue.Reserve(ctx, first, 1, fixedAdmissionTestOperation(t))
+		if err != nil || !verifyRunTicket(held, FixedAdmissionHeld) {
+			t.Fatalf("could not reserve the published head: ticket=%+v, err=%v", held, err)
+		}
+		if slots, next, err := legacy.ListHeld(ctx, runner, 0, 2); err != nil || len(slots) != 0 || next != held.Sequence {
+			t.Fatalf("legacy Worker received a packed fixed ticket: slots=%+v, next=%d, err=%v", slots, next, err)
+		}
+		if slots, next, err := peer.ListHeld(ctx, runner, 0, 2); err != nil || len(slots) != 1 || slots[0] != held || next != held.Sequence {
+			t.Fatalf("version-aware Worker did not receive the held ticket: slots=%+v, next=%d, err=%v", slots, next, err)
+		}
+		release := fixedAdmissionTestOperation(t)
+		final, err := peer.Release(ctx, held, release)
+		if err != nil || !verifyRunTicket(final, FixedAdmissionReleased) {
+			t.Fatalf("packed release did not settle the original ticket: ticket=%+v, err=%v", final, err)
+		}
+		if replay, err := queue.Release(ctx, held, release); err != nil || replay != final {
+			t.Fatalf("packed release replay changed the exact receipt: %+v, err=%v", replay, err)
+		}
+		if replay, err := peer.Enqueue(ctx, runner, first.RunID, first.OperationID); err != nil || replay != first {
+			t.Fatalf("packed initial receipt changed after releasing the slot: %+v, err=%v", replay, err)
+		}
+		if err := queue.AckPending(ctx, final); err != nil {
+			t.Fatal(err)
+		}
+		if hold, err := peer.Load(ctx, runner); err != nil || hold.OccupiedRuns != 0 || hold.QueuedRuns != 7 {
+			t.Fatalf("packed transition changed unrelated Runner counters: %+v, err=%v", hold, err)
+		}
+	})
+
+	t.Run("legacy-and-packed-auto-share-the-catalog-without-sharing-ticket-keys", func(t *testing.T) {
+		const oldRunner = "packed-runtime-legacy"
+		old := entries(t, "packed-runtime-legacy")
+		var confirmed fixedAdmissionHead
+		results := queue.enqueueBatchWithConfirmedHead(ctx, oldRunner, old, &confirmed)
+		if confirmed.packed || confirmed.sequence != int64(len(old)) || confirmed.queued != int64(len(old)) {
+			t.Fatalf("capable API changed the legacy Runner format: %+v", confirmed)
+		}
+		for i, result := range results {
+			if result.err != nil || result.ticket.RunID != old[i].runID || result.ticket.Sequence != int64(i+1) {
+				t.Fatalf("legacy split lost a ticket or FIFO order: %d %+v", i, result)
+			}
+		}
+		if err := ActivatePackedFixedAdmissionRunner(ctx, session, keyspace, oldRunner); !errors.Is(err, ErrFixedAdmissionConflict) {
+			t.Fatalf("activation accepted a nonempty legacy Runner queue: %v", err)
+		}
+
+		const runner = "packed-runtime-auto"
+		if err := ActivatePackedFixedAdmissionRunner(ctx, session, keyspace, runner); err != nil {
+			t.Fatal(err)
+		}
+		coordinator := &FixedAdmissionCoordinator{queue: queue}
+		auto := withProjectAutoRunner(domain.Run{ID: fixedAdmissionTestRun(t, "packed-runtime-auto")}, runner)
+		initial, held, err := coordinator.reserveProjectAuto(ctx, auto, 1, 1)
+		if err != nil || !verifyRunTicket(initial, FixedAdmissionQueued) || !relatedRunTicket(initial, held, 1) {
+			t.Fatalf("packed Auto did not reserve a real slot: %v", err)
+		}
+		if got, found, err := peer.ReadTicket(ctx, runner, auto.ID); err != nil || !found || got != held {
+			t.Fatalf("packed Auto cannot resolve current slot: found=%t, err=%v", found, err)
+		}
+		if _, found, err := legacy.ReadTicket(ctx, runner, auto.ID); err != nil || found {
+			t.Fatalf("legacy Worker can resolve a packed Auto slot: found=%t, err=%v", found, err)
+		}
+		if _, err := queue.Enqueue(ctx, runner, auto.ID, packedAdmissionInitialOperation(auto.ID)); !errors.Is(err, ErrFixedAdmissionConflict) {
+			t.Fatalf("fixed enqueue accepted an existing packed Auto run: %v", err)
+		}
+		fixed := fixedAdmissionTestRun(t, "ahead-of-next-automatic-placement")
+		queued, err := peer.Enqueue(ctx, runner, fixed, packedAdmissionInitialOperation(fixed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := peer.Reserve(ctx, queued, 1, fixedAdmissionTestOperation(t)); !errors.Is(err, ErrFixedAdmissionAtCapacity) {
+			t.Fatalf("fixed promotion ignored an Auto-held slot: %v", err)
+		}
+		finished, err := queue.Release(ctx, held, admissionOperation(auto.ID, 1, "release"))
+		if err != nil || !verifyRunTicket(finished, FixedAdmissionReleased) {
+			t.Fatalf("normal Auto completion could not release packed slot: %v", err)
+		}
+		if got, found, err := peer.ReadTicket(ctx, runner, auto.ID); !found || err != nil || got != finished {
+			t.Fatalf("normal Auto release could not be read back: found=%t, err=%v", found, err)
+		}
+		if err := peer.AckPending(ctx, finished); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := peer.Reserve(ctx, queued, 1, fixedAdmissionTestOperation(t)); err != nil || !verifyRunTicket(got, FixedAdmissionHeld) {
+			t.Fatalf("fixed Runner slot was not reusable after the Auto release: %v", err)
+		}
+	})
+	if !t.Failed() {
+		t.Log("scylla-packed-runtime migrated_catalog=true eight_entry_batch=true fixed_fifo_and_release=true legacy_batch_preserved=true auto_current_row_isolated=true shared_runner_capacity=true")
+	}
+}

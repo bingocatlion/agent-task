@@ -39,7 +39,7 @@ func (r *RunsRepo) FixedRunnerLoads(ctx context.Context, runnerIDs []string) (ma
 	values := make([]domain.RunnerLoad, len(ids))
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	q := &FixedAdmissionQueue{session: r.session, heldIndex: true,
+	q := &FixedAdmissionQueue{session: r.session, heldIndex: true, packedLayout: r.packedAdmission,
 		table: strings.TrimSuffix(r.table, runCommandTable) + fixedAdmissionQueueTable}
 	group, read := errgroup.WithContext(ctx)
 	group.SetLimit(4)

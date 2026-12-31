@@ -4,6 +4,7 @@ package scylladb
 
 import (
 	"context"
+	"errors"
 	"math"
 	"strings"
 	"sync"
@@ -14,6 +15,13 @@ import (
 // One head statement and three statements per queued ticket fit in ten
 // conditional statements. Every row belongs to the same Runner partition.
 const fixedAdmissionEnqueueBatchLimit = 3
+
+func (q *FixedAdmissionQueue) enqueueBatchLimit() int {
+	if q.packedLayout {
+		return packedAdmissionWidth
+	}
+	return fixedAdmissionEnqueueBatchLimit
+}
 
 type fixedAdmissionEnqueueEntry struct {
 	runID string
@@ -46,7 +54,7 @@ func (q *FixedAdmissionQueue) enqueueBatchWithConfirmedHead(ctx context.Context,
 	results := make([]fixedAdmissionEnqueueResult, len(entries))
 	pending := make([]int, 0, len(entries))
 	for i, entry := range entries {
-		if len(entries) > fixedAdmissionEnqueueBatchLimit || !validFixedAdmissionScope(runnerID, entry.runID) || entry.op == (gocql.UUID{}) {
+		if len(entries) > q.enqueueBatchLimit() || !validFixedAdmissionScope(runnerID, entry.runID) || entry.op == (gocql.UUID{}) {
 			results[i].err = errFixedAdmissionInvalid
 			continue
 		}
@@ -81,6 +89,26 @@ func (q *FixedAdmissionQueue) enqueueBatchWithConfirmedHead(ctx context.Context,
 				return fail(err)
 			}
 		}
+		if !current.packed && width > fixedAdmissionEnqueueBatchLimit {
+			// A capable process can still serve legacy Runners. Drain the
+			// same prefix in ordered three-ticket sub-batches for that format.
+			for len(pending) > 0 {
+				count := min(len(pending), fixedAdmissionEnqueueBatchLimit)
+				var chunk [fixedAdmissionEnqueueBatchLimit]fixedAdmissionEnqueueEntry
+				for j, i := range pending[:count] {
+					chunk[j] = entries[i]
+				}
+				written := q.enqueueBatchWithConfirmedHead(ctx, runnerID, chunk[:count], &current)
+				for j, i := range pending[:count] {
+					results[i] = written[j]
+				}
+				pending = pending[count:]
+			}
+			if confirmedHead != nil {
+				*confirmedHead = current
+			}
+			return results
+		}
 		if fixedEnqueueHeadAtLimit(current, width) {
 			started := timings.start()
 			_, unresolved, err := q.reconcileFixedEnqueue(ctx, runnerID, entries, pending, results)
@@ -95,30 +123,24 @@ func (q *FixedAdmissionQueue) enqueueBatchWithConfirmedHead(ctx context.Context,
 		next.version += width
 		next.sequence += width
 		next.queued += width
-		batch := q.admissionBatch(ctx)
-		if err := q.writeAdmissionHead(batch, runnerID, current, next); err != nil {
-			return fail(err)
+		batch, proofs, planErr := q.planFixedEnqueueBatch(ctx, runnerID, current, next, candidates)
+		if planErr != nil && !errors.Is(planErr, ErrFixedAdmissionConflict) {
+			return fail(planErr)
 		}
-		proofs := make([]fixedAdmissionEvidence, len(candidates))
-		for i, entry := range candidates {
-			proofs[i].Ticket = FixedAdmissionTicket{RunnerID: runnerID, RunID: entry.runID, Sequence: current.sequence + int64(i+1),
-				Epoch: 1, Version: 1, State: FixedAdmissionQueued, OperationID: entry.op}
-			if err := q.writeQueuedAdmission(batch, proofs[i]); err != nil {
-				return fail(err)
+		if batch != nil {
+			started := timings.start()
+			applied, err := q.executeAdmissionBatchCAS(batch)
+			timings.record(fixedEnqueueCASStage, started)
+			if applied || err != nil {
+				started := timings.start()
+				q.finishFixedEnqueueBatch(ctx, entries, pending, results, proofs, err != nil)
+				if err != nil {
+					timings.record(fixedEnqueueAmbiguousStage, started)
+				} else if confirmedHead != nil {
+					*confirmedHead = next
+				}
+				return results
 			}
-		}
-		started := timings.start()
-		applied, err := q.executeAdmissionBatchCAS(batch)
-		timings.record(fixedEnqueueCASStage, started)
-		if applied || err != nil {
-			started = timings.start()
-			q.finishFixedEnqueueBatch(ctx, entries, pending, results, proofs, err != nil)
-			if err != nil {
-				timings.record(fixedEnqueueAmbiguousStage, started)
-			} else if confirmedHead != nil {
-				*confirmedHead = next
-			}
-			return results
 		}
 		// A rejected CAS did not publish any candidate. Resolve existing
 		// operations and retry only the entries still eligible to enqueue.
@@ -129,6 +151,17 @@ func (q *FixedAdmissionQueue) enqueueBatchWithConfirmedHead(ctx context.Context,
 		if err != nil {
 			return fail(err)
 		}
+		if current.packed && planErr != nil {
+			valid := pending[:0]
+			for _, i := range pending {
+				if entries[i].op != packedAdmissionInitialOperation(entries[i].runID) {
+					results[i].err = ErrFixedAdmissionConflict
+				} else {
+					valid = append(valid, i)
+				}
+			}
+			pending = valid
+		}
 		if attempts == fixedAdmissionCASAttempts {
 			break
 		}
@@ -136,6 +169,34 @@ func (q *FixedAdmissionQueue) enqueueBatchWithConfirmedHead(ctx context.Context,
 		proposal, proposalReady = nextHead, true
 	}
 	return fail(ErrFixedAdmissionConflict)
+}
+
+func (q *FixedAdmissionQueue) planFixedEnqueueBatch(ctx context.Context, runnerID string,
+	current, next fixedAdmissionHead, candidates []fixedAdmissionEnqueueEntry,
+) (*gocql.Batch, []fixedAdmissionEvidence, error) {
+	proofs := make([]fixedAdmissionEvidence, len(candidates))
+	if current.packed {
+		batch, tickets, err := q.planPackedAdmissionAppend(ctx, runnerID, current, candidates)
+		if err != nil {
+			return nil, nil, err
+		}
+		for i, ticket := range tickets {
+			proofs[i].Ticket = ticket
+		}
+		return batch, proofs, nil
+	}
+	batch := q.admissionBatch(ctx)
+	if err := q.writeAdmissionHead(batch, runnerID, current, next); err != nil {
+		return nil, nil, err
+	}
+	for i, entry := range candidates {
+		proofs[i].Ticket = FixedAdmissionTicket{RunnerID: runnerID, RunID: entry.runID, Sequence: current.sequence + int64(i+1),
+			Epoch: 1, Version: 1, State: FixedAdmissionQueued, OperationID: entry.op}
+		if err := q.writeQueuedAdmission(batch, proofs[i]); err != nil {
+			return nil, nil, err
+		}
+	}
+	return batch, proofs, nil
 }
 
 func fixedEnqueueHeadAtLimit(head fixedAdmissionHead, width int64) bool {
@@ -182,6 +243,9 @@ func (q *FixedAdmissionQueue) reconcileFixedEnqueue(ctx context.Context, runnerI
 		entry := entries[i]
 		keys[fixedEnqueueRowKey{kind: fixedAdmissionOperationKind, id: entry.op.String()}] = true
 		keys[fixedEnqueueRowKey{kind: fixedAdmissionTicketKind, id: entry.runID}] = true
+		if q.packedLayout {
+			keys[fixedEnqueueRowKey{kind: packedAdmissionAutoTicketKind, id: entry.runID}] = true
+		}
 	}
 	args := make([]any, 1, 1+2*len(keys))
 	args[0] = runnerID
@@ -221,13 +285,19 @@ func (q *FixedAdmissionQueue) reconcileFixedEnqueue(ctx context.Context, runnerI
 				err = ErrFixedAdmissionConflict
 			}
 			results[i].err = err
+		} else if row, ok := rows[fixedEnqueueRowKey{kind: packedAdmissionAutoTicketKind, id: entry.runID}]; ok {
+			_, err := decodeFixedAdmissionTicket(row.raw, runnerID, entry.runID, row.head.version)
+			if err == nil {
+				err = ErrFixedAdmissionConflict
+			}
+			results[i].err = err
 		} else {
 			unresolved = append(unresolved, i)
 		}
 	}
 	if len(unresolved) > 0 {
 		if row, ok := rows[headKey]; ok {
-			head, err := decodeFixedAdmissionHead(row.head, row.raw)
+			head, err := q.decodeAdmissionHead(row.head, row.raw)
 			return head, unresolved, err
 		}
 	}

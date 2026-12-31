@@ -22,10 +22,11 @@ var errFixedAdmissionEnqueueBusy = errors.New("ScyllaDB fixed admission enqueue 
 // fixedAdmissionEnqueueCoalescer batches submissions after their run commands
 // are durable. The Runner partition still assigns the authoritative FIFO order.
 type fixedAdmissionEnqueueCoalescer struct {
-	mu        sync.Mutex
-	runners   map[string]*fixedAdmissionEnqueueLane
-	coldHeads map[string]*fixedAdmissionColdHead
-	write     func(context.Context, string, []fixedAdmissionEnqueueEntry, *fixedAdmissionHead) []fixedAdmissionEnqueueResult
+	batchLimit int
+	mu         sync.Mutex
+	runners    map[string]*fixedAdmissionEnqueueLane
+	coldHeads  map[string]*fixedAdmissionColdHead
+	write      func(context.Context, string, []fixedAdmissionEnqueueEntry, *fixedAdmissionHead) []fixedAdmissionEnqueueResult
 }
 
 type fixedAdmissionEnqueueLane struct {
@@ -60,7 +61,7 @@ type fixedAdmissionEnqueueCompletion struct {
 func newFixedAdmissionEnqueueCoalescer(
 	write func(context.Context, string, []fixedAdmissionEnqueueEntry, *fixedAdmissionHead) []fixedAdmissionEnqueueResult,
 ) *fixedAdmissionEnqueueCoalescer {
-	return &fixedAdmissionEnqueueCoalescer{runners: make(map[string]*fixedAdmissionEnqueueLane), write: write}
+	return &fixedAdmissionEnqueueCoalescer{batchLimit: fixedAdmissionEnqueueBatchLimit, runners: make(map[string]*fixedAdmissionEnqueueLane), write: write}
 }
 
 // prepareColdHead overlaps one read-only queue proposal with command creation.
@@ -130,7 +131,7 @@ func (c *fixedAdmissionEnqueueCoalescer) enqueue(ctx context.Context, runnerID s
 	lane.pending = append(lane.pending, fixedAdmissionEnqueueWaiter{
 		ctx: ctx, entry: entry, queued: time.Now(), timed: observe != nil, done: done,
 	})
-	if lane.ready != nil && len(lane.pending) == fixedAdmissionEnqueueBatchLimit {
+	if lane.ready != nil && len(lane.pending) == c.batchLimit {
 		close(lane.ready)
 		lane.ready = nil
 	}
@@ -157,7 +158,7 @@ func (c *fixedAdmissionEnqueueCoalescer) nextBatch(runnerID string, lane *fixedA
 		return nil
 	}
 	deadline := lane.pending[0].queued.Add(fixedAdmissionEnqueueWindow)
-	if len(lane.pending) < fixedAdmissionEnqueueBatchLimit && time.Now().Before(deadline) {
+	if len(lane.pending) < c.batchLimit && time.Now().Before(deadline) {
 		ready := make(chan struct{})
 		lane.ready = ready
 		c.mu.Unlock()
@@ -170,7 +171,7 @@ func (c *fixedAdmissionEnqueueCoalescer) nextBatch(runnerID string, lane *fixedA
 		c.mu.Lock()
 		lane.ready = nil
 	}
-	count := min(fixedAdmissionEnqueueBatchLimit, len(lane.pending))
+	count := min(c.batchLimit, len(lane.pending))
 	// Detach the batch prefix so appending to the lane cannot overwrite it.
 	batch := lane.pending[:count:count]
 	lane.pending = lane.pending[count:]

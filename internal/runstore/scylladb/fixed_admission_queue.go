@@ -44,9 +44,10 @@ var (
 // Runner. Authentication and the separate run command are the coordinator's
 // responsibility.
 type FixedAdmissionQueue struct {
-	session   *gocql.Session
-	table     string
-	heldIndex bool
+	session      *gocql.Session
+	table        string
+	heldIndex    bool
+	packedLayout bool
 }
 
 // FixedAdmissionTicket identifies one permanently scoped offer. Sequence is
@@ -72,6 +73,7 @@ type fixedAdmissionHead struct {
 	sequence int64
 	occupied int
 	queued   int64
+	packed   bool
 }
 
 type fixedAdmissionHeadPayload struct {
@@ -86,7 +88,9 @@ func OpenFixedAdmissionQueue(ctx context.Context, session *gocql.Session, keyspa
 	if audit.Version < catalogFixedAdmissionVersion || audit.Version != audit.TargetVersion {
 		return nil, errors.New("ScyllaDB fixed admission requires a current execution catalog")
 	}
-	return &FixedAdmissionQueue{session: session, table: qualifiedTable(keyspace, fixedAdmissionQueueTable), heldIndex: audit.Version >= catalogWorkerClaimVersion}, nil
+	return &FixedAdmissionQueue{session: session, table: qualifiedTable(keyspace, fixedAdmissionQueueTable),
+		heldIndex:    audit.Version >= catalogWorkerClaimVersion,
+		packedLayout: audit.Version > 0 && isPackedFixedAdmissionCatalogRelease(audit.History[audit.Version-1])}, nil
 }
 
 func (q *FixedAdmissionQueue) query(ctx context.Context, statement string, args ...any) *gocql.Query {
@@ -136,7 +140,7 @@ func (q *FixedAdmissionQueue) readHead(ctx context.Context, runnerID string) (fi
 	if err != nil {
 		return fixedAdmissionHead{}, catalogFailure(ctx, "could not read ScyllaDB fixed admission counters")
 	}
-	return decodeFixedAdmissionHead(head, raw)
+	return q.decodeAdmissionHead(head, raw)
 }
 
 func decodeFixedAdmissionHead(head fixedAdmissionHead, raw []byte) (fixedAdmissionHead, error) {
@@ -165,10 +169,18 @@ func (q *FixedAdmissionQueue) readReceiptRow(ctx context.Context, runnerID strin
 }
 
 func (q *FixedAdmissionQueue) ReadTicket(ctx context.Context, runnerID, runID string) (FixedAdmissionTicket, bool, error) {
+	if q.packedLayout {
+		ticket, _, found, err := q.readCurrentAdmissionTicket(ctx, runnerID, runID)
+		return ticket, found, err
+	}
+	return q.readAdmissionTicketAtKind(ctx, runnerID, runID, fixedAdmissionTicketKind)
+}
+
+func (q *FixedAdmissionQueue) readAdmissionTicketAtKind(ctx context.Context, runnerID, runID string, kind int) (FixedAdmissionTicket, bool, error) {
 	if !validFixedAdmissionScope(runnerID, runID) {
 		return FixedAdmissionTicket{}, false, errFixedAdmissionInvalid
 	}
-	raw, version, found, err := q.readReceiptRow(ctx, runnerID, fixedAdmissionTicketKind, 0, runID)
+	raw, version, found, err := q.readReceiptRow(ctx, runnerID, kind, 0, runID)
 	if !found || err != nil {
 		return FixedAdmissionTicket{}, false, err
 	}
@@ -242,6 +254,19 @@ func (q *FixedAdmissionQueue) Head(ctx context.Context, runnerID string) (FixedA
 		before, err := q.readHead(ctx, runnerID)
 		if err != nil || before.queued == 0 {
 			return FixedAdmissionTicket{}, false, err
+		}
+		if before.packed {
+			if ticket, found, err := q.readPackedFIFOHead(ctx, runnerID); err != nil || found {
+				return ticket, found, err
+			}
+			after, err := q.readHead(ctx, runnerID)
+			if err != nil {
+				return FixedAdmissionTicket{}, false, err
+			}
+			if before.version == after.version {
+				return FixedAdmissionTicket{}, false, errFixedAdmissionCorrupt
+			}
+			continue
 		}
 		row, found, err := q.readFIFOHead(ctx, runnerID)
 		if err != nil {

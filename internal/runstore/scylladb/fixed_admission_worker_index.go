@@ -14,6 +14,12 @@ import (
 // cursor advances across stale candidates too. A Worker must claim through the
 // run coordinator, since an index row alone is never an execution grant.
 func (q *FixedAdmissionQueue) ListHeld(ctx context.Context, runnerID string, after int64, limit int) ([]FixedAdmissionTicket, int64, error) {
+	return q.listHeld(ctx, runnerID, after, limit, q.ReadTicket)
+}
+
+func (q *FixedAdmissionQueue) listHeld(ctx context.Context, runnerID string, after int64, limit int,
+	readTicket func(context.Context, string, string) (FixedAdmissionTicket, bool, error),
+) ([]FixedAdmissionTicket, int64, error) {
 	if !q.heldIndex || !validRunnerID(runnerID) || after < 0 || limit <= 0 || limit > fixedAdmissionPendingLimit {
 		return nil, after, errFixedAdmissionInvalid
 	}
@@ -35,7 +41,7 @@ func (q *FixedAdmissionQueue) ListHeld(ctx context.Context, runnerID string, aft
 			return nil, after, errFixedAdmissionCorrupt
 		}
 		next = seq
-		live, found, err := q.ReadTicket(ctx, runnerID, runID)
+		live, found, err := readTicket(ctx, runnerID, runID)
 		if err != nil {
 			rows.Close()
 			return nil, after, err

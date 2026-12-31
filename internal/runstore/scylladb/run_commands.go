@@ -50,6 +50,7 @@ var (
 // RunsRepo owns an exact-key authority partition and verified read indexes.
 // It does not implement scheduler or project/Runner admission.
 type RunsRepo struct {
+	packedAdmission            bool
 	session                    *gocql.Session
 	table, index, indexBuckets string
 	projectAutoQueue           string
@@ -87,6 +88,7 @@ func OpenRunsRepo(ctx context.Context, session *gocql.Session, keyspace string) 
 		repo.reportRuns = newBusinessReportRunIndex(session, keyspace)
 		repo.nativeMRTracker = hasNativeMRTrackerCatalogRelease(audit.History[audit.Version-1])
 	}
+	repo.packedAdmission = isPackedFixedAdmissionCatalogRelease(audit.History[audit.Version-1])
 	if hasWorkflowReferenceCatalogRelease(audit.History[audit.Version-1]) {
 		repo.workflowReferences = &WorkflowsRepo{session: session, authority: qualifiedTable(keyspace, workflowTable),
 			references: workflowReferenceFence{session: session, table: qualifiedTable(keyspace, workflowReferenceFenceTable)}}

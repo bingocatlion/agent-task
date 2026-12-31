@@ -32,6 +32,7 @@ const executionScyllaBusinessReportRunUpgrade = "upgrade-scylladb-business-repor
 const executionScyllaNativeMRTrackerUpgrade = "upgrade-scylladb-native-mr-tracker"
 const executionScyllaRunFamilyUpgrade = "upgrade-scylladb-run-family"
 const executionScyllaPackedAdmissionUpgrade = "upgrade-scylladb-packed-fixed-admission"
+const executionScyllaPackedAdmissionActivate = "activate-scylladb-packed-fixed-admission"
 const executionScyllaCutoverBusinessReportPlan = "plan-scylladb-cutover-business-report"
 const executionScyllaCutoverRunFamilyPlan = "plan-scylladb-cutover-run-family"
 
@@ -61,9 +62,9 @@ func administerScyllaDB(ctx context.Context, action string) (executionstorage.Au
 		}
 		session.Close()
 		return plan, nil
-	case "status", "init", "upgrade", executionScyllaIssueDispatchUpgrade, executionScyllaBusinessDomainUpgrade, executionScyllaBusinessDomainAssignmentUpgrade, executionScyllaBusinessReportProjectUpgrade, executionScyllaBusinessReportIssueUpgrade, executionScyllaInsightSourcesUpgrade, executionScyllaInsightExecutionWriteUpgrade, executionScyllaInsightSourceHistoryUpgrade, executionScyllaInsightProjectHistoryUpgrade, executionScyllaInsightManagementUpgrade, executionScyllaNativeMRUpgrade, executionScyllaNativeMRDiscoveryUpgrade, executionScyllaBusinessReportRunUpgrade, executionScyllaNativeMRTrackerUpgrade, executionScyllaRunFamilyUpgrade, executionScyllaPackedAdmissionUpgrade:
+	case "status", "init", "upgrade", executionScyllaIssueDispatchUpgrade, executionScyllaBusinessDomainUpgrade, executionScyllaBusinessDomainAssignmentUpgrade, executionScyllaBusinessReportProjectUpgrade, executionScyllaBusinessReportIssueUpgrade, executionScyllaInsightSourcesUpgrade, executionScyllaInsightExecutionWriteUpgrade, executionScyllaInsightSourceHistoryUpgrade, executionScyllaInsightProjectHistoryUpgrade, executionScyllaInsightManagementUpgrade, executionScyllaNativeMRUpgrade, executionScyllaNativeMRDiscoveryUpgrade, executionScyllaBusinessReportRunUpgrade, executionScyllaNativeMRTrackerUpgrade, executionScyllaRunFamilyUpgrade, executionScyllaPackedAdmissionUpgrade, executionScyllaPackedAdmissionActivate:
 	default:
-		return status, errors.New("unknown ScyllaDB execution database action; use status, init, upgrade, " + executionScyllaCutoverBusinessReportPlan + ", " + executionScyllaCutoverRunFamilyPlan + ", " + executionScyllaIssueDispatchUpgrade + ", " + executionScyllaBusinessDomainUpgrade + ", " + executionScyllaBusinessDomainAssignmentUpgrade + ", " + executionScyllaBusinessReportProjectUpgrade + ", " + executionScyllaBusinessReportIssueUpgrade + ", " + executionScyllaInsightSourcesUpgrade + ", " + executionScyllaInsightExecutionWriteUpgrade + ", " + executionScyllaInsightSourceHistoryUpgrade + ", " + executionScyllaInsightProjectHistoryUpgrade + ", " + executionScyllaInsightManagementUpgrade + ", " + executionScyllaNativeMRUpgrade + ", " + executionScyllaNativeMRDiscoveryUpgrade + ", " + executionScyllaBusinessReportRunUpgrade + ", " + executionScyllaNativeMRTrackerUpgrade + ", " + executionScyllaRunFamilyUpgrade + ", or " + executionScyllaPackedAdmissionUpgrade)
+		return status, errors.New("unknown ScyllaDB execution database action; use status, init, upgrade, " + executionScyllaCutoverBusinessReportPlan + ", " + executionScyllaCutoverRunFamilyPlan + ", " + executionScyllaIssueDispatchUpgrade + ", " + executionScyllaBusinessDomainUpgrade + ", " + executionScyllaBusinessDomainAssignmentUpgrade + ", " + executionScyllaBusinessReportProjectUpgrade + ", " + executionScyllaBusinessReportIssueUpgrade + ", " + executionScyllaInsightSourcesUpgrade + ", " + executionScyllaInsightExecutionWriteUpgrade + ", " + executionScyllaInsightSourceHistoryUpgrade + ", " + executionScyllaInsightProjectHistoryUpgrade + ", " + executionScyllaInsightManagementUpgrade + ", " + executionScyllaNativeMRUpgrade + ", " + executionScyllaNativeMRDiscoveryUpgrade + ", " + executionScyllaBusinessReportRunUpgrade + ", " + executionScyllaNativeMRTrackerUpgrade + ", " + executionScyllaRunFamilyUpgrade + ", " + executionScyllaPackedAdmissionUpgrade + ", or " + executionScyllaPackedAdmissionActivate)
 	}
 	config, err := executionScyllaConfig(action != "status")
 	if err != nil {
@@ -124,6 +125,14 @@ func administerScyllaDB(ctx context.Context, action string) (executionstorage.Au
 	}
 	if action == executionScyllaPackedAdmissionUpgrade {
 		return scylladb.ApplyPackedFixedAdmissionCatalog(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaPackedAdmissionActivate {
+		status, err := scylladb.AuditCatalog(ctx, session, config.Keyspace)
+		if err != nil {
+			return status, err
+		}
+		runnerID := strings.TrimSpace(os.Getenv(executionScyllaEnv + "PACKED_RUNNER_ID"))
+		return status, scylladb.ActivatePackedFixedAdmissionRunner(ctx, session, config.Keyspace, runnerID)
 	}
 	return scylladb.ApplyCatalog(ctx, session, config.Keyspace, action == "init")
 }

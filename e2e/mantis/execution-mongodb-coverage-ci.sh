@@ -39,6 +39,7 @@ http_tests=(
   TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing
   TestMongoFixedExecutionGateRejection
   TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview
+  TestMongoFixedDispatchWriterReadsCurrentMembershipFirst
   TestMongoFixedExecutionDingTalkBindingHTTP
   TestMongoFixedExecutionBusinessDomains
   TestMongoFixedExecutionBusinessReport

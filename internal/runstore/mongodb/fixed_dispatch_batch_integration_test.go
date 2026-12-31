@@ -373,8 +373,10 @@ func TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	release()
-	if err := waitForFixedDispatchResult(t, result); !errors.Is(err, runstore.ErrRunTargetUnavailable) {
-		t.Fatalf("group accepted an expired Runner, or lost the domain rejection: %v", err)
+	err := waitForFixedDispatchResult(t, result)
+	var rejected fixedDispatchGroupRejection
+	if !errors.As(err, &rejected) || !errors.Is(rejected.error, runstore.ErrRunTargetUnavailable) {
+		t.Fatalf("expected Runner expiry to abort the group before commit: %v", err)
 	}
 	for _, collection := range []string{dispatchCommands, runSnapshots, runEntries, dispatchKeys} {
 		requireCount(t, f.ctx, f.runs.db.Collection(collection), bson.D{}, 0)

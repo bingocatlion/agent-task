@@ -117,9 +117,8 @@ test_name=TestScyllaExecutionFixedAdmissionFIFOOperationRowV2BatchTimingRF3
 go test -mod=readonly -p=2 -count=1 -timeout=10m -json ./internal/runstore/scylladb -run "^$test_name$" \
   > "$evidence/test.jsonl" 2> "$evidence/test.stderr.log"
 jq -se --arg test "$test_name" 'any(.[]; .Test == $test and .Action == "pass")' "$evidence/test.jsonl" > /dev/null
-jq -s 'map(select(.Action == "output" and (.Output | contains("fifo-op-v2-batch-timing ")))) |
-  if length == 1 then .[0].Output | split("fifo-op-v2-batch-timing ") | last | fromjson
-  else error("Expected one batch timing record") end' "$evidence/test.jsonl" > "$evidence/batch-timing.json"
+jq -s 'map(select(.Action == "output" and (.Output | contains("fifo-op-v2-batch-timing "))) |
+  .Output | split("fifo-op-v2-batch-timing ") | last | fromjson)' "$evidence/test.jsonl" > "$evidence/batch-timing.json"
 jq -e 'length==24 and all(.[]; (.enqueue_ms|length)==20 and (.batch_widths|add)==20)' "$evidence/batch-timing.json" >/dev/null
 docker_local 10s exec "${nodes[0]}" nodetool status > "$evidence/ring-after.txt"
 [[ $(awk '$1 == "UN" { count++ } END { print count+0 }' "$evidence/ring-after.txt") == 3 ]]

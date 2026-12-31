@@ -103,9 +103,11 @@ func TestScyllaExecutionFixedAdmissionFIFOOperationRowV2BatchTimingRF3(t *testin
 			trials = append(trials, trial)
 		}
 	}
-	payload, err := json.Marshal(trials)
-	if err != nil {
-		t.Fatal(err)
+	for _, trial := range trials {
+		payload, err := json.Marshal(trial)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("fifo-op-v2-batch-timing %s", payload)
 	}
-	t.Logf("fifo-op-v2-batch-timing %s", payload)
 }

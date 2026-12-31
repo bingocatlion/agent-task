@@ -113,19 +113,20 @@ fi
 export MANTIS_EXECUTION_TEST_SCYLLADB_HOST=127.0.0.1
 export MANTIS_EXECUTION_TEST_SCYLLADB_PORT=${BASH_REMATCH[1]}
 export MANTIS_EXECUTION_TEST_SCYLLADB_DATACENTER=datacenter1
-tests='TestScyllaExecutionFixedAdmissionFIFOOperationRowV2RF3|TestScyllaExecutionFixedAdmissionFIFOOperationRowV2LegacyFenceRF3|TestScyllaExecutionFixedAdmissionFIFOOperationRowV2LifecycleRF3'
+tests='TestScyllaExecutionFixedAdmissionFIFOOperationRowV2RF3|TestScyllaExecutionFixedAdmissionFIFOOperationRowV2LegacyFenceRF3|TestScyllaExecutionFixedAdmissionFIFOOperationRowV2LifecycleRF3|TestScyllaExecutionFixedAdmissionFIFOOperationRowV2AutoBoundaryRF3'
 go test -mod=readonly -p=2 -count=1 -timeout=10m -json ./internal/runstore/scylladb -run "^($tests)$" \
   > "$evidence/test.jsonl" 2> "$evidence/test.stderr.log"
 for test_name in ${tests//|/ }; do
   jq -se --arg test "$test_name" 'any(.[]; .Test == $test and .Action == "pass")' "$evidence/test.jsonl" > /dev/null
 done
-jq -r 'select(.Action == "output" and (.Output | test("fifo-op-v2(-fence|-lifecycle)? "))) | .Output | rtrimstr("\n")' \
+jq -r 'select(.Action == "output" and (.Output | test("fifo-op-v2(-fence|-lifecycle|-auto)? "))) | .Output | rtrimstr("\n")' \
   "$evidence/test.jsonl" | tee "$evidence/fifo-op-v2.txt"
-[[ $(wc -l < "$evidence/fifo-op-v2.txt") == 8 ]]
+[[ $(wc -l < "$evidence/fifo-op-v2.txt") == 9 ]]
 grep -Fq "merge_blocked=true" "$evidence/fifo-op-v2.txt"
 grep -Fq "stale_v1_cas_rejected=true fresh_v1_appends_rejected=true old_fifo_read_closed=true exact_v1_replay_preserved=true v2_batch_width=8 v2_batch_statements=10" "$evidence/fifo-op-v2.txt"
 grep -Fq "activation_rejects_stale_cas=true activation_requires_zero_load=true activation_requires_no_pending=true persisted_sequence_retained=true" "$evidence/fifo-op-v2.txt"
 grep -Fq "legacy_terminal_reads_preserved=true canonical_and_noncanonical_aliases_rejected=true same_partition_legacy_lookup=true clean_batch_statements=10 eight_sequences_preserved=true" "$evidence/fifo-op-v2.txt"
 grep -Fq "legacy_worker_slot_hidden=true exact_new_worker_slot_visible=true release_ack_recovered=true stale_release_cas_rejected=true held_index_cleared=true stale_pending_ack_preserved_release=true drained_slot_count_verified=true initial_receipt_unchanged=true" "$evidence/fifo-op-v2.txt"
+grep -Fq "active_auto_blocks_activation=true pending_auto_release_blocks_activation=true exact_legacy_auto_replay=true released_auto_visible_after_activation=true legacy_new_auto_placement_closed=true no_partial_auto_write=true" "$evidence/fifo-op-v2.txt"
 docker_local 10s exec "${nodes[0]}" nodetool status > "$evidence/ring-after.txt"
 [[ $(awk '$1 == "UN" { count++ } END { print count+0 }' "$evidence/ring-after.txt") == 3 ]]

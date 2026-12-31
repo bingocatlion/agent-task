@@ -336,3 +336,5 @@ Windows 使用相同的 `8cca56db` 二进制、内网隔离和独占核配置运
 首轮两个测试在建表阶段用完单副本夹具的 45 秒期限。复验采用已有 RF3 夹具的初始化配置，保持相同产品提交。此项尚未测量 Windows 容量。 [认证回执](mantis-c838a25f-scylladb-rf3-token-cohort-qa.json) [RF3 CI](https://github.com/bingocatlion/agent-task/actions/runs/52877822372)
 
 测试提交 11325dc8 在独立 ScyllaDB RF3 中对比入队确认后的命令读取。并发 20 的两轮全量 LOCAL_SERIAL 读取 p95 分别为 6.504 和 7.812 ms，同一小投影的 LOCAL_QUORUM 为 2.031 和 2.012 ms。对端取消后旧版本 CAS 被拒绝。测试丢弃 CAS 成功回执后，通过既有精确确认读回唯一事件。该结果用于验证单次读取，Windows 完整派发尚未测量。 [独立真库回执](mantis-11325dc8-scylladb-rf3-attach-clock-projection-qa.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/52880865345)
+
+ScyllaDB 候选 `ec22f2af` 在三成员 RF3 真库通过已确认挂接、失效围栏和回退读取的专项用例。同一作业中，三个关联用例在建表阶段超过旧夹具的 45 秒时限。复跑为这三项使用既有 RF3 夹具及其三分钟初始化时限。Linux amd64 制品已构建，Windows 容量仍待复验。 [首轮 CI](https://github.com/bingocatlion/agent-task/actions/runs/52885613545) [RF3 复跑](https://github.com/bingocatlion/agent-task/actions/runs/52887384206)

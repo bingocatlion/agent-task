@@ -1,0 +1,143 @@
+{
+  "source_commit": "f4b5fb77679c3631e904c42ece4e2146cc59f909",
+  "source_tree": "e7fd5904fbcd1f14ef9f89aaa1f7b3072540e2a1",
+  "product_candidate": "a872304d6f5771b5cc9f15f5eb4dfd1597126ceb",
+  "workflow_commit": "6d1b89ea4d9c9a440001a64b9358993edbb8d5d7",
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52926453252",
+  "artifact_id": 18313539621,
+  "artifact_digest": "sha256:bc85560d39d2c810122a6eda1fa9b9c1d606e7a772c8b180e6fe127bfcec1065",
+  "test_keyspace_replication_factor": 1,
+  "healthy_cluster_members_before": 3,
+  "go_test_completed": true,
+  "workflow_passed": false,
+  "fixture_cleanup_exit": 0,
+  "wrapper_failed_looking_for_unrelated_queue_marker": true,
+  "test_log_sha256": "f11dc1779310b8efe16500e50671b080aa70c3abfe79f206d0639a8f47ccee96",
+  "formal_capacity_evidence": false,
+  "command_phase_timings": {
+    "1": {
+      "elapsed": {
+        "count": 24,
+        "p50_ms": 24.23017,
+        "p95_ms": 25.668688
+      },
+      "command_read": {
+        "count": 24,
+        "p50_ms": 1.722331,
+        "p95_ms": 2.19645
+      },
+      "command_run_index": {
+        "count": 24,
+        "p50_ms": 2.705914,
+        "p95_ms": 2.826577
+      },
+      "command_report_index": {
+        "count": 24,
+        "p50_ms": 5.060941,
+        "p95_ms": 5.277475
+      },
+      "command_report_bucket_read": {
+        "count": 24,
+        "p50_ms": 1.715025,
+        "p95_ms": 1.828167
+      },
+      "command_report_entry_read": {
+        "count": 24,
+        "p50_ms": 1.631193,
+        "p95_ms": 1.785035
+      },
+      "command_report_cas": {
+        "count": 24,
+        "p50_ms": 1.69496,
+        "p95_ms": 1.824767
+      },
+      "command_workflow_reserve": {
+        "count": 24,
+        "p50_ms": 11.146095,
+        "p95_ms": 12.202965
+      },
+      "command_workflow_target": {
+        "count": 24,
+        "p50_ms": 3.483794,
+        "p95_ms": 3.694344
+      },
+      "command_workflow_guard": {
+        "count": 24,
+        "p50_ms": 7.709064,
+        "p95_ms": 8.753017
+      },
+      "command_insert_cas": {
+        "count": 24,
+        "p50_ms": 1.728479,
+        "p95_ms": 1.853544
+      },
+      "command_workflow_settle": {
+        "count": 24,
+        "p50_ms": 1.652761,
+        "p95_ms": 1.901461
+      }
+    },
+    "20": {
+      "elapsed": {
+        "count": 80,
+        "p50_ms": 36.26287,
+        "p95_ms": 45.559415
+      },
+      "command_read": {
+        "count": 80,
+        "p50_ms": 2.544004,
+        "p95_ms": 4.103498
+      },
+      "command_run_index": {
+        "count": 80,
+        "p50_ms": 2.519212,
+        "p95_ms": 3.223853
+      },
+      "command_report_index": {
+        "count": 80,
+        "p50_ms": 7.371526,
+        "p95_ms": 16.864727
+      },
+      "command_report_bucket_read": {
+        "count": 80,
+        "p50_ms": 1.372783,
+        "p95_ms": 1.767581
+      },
+      "command_report_entry_read": {
+        "count": 80,
+        "p50_ms": 1.197662,
+        "p95_ms": 1.731327
+      },
+      "command_report_cas": {
+        "count": 80,
+        "p50_ms": 1.251264,
+        "p95_ms": 1.720938
+      },
+      "command_workflow_reserve": {
+        "count": 80,
+        "p50_ms": 19.278134,
+        "p95_ms": 26.187784
+      },
+      "command_workflow_target": {
+        "count": 80,
+        "p50_ms": 15.258774,
+        "p95_ms": 19.75639
+      },
+      "command_workflow_guard": {
+        "count": 80,
+        "p50_ms": 1.899675,
+        "p95_ms": 7.865808
+      },
+      "command_insert_cas": {
+        "count": 80,
+        "p50_ms": 1.360223,
+        "p95_ms": 1.795283
+      },
+      "command_workflow_settle": {
+        "count": 80,
+        "p50_ms": 1.359498,
+        "p95_ms": 1.893646
+      }
+    }
+  }
+}

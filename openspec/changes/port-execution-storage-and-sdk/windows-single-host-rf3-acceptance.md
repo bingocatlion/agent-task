@@ -373,6 +373,8 @@ ScyllaDB 固定派发在确认原派发键未命中后，把 Runner 开场读取
 
 集成候选的首次整仓 CI 有 100/105 项通过。两个 ScyllaDB 分片用单节点夹具执行 RF3 测试，已修订夹具并安排三节点复验。MongoDB 原生恢复分片的一项审批回归首轮失败，同提交独立重跑已通过。整仓 Go 覆盖率门槛尚未验证。 [整仓 CI 回执](mantis-d22f2448-platform-52919436739-attempt-1.json)
 
+ScyllaDB 报表目录本进程降争用候选在并发 20 时完成 80 次独立命令写入，命令阶段 p95 为 45.559 ms。该测试在三成员 Linux 集群上使用单副本 keyspace。Go 用例通过，外围脚本因检查了另一个队列测试的标记而失败，夹具清理成功。后续比较已改为相同的三副本 keyspace，验证报表候选与计数的一次原子读取。Windows 正式容量门槛继续开放。 [命令阶段回执](mantis-scylladb-report-candidate-guard-52926453252.json) [Linux 专项](https://github.com/bingocatlion/agent-task/actions/runs/52926453252)
+
 Windows 使用相同的 `8cca56db` 二进制、内网隔离和独占核配置运行 Linux AIO 对照。三成员保留认证 TLS、RF3 和多数派写入。使用现有内核配额，预算为 18,456 个 IOCB。每库分片的网络 IOCB 上限为 512。
 
 20 项、并发 20 的新派发服务端 p95/p99 为 314.767/315.184 ms。前一轮同样负载的 epoll 为 279.088/287.041 ms。本次没有采用 Linux AIO 作为验收配置。20 项均由真实 Runner 结算，凭证已撤销，4 个容器、4 个卷和 1 个网络已核对清理。 [Windows 对照回执](mantis-8cca56db-windows-scylladb-linux-aio-diagnostic.json)

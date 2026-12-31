@@ -44,22 +44,11 @@ jobs:
             sudo sysctl -q -w fs.aio-max-nr=262144
           fi
           evidence="$RUNNER_TEMP/scylla-token-initial-proof"
-          harness=e2e/mantis/execution-scylladb-fifo-page-experiment.sh
-          python3 - "$harness" <<'PYTHON'
-          from pathlib import Path
-          import sys
-          path = Path(sys.argv[1])
-          text = path.read_text()
-          prior = "TestScyllaExecutionFixedAdmissionFIFOPageExperimentRF3"
-          names = ("TestScyllaExecutionTokenCandidatesNeverOverrideHashAuthority "
-                   "TestScyllaExecutionTokenInitialReadCohortKeepsExpiryAndRevocationFresh")
-          assert text.count(prior) == 1
-          text = text.replace(prior, names)
-          begin = text.index('if [[ $mode == pages ]]; then')
-          end = text.index('docker_local 10s exec', begin)
-          result = "jq -r 'select(.Action == \"pass\" and .Test != null) | .Test' \"$evidence/test.jsonl\" > \"$evidence/token-proofs.txt\"\n"
-          path.write_text(text[:begin] + result + text[end:])
-          PYTHON
+          harness=e2e/mantis/mantis-scylla-token-read-fixture.sh
+          wrapper='${{ github.sha }}'
+          git fetch --no-tags --depth=1 origin "$wrapper"
+          test "$(git rev-parse FETCH_HEAD)" = "$wrapper"
+          git show "FETCH_HEAD:.github/mantis-scylla-token-read-fixture.sh" > "$harness"
           bash "$harness" "$evidence" pages
           grep -Fx 'TestScyllaExecutionTokenCandidatesNeverOverrideHashAuthority' "$evidence/token-proofs.txt"
           grep -Fx 'TestScyllaExecutionTokenInitialReadCohortKeepsExpiryAndRevocationFresh' "$evidence/token-proofs.txt"

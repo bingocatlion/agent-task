@@ -1,0 +1,21 @@
+{
+  "source_commit": "83755feb96a3fe56d271044f887d3fa3eba6dc5f",
+  "source_tree": "1dd2fd81f2d5995285c5f627ce61f616486a875e",
+  "workflow_commit": "008f610146445296a1d1cc9902f181bf1f454d6d",
+  "workflow_run": 52997312835,
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "artifact_id": 18342729453,
+  "artifact_digest": "sha256:6d1ee6c6434c3ea7eefb8c71659aeb6c9a4ee4b373caa905810ddb325faadd80",
+  "passed": true,
+  "test_count": 43,
+  "passed_heartbeat_and_registry_tests": [
+    "TestMongoRunnerRegistryHeartbeatPreferencesAndPresence",
+    "TestMongoRunnerRegistryHeartbeatWritesOnceAndRechecksChangedPreferences",
+    "TestMongoRunnerRegistryHeartbeatWritesOnceAndRechecksChangedPreferences/preference-changed",
+    "TestMongoRunnerRegistryHeartbeatWritesOnceAndRechecksChangedPreferences/revoked",
+    "TestMongoRunnerRegistryHeartbeatWritesOnceAndRechecksChangedPreferences/uncontended",
+    "TestMongoRunnerRegistryRevokesSessionAndResumesQueuedCleanup"
+  ],
+  "formal_capacity_evidence": false
+}

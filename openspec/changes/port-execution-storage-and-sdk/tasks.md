@@ -319,6 +319,7 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - `83755feb` 将 MongoDB Runner 心跳缩短为读取运行配置后的一次多数派条件更新。43 项真库检查通过。并发改动运行偏好时会重新读取，撤销的 Runner 仍无法更新。旧时序回归仍保留。当心跳在派发事务读取快照后写入，派发仍可重试并保留原任务。Windows 三容器已核验认证 TLS、三名健康数据成员和多数派日志，四轮容量和故障恢复仍在执行。 [MongoDB 真库回执](mantis-83755feb-mongodb-heartbeat-majority-update-regression.json) [Linux 制品](mantis-83755feb-linux-amd64-build-receipt.json)
   - `aac48d25` 的 Platform 同提交重试后，105 项全部通过。已按重试作业上传的原始覆盖率制品复算，147,308 / 173,652 条 Go 语句覆盖，比例 84.8294%。 [重试回执](mantis-aac48d25-platform-52986533684-attempt2-receipt.json) · [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52986533684)
   - `aac48d25` 的 Platform 首次运行有 102 项通过。Go 覆盖率作业通过。PostgreSQL Hub 作业被取消，两个依赖的汇总门禁失败。已在同一运行编号重试失败作业。 [首轮回执](mantis-aac48d25-platform-52986533684-attempt1-receipt.json) · [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52986533684)
   - 候选分支 `a9a2a899` 补上两项并行等待指标采集。采样器 17 项现有 Node 测试通过。

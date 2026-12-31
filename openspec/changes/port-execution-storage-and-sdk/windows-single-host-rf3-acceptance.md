@@ -470,3 +470,6 @@ Windows ScyllaDB 用 `084464db` 在认证 TLS RF3 上对照 v25 和 v43。两组
 
 
 `aac48d25` 的 Platform 同提交重试后，105 项全部通过。已按重试作业上传的原始覆盖率制品复算，147,308 / 173,652 条 Go 语句覆盖，比例 84.8294%。 [重试回执](mantis-aac48d25-platform-52986533684-attempt2-receipt.json) · [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52986533684)
+
+
+`83755feb` 将 MongoDB Runner 心跳缩短为读取运行配置后的一次多数派条件更新。43 项真库检查通过。并发改动运行偏好时会重新读取，撤销的 Runner 仍无法更新。旧时序回归仍保留。当心跳在派发事务读取快照后写入，派发仍可重试并保留原任务。Windows 三容器已核验认证 TLS、三名健康数据成员和多数派日志，四轮容量和故障恢复仍在执行。 [MongoDB 真库回执](mantis-83755feb-mongodb-heartbeat-majority-update-regression.json) [Linux 制品](mantis-83755feb-linux-amd64-build-receipt.json)

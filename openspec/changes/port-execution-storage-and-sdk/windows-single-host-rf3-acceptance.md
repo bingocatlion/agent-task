@@ -408,3 +408,9 @@ ScyllaDB 同候选 `ec22f2af` 在 Windows 认证 TLS 三容器完成 20 项、�
 v43 的 Run 命令写入 p95 为 275.603 ms，v25 为 32.722 ms。工作流引用预留 p95 为 137.494 ms，其中分区围栏 p95 为 110.804 ms。报表 Run 索引 p95 为 129.973 ms，分桶读取和条件提交分别为 17.879 ms 和 21.367 ms。各阶段百分位不能相加。入队等待 p95 已从 72.541 ms 降到 32.930 ms。下一轮优先检查工作流冷分区和报表分桶的发布等待。
 
 候选 `e9aa70d2` 在 Linux RF3 通过了升级目录的 Runner 开场预读、工作流及报表围栏测试。同次运行中，单副本计时测试在三成员夹具初始化阶段超过 45 秒，因此整次专项作业失败。单副本计时断言由正式 Platform 的原单副本阶段复验。已校验相同源码的 Linux amd64 制品。 [RF3 专项](https://github.com/bingocatlion/agent-task/actions/runs/52935061071) [构建回执](mantis-e9aa70d2-linux-amd64-build-receipt.json) [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52937336551)
+
+Windows v43 的 100 条原始派发中，逐条从报表索引耗时扣除已计量的分桶读取和条件提交后，剩余耗时 p95 为 86.035 ms。该差值用于定位，候选已加入独立发布排队计时。工作流冷分区在同一次多数派条件写入创建分区头和首条预留，两条独立会话的冻结、预留与恢复围栏均通过三节点 RF3 回归。
+
+候选 `2e5d1ac9` 将同一报表分区已经等待的不同候选合并提交，每批最多八条候选及一条计数更新。三节点 RF3 复验核对了重复候选只计一次、完整目录读回、工作流围栏及原派发重放。两个夹具前后各有三个在线成员，资源清理通过。已验证相同源码的 Linux amd64 执行服务和 Runner 制品。需在 Windows 核对整条请求耗时。 [RF3 回执](mantis-scylladb-rf3-report-and-workflow-write-regressions.json) [发布构建](mantis-2e5d1ac9-linux-amd64-build-receipt.json)
+
+候选 `e9aa70d2` 整仓 CI 的 SQL 065 历史回放在普通 MySQL 运行进入网页审批后失败，安全回执只定位到提交审批请求，夹具清理通过。已用更新候选安排独立真库复跑并补采经过限制的 HTTP 状态。 [SQL 065 失败回执](mantis-e9aa70d2-platform-sql065-approval-52937336551.json)

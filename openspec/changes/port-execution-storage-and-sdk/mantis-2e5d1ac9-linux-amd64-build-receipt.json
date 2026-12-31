@@ -1,0 +1,15 @@
+{
+  "scope": "exact_source_and_uninstrumented_linux_amd64_release_binaries",
+  "source_commit": "2e5d1ac93972ced3675dfc27eb7972ab788ddbee",
+  "source_tree": "223b3ba2f171a38a06a9c587f9a2afe03a9735b3",
+  "build_workflow_commit": "641cd20c54d3b700849be9666a185be59983ffa5",
+  "workflow_run": 52939279187,
+  "artifact": 18319012478,
+  "artifact_digest": "sha256:5483b00ba000540170f473ccae3dbbfba9b9d32816a9d43ec02f88517fba0443",
+  "linux_amd64_archive_sha256": "c562caec38f8f5572ccbfb4bf791535807c02720e60e86dc44551cb9af2bf741",
+  "execution_sha256": "ad7722961fb0c5561ec7e87c7a58de2135cf15a510276f7dd760e4ec03f214c1",
+  "runner_sha256": "a8631e77b69601d53ecf3dc7b57fe63d4c10af0c6c1991dd58c4dfefd9850426",
+  "build_url": "https://github.com/bingocatlion/agent-task/actions/runs/52939279187",
+  "binary_headers_and_build_metadata_verified": true,
+  "formal_capacity_evidence": false
+}

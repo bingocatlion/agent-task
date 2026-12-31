@@ -1,0 +1,54 @@
+{
+  "source_commit": "e9aa70d260249a5b6a81727d74026a7d65f64b28",
+  "url": "https://github.com/bingocatlion/agent-task/actions/runs/52937336551/job/163894641987",
+  "github_artifact": 18317354763,
+  "verdict": {
+    "test": "TestMySQLScyllaProjectReverseRows",
+    "fixture_exit": 1,
+    "test_passes": 0,
+    "skipped": 0,
+    "checks": {
+      "ordinary_runtime": false,
+      "post_write_audit": false,
+      "history_applied": false,
+      "independent_readback": false,
+      "publication": false
+    },
+    "cleaned_up": true,
+    "cleanup_receipts": [
+      "owned_mysql_containers_remaining=0",
+      "owned_mysql_networks_remaining=0",
+      "scylla_cleanup=0",
+      "test_exit=1 harness_exit=1 cleanup_exit=0"
+    ],
+    "runtime_failures": [],
+    "fixture_phases": [
+      "candidate-bootstrap",
+      "reverse-stage-rollback-probes",
+      "reverse-stage-commit",
+      "reconciliation-preflight",
+      "runner-history-catalog",
+      "runner-history-materialization",
+      "reverse-candidate-fence",
+      "recovery-candidate-preparation",
+      "recovery-grant",
+      "recovery-publication",
+      "activation-baseline",
+      "ordinary-return-preparation",
+      "first-write-grants",
+      "runtime-authority",
+      "runtime-startup-probes",
+      "runtime-api-start",
+      "runtime-worker-start",
+      "runtime-runner-enrollment",
+      "runtime-first-dispatch",
+      "runtime-runner-result",
+      "runtime-approval-and-artifact"
+    ],
+    "last_fixture_phase": "runtime-approval-and-artifact",
+    "fixture_locations": [
+      "execution_mysql_scylla_runtime_process_test.go:312"
+    ],
+    "passed": false
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "scope": "hosted_linux_scylladb_three_member_rf3_workflow_reference_and_report_catalog_regression",
+  "formal_windows_capacity_evidence": false,
+  "candidate_evidence": [
+    {
+      "candidate_commit": "f3c90620f4422fe420d2cc46eafa1cc9dad20f8f",
+      "fixture_source_commit": "7d1995560a438b67bb93d5c97792c1e451056303",
+      "workflow_commit": "25a824891d3e46c9db953f97e564a397d0c1000c",
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52938161496",
+      "artifact": 18318768078,
+      "artifact_digest": "sha256:2460ef9ddf55994ca05e3d86fb5daaeb384a34ee1f93b586478d279611acbc6b",
+      "test_jsonl_sha256": "1509e52e9a82a4f3a4eef46cbb34ec4d0370b510a94de3b4c2491fe63912ea14",
+      "passed_test_events": [
+        "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3",
+        "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/closing-and-fresh-fallback-reject-revocation",
+        "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/opening-overlaps-prepare",
+        "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences",
+        "TestScyllaExecutionWorkflowReferenceFences",
+        "TestScyllaExecutionWorkflowReferenceFences/concurrent-close-and-reservation-have-one-order",
+        "TestScyllaExecutionWorkflowReferenceFences/replay-retains-outcome-through-close-and-reopen",
+        "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion",
+        "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/issue-binding-recovery-seals-only-the-original-edit",
+        "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/issue-binding-recovery-seals-only-the-original-edit/binding-published-false",
+        "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/issue-binding-recovery-seals-only-the-original-edit/binding-published-true",
+        "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority",
+        "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority/recovery-published-false",
+        "TestScyllaExecutionWorkflowReferenceFences/workflow-authority-recovers-blockers-and-retains-original-deletion/lost-run-acknowledgement-is-reconciled-from-primary-authority/recovery-published-true"
+      ],
+      "online_members_before": 3,
+      "online_members_after": 3,
+      "fixture_cleanup_passed": true
+    },
+    {
+      "candidate_commit": "2e5d1ac93972ced3675dfc27eb7972ab788ddbee",
+      "fixture_source_commit": "edce9a07e9b12dcd71a14b8d948e4067c0e75830",
+      "workflow_commit": "b84fdb1a674854bc9f1cb5d237b1a67189191576",
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/52939159019",
+      "artifact": 18319281778,
+      "artifact_digest": "sha256:1b518338062b405f9f20105f20f79b407508928cd925d90f2093bddb5b76e748",
+      "test_jsonl_sha256": "2c3ec19a896b7c4b9da1ddaca02b0bf02990ffb47a19aa4b13dca57428762fa5",
+      "passed_test_events": [
+        "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3",
+        "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences",
+        "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences/one-report-bucket-counts-duplicate-candidates-once"
+      ],
+      "online_members_before": 3,
+      "online_members_after": 3,
+      "fixture_cleanup_passed": true
+    }
+  ],
+  "windows_report_index_unattributed_duration": {
+    "source": "mantis-2f86d75b-windows-scylladb-packed-capacity-diagnostic.json",
+    "requested_samples": 100,
+    "derived_from_per_request_report_index_minus_counted_bucket_reads_and_cas": {
+      "p50_ms": 19.495,
+      "p95_ms": 86.035,
+      "p99_ms": 107.826
+    },
+    "direct_wait_measurement": false
+  }
+}

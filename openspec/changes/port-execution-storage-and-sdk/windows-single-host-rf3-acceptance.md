@@ -462,3 +462,8 @@ Windows ScyllaDB 用 `084464db` 在认证 TLS RF3 上对照 v25 和 v43。两组
 候选 `aac48d25` 在 Run 命令持久化后，并行登记队列票据和结算工作流引用。响应先等两个操作确认。绑定票据时复用已确认的命令，保留版本与操作 ID 条件写入。三节点回归核对了并行顺序、原任务重放、撤权和条件写入冲突。Windows 诊断及同提交整仓验收仍在执行。 [三节点回归](mantis-aac48d25-scylladb-followups-rf3-regression.json) [Linux 制品](mantis-aac48d25-linux-amd64-build-receipt.json)
 
 `aac48d25` 的 Windows 认证 TLS 三容器 RF3 诊断已完成。100 项新派发和 6 项预热由原 Runner 结算。新版票据绑定 p95 为 27.400 ms，上轮为 48.166 ms。本轮完整服务端派发 p95/p99 为 322.747/326.214 ms，仍超过 150/200 ms 门槛。采样器未记录新增的结算等待阶段。Runner 退出撤权和本轮 4 个容器、4 个卷、1 个网络的清理已核对。 [Windows 诊断回执](mantis-aac48d25-windows-scylladb-followups-screen.json)
+
+
+`aac48d25` 的 Platform 首次运行有 102 项通过。Go 语句覆盖率 84.8294%，达到 84.8%。PostgreSQL Hub 作业被取消，两个依赖的汇总门禁失败。已在同一运行编号重试失败作业。 [首轮回执](mantis-aac48d25-platform-52986533684-attempt1-receipt.json) · [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52986533684)
+
+候选分支 `a9a2a899` 补上两项并行等待指标采集。采样器 17 项现有 Node 测试通过。

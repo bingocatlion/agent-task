@@ -319,6 +319,8 @@ MUI 的发布切换与回退模式通过真实 Chrome 和 Runner 验收。管理
   - 候选 26076996 通过 ScyllaDB 冻结流程阶段、真实执行证据和 MongoDB 普通报表 HTTP 复验。候选 c32812a3 的 ScyllaDB 归属与授权范围专项通过 16 项，原生 Tracker 权威及聚合专项通过，MongoDB HTTP 专项通过 8 项顶层测试。三个夹具退出及清理均为 0。历史迁入的完整交付归属继续验收。 [双库报表回执](mantis-business-report-metric-phases-51744548322-receipt.json) [API 和真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
+  - `aac48d25` 的 Platform 首次运行有 102 项通过。Go 语句覆盖率 84.8294%，达到 84.8%。PostgreSQL Hub 作业被取消，两个依赖的汇总门禁失败。已在同一运行编号重试失败作业。 [首轮回执](mantis-aac48d25-platform-52986533684-attempt1-receipt.json) · [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52986533684)
+  - 候选分支 `a9a2a899` 补上两项并行等待指标采集。采样器 17 项现有 Node 测试通过。
   - `aac48d25` 的 Windows 认证 TLS 三容器 RF3 诊断已完成。100 项新派发和 6 项预热由原 Runner 结算。新版票据绑定 p95 为 27.400 ms，上轮为 48.166 ms。本轮完整服务端派发 p95/p99 为 322.747/326.214 ms，仍超过 150/200 ms 门槛。采样器未记录新增的结算等待阶段。Runner 退出撤权和本轮 4 个容器、4 个卷、1 个网络的清理已核对。 [Windows 诊断回执](mantis-aac48d25-windows-scylladb-followups-screen.json)
   - 候选 `aac48d25` 在 Run 命令持久化后，并行登记队列票据和结算工作流引用。响应先等两个操作确认。绑定票据时复用已确认的命令，保留版本与操作 ID 条件写入。三节点回归核对了并行顺序、原任务重放、撤权和条件写入冲突。Windows 诊断及同提交整仓验收仍在执行。 [三节点回归](mantis-aac48d25-scylladb-followups-rf3-regression.json) [Linux 制品](mantis-aac48d25-linux-amd64-build-receipt.json)
   - 候选 `fcb2ba01` 的 Platform 105 项全部通过。按对应原始合并覆盖率及逐文件统计独立复算，覆盖 147,295 / 173,634 条 Go 语句，比例为 84.8307%，达到 84.8% 门槛。 [覆盖率回执](mantis-fcb2ba01-platform-coverage-52976667474-receipt.json) · [整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/52976667474)

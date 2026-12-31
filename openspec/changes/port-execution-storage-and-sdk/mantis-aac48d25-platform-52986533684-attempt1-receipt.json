@@ -1,0 +1,31 @@
+{
+  "source_commit": "aac48d259917a2116f2391b34c5ab9384bae8bf4",
+  "run": 52986533684,
+  "run_attempt": 1,
+  "platform_conclusion": "cancelled",
+  "platform_jobs_passed": 102,
+  "not_passed": [
+    {
+      "id": 164058343120,
+      "name": "Mantis Hub storage (postgres / Go)",
+      "conclusion": "cancelled"
+    },
+    {
+      "id": 164075255899,
+      "name": "Mantis storage required",
+      "conclusion": "failure"
+    },
+    {
+      "id": 164081660591,
+      "name": "platform-required",
+      "conclusion": "failure"
+    }
+  ],
+  "covered_statements": 147308,
+  "total_statements": 173652,
+  "coverage_percent": 84.8294,
+  "go_statement_coverage_gate_passed": true,
+  "full_platform_gate_passed": false,
+  "artifact": 18342036364,
+  "artifact_digest": "sha256:489eebad08237fa4876404715c10443e52e9f56d894636bc40417b2b3827ab73"
+}

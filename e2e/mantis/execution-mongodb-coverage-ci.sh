@@ -271,6 +271,7 @@ if shard == "fixed-dispatch":
         "TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence",
         "TestMongoFixedDispatchBatchReservationPrecedence",
         "TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge",
+        "TestMongoFixedDispatchBatchSharesHeldClock",
         "TestMongoFixedDispatchBulkCommand",
         "TestMongoFixedDispatchBulkDerivedKeyDuplicateRollsBack",
         "TestMongoFixedDispatchBulkErrorSemantics",

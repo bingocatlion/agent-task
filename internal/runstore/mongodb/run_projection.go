@@ -97,6 +97,10 @@ func (s dispatchAdmissionSnapshot) matches(bucket string, limit int, autoProject
 	return s.bucket != "" && s.bucket == bucket && s.limit == limit && slices.Equal(s.autoProjects, autoProjects)
 }
 
+func (s dispatchAdmissionSnapshot) canHold() bool {
+	return !s.queued && (s.limit == 0 || s.held < int64(s.limit))
+}
+
 func (s *dispatchAdmissionSnapshot) recordInsert(state string) {
 	if state == "queued" {
 		s.queued = true
@@ -152,7 +156,7 @@ func (r *RunsRepo) admitDispatch(ctx context.Context, run *domain.Run, policy di
 	}
 	run.ConcurrencyExempt = policy.ConcurrencyExempt
 	run.AdmissionState = "held"
-	if !observed.queued && (observed.limit == 0 || observed.held < int64(observed.limit)) {
+	if observed.canHold() {
 		return nil
 	}
 	run.Status, run.AdmissionState = "queued", "queued"

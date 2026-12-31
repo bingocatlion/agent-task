@@ -235,7 +235,7 @@ func (r *RunsRepo) dispatchActions(request *fixedDispatchRequest, bucketLocked *
 }
 
 func (r *RunsRepo) prepareFixedDispatch(ctx context.Context, request *fixedDispatchRequest, bucketLocked *bool,
-	lockedProject *domain.Project, lockedRunner *domain.Runner, workflowFences map[dispatchWorkflowFenceKey]bool,
+	lockedProject *domain.Project, lockedRunner *fixedDispatchRunnerFence, workflowFences map[dispatchWorkflowFenceKey]bool,
 ) (dispatchAdmission, error) {
 	run, settings := request.run, request.settings
 	if err := checkInitialRun(run, request.dispatch); err != nil {

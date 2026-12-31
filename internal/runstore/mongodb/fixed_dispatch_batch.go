@@ -238,9 +238,10 @@ func (r *RunsRepo) applyFixedDispatchGroupWithReservations(tx context.Context, c
 
 // All members have distinct keys and run IDs, with the same locked bucket,
 // project, Runner and settings. Stage quota decisions in lane order so each
-// member observes the preceding members' admissions. Runner authorization
-// still uses a fresh replica timestamp per member; all writes share the
-// same transaction and become visible together.
+// member observes the preceding members' admissions. Holding a slot does
+// not enter the FIFO: those members may share a clock sample while the
+// Runner is fenced, with expiry checked again before insertion. A queued
+// member still samples the primary clock in lane order.
 func (r *RunsRepo) applyNewFixedDispatchGroup(tx context.Context, commands *mongo.Collection, group []*fixedDispatchRequest) ([]dispatchResult, error) {
 	results := make([]dispatchResult, len(group))
 	entries := make([]dispatchCommand, 0, len(group))
@@ -249,9 +250,10 @@ func (r *RunsRepo) applyNewFixedDispatchGroup(tx context.Context, commands *mong
 	bucketLocked := false
 	var admission dispatchAdmissionSnapshot
 	var lockedProject domain.Project
-	var lockedRunner domain.Runner
+	var lockedRunner fixedDispatchRunnerFence
 	workflowFences := make(map[dispatchWorkflowFenceKey]bool)
 	for i, request := range group {
+		lockedRunner.reuseClock = i > 0 && admission.canHold()
 		policy, err := r.prepareFixedDispatch(tx, request, &bucketLocked, &lockedProject, &lockedRunner, workflowFences)
 		if err != nil {
 			return nil, err
@@ -273,6 +275,16 @@ func (r *RunsRepo) applyNewFixedDispatchGroup(tx context.Context, commands *mong
 		history = append(history, runHistory...)
 		admission.recordInsert(run.AdmissionState)
 		results[i] = dispatchResult{command: request.entry, run: run, created: true}
+	}
+	if lockedRunner.reuseClock {
+		lockedRunner.reuseClock = false
+		runner, now, err := r.readFixedDispatchRunner(tx, lockedRunner.runner.ID, &lockedRunner)
+		if err != nil {
+			return nil, dispatchOperationError(tx, dispatchRetryRunner, err)
+		}
+		if runner.SessionExpiresAt != nil && !runner.SessionExpiresAt.After(now) {
+			return nil, runstore.ErrRunTargetUnavailable
+		}
 	}
 	if bulk := r.fixedDispatchBulk; bulk != nil && bulk.enabled.Load() {
 		if command := bulk.command(r.db.Name(), entries, snapshots, history); command != nil {

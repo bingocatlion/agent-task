@@ -73,8 +73,14 @@ func (r *RunsRepo) fixedTargetAdmission(ctx context.Context, run domain.Run, set
 	return r.fixedTargetAdmissionWithRunnerFence(ctx, run, settings, lockedProject, nil)
 }
 
+type fixedDispatchRunnerFence struct {
+	runner     domain.Runner
+	checkedAt  time.Time
+	reuseClock bool
+}
+
 func (r *RunsRepo) fixedTargetAdmissionWithRunnerFence(ctx context.Context, run domain.Run, settings FixedTargetSettings,
-	lockedProject *domain.Project, lockedRunner *domain.Runner,
+	lockedProject *domain.Project, lockedRunner *fixedDispatchRunnerFence,
 ) (dispatchAdmission, error) {
 	var zero dispatchAdmission
 	target := run.ExecutionContext
@@ -110,19 +116,22 @@ func (r *RunsRepo) fixedTargetAdmissionWithRunnerFence(ctx context.Context, run 
 		return zero, runstore.ErrRunTargetUnavailable
 	}
 	if lockedRunner != nil {
-		*lockedRunner = runner
+		lockedRunner.runner, lockedRunner.checkedAt = runner, checkedAt
 	}
 	return policy, nil
 }
 
 // Only a successful write to this Runner in the current transaction can
 // supply lockedRunner. Membership, sharing, lease and availability changes
-// contend on the row. Each member still samples the primary's clock in
-// order, so an expiry within a batch is rejected before any acknowledgement.
-func (r *RunsRepo) readFixedDispatchRunner(ctx context.Context, id string, lockedRunner *domain.Runner) (domain.Runner, time.Time, error) {
+// contend on the row. A caller reusing a clock sample must recheck the
+// Runner's expiry against a fresh primary timestamp before inserting.
+func (r *RunsRepo) readFixedDispatchRunner(ctx context.Context, id string, lockedRunner *fixedDispatchRunnerFence) (domain.Runner, time.Time, error) {
 	collection := r.db.Collection(runnerRegistryEntries)
 	filter := append(idFilter(id), activeRunnerRegistryEntries())
-	if lockedRunner != nil && lockedRunner.ID == id {
+	if lockedRunner != nil && lockedRunner.runner.ID == id {
+		if lockedRunner.reuseClock {
+			return lockedRunner.runner, lockedRunner.checkedAt, nil
+		}
 		var clock struct {
 			CheckedAt time.Time `bson:"clock"`
 		}
@@ -133,7 +142,7 @@ func (r *RunsRepo) readFixedDispatchRunner(ctx context.Context, id string, locke
 		if clock.CheckedAt.IsZero() {
 			return domain.Runner{}, time.Time{}, errors.New("MongoDB fixed Runner admission clock is unavailable")
 		}
-		return *lockedRunner, clock.CheckedAt.UTC(), nil
+		return lockedRunner.runner, clock.CheckedAt.UTC(), nil
 	}
 	var doc struct {
 		Runner    runnerRegistryDoc `bson:",inline"`

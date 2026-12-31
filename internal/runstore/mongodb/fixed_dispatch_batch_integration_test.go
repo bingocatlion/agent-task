@@ -308,7 +308,53 @@ func testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T, batchSi
 	requireCount(t, f.ctx, f.runs.db.Collection(runEntries), bson.D{}, int64(4*(1+batchSize)))
 }
 
+func TestMongoFixedDispatchBatchSharesHeldClock(t *testing.T) {
+	var clockReads atomic.Int32
+	monitor := &event.CommandMonitor{Started: func(_ context.Context, cmd *event.CommandStartedEvent) {
+		if cmd.CommandName != "find" || cmd.Command.Lookup("find").StringValue() != runnerRegistryEntries {
+			return
+		}
+		projection, _ := cmd.Command.Lookup("projection").DocumentOK()
+		if clock, _ := projection.Lookup("clock").StringValueOK(); clock == "$$NOW" {
+			clockReads.Add(1)
+		}
+	}}
+	f := newMongoFixedTargetFixture(t, monitor)
+	const project, runner = "batch-clock-project", "batch-clock-runner"
+	const owner int64 = 30
+	f.project(t, project, owner)
+	f.runner(t, runner, owner, fixedDispatchBatchLimit)
+	f.share(t, runner, owner, project)
+	group := make([]*fixedDispatchRequest, 0, fixedDispatchBatchLimit)
+	for i := range fixedDispatchBatchLimit {
+		key := fmt.Sprintf("held-clock-%d", i)
+		group = append(group, testFixedDispatchRequest(f.ctx, project, key, key, runner, owner))
+	}
+	results, err := dispatchTransaction(f.ctx, f.runs.db.Client(), func(ctx context.Context) ([]dispatchResult, error) {
+		return f.runs.applyFixedDispatchGroup(ctx, group)
+	})
+	if err != nil || len(results) != len(group) {
+		t.Fatalf("held batch: got %d outcomes, err=%v", len(results), err)
+	}
+	if got := clockReads.Load(); got != 1 {
+		t.Fatalf("expected one final primary clock read after the initial Runner fence, got %d", got)
+	}
+	for i, outcome := range results {
+		if !outcome.created || outcome.run.ID != group[i].run.ID || outcome.run.AdmissionState != "held" {
+			t.Fatalf("item %d did not preserve its original held Run: %+v", i, outcome)
+		}
+	}
+	bucket := runstore.RunnerAdmissionBucketKey(runner)
+	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), admissionFilter(bucket, "held"), int64(len(group)))
+}
+
 func TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence(t *testing.T) {
+	t.Run("queued_member", func(t *testing.T) { testMongoFixedDispatchBatchRejectsRunnerExpiry(t, 1) })
+	t.Run("held_batch_final_check", func(t *testing.T) { testMongoFixedDispatchBatchRejectsRunnerExpiry(t, 2) })
+}
+
+func testMongoFixedDispatchBatchRejectsRunnerExpiry(t *testing.T, runLimit int) {
+	t.Helper()
 	var armed atomic.Bool
 	secondMember, proceed := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(proceed) })
@@ -330,7 +376,7 @@ func TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence(t *testing.T) {
 	const project, runner = "batch-expiry-project", "batch-expiry-runner"
 	const owner int64 = 30
 	f.project(t, project, owner)
-	f.runner(t, runner, owner, 1)
+	f.runner(t, runner, owner, runLimit)
 	f.share(t, runner, owner, project)
 	registry := f.runs.db.Collection(runnerRegistryEntries)
 	readClock := func() time.Time {

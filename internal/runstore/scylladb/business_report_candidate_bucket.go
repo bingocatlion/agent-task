@@ -58,6 +58,37 @@ func (r businessReportCandidateBucket) contains(ctx context.Context, id string) 
 	return true, nil
 }
 
+// candidateSnapshot reads the ledger and requested candidate from one
+// partition at the same serial consistency used by the individual reads.
+func (r businessReportCandidateBucket) candidateSnapshot(ctx context.Context, id string) (int64, bool, error) {
+	query := "SELECT entry_kind," + r.idColumn + ",entry_count FROM " + r.table +
+		" WHERE " + r.partition + "=? AND (entry_kind," + r.idColumn + ") IN ((?,?),(?,?))"
+	rows := assignmentRead(r.session, ctx, query, r.key, businessReportProjectLedger, businessReportProjectCountKey,
+		businessReportProjectCandidate, id).Iter()
+	var count int64 = -1
+	var found bool
+	var kind int
+	var key string
+	var value *int64
+	for rows.Scan(&kind, &key, &value) {
+		switch {
+		case kind == businessReportProjectLedger && key == businessReportProjectCountKey && value != nil && *value >= 0 && count < 0:
+			count = *value
+		case kind == businessReportProjectCandidate && key == id && !found:
+			found = true
+		default:
+			return 0, false, errors.Join(r.unavailable, rows.Close())
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return 0, false, errors.Join(r.unavailable, err)
+	}
+	if count < 0 {
+		return 0, false, r.unavailable
+	}
+	return count, found, nil
+}
+
 // prepareCandidate must finish before the corresponding authority row can
 // first be published. A losing authority CAS leaves a safe extra candidate.
 func (r businessReportCandidateBucket) prepareCandidate(ctx context.Context, id string) error {
@@ -80,7 +111,7 @@ func (r businessReportCandidateBucket) prepareCandidate(ctx context.Context, id 
 		}()
 	}
 	for range maxProjectCASAttempts {
-		count, err := r.count(ctx)
+		count, found, err := r.candidateSnapshot(ctx, id)
 		mark(&bucketRead)
 		if err != nil {
 			return err
@@ -88,10 +119,8 @@ func (r businessReportCandidateBucket) prepareCandidate(ctx context.Context, id 
 		if count == math.MaxInt64 {
 			return r.unavailable
 		}
-		found, err := r.contains(ctx, id)
-		mark(&entryRead)
-		if err != nil || found {
-			return err
+		if found {
+			return nil
 		}
 		batch := newBusinessCatalogBatch(r.session, ctx)
 		batch.Query("UPDATE "+r.table+" SET entry_count=? WHERE "+r.partition+"=? AND entry_kind=? AND "+r.idColumn+"=? IF entry_count=?",
@@ -105,6 +134,7 @@ func (r businessReportCandidateBucket) prepareCandidate(ctx context.Context, id 
 		}
 		if err != nil {
 			found, readErr := r.contains(ctx, id)
+			mark(&entryRead)
 			if readErr == nil && found {
 				return nil
 			}

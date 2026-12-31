@@ -11,6 +11,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/runstore"
+	"agentflow/internal/workflowstore"
 
 	"github.com/gocql/gocql"
 )
@@ -485,6 +486,103 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			}
 		})
 	}
+	t.Run("upgraded-catalog-prefetch-keeps-workflow-and-report-fences", func(t *testing.T) {
+		fixture := testFixedAdmissionCoordinatorWithReplication(t, 3)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+		defer cancel()
+		session := fixture.first.runs.session
+		keyspace := fixture.keyspace
+		installTestWorkflowReferenceCatalog(t, ctx, session, keyspace)
+		family, err := ApplyRunFamilyExecutionCatalog(ctx, session, keyspace)
+		assertScyllaCatalogInstalled(t, family, family.TargetVersion, err)
+		packed, err := ApplyPackedFixedAdmissionCatalog(ctx, session, keyspace)
+		assertScyllaCatalogInstalled(t, packed, family.Version+1, err)
+		if err := ActivatePackedFixedAdmissionRunner(ctx, session, keyspace, coordinatorRunner); err != nil {
+			t.Fatal(err)
+		}
+		runs, err := OpenRunsRepo(ctx, session, keyspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runners := openTestRunners(t, ctx, session, keyspace)
+		coordinator, err := OpenFixedAdmissionCoordinator(ctx, session, keyspace, runs, runners)
+		if err != nil || runs.supportsFixedDispatchMiss() || !runs.packedAdmission || runs.reportRuns == nil || runs.workflowReferences == nil {
+			t.Fatalf("expected the audited packed queue and reference authorities: %v", err)
+		}
+		draft, dispatch := coordinatorRun("packed-runner-prefetch", fixture.actor)
+		workflows, err := OpenWorkflowsRepo(ctx, session, keyspace, workflowstore.Lookups{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		workflow := saveScyllaWorkflow(t, workflows, domain.WorkflowDefinition{
+			ID: draft.WorkflowID, Name: "Packed prefetch", ProjectID: coordinatorProject,
+			AutoSelectSandbox: true, Nodes: draft.WorkflowSnapshot.Nodes,
+		})
+		workflow, err = workflows.PublishWorkflow(workflow.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		workflow.AutoSelectSandbox = false
+		workflow.SandboxProfileID = draft.WorkflowSnapshot.SandboxProfileID
+		workflow.SandboxSnapshot = draft.WorkflowSnapshot.SandboxSnapshot
+		draft.WorkflowSnapshot = workflow
+		draft.ExecutionContext.WorkflowVersion = workflow.Version
+		snapshot, err := runners.projects.ReadDispatchProject(ctx, coordinatorProject)
+		if err != nil || snapshot == nil {
+			t.Fatalf("read migrated project authority: %v", err)
+		}
+		_, miss, err := coordinator.CheckFixedDispatchReplay(ctx, dispatch)
+		if !errors.Is(err, runstore.ErrRunDispatchNotFound) || miss == nil {
+			t.Fatalf("migrated catalog should expose an exact physical miss for prefetch: %v", err)
+		}
+		request, stop := context.WithTimeout(ctx, 25*time.Second)
+		defer stop()
+		cohort := &coordinator.submitTargetReads
+		cohort.window = 8 * time.Second
+		prepared := coordinator.PrefetchFixedDispatchRunner(request, miss, coordinatorRunner)
+		opening := waitForFixedTargetCohort(t, request, cohort, coordinatorRunner, 1)
+		opening.ready <- struct{}{}
+		waitForClosedReadSignal(t, opening.done)
+		type result struct {
+			run    domain.Run
+			fresh  bool
+			err    error
+			stages map[string]bool
+		}
+		finished := make(chan result, 1)
+		go func() {
+			stages := make(map[string]bool)
+			observed := WithFixedAdmissionSubmitTiming(request, func(stage string, _ time.Duration) { stages[stage] = true })
+			run, fresh, err := coordinator.SubmitPreparedDispatch(observed, draft, dispatch, snapshot, prepared)
+			finished <- result{run, fresh, err, stages}
+		}()
+		closing := waitForFixedTargetCohort(t, request, cohort, coordinatorRunner, 1)
+		if closing == opening {
+			t.Fatal("migrated catalog reused the opening for closing authority")
+		}
+		closing.ready <- struct{}{}
+		select {
+		case got := <-finished:
+			if got.err != nil || !got.fresh || got.run.ID == "" {
+				t.Fatalf("packed dispatch failed after fresh closing authority: %+v", got)
+			}
+			for _, stage := range []string{"command_read", "command_report_index", "command_workflow_reserve", "command_workflow_settle"} {
+				if !got.stages[stage] {
+					t.Fatalf("packed dispatch did not execute %s", stage)
+				}
+			}
+			replay, err := coordinator.ReplayFixedDispatch(request, dispatch)
+			if err != nil || replay.ID != got.run.ID {
+				t.Fatalf("same dispatch key lost its original Run after prefetch: %v", err)
+			}
+			ticket, found, err := coordinator.queue.ReadTicket(request, coordinatorRunner, got.run.ID)
+			if err != nil || !found || ticket.State != FixedAdmissionQueued {
+				t.Fatalf("same Run lacks its packed queue receipt: found=%t err=%v", found, err)
+			}
+		case <-request.Done():
+			t.Fatal(request.Err())
+		}
+	})
 	if !t.Failed() {
 		t.Log("scylla-runner-prefetch request_local=true opening_before_prepare=true fresh_closing=true revoked_grant_rejected=true exact_replay=true")
 	}

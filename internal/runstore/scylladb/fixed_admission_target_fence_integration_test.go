@@ -412,14 +412,19 @@ func TestScyllaExecutionFixedAdmissionSubmitMiddleCohorts(t *testing.T) {
 }
 
 func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
-	for _, revoke := range []bool{false, true} {
-		name := "opening-overlaps-prepare"
-		if revoke {
-			name = "closing-and-fresh-fallback-reject-revocation"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, scenario := range []struct {
+		name       string
+		revoke     bool
+		heartbeats int
+	}{
+		{name: "opening-overlaps-prepare"},
+		{name: "closing-and-fresh-fallback-reject-revocation", revoke: true},
+		{name: "one-consecutive-heartbeat-preserves-authority", heartbeats: 1},
+		{name: "version-gap-still-rechecks-authority", heartbeats: 2},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
 			f := testFixedAdmissionCoordinatorWithReplication(t, 3)
-			proposal, dispatch := coordinatorRun(name, f.actor)
+			proposal, dispatch := coordinatorRun(scenario.name, f.actor)
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(f.ctx), 25*time.Second)
 			defer cancel()
 			snapshot, err := f.first.runners.projects.ReadDispatchProject(ctx, coordinatorProject)
@@ -439,9 +444,35 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			opening := waitForFixedTargetCohort(t, ctx, cohort, coordinatorRunner, 1)
 			opening.ready <- struct{}{}
 			waitForClosedReadSignal(t, opening.done)
-			if revoke {
+			if scenario.revoke {
 				if err := f.peer.runners.SetRunnerSharedProjects(coordinatorRunner, f.owner, nil); err != nil {
 					t.Fatal(err)
+				}
+			}
+			if scenario.heartbeats > 0 {
+				before := opening.value.row
+				now := time.UnixMilli(max(time.Now().UnixMilli(), before.seenMS))
+				for range scenario.heartbeats {
+					now = now.Add(time.Millisecond)
+					if err := f.peer.runners.RunnerHeartbeatForSession(coordinatorRunner, before.hash, before.profile.Runtimes,
+						before.profile.RunnerVersion, before.profile.NativeSandboxAvailable, now, now.Add(24*time.Hour)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				after, err := f.peer.runners.readRunner(ctx, coordinatorRunner, true)
+				if err != nil || after.version-before.version != int64(scenario.heartbeats) {
+					t.Fatalf("peer did not persist the expected heartbeats: version=%d, err=%v", after.version, err)
+				}
+				proof := fixedTargetOpeningProjection(before)
+				if scenario.heartbeats == 1 {
+					if !proof.sameAuthorityAtClosing(after) {
+						t.Fatal("adjacent live heartbeat did not preserve the original authority")
+					}
+					late := after
+					late.serverMS = before.expiresMS
+					if proof.sameAuthorityAtClosing(late) {
+						t.Fatal("a renewal after the opening expiry replaced the required fresh check")
+					}
 				}
 			}
 			type submitResult struct {
@@ -460,7 +491,7 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			}
 			closing.ready <- struct{}{}
 			waitForClosedReadSignal(t, closing.done)
-			if revoke {
+			if scenario.revoke || scenario.heartbeats > 1 {
 				fallback := waitForFixedTargetCohort(t, ctx, cohort, coordinatorRunner, 1)
 				if fallback == closing || fallback == opening {
 					t.Fatal("denial fallback must use fresh Runner authority")
@@ -469,7 +500,7 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			}
 			select {
 			case result := <-finished:
-				if revoke {
+				if scenario.revoke {
 					if result.created || !errors.Is(result.err, runstore.ErrRunTargetDenied) {
 						t.Fatalf("revoked Runner accepted the old opening: %+v", result)
 					}

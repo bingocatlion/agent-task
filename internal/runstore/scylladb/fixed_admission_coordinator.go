@@ -652,11 +652,12 @@ type fixedAdmissionTargetReads struct {
 // The opening projection retains only the validated authority and capability
 // fields used by fixed admission. The share roster is its only mutable value.
 type fixedAdmissionTargetOpening struct {
-	state, hash string
-	version     int64
-	operation   gocql.UUID
-	runner      domain.Runner
-	terminal    bool
+	state, status, hash                              string
+	version, generation, expiresMS, seenMS, serverMS int64
+	operation                                        gocql.UUID
+	runner                                           domain.Runner
+	profileDigest                                    [sha256.Size]byte
+	terminal                                         bool
 }
 
 func (c *FixedAdmissionCoordinator) readTargetOpening(ctx context.Context, runnerID string) (fixedAdmissionTargetOpening, error) {
@@ -666,7 +667,9 @@ func (c *FixedAdmissionCoordinator) readTargetOpening(ctx context.Context, runne
 
 func fixedTargetOpeningProjection(row runnerRow) fixedAdmissionTargetOpening {
 	return fixedAdmissionTargetOpening{
-		state: row.state, hash: row.hash, version: row.version, operation: row.operation,
+		state: row.state, status: row.status, hash: row.hash, version: row.version, operation: row.operation,
+		generation: row.sessionGeneration, expiresMS: row.expiresMS, seenMS: row.seenMS, serverMS: row.serverMS,
+		profileDigest: sha256.Sum256(row.rawProfile),
 		runner: domain.Runner{ID: row.id, OwnerUserID: row.ownerID, SharedProjectIDs: slices.Clone(row.shares),
 			OS: row.profile.OS, RunnerVersion: row.profile.RunnerVersion, NativeSandboxAvailable: row.profile.NativeSandboxAvailable,
 			SupportsFamilyTasks: row.profile.SupportsFamilyTasks,
@@ -675,6 +678,31 @@ func fixedTargetOpeningProjection(row runnerRow) fixedAdmissionTargetOpening {
 			return runtime.Provider == "terminal" && runtime.Status == domain.RuntimeStatusOnline
 		}),
 	}
+}
+
+func (opening fixedAdmissionTargetOpening) sameAuthorityAtClosing(latest runnerRow) bool {
+	if latest.version == opening.version && latest.operation == opening.operation {
+		return true
+	}
+	// Two consecutive versions have exactly one atomic Runner update between
+	// them. A grant, profile or session that changed and changed back requires
+	// at least two versions. A scalar Worker read cannot establish this proof.
+	if latest.version <= opening.version || latest.version-opening.version != 1 ||
+		latest.operation == opening.operation || len(latest.rawProfile) == 0 ||
+		opening.status != domain.RunnerStatusOnline || latest.status != opening.status ||
+		latest.state != opening.state || latest.ownerID != opening.runner.OwnerUserID || latest.id != opening.runner.ID ||
+		latest.hash != opening.hash || latest.sessionGeneration != opening.generation ||
+		latest.seenMS < opening.seenMS || latest.serverMS < opening.serverMS ||
+		!slices.Equal(latest.shares, opening.runner.SharedProjectIDs) {
+		return false
+	}
+	// A renewed expiry must not make an already expired opening session
+	// appear valid during the project and account checks.
+	if opening.expiresMS == 0 && latest.expiresMS != 0 ||
+		opening.expiresMS != 0 && (latest.expiresMS < opening.expiresMS || latest.serverMS >= opening.expiresMS) {
+		return false
+	}
+	return opening.profileDigest == sha256.Sum256(latest.rawProfile)
 }
 
 func (c *FixedAdmissionCoordinator) readSubmitTargetAccountActive(ctx context.Context, userID int64) (bool, error) {
@@ -754,7 +782,7 @@ func (c *FixedAdmissionCoordinator) targetLimitWithReads(ctx context.Context, ru
 		if latest.state != runnerRegistryActive {
 			return 0, runstore.ErrRunTargetDenied
 		}
-		if latest.version != opening.version || latest.operation != opening.operation {
+		if !opening.sameAuthorityAtClosing(latest) {
 			timings.record(fixedTargetRetryStage, attemptStarted)
 			traceRunnerAuthorityRetry(ctx, opening, latest)
 			opening = fixedAdmissionTargetOpening{}

@@ -207,8 +207,10 @@ apparmor=()
 if docker info --format '{{json .SecurityOptions}}' | grep -q 'name=apparmor'; then
     apparmor=(--security-opt apparmor=unconfined)
 fi
+# The dedicated diagnostic runtime needs an unmasked proc tree so the
+# unprivileged Runner's bubblewrap can mount /proc in its new PID namespace.
 container=$(docker run -d --pull=never --label "mantis.acceptance.owner=$owner" --name "$owner-runtime" \
-    --network "$network" --security-opt seccomp=unconfined "${apparmor[@]}" \
+    --network "$network" --security-opt seccomp=unconfined --security-opt systempaths=unconfined "${apparmor[@]}" \
     --mount "type=bind,src=$work/controller,dst=/controller,readonly" \
     --mount "type=bind,src=$seed,dst=/fixture-seeds,readonly" \
     --mount "type=bind,src=$work/releases,dst=/release-archives,readonly" \

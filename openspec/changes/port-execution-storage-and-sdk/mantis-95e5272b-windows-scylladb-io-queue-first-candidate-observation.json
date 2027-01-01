@@ -1,0 +1,100 @@
+{
+  "scope": "windows_scylladb_rf3_io_queue_control_and_first_candidate_progress",
+  "formal_release_evidence": false,
+  "candidate_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "control_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "sealed_controller": "4c50bb7c8045e4f11930579cbbd31b6d9bda3a9b119e0dcc8c5317980ea82690",
+  "host_preflight_saved": true,
+  "observations": [
+    {
+      "observed_at_utc": "2027-01-01T23:29:14.127336+00:00",
+      "source_sha256": "bc743879eae08ce8f300dafbc27c6976f7272756586300ee8fb2a1c36e252271",
+      "events": [
+        {
+          "event": "measured",
+          "label": "round-1-warm",
+          "samples": 6,
+          "settled": null,
+          "gate": "inconclusive",
+          "create_p95": 142.557,
+          "replay_p95": 27.111
+        },
+        {
+          "event": "settled",
+          "label": "round-1-warm",
+          "samples": null,
+          "settled": 6,
+          "gate": null,
+          "create_p95": null,
+          "replay_p95": null
+        },
+        {
+          "event": "measured",
+          "label": "round-1",
+          "samples": 100,
+          "settled": null,
+          "gate": "failed",
+          "create_p95": 264.662,
+          "replay_p95": 47.897
+        }
+      ]
+    },
+    {
+      "observed_at_utc": "2027-01-01T23:33:17.408741+00:00",
+      "source_sha256": "5719fba3cd878550aa0ae4e6aeb33937ccac82bdc815be85f4c664f75516f79e",
+      "events": [
+        {
+          "event": "measured",
+          "label": "round-1",
+          "samples": 100,
+          "settled": null,
+          "gate": "failed",
+          "create_p95": 264.662,
+          "replay_p95": 47.897
+        },
+        {
+          "event": "settled",
+          "label": "round-1",
+          "samples": null,
+          "settled": 100,
+          "gate": null,
+          "create_p95": null,
+          "replay_p95": null
+        },
+        {
+          "event": "measured",
+          "label": "round-2-warm",
+          "samples": 6,
+          "settled": null,
+          "gate": "inconclusive",
+          "create_p95": 156.798,
+          "replay_p95": 31.033
+        },
+        {
+          "event": "settled",
+          "label": "round-2-warm",
+          "samples": null,
+          "settled": 6,
+          "gate": null,
+          "create_p95": null,
+          "replay_p95": null
+        }
+      ]
+    },
+    {
+      "observed_at_utc": "2027-01-01T23:35:19.032431+00:00",
+      "source_sha256": "847df3f6091e94b5dfb9c3eecab78dbdb72277e03d5641b644bfa7d7c00e1976",
+      "events": [
+        {
+          "event": "measured",
+          "label": "round-2",
+          "samples": 100,
+          "settled": null,
+          "gate": "failed",
+          "create_p95": 270.561,
+          "replay_p95": 50.648
+        }
+      ]
+    }
+  ]
+}

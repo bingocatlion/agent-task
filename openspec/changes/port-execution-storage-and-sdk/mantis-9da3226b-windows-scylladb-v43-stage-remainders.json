@@ -1,0 +1,154 @@
+{
+  "scope": "scylladb_windows_rf3_verified_candidate_rounds_same_request_stage_subtraction",
+  "source_commit": "9da3226bcdbebe97fb60c0f59bb7c46b6bcbacca",
+  "evidence_archive_sha256": "81c50cb8d11dc3394363271f3c7f8542c40a22fad92dac26124facff236b5163",
+  "method": "For each verified request, subtract the measured nested database segment from its containing stage. Remainders include waiting, other statements and local work. Hypothetical service distributions are descriptive arithmetic and not a measured improvement.",
+  "rounds": [
+    {
+      "round": 2,
+      "arm": "B",
+      "samples": 100,
+      "capacity_sha256": "9f6e6a501f519a7b670c7f032e8f54e932be4dbf9f3df32daea987ba5b4e97e2",
+      "service": {
+        "p95_ms": 314.215,
+        "p99_ms": 316.972
+      },
+      "stages": {
+        "report_index": {
+          "stage": {
+            "p95_ms": 43.612,
+            "p99_ms": 57.162
+          },
+          "measured_database_segment": {
+            "p95_ms": 25.873,
+            "p99_ms": 30.17
+          },
+          "same_request_remaining_stage_time": {
+            "p95_ms": 25.654,
+            "p99_ms": 29.751
+          },
+          "hypothetical_service_without_remaining_stage_time": {
+            "p95_ms": 295.706,
+            "p99_ms": 313.922
+          }
+        },
+        "enqueue": {
+          "stage": {
+            "p95_ms": 63.494,
+            "p99_ms": 65.424
+          },
+          "measured_database_segment": {
+            "p95_ms": 29.104,
+            "p99_ms": 29.917
+          },
+          "same_request_remaining_stage_time": {
+            "p95_ms": 46.386,
+            "p99_ms": 50.046
+          },
+          "hypothetical_service_without_remaining_stage_time": {
+            "p95_ms": 276.533,
+            "p99_ms": 281.551
+          }
+        },
+        "runner_authority_closing": {
+          "stage": {
+            "p95_ms": 68.644,
+            "p99_ms": 91.192
+          },
+          "measured_database_segment": {
+            "p95_ms": 52.334,
+            "p99_ms": 52.334
+          },
+          "same_request_remaining_stage_time": {
+            "p95_ms": 29.919,
+            "p99_ms": 52.835
+          },
+          "hypothetical_service_without_remaining_stage_time": {
+            "p95_ms": 295.878,
+            "p99_ms": 300.254
+          }
+        }
+      },
+      "hypothetical_service_without_all_three_remaining_stage_times": {
+        "p95_ms": 238.59,
+        "p99_ms": 248.993
+      }
+    },
+    {
+      "round": 3,
+      "arm": "B",
+      "samples": 100,
+      "capacity_sha256": "23b146023d793af3cc81ab8b0fdc8d012dd4b140841088347f6f2131a06cdaa5",
+      "service": {
+        "p95_ms": 328.17,
+        "p99_ms": 353.135
+      },
+      "stages": {
+        "report_index": {
+          "stage": {
+            "p95_ms": 58.764,
+            "p99_ms": 63.658
+          },
+          "measured_database_segment": {
+            "p95_ms": 32.965,
+            "p99_ms": 38.225
+          },
+          "same_request_remaining_stage_time": {
+            "p95_ms": 34.668,
+            "p99_ms": 45.604
+          },
+          "hypothetical_service_without_remaining_stage_time": {
+            "p95_ms": 309.306,
+            "p99_ms": 326.18
+          }
+        },
+        "enqueue": {
+          "stage": {
+            "p95_ms": 70.297,
+            "p99_ms": 81.298
+          },
+          "measured_database_segment": {
+            "p95_ms": 30.732,
+            "p99_ms": 33.385
+          },
+          "same_request_remaining_stage_time": {
+            "p95_ms": 44.69,
+            "p99_ms": 50.566
+          },
+          "hypothetical_service_without_remaining_stage_time": {
+            "p95_ms": 284.664,
+            "p99_ms": 311.884
+          }
+        },
+        "runner_authority_closing": {
+          "stage": {
+            "p95_ms": 60.279,
+            "p99_ms": 60.749
+          },
+          "measured_database_segment": {
+            "p95_ms": 51.569,
+            "p99_ms": 51.569
+          },
+          "same_request_remaining_stage_time": {
+            "p95_ms": 16.761,
+            "p99_ms": 31.562
+          },
+          "hypothetical_service_without_remaining_stage_time": {
+            "p95_ms": 311.501,
+            "p99_ms": 336.673
+          }
+        }
+      },
+      "hypothetical_service_without_all_three_remaining_stage_times": {
+        "p95_ms": 264.391,
+        "p99_ms": 268.47
+      }
+    }
+  ],
+  "next_comparison_collector": {
+    "source_commit_for_allowlist_patch": "f3bfcdf7bf9a20b183e8c66d84bcb33464a48c16",
+    "pending_stage_collector_sha256": "8d39af829a31c94ff602996469e36c85a85f0347eb1863d3c616be60cda12804",
+    "unit_test_passes": 18,
+    "same_collector_for_both_comparison_arms": true
+  }
+}

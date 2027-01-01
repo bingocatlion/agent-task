@@ -553,6 +553,10 @@ Windows 实测 `9da3226b` 两个候选轮各采样 100 次，派发创建服务�
 
 `9da3226b` 完成同 Runner 的 A/B/B/A 四轮正式测量及 400 项正测、24 项预热结算。两轮候选服务端 p95/p99 为 314.215/316.972 ms、328.170/353.135 ms，容量失败。命令前置读取剩余 p95 为 0.023/0.013 ms，Runner 授权收尾 p95 为 68.644/60.279 ms，报表索引为 43.612/58.764 ms，入队为 63.494/70.297 ms。两轮候选的协调节点普通写入 p95 落在 6.144–8.192 ms，最慢节点的条件读 p95 落在 98.304–114.688 ms。逐请求扣除 Runner 权限和命令两个完整阶段后，候选 p95 仍分别为 132.248 ms 和 158.571 ms，该复算用于定位后续优化。 [完整容量与节点分段回执](mantis-9da3226b-windows-scylladb-v43-capacity-diagnostics.json) 按同一请求逐条复算，目标授权、命令和入队三段即使完全重叠且各段耗时维持实测值，候选两轮 p95/p99 仍为 181.269/212.129 ms、195.200/205.490 ms。需要缩短串行数据库操作本身，复算结果用于给优化定量。
 
+按 `9da3226b` 的两组正式候选逐请求复算，同时扣除报表索引、入队及 Runner 授权收尾各自已测数据库段之外的时间，剩余服务端 p95/p99 仍为 238.590/248.993 ms、264.391/268.470 ms。被扣除时间包含排队、额外语句与本地处理。这说明即使将这三处排队及其他开销全部消除，两轮仍会超限，后续优化还需减少关键路径上的数据库操作。 [分段复算回执](mantis-9da3226b-windows-scylladb-v43-stage-remainders.json)
+
+下一轮 Windows 对照采集器增加现有服务端报表发布等待和工作流读取汇合两个指标，保存在同一请求的尾延迟样本中。候选与对照使用同一采集器，服务端容量门槛与工作量保持一致。源采集器与待运行 Windows 采集器均通过 18 项测试。 [采集器提交](https://github.com/bingocatlion/agent-task/commit/f3bfcdf7bf9a20b183e8c66d84bcb33464a48c16)
+
 `9da3226b` 同一 Windows 夹具完成 3→2→1→3 恢复，单节点阶段拒绝需要多数派的写入，恢复后核验 401 项结算。原 Runner 正常退出并撤权，4 个容器、4 个卷、1 个网络及两份临时制品均已按所有权清理，临时制品释放 116,311,257 字节。 [恢复与清理回执](mantis-9da3226b-windows-scylladb-v43-closure-summary.json)
 
 后续候选 `feda6f98` 在同一 Runner 分区按最多 8 张提示批量读取当前票据，继续逐张校验原票据和当前 epoch，游标仍跨过已经释放的旧提示。真实 RF3 回归核对 13 条提示使用 2 次有界的当前票据读取，已结算的历史和 packed 提示被排除，游标和 FIFO 顺序通过检查。Windows 本轮使用 `9da3226b` 对照 `e9dffd53`。 [候选代码](https://github.com/bingocatlion/agent-task/commit/feda6f9837c8b9bccb3039d7067a7815d161070b) [批量票据 RF3 回归](https://github.com/bingocatlion/agent-task/actions/runs/53067505149) [回归回执](mantis-feda6f98-scylladb-held-ticket-pages-rf3-regression.json) [对照制品回执](mantis-feda6f98-linux-amd64-comparison-build-receipt.json)

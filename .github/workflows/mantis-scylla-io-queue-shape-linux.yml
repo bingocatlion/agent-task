@@ -1,0 +1,30 @@
+name: Mantis ScyllaDB Linux I/O metric shape
+
+on:
+  push:
+    branches: [codex/mantis-scylla-io-queue-shape-linux]
+
+permissions:
+  contents: read
+
+jobs:
+  live-scylla-metric-shape:
+    if: ${{ github.repository == 'bingocatlion/agent-task' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the real ScyllaDB metric shape with the Windows collector
+        run: bash e2e/mantis/scylla-io-queue-shape/smoke.sh "$RUNNER_TEMP/mantis-scylla-io-shape"
+      - name: Save allowlisted evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-scylladb-linux-io-queue-shape
+          path: |
+            ${{ runner.temp }}/mantis-scylla-io-shape/summary.json
+            ${{ runner.temp }}/mantis-scylla-io-shape/status.json
+          if-no-files-found: error
+          retention-days: 14

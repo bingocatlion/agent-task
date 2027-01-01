@@ -1,0 +1,35 @@
+{
+  "source_commit": "47db7e481e8bde05f51c69d9ee914ed22c18cc30",
+  "control_commit": "b010cf8c5fc8bceb2a94c42672d5af4f61a56bae",
+  "build_run": 53101881232,
+  "exact_platform_run": 53105278554,
+  "scope": "Windows Docker Desktop Linux authenticated TLS RF3 v43, first two measured A/B/B/A rounds only",
+  "observation_sha256": {
+    "observe-1.log": "3968bb144298713cdb6741266619c4d7e27afd22515605d369026111d19c0efe",
+    "observe-2.log": "ca166c3fd119fa9c27426cb9c216d9ec23e1a4c0b970464b5809eda38b36e5de",
+    "observe-3.log": "c01d41e940c04ef3689c441443251db9c8ffa9c14952e76e20e87e9f89579b53",
+    "observe-4.log": "c01d41e940c04ef3689c441443251db9c8ffa9c14952e76e20e87e9f89579b53",
+    "observe-5.log": "adb9201dc7a5bfcf2cceea8670541faa412b835e3b9436efae27a4514901a7c1",
+    "observe-6.log": "5997d8ea4c56ce0a41627af560711f8c348fb66c4ab238af0589a0bce6ac40cb"
+  },
+  "rounds": {
+    "round-1": {
+      "arm": "control",
+      "samples": 100,
+      "capacity_gate_status": "failed",
+      "create_server_p95_ms": 334.51,
+      "replay_server_p95_ms": 66.942,
+      "settlement_observed": 100
+    },
+    "round-2": {
+      "arm": "candidate",
+      "samples": 100,
+      "capacity_gate_status": "failed",
+      "create_server_p95_ms": 316.591,
+      "replay_server_p95_ms": 67.121,
+      "settlement_observed": 0
+    }
+  },
+  "formal_capacity_or_recovery_complete": false,
+  "release_eligible": false
+}

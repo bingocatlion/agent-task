@@ -1,0 +1,15 @@
+{
+  "scope": "windows_mongodb_rf3_runner_fence_conflict_attribution",
+  "formal_release_evidence": false,
+  "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "round": 3,
+  "capacity_sha256": "1b0881e29e0d977bccadcdfe4775d714e9f6b2bc6f10870fe87fe9a12fe699e9",
+  "requests": 100,
+  "measured_service_p95_ms": 106.298,
+  "requests_at_or_above_100_ms": 20,
+  "runner_fence_conflict_requests": 20,
+  "shared_recorded_retry_ms": 13.696,
+  "concurrent_writer_class": "unresolved",
+  "counterfactual_without_observed_runner_fence_conflict_p95_ms": 94.79,
+  "counterfactual_requests_at_or_above_100_ms": 0
+}

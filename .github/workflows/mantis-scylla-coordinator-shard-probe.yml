@@ -31,7 +31,8 @@ jobs:
             docker rm --force --volumes "$container" >/dev/null
           }
           trap close_fixture EXIT
-          setup="CREATE KEYSPACE mantis_shard_probe WITH replication = {'class':'SimpleStrategy','replication_factor':1}; CREATE TABLE mantis_shard_probe.items (id int PRIMARY KEY, value int); INSERT INTO mantis_shard_probe.items (id,value) VALUES (1,7);"
+          setup="CREATE KEYSPACE mantis_shard_probe WITH replication = {'class':'SimpleStrategy','replication_factor':1}; CREATE TABLE mantis_shard_probe.items (id int PRIMARY KEY, value int);"
+          for key in {1..32}; do setup+=" INSERT INTO mantis_shard_probe.items (id,value) VALUES ($key,7);"; done
           for attempt in {1..30}; do
             if docker exec "$container" cqlsh -e 'SELECT release_version FROM system.local' > "$RUNNER_TEMP/scylla-readiness.txt" 2>&1; then break; fi
             sleep 2
@@ -41,16 +42,15 @@ jobs:
             docker exec "$container" python3 -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:9180/metrics?__aggregate__=false&__help__=false&__name__=storage_proxy_coordinator_cas_read_latency", timeout=3).read().decode(), end="")'
           }
           snapshot > "$RUNNER_TEMP/scylla-before.prom"
-          probe='CONSISTENCY LOCAL_SERIAL; SELECT value FROM mantis_shard_probe.items WHERE id=1;'
-          for index in {1..16}; do
-            docker exec "$container" cqlsh -e "$probe"
-          done > "$RUNNER_TEMP/scylla-probe.txt"
-          test "$(grep -cE '^ +7 *$' "$RUNNER_TEMP/scylla-probe.txt")" -eq 16
+          probe='CONSISTENCY LOCAL_SERIAL;'
+          for key in {1..32}; do probe+=" SELECT value FROM mantis_shard_probe.items WHERE id=$key;"; done
+          docker exec "$container" cqlsh -e "$probe" > "$RUNNER_TEMP/scylla-probe.txt"
+          test "$(grep -cE '^ +7 *$' "$RUNNER_TEMP/scylla-probe.txt")" -eq 32
           snapshot > "$RUNNER_TEMP/scylla-after.prom"
           grep -E '^scylla_storage_proxy_coordinator_cas_read_latency_count\{' "$RUNNER_TEMP/scylla-before.prom" "$RUNNER_TEMP/scylla-after.prom"
           python3 -B e2e/mantis/scylladb-single-host-control/coordinator_shards.py \
             "$RUNNER_TEMP/scylla-before.prom" "$RUNNER_TEMP/scylla-after.prom" > "$RUNNER_TEMP/shards.json"
-          jq -e 'map(.shard)==[0,1] and ([.[].operations]|add)==16' "$RUNNER_TEMP/shards.json" >/dev/null
+          jq -e 'map(.shard)==[0,1] and ([.[].operations]|add)==32' "$RUNNER_TEMP/shards.json" >/dev/null
           close_fixture
           trap - EXIT
           ! docker inspect "$container" >/dev/null 2>&1

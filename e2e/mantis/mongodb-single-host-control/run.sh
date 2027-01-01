@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+root=$(cd "$(dirname "$0")" && pwd -P)
+archives=$1
+evidence=$2
+[[ ${RUNNER_OS:-} == Linux && ${GITHUB_ACTIONS:-} == true ]]
+image=mongo@sha256:d0d926f94df099bff534b7ee5b5986458131a22489dfff8664509af0c1e2ca9c
+builds="$root/build-pair.json"
+work=$(mktemp -d "$RUNNER_TEMP/mongodb-host-control.XXXXXX")
+owner="mantis-rf3-014a35ca-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-mongo"
+runtime_image="$owner-runtime"
+phase=setup
+containers=()
+volumes=()
+network_created=false
+built_runtime=false
+userns=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true)
+mkdir -p "$evidence" "$work"/{capacity,controller,seeds,releases,empty-context}
+
+cleanup() {
+    result=$?
+    trap - EXIT
+    set +e
+    local id volume failed=0
+    for id in "${containers[@]}"; do
+        if [[ $(docker inspect --format '{{index .Config.Labels "mantis.acceptance.owner"}}' "$id") == "$owner" ]]; then
+            docker rm -f "$id" >/dev/null || failed=1
+        else failed=1; fi
+    done
+    for volume in "${volumes[@]}"; do
+        if [[ $(docker volume inspect --format '{{index .Labels "mantis.acceptance.owner"}}' "$volume") == "$owner" ]]; then
+            docker volume rm "$volume" >/dev/null || failed=1
+        else failed=1; fi
+    done
+    if $network_created; then docker network rm "$owner" >/dev/null || failed=1; fi
+    if $built_runtime; then docker image rm "$runtime_image" >/dev/null || failed=1; fi
+    if [[ "$userns" == 1 ]]; then sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=1 || failed=1; fi
+    rm -rf -- "$work"
+    jq -n --arg phase "$phase" --argjson result "$result" --argjson cleanup "$failed" \
+        '{phase:$phase,fixture_exit:$result,cleanup_exit:$cleanup,formal_release_evidence:false}' > "$evidence/status.json"
+    if (( result != 0 )); then exit "$result"; fi
+    exit "$failed"
+}
+trap cleanup EXIT
+
+for arm in candidate control; do
+    expected=$(jq -er --arg arm "$arm" '.builds[$arm].linux_amd64_archive_sha256' "$builds")
+    file="$archives/$arm/mantis-linux-amd64-capacity.tar.zst"
+    printf '%s  %s\n' "$expected" "$file" | sha256sum -c --status
+    install -m 644 "$file" "$work/releases/$arm.tar.zst"
+done
+cp "$root"/templates/* "$work/seeds/"
+cp "$root"/controller/* "$work/controller/"
+install -m 644 "$root/../execution-scylladb-capacity-fixture.mjs" "$work/controller/"
+chmod 755 "$work/seeds" "$work/controller" "$work/releases"
+seed="$work/seeds"
+python3 - "$seed/users.json" <<'PY'
+import json
+from pathlib import Path
+from secrets import token_urlsafe
+import sys
+
+Path(sys.argv[1]).write_text(json.dumps({role: token_urlsafe(24) for role in ('admin', 'migration', 'app', 'session')}))
+PY
+openssl rand -base64 96 > "$seed/replica.key"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$work/ca.key" -out "$seed/ca.crt" \
+    -subj '/CN=Mantis isolated Linux MongoDB diagnostic CA' >/dev/null 2>&1
+for member in mongo1 mongo2 mongo3; do
+    openssl req -new -newkey rsa:2048 -nodes -keyout "$work/$member.key" -out "$work/$member.csr" \
+        -subj "/CN=$member" >/dev/null 2>&1
+    printf 'subjectAltName=DNS:%s,DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth,clientAuth\n' "$member" > "$work/$member.ext"
+    openssl x509 -req -days 1 -in "$work/$member.csr" -CA "$seed/ca.crt" -CAkey "$work/ca.key" \
+        -CAcreateserial -out "$work/$member.crt" -extfile "$work/$member.ext" >/dev/null 2>&1
+    cat "$work/$member.key" "$work/$member.crt" > "$seed/$member.pem"
+done
+chmod 644 "$seed/ca.crt" "$seed/users.json"
+
+phase=images
+if [[ "$userns" == 1 ]]; then sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0; fi
+docker pull --platform linux/amd64 "$image" >/dev/null
+docker build -f "$root/Runtime.Dockerfile" -t "$runtime_image" "$work/empty-context"
+built_runtime=true
+phase=database_start
+docker network create --internal --label "mantis.acceptance.owner=$owner" "$owner" >/dev/null
+network_created=true
+for member in mongo1 mongo2 mongo3; do
+    volume="$owner-$member-data"
+    docker volume create --label "mantis.acceptance.owner=$owner" "$volume" >/dev/null
+    volumes+=("$volume")
+    container=$(docker run -d --pull=never --platform linux/amd64 --init --network "$owner" --network-alias "$member" \
+        --name "$owner-$member" --hostname "$member" --label "mantis.acceptance.owner=$owner" \
+        --mount "type=volume,src=$volume,dst=/data/db" --tmpfs /data/configdb \
+        --mount "type=bind,src=$seed,dst=/fixture-seeds,readonly" --env "MANTIS_RF3_REPLICA=$owner" \
+        --entrypoint /bin/bash "$image" /fixture-seeds/start-mongo.sh "$member")
+    containers+=("$container")
+done
+sleep 120
+cli=(docker exec "${containers[0]}" mongosh --quiet --host localhost --port 27017 --tls --tlsCAFile /run/mantis-tls/ca.crt)
+"${cli[@]}" --file /fixture-seeds/init-replica.js > "$work/init.json"
+sleep 120
+"${cli[@]}" --file /fixture-seeds/init-users.js > "$work/users-init.json"
+docker exec "${containers[0]}" mongosh "mongodb://mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=$owner&tls=true" \
+    --quiet --tlsCAFile /run/mantis-tls/ca.crt --file /fixture-seeds/verify-owned-bootstrap.js > "$evidence/bootstrap.json"
+jq -e --arg owner "$owner" '.fixture_owner==$owner and .healthy_data_members==3 and .majority_vote_count==2 and .majority_journal and .tls_mode=="requireTLS" and .unauthenticated_read_code==13' "$evidence/bootstrap.json" >/dev/null
+
+phase=capacity_and_native_runner
+volume="$owner-runtime-work"
+docker volume create --label "mantis.acceptance.owner=$owner" "$volume" >/dev/null
+volumes+=("$volume")
+apparmor=()
+if docker info --format '{{json .SecurityOptions}}' | grep -q 'name=apparmor'; then apparmor=(--security-opt apparmor=unconfined); fi
+container=$(docker run -d --pull=never --label "mantis.acceptance.owner=$owner" --name "$owner-runtime" --network "$owner" \
+    --security-opt seccomp=unconfined --security-opt systempaths=unconfined ${apparmor[@]+"${apparmor[@]}"} \
+    --mount "type=bind,src=$work/controller,dst=/controller,readonly" \
+    --mount "type=bind,src=$seed,dst=/fixture-seeds,readonly" \
+    --mount "type=bind,src=$work/releases,dst=/release-archives,readonly" \
+    --mount "type=volume,src=$volume,dst=/fixture" --env "MANTIS_RF3_REPLICA=$owner" \
+    --env "MANTIS_RF3_CONTROL_SHA=$(jq -er '.builds.control.linux_amd64_archive_sha256' "$builds")" \
+    --env "MANTIS_RF3_CANDIDATE_SHA=$(jq -er '.builds.candidate.linux_amd64_archive_sha256' "$builds")" \
+    --env "MANTIS_RF3_CONTROL_COMMIT=$(jq -er '.builds.control.source_commit' "$builds")" \
+    --env "MANTIS_RF3_CANDIDATE_COMMIT=$(jq -er '.builds.candidate.source_commit' "$builds")" \
+    "$runtime_image" bash /controller/enter-runtime.sh)
+containers+=("$container")
+jq -n --argjson logical_cpus "$(nproc)" --arg image "$image" \
+    '{logical_cpus:$logical_cpus,mongodb_image:$image,named_database_volumes:3,memory_limit_per_member_gib:1,memory_limit_kind:"wired_tiger_cache"}' > "$evidence/environment.json"
+status=$(timeout 48m docker wait "$container")
+phase=collect
+if [[ "$status" != 0 ]]; then
+    docker logs --tail 200 "$container" > "$work/runtime.log" 2>&1 || true
+    python3 -B - "$work/runtime.log" "$evidence/fixture-failure.json" <<'PY'
+import json, re, sys
+from pathlib import Path
+
+text = Path(sys.argv[1]).read_text(errors='replace')
+checks = {'sandbox_failed': r'bwrap:.*(?:permission|not permitted|namespace)',
+          'native_runner_ready': r'native_runner_fixture_ready=1', 'launch_failure': r'no such file|permission denied'}
+Path(sys.argv[2]).write_text(json.dumps({key: bool(re.search(value, text, re.IGNORECASE)) for key, value in checks.items()}) + '\n')
+PY
+    exit 1
+fi
+for item in verified-builds.txt abba/terminal.json fixture/cleanup.json; do
+    docker cp "$container:/fixture/$item" "$work/$(basename "$item")"
+done
+for round in 1 2 3 4; do
+    for label in "round-$round" "round-$round-warm"; do
+        for kind in capacity settlement; do
+            docker cp "$container:/fixture/abba/raw/$label.$kind.json" "$work/capacity/$label.$kind.json"
+        done
+    done
+done
+python3 -B "$root/collect.py" "$builds" "$work" "$evidence"
+phase=complete

@@ -1,0 +1,11 @@
+const fs = require('fs');
+const accounts = JSON.parse(fs.readFileSync('/fixture-seeds/users.json', 'utf8'));
+const admin = db.getSiblingDB('admin');
+if (!admin.hello().isWritablePrimary) quit(13);
+admin.createUser({user: 'fixture-admin', pwd: accounts.admin, roles: ['root']});
+if (!admin.auth('fixture-admin', accounts.admin)) quit(14);
+admin.createUser({user: 'mantis-migration', pwd: accounts.migration, roles: [{role:'dbOwner',db:'mantis_execution'}]});
+admin.createUser({user: 'mantis-execution', pwd: accounts.app, roles: [{role:'readWrite',db:'mantis_execution'}]});
+const config = rs.conf();
+if (config.members.length !== 3 || config.writeConcernMajorityJournalDefault !== true) quit(15);
+print(JSON.stringify({accounts_created:true, replica_size:config.members.length, majority_journal:true}));

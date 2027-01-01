@@ -1,0 +1,42 @@
+name: Mantis MongoDB single-host Linux control
+
+on:
+  push:
+    branches: [codex/mantis-mongo-linux-single-host-control]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  same-artifact-linux-control:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: mantis-linux-amd64-scylla-runner-opening-hint-control-binaries
+          github-token: ${{ github.token }}
+          run-id: 53114115710
+          path: ${{ runner.temp }}/mantis-control-builds/control
+      - uses: actions/download-artifact@v8
+        with:
+          name: mantis-linux-amd64-scylla-runner-opening-hint-candidate-binaries
+          github-token: ${{ github.token }}
+          run-id: 53114115710
+          path: ${{ runner.temp }}/mantis-control-builds/candidate
+      - name: Reuse the exact Windows control and candidate binaries on Linux
+        run: >-
+          bash e2e/mantis/mongodb-single-host-control/run.sh
+          "$RUNNER_TEMP/mantis-control-builds" "$RUNNER_TEMP/mantis-mongo-linux-control"
+      - name: Preserve the Linux comparison and scoped cleanup receipt
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-mongo-linux-single-host-control
+          path: ${{ runner.temp }}/mantis-mongo-linux-control/*.json
+          if-no-files-found: error
+          retention-days: 14

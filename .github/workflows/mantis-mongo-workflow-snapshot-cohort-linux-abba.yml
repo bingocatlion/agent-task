@@ -1,0 +1,140 @@
+name: Mantis MongoDB workflow snapshot cohort diagnostic Linux ABBA
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  diagnostic-linux-rf3:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 0b4d632e281da47ce9da0738f5eb4ac0ca062d60
+          path: harness
+          persist-credentials: false
+      - name: Verify the frozen diagnostic control artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18414289568" |
+            jq -e '
+              .id == 18414289568 and .workflow_run.id == 53173430233 and .expired == false
+              and .digest == "sha256:ef2023c4540909120cecc86f909e341fd4fbad60d5c297f38325018ea2f8bf88"
+            ' >/dev/null
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: 18414289568
+          github-token: ${{ github.token }}
+          run-id: 53173430233
+          merge-multiple: true
+          path: ${{ runner.temp }}/mantis-cohort-linux-abba-builds/control
+      - uses: actions/download-artifact@v8
+        with:
+          name: mantis-linux-amd64-mongo-workflow-snapshot-cohort-candidate-binaries
+          path: ${{ runner.temp }}/mantis-cohort-linux-abba-builds/candidate
+      - name: Bind the exact builds and collect the dispatch stage timings
+        run: |
+          set -euo pipefail
+          fixture=harness/e2e/mantis/mongodb-single-host-control
+          builds="$RUNNER_TEMP/mantis-cohort-linux-abba-builds"
+          attest="$RUNNER_TEMP/mantis-cohort-linux-abba-attestation"
+          mkdir "$attest"
+          test "$(git -C candidate rev-parse HEAD)" = "$GITHUB_SHA"
+          tree=$(git -C candidate rev-parse 'HEAD^{tree}')
+          control_archive="$builds/control/mantis-linux-amd64-capacity.tar.zst"
+          candidate_archive="$builds/candidate/mantis-linux-amd64-capacity.tar.zst"
+          (cd "$builds/candidate" && sha256sum -c --status ARCHIVE.SHA256)
+          zstd -dc "$candidate_archive" | tar --no-same-owner -xC "$attest" -f - \
+            provenance.txt SHA256SUMS agentflow.buildinfo agentflow-runner.buildinfo
+          grep -Fxq "source_commit=$GITHUB_SHA" "$attest/provenance.txt"
+          grep -Fxq "source_tree=$tree" "$attest/provenance.txt"
+          for binary in agentflow agentflow-runner; do
+            grep -Fq "vcs.revision=$GITHUB_SHA" "$attest/$binary.buildinfo"
+            grep -Fq 'vcs.modified=false' "$attest/$binary.buildinfo"
+            if grep -F -e '-cover=' -e '-covermode=' "$attest/$binary.buildinfo"; then exit 1; fi
+          done
+          control_sha=$(sha256sum "$control_archive" | cut -d' ' -f1)
+          candidate_sha=$(sha256sum "$candidate_archive" | cut -d' ' -f1)
+          python3 - "$fixture" "$attest/SHA256SUMS" "$GITHUB_SHA" "$tree" "$control_sha" "$candidate_sha" <<'PY'
+          import json
+          import re
+          from pathlib import Path
+          import sys
+
+          fixture = Path(sys.argv[1])
+          checksums = Path(sys.argv[2])
+          commit, tree, control_sha, candidate_sha = sys.argv[3:]
+          build_pair = fixture / 'build-pair.json'
+          control = json.loads(build_pair.read_text())['builds']['candidate']
+          assert control['artifact'] == 18414289568
+          assert control['source_commit'] == '95e5272baa08b65ae62fe6c69aff3699746c9071'
+          assert control_sha == control['linux_amd64_archive_sha256'] and candidate_sha != control_sha
+          assert commit != control['source_commit'] and tree != control['source_tree']
+          binary_hashes = dict()
+          for line in checksums.read_text().splitlines():
+              digest, name = line.split()
+              assert name not in binary_hashes
+              binary_hashes[name] = digest
+          candidate = {
+              'source_commit': commit,
+              'source_tree': tree,
+              'linux_amd64_archive_sha256': candidate_sha,
+              'execution_sha256': binary_hashes['agentflow'],
+              'runner_sha256': binary_hashes['agentflow-runner'],
+          }
+          assert all(re.fullmatch('[a-f0-9]{40}', value) for value in (commit, tree))
+          assert all(re.fullmatch('[a-f0-9]{64}', candidate[key]) for key in (
+              'linux_amd64_archive_sha256', 'execution_sha256', 'runner_sha256'))
+          build_pair.write_text(json.dumps({'builds': {'control': control, 'candidate': candidate}}, indent=2) + '\n')
+
+          collector = fixture / 'collect.py'
+          source = collector.read_text()
+          stage = '    "execution_authentication", "execution_dispatch_prepare", "execution_dispatch_engine_prepare",\n'
+          assert source.count(stage) == 1
+          collector.write_text(source.replace(stage, stage + '    "execution_dispatch_workflow", "execution_dispatch_project",\n'))
+
+          launcher = fixture / 'run.sh'
+          source = launcher.read_text()
+          prefix = 'mantis-rf3-014a35ca-'
+          assert source.count(prefix) == 1
+          launcher.write_text(source.replace(prefix, f'mantis-rf3-{commit[:8]}-'))
+          PY
+      - name: Run unprofiled authenticated Linux RF3 ABBA and check the evidence
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/mantis-cohort-linux-abba"
+          bash harness/e2e/mantis/mongodb-single-host-control/run.sh \
+            "$RUNNER_TEMP/mantis-cohort-linux-abba-builds" "$evidence"
+          jq -e --arg commit "$GITHUB_SHA" '
+            .formal_release_evidence == false
+            and .builds.control.artifact == 18414289568 and .builds.candidate.source_commit == $commit
+            and .settled == 400 and .settled_warmup == 24 and .runner_credential_revoked == true
+            and ([.rounds[].variant] == ["A","B","B","A"])
+            and all(.rounds[]; .original_runs_settled == 100 and (.create_phase_p95_ms
+              | [.execution_dispatch_workflow,.execution_dispatch_project,.execution_dispatch_prepare]
+              | all(.[]; .samples == 100 and (.p95_ms | type == "number" and . >= 0))))
+          ' "$evidence/capacity.json" >/dev/null
+          jq -e '
+            .phase == "complete" and .fixture_exit == 0 and .cleanup_exit == 0 and .formal_release_evidence == false
+          ' "$evidence/status.json" >/dev/null
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongo-workflow-snapshot-cohort-linux-abba-diagnostic
+          path: |
+            ${{ runner.temp }}/mantis-cohort-linux-abba/environment.json
+            ${{ runner.temp }}/mantis-cohort-linux-abba/bootstrap.json
+            ${{ runner.temp }}/mantis-cohort-linux-abba/capacity.json
+            ${{ runner.temp }}/mantis-cohort-linux-abba/status.json
+          if-no-files-found: error
+          retention-days: 14

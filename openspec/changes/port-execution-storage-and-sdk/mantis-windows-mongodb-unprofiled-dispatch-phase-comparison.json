@@ -1,0 +1,298 @@
+{
+  "scope": "windows_mongodb_unprofiled_dispatch_phase_comparison",
+  "formal_release_evidence": false,
+  "sampling_scope": {
+    "mongodb_version": "8.0.32",
+    "samples_per_round": 100,
+    "topology": "windows-docker-rf3-tls-majority",
+    "request_concurrency": 20
+  },
+  "cross_run_measurement": true,
+  "includes_profiled_rounds": false,
+  "recomputed_timings_are_measured_capacity": false,
+  "rounds": [
+    {
+      "evidence_family": "passing_historical_windows",
+      "round": 2,
+      "source_receipt": "mantis-e4b43fff-windows-mongodb-rf3-preverification.json",
+      "source_receipt_sha256": "ff0869ac6664e90f5edff0a0de7d88e2de9ecd537f3a60b556a2e5260c99ece1",
+      "raw_capacity_sha256": "2876c7732d30c1bb4e0c08378715388be6febaa2ea4e6d3ae175ae23ea8e1c29",
+      "source_commit": "e4b43fff544cce8e84abdfb2da0053687f143d86",
+      "dispatch_create_p95_ms": 98.632,
+      "replay_p95_ms": 23.981,
+      "dispatch_create_at_or_above_100_ms": 1,
+      "removing_recorded_retry_p95_ms": 98.632,
+      "removing_recorded_wait_and_retry_p95_ms": 90.143,
+      "create_stage_times": {
+        "authentication": {
+          "samples": 100,
+          "p95_ms": 4.305
+        },
+        "dispatch_engine_prepare": {
+          "samples": 100,
+          "p95_ms": 3.963
+        },
+        "dispatch_prepare": {
+          "samples": 100,
+          "p95_ms": 18.181
+        },
+        "dispatch_project": {
+          "samples": 100,
+          "p95_ms": 2.88
+        },
+        "dispatch_workflow": {
+          "samples": 100,
+          "p95_ms": 4.023
+        },
+        "dispatch_engine_finalize": {
+          "samples": 100,
+          "p95_ms": 10.528
+        },
+        "dispatch_mongo_admission_wait": {
+          "samples": 100,
+          "p95_ms": 9.956
+        },
+        "dispatch_mongo_transaction": {
+          "samples": 100,
+          "p95_ms": 62.956
+        },
+        "dispatch_mongo_transaction_body": {
+          "samples": 100,
+          "p95_ms": 51.84
+        },
+        "dispatch_mongo_transaction_commit": {
+          "samples": 100,
+          "p95_ms": 11.084
+        }
+      }
+    },
+    {
+      "evidence_family": "passing_historical_windows",
+      "round": 3,
+      "source_receipt": "mantis-e4b43fff-windows-mongodb-rf3-preverification.json",
+      "source_receipt_sha256": "ff0869ac6664e90f5edff0a0de7d88e2de9ecd537f3a60b556a2e5260c99ece1",
+      "raw_capacity_sha256": "fc3fc0f70e443a5eb75c9a888846a64e1a58081c978f1297880a518a427216cd",
+      "source_commit": "e4b43fff544cce8e84abdfb2da0053687f143d86",
+      "dispatch_create_p95_ms": 81.774,
+      "replay_p95_ms": 31.096,
+      "dispatch_create_at_or_above_100_ms": 0,
+      "removing_recorded_retry_p95_ms": 81.774,
+      "removing_recorded_wait_and_retry_p95_ms": 74.427,
+      "create_stage_times": {
+        "authentication": {
+          "samples": 100,
+          "p95_ms": 4.324
+        },
+        "dispatch_engine_prepare": {
+          "samples": 100,
+          "p95_ms": 4.279
+        },
+        "dispatch_prepare": {
+          "samples": 100,
+          "p95_ms": 19.088
+        },
+        "dispatch_project": {
+          "samples": 100,
+          "p95_ms": 1.778
+        },
+        "dispatch_workflow": {
+          "samples": 100,
+          "p95_ms": 3.999
+        },
+        "dispatch_engine_finalize": {
+          "samples": 100,
+          "p95_ms": 9.302
+        },
+        "dispatch_mongo_admission_wait": {
+          "samples": 100,
+          "p95_ms": 9.56
+        },
+        "dispatch_mongo_transaction": {
+          "samples": 100,
+          "p95_ms": 47.998
+        },
+        "dispatch_mongo_transaction_body": {
+          "samples": 100,
+          "p95_ms": 39.925
+        },
+        "dispatch_mongo_transaction_commit": {
+          "samples": 100,
+          "p95_ms": 9.599
+        }
+      }
+    },
+    {
+      "evidence_family": "current_unprofiled_windows",
+      "round": 2,
+      "source_receipt": "mantis-95e5272b-windows-mongodb-rf3-preverification.json",
+      "source_receipt_sha256": "14824b955100a985133d54984071f9ad75331c0e495746d976fdf220df742251",
+      "raw_capacity_sha256": "ab92fad1fc1db563251bd9a21f02d05ed18fecc0988b48d6fd7c071aa024d091",
+      "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+      "dispatch_create_p95_ms": 98.745,
+      "replay_p95_ms": 24.94,
+      "dispatch_create_at_or_above_100_ms": 2,
+      "removing_recorded_retry_p95_ms": 98.745,
+      "removing_recorded_wait_and_retry_p95_ms": 90.011,
+      "create_stage_times": {
+        "authentication": {
+          "samples": 100,
+          "p95_ms": 6.442
+        },
+        "dispatch_engine_prepare": {
+          "samples": 100,
+          "p95_ms": 4.258
+        },
+        "dispatch_prepare": {
+          "samples": 100,
+          "p95_ms": 19.355
+        },
+        "dispatch_project": {
+          "samples": 100,
+          "p95_ms": 3.588
+        },
+        "dispatch_workflow": {
+          "samples": 100,
+          "p95_ms": 3.329
+        },
+        "dispatch_engine_finalize": {
+          "samples": 100,
+          "p95_ms": 8.712
+        },
+        "dispatch_mongo_admission_wait": {
+          "samples": 100,
+          "p95_ms": 10.002
+        },
+        "dispatch_mongo_transaction": {
+          "samples": 100,
+          "p95_ms": 62.555
+        },
+        "dispatch_mongo_transaction_body": {
+          "samples": 100,
+          "p95_ms": 51.71
+        },
+        "dispatch_mongo_transaction_commit": {
+          "samples": 100,
+          "p95_ms": 10.813
+        }
+      }
+    },
+    {
+      "evidence_family": "current_unprofiled_windows",
+      "round": 3,
+      "source_receipt": "mantis-95e5272b-windows-mongodb-rf3-preverification.json",
+      "source_receipt_sha256": "14824b955100a985133d54984071f9ad75331c0e495746d976fdf220df742251",
+      "raw_capacity_sha256": "1b0881e29e0d977bccadcdfe4775d714e9f6b2bc6f10870fe87fe9a12fe699e9",
+      "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+      "dispatch_create_p95_ms": 106.298,
+      "replay_p95_ms": 33.08,
+      "dispatch_create_at_or_above_100_ms": 20,
+      "removing_recorded_retry_p95_ms": 94.79,
+      "removing_recorded_wait_and_retry_p95_ms": 86.889,
+      "create_stage_times": {
+        "authentication": {
+          "samples": 100,
+          "p95_ms": 5.226
+        },
+        "dispatch_engine_prepare": {
+          "samples": 100,
+          "p95_ms": 3.678
+        },
+        "dispatch_prepare": {
+          "samples": 100,
+          "p95_ms": 19.076
+        },
+        "dispatch_project": {
+          "samples": 100,
+          "p95_ms": 2.132
+        },
+        "dispatch_workflow": {
+          "samples": 100,
+          "p95_ms": 3.634
+        },
+        "dispatch_engine_finalize": {
+          "samples": 100,
+          "p95_ms": 8.468
+        },
+        "dispatch_mongo_admission_wait": {
+          "samples": 100,
+          "p95_ms": 10.302
+        },
+        "dispatch_mongo_transaction": {
+          "samples": 100,
+          "p95_ms": 70.618
+        },
+        "dispatch_mongo_transaction_body": {
+          "samples": 100,
+          "p95_ms": 53.542
+        },
+        "dispatch_mongo_transaction_commit": {
+          "samples": 100,
+          "p95_ms": 13.534
+        },
+        "dispatch_mongo_retry": {
+          "samples": 20,
+          "p95_ms": 13.696
+        }
+      }
+    },
+    {
+      "evidence_family": "current_preprofile_windows",
+      "round": 2,
+      "source_receipt": "mantis-95e5272b-windows-mongodb-profiler-post-arm-abort.json",
+      "source_receipt_sha256": "2615b68a587fc2494a0878b0f343cadf9649ad5817deda3137ae91cc7aab3f63",
+      "raw_capacity_sha256": "886a4ef85ee5ab749c269e53c547601bea8501715abcf0cb28ae8f3283771b5a",
+      "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+      "dispatch_create_p95_ms": 110.512,
+      "replay_p95_ms": 29.747,
+      "dispatch_create_at_or_above_100_ms": 57,
+      "removing_recorded_retry_p95_ms": 110.512,
+      "removing_recorded_wait_and_retry_p95_ms": 107.622,
+      "create_stage_times": {
+        "authentication": {
+          "samples": 100,
+          "p95_ms": 8.584
+        },
+        "dispatch_engine_prepare": {
+          "samples": 100,
+          "p95_ms": 4.578
+        },
+        "dispatch_prepare": {
+          "samples": 100,
+          "p95_ms": 28.43
+        },
+        "dispatch_project": {
+          "samples": 100,
+          "p95_ms": 3.833
+        },
+        "dispatch_workflow": {
+          "samples": 100,
+          "p95_ms": 9.491
+        },
+        "dispatch_engine_finalize": {
+          "samples": 100,
+          "p95_ms": 9.344
+        },
+        "dispatch_mongo_admission_wait": {
+          "samples": 100,
+          "p95_ms": 10.128
+        },
+        "dispatch_mongo_transaction": {
+          "samples": 100,
+          "p95_ms": 65.409
+        },
+        "dispatch_mongo_transaction_body": {
+          "samples": 100,
+          "p95_ms": 55.133
+        },
+        "dispatch_mongo_transaction_commit": {
+          "samples": 100,
+          "p95_ms": 10.251
+        },
+        "dispatch_mongo_retry": {
+          "samples": 1,
+          "p95_ms": 29.078
+        }
+      }
+    }
+  ]
+}

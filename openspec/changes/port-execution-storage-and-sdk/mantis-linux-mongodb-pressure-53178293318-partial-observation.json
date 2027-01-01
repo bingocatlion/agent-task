@@ -1,0 +1,4374 @@
+{
+  "scope": "linux_mongodb_host_and_cgroup_partial_diagnostic",
+  "formal_release_evidence": false,
+  "workflow_run": 53178293318,
+  "harness_commit": "0a9452a5561ec8cd7cbe36823fd80f2a76e5e6cb",
+  "artifact": 18418262788,
+  "artifact_digest": "sha256:ee714ec2799dae4bb5dd8c8f7c9e3414ff6d89dffc3f3b138e210b2fe20f115b",
+  "workflow_conclusion": "failure",
+  "fixture_exit": 1,
+  "cleanup_exit": 0,
+  "host_intervals_matched": 40,
+  "mongodb_counter_checkpoints_unavailable": 24,
+  "mongodb_counter_attempt_ms_range": [
+    976.226,
+    2107.268
+  ],
+  "original_runs_settled": 400,
+  "warmup_runs_settled": 24,
+  "runner_credential_revoked": true,
+  "rounds": [
+    {
+      "round": 1,
+      "variant": "A",
+      "capacity_sha256": "0e5f2a6f72e7a3d54c628ad8c7566b5372d95b0c668100b690d0ec98887cbfed",
+      "new_dispatch": {
+        "p95_ms": 113.083,
+        "p99_ms": 119.003
+      },
+      "same_key_replay": {
+        "p95_ms": 40.344,
+        "p99_ms": 42.797
+      },
+      "waves": [
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 84.91,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 28.183
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 12.592
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 24.077
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 4.536
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 206.212125,
+              "left_slack_ms": 23.726328,
+              "right_slack_ms": 59.485797,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 137668,
+                "io_some_us": 3003,
+                "io_full_us": 171,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 265414,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 262144,
+                    "rios": 0,
+                    "wios": 48
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 101826,
+                    "io_some_us": 783,
+                    "io_full_us": 206
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 61422,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 204800,
+                    "rios": 0,
+                    "wios": 35
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 28979,
+                    "io_some_us": 2003,
+                    "io_full_us": 1416
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 57447,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 196608,
+                    "rios": 0,
+                    "wios": 32
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 26647,
+                    "io_some_us": 894,
+                    "io_full_us": 280
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 313458,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 90171,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 40.706
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 103.629481,
+              "left_slack_ms": 12.514203,
+              "right_slack_ms": 8.115278,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 82801,
+                "io_some_us": 2393,
+                "io_full_us": 164,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 150556,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 184320,
+                    "rios": 0,
+                    "wios": 45
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 69397,
+                    "io_some_us": 807,
+                    "io_full_us": 123
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 43654,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 147456,
+                    "rios": 0,
+                    "wios": 36
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 24521,
+                    "io_some_us": 1540,
+                    "io_full_us": 70
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 42035,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 139264,
+                    "rios": 0,
+                    "wios": 34
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 18438,
+                    "io_some_us": 690,
+                    "io_full_us": 334
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 140105,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 47909,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 119.003,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 31.191
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 30.793
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 30.552
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 3.702
+              },
+              "execution_dispatch_mongo_retry": {
+                "count": 19,
+                "p95_ms": 8.185
+              },
+              "execution_dispatch_mongo_write_conflict_project": {
+                "count": 19,
+                "p95_ms": 8.185
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 313.580584,
+              "left_slack_ms": 55.884722,
+              "right_slack_ms": 86.695862,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 263051,
+                "io_some_us": 6874,
+                "io_full_us": 426,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 484744,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 499712,
+                    "rios": 0,
+                    "wios": 120
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 211165,
+                    "io_some_us": 2170,
+                    "io_full_us": 557
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 132364,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 430080,
+                    "rios": 0,
+                    "wios": 103
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 67829,
+                    "io_some_us": 3006,
+                    "io_full_us": 848
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 132336,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 446464,
+                    "rios": 0,
+                    "wios": 107
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 60355,
+                    "io_some_us": 2284,
+                    "io_full_us": 800
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 414473,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 158485,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 32.826
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 209.95046,
+              "left_slack_ms": 83.244798,
+              "right_slack_ms": 66.705662,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 166114,
+                "io_some_us": 3824,
+                "io_full_us": 309,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 308958,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 294912,
+                    "rios": 0,
+                    "wios": 72
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 132349,
+                    "io_some_us": 1385,
+                    "io_full_us": 277
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 64041,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 225280,
+                    "rios": 0,
+                    "wios": 55
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 32536,
+                    "io_some_us": 1508,
+                    "io_full_us": 808
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 65562,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 225280,
+                    "rios": 0,
+                    "wios": 55
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 29837,
+                    "io_some_us": 1105,
+                    "io_full_us": 308
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 305078,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 101777,
+                    "io_some_us": 7,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 76.895,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 23.327
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 16.152
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 18.747
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 4.134
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 210.105713,
+              "left_slack_ms": 79.304138,
+              "right_slack_ms": 30.801575,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 143668,
+                "io_some_us": 2594,
+                "io_full_us": 356,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 275425,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 221184,
+                    "rios": 0,
+                    "wios": 52
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 116836,
+                    "io_some_us": 1111,
+                    "io_full_us": 269
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 46650,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 143360,
+                    "rios": 0,
+                    "wios": 33
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 24798,
+                    "io_some_us": 713,
+                    "io_full_us": 422
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 52132,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 139264,
+                    "rios": 0,
+                    "wios": 32
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 22590,
+                    "io_some_us": 663,
+                    "io_full_us": 169
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 298164,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 85259,
+                    "io_some_us": 7,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 39.421
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 103.626165,
+              "left_slack_ms": 19.198425,
+              "right_slack_ms": 25.42774,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 74876,
+                "io_some_us": 1239,
+                "io_full_us": 16,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 137369,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 135168,
+                    "rios": 0,
+                    "wios": 33
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 61382,
+                    "io_some_us": 552,
+                    "io_full_us": 76
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 29199,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 81920,
+                    "rios": 0,
+                    "wios": 20
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 12548,
+                    "io_some_us": 411,
+                    "io_full_us": 48
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 27914,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 86016,
+                    "rios": 0,
+                    "wios": 21
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 11575,
+                    "io_some_us": 400,
+                    "io_full_us": 142
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 161158,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 49280,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 77.303,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 23.504
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 18.405
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 19.498
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 5.058
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 207.812884,
+              "left_slack_ms": 25.57226,
+              "right_slack_ms": 90.240624,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 143174,
+                "io_some_us": 2203,
+                "io_full_us": 40,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 270938,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 192512,
+                    "rios": 0,
+                    "wios": 44
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 111705,
+                    "io_some_us": 753,
+                    "io_full_us": 172
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 51302,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 118784,
+                    "rios": 0,
+                    "wios": 27
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 24536,
+                    "io_some_us": 647,
+                    "io_full_us": 200
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 54198,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 143360,
+                    "rios": 0,
+                    "wios": 33
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 29743,
+                    "io_some_us": 733,
+                    "io_full_us": 413
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 317190,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 90142,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 37.14
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 206.055455,
+              "left_slack_ms": 62.816948,
+              "right_slack_ms": 91.238507,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 144236,
+                "io_some_us": 2429,
+                "io_full_us": 41,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 294655,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 204800,
+                    "rios": 0,
+                    "wios": 50
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 120660,
+                    "io_some_us": 933,
+                    "io_full_us": 223
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 38777,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 118784,
+                    "rios": 0,
+                    "wios": 29
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 18497,
+                    "io_some_us": 556,
+                    "io_full_us": 263
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 44994,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 151552,
+                    "rios": 0,
+                    "wios": 37
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 21334,
+                    "io_some_us": 685,
+                    "io_full_us": 309
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 303299,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 90106,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 65.232,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 18.969
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 10.895
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 18.265
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 3.96
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 205.876371,
+              "left_slack_ms": 53.759376,
+              "right_slack_ms": 66.116995,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 147405,
+                "io_some_us": 2390,
+                "io_full_us": 181,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 274801,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 212992,
+                    "rios": 0,
+                    "wios": 50
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 118020,
+                    "io_some_us": 911,
+                    "io_full_us": 256
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 51923,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 151552,
+                    "rios": 0,
+                    "wios": 35
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 25061,
+                    "io_some_us": 632,
+                    "io_full_us": 289
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 54808,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 151552,
+                    "rios": 0,
+                    "wios": 35
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 23403,
+                    "io_some_us": 630,
+                    "io_full_us": 284
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 308106,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 101496,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 42.797
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 102.4056,
+              "left_slack_ms": 14.883005,
+              "right_slack_ms": 32.522595,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 80123,
+                "io_some_us": 2034,
+                "io_full_us": 135,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 151966,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 184320,
+                    "rios": 0,
+                    "wios": 45
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 62863,
+                    "io_some_us": 869,
+                    "io_full_us": 224
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 32138,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 106496,
+                    "rios": 0,
+                    "wios": 26
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 11935,
+                    "io_some_us": 526,
+                    "io_full_us": 302
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 34673,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 114688,
+                    "rios": 0,
+                    "wios": 28
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 13330,
+                    "io_some_us": 547,
+                    "io_full_us": 165
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 143924,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 55071,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "mongodb_counter_status": "unavailable"
+    },
+    {
+      "round": 2,
+      "variant": "B",
+      "capacity_sha256": "b016fc4356cbd3b11f1c6b32d4b23ad5600634a1a4b2793783c559745ec30718",
+      "new_dispatch": {
+        "p95_ms": 85.845,
+        "p99_ms": 87.342
+      },
+      "same_key_replay": {
+        "p95_ms": 43.831,
+        "p99_ms": 49.677
+      },
+      "waves": [
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 87.342,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 41.112
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 16.064
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 13.581
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 2.069
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 209.330531,
+              "left_slack_ms": 72.680352,
+              "right_slack_ms": 15.650179,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 141872,
+                "io_some_us": 301,
+                "io_full_us": 94,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 219666,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 24576,
+                    "rios": 0,
+                    "wios": 3
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 98292,
+                    "io_some_us": 92,
+                    "io_full_us": 92
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 18153,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 20480,
+                    "rios": 0,
+                    "wios": 3
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 12438,
+                    "io_some_us": 124,
+                    "io_full_us": 77
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 12017,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 24576,
+                    "rios": 0,
+                    "wios": 4
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 11835,
+                    "io_some_us": 102,
+                    "io_full_us": 38
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 303797,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 92989,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 40.119
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 107.725444,
+              "left_slack_ms": 41.349821,
+              "right_slack_ms": 1.375623,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 71981,
+                "io_some_us": 1397,
+                "io_full_us": 108,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 109872,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 143360,
+                    "rios": 0,
+                    "wios": 35
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 60792,
+                    "io_some_us": 542,
+                    "io_full_us": 18
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 20391,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 73728,
+                    "rios": 0,
+                    "wios": 18
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 11198,
+                    "io_some_us": 390,
+                    "io_full_us": 165
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 20584,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 73728,
+                    "rios": 0,
+                    "wios": 18
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 9229,
+                    "io_some_us": 305,
+                    "io_full_us": 113
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 144292,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 44543,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 68.229,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 22.589
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 9.88
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 15.45
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 2.961
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 214.296706,
+              "left_slack_ms": 49.624377,
+              "right_slack_ms": 63.672329,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 137742,
+                "io_some_us": 1565,
+                "io_full_us": 3,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 226817,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 155648,
+                    "rios": 0,
+                    "wios": 36
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 110987,
+                    "io_some_us": 710,
+                    "io_full_us": 17
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 41345,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 102400,
+                    "rios": 0,
+                    "wios": 22
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 24826,
+                    "io_some_us": 382,
+                    "io_full_us": 152
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 44220,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 110592,
+                    "rios": 0,
+                    "wios": 24
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 23790,
+                    "io_some_us": 491,
+                    "io_full_us": 131
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 256585,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 85776,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 34.555
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 102.063636,
+              "left_slack_ms": 3.327671,
+              "right_slack_ms": 42.735965,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 77058,
+                "io_some_us": 1226,
+                "io_full_us": 14,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 124604,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 106496,
+                    "rios": 0,
+                    "wios": 26
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 65963,
+                    "io_some_us": 496,
+                    "io_full_us": 133
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 17926,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 53248,
+                    "rios": 0,
+                    "wios": 13
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 7095,
+                    "io_some_us": 317,
+                    "io_full_us": 86
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 19576,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 65536,
+                    "rios": 0,
+                    "wios": 16
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 12647,
+                    "io_some_us": 391,
+                    "io_full_us": 128
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 128345,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 58297,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 82.325,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 25.977
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 18.508
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 20.11
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 5.638
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 205.090057,
+              "left_slack_ms": 10.264035,
+              "right_slack_ms": 93.826022,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 141196,
+                "io_some_us": 1804,
+                "io_full_us": 113,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 235442,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 167936,
+                    "rios": 0,
+                    "wios": 40
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 113339,
+                    "io_some_us": 708,
+                    "io_full_us": 139
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 33508,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 90112,
+                    "rios": 0,
+                    "wios": 20
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 17405,
+                    "io_some_us": 510,
+                    "io_full_us": 88
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 34417,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 90112,
+                    "rios": 0,
+                    "wios": 20
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 18503,
+                    "io_some_us": 482,
+                    "io_full_us": 215
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 270997,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 97589,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 49.677
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 207.042422,
+              "left_slack_ms": 64.309543,
+              "right_slack_ms": 76.732879,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 142750,
+                "io_some_us": 2375,
+                "io_full_us": 28,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 220536,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 229376,
+                    "rios": 0,
+                    "wios": 56
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 124971,
+                    "io_some_us": 1003,
+                    "io_full_us": 132
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 35001,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 114688,
+                    "rios": 0,
+                    "wios": 28
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 21262,
+                    "io_some_us": 910,
+                    "io_full_us": 110
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 35914,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 118784,
+                    "rios": 0,
+                    "wios": 29
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 23072,
+                    "io_some_us": 694,
+                    "io_full_us": 266
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 277970,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 111560,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 84.157,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 30.926
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 16.75
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 19.073
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 5.012
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 206.316131,
+              "left_slack_ms": 86.173978,
+              "right_slack_ms": 23.142153,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 126185,
+                "io_some_us": 1773,
+                "io_full_us": 66,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 211647,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 122880,
+                    "rios": 0,
+                    "wios": 29
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 105589,
+                    "io_some_us": 625,
+                    "io_full_us": 185
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 33969,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 81920,
+                    "rios": 0,
+                    "wios": 19
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 20489,
+                    "io_some_us": 733,
+                    "io_full_us": 69
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 35564,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 90112,
+                    "rios": 0,
+                    "wios": 21
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 23734,
+                    "io_some_us": 636,
+                    "io_full_us": 235
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 239253,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 90644,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 43.633
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 106.793037,
+              "left_slack_ms": 29.857847,
+              "right_slack_ms": 14.93519,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 73413,
+                "io_some_us": 1272,
+                "io_full_us": 21,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 121470,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 106496,
+                    "rios": 0,
+                    "wios": 26
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 62958,
+                    "io_some_us": 698,
+                    "io_full_us": 103
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 18648,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 69632,
+                    "rios": 0,
+                    "wios": 17
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 12643,
+                    "io_some_us": 595,
+                    "io_full_us": 182
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 18542,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 61440,
+                    "rios": 0,
+                    "wios": 15
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 13782,
+                    "io_some_us": 457,
+                    "io_full_us": 114
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 130051,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 49504,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 78.871,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 25.242
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 13.629
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 18.407
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 6.676
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 209.284406,
+              "left_slack_ms": 37.06481,
+              "right_slack_ms": 70.219596,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 119649,
+                "io_some_us": 1634,
+                "io_full_us": 116,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 213963,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 172032,
+                    "rios": 0,
+                    "wios": 39
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 107553,
+                    "io_some_us": 949,
+                    "io_full_us": 162
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 32127,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 94208,
+                    "rios": 0,
+                    "wios": 21
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 15879,
+                    "io_some_us": 392,
+                    "io_full_us": 118
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 29443,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 77824,
+                    "rios": 0,
+                    "wios": 17
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 19097,
+                    "io_some_us": 488,
+                    "io_full_us": 51
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 247963,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 84586,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 43.825
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 208.477814,
+              "left_slack_ms": 93.239867,
+              "right_slack_ms": 56.237947,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 124892,
+                "io_some_us": 1614,
+                "io_full_us": 8,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 193780,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 184320,
+                    "rios": 0,
+                    "wios": 45
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 104068,
+                    "io_some_us": 872,
+                    "io_full_us": 83
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 31920,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 81920,
+                    "rios": 0,
+                    "wios": 20
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 18657,
+                    "io_some_us": 493,
+                    "io_full_us": 219
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 29873,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 77824,
+                    "rios": 0,
+                    "wios": 19
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 17547,
+                    "io_some_us": 356,
+                    "io_full_us": 96
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 279802,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 84729,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "mongodb_counter_status": "unavailable"
+    },
+    {
+      "round": 3,
+      "variant": "B",
+      "capacity_sha256": "23407cc8cdc429544dc17772e6b0431b5b3b672049b659177e597644e5155308",
+      "new_dispatch": {
+        "p95_ms": 79.758,
+        "p99_ms": 81.027
+      },
+      "same_key_replay": {
+        "p95_ms": 41.681,
+        "p99_ms": 44.721
+      },
+      "waves": [
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 78.398,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 26.099
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 13.589
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 22.361
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 3.657
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 205.035947,
+              "left_slack_ms": 32.585802,
+              "right_slack_ms": 73.450145,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 129524,
+                "io_some_us": 1153,
+                "io_full_us": 205,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 259872,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 102400,
+                    "rios": 0,
+                    "wios": 23
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 102364,
+                    "io_some_us": 504,
+                    "io_full_us": 61
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 23909,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 57344,
+                    "rios": 0,
+                    "wios": 12
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 14358,
+                    "io_some_us": 288,
+                    "io_full_us": 124
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 30844,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 57344,
+                    "rios": 0,
+                    "wios": 12
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 17741,
+                    "io_some_us": 393,
+                    "io_full_us": 50
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 338221,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 84093,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 36.888
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 207.037689,
+              "left_slack_ms": 89.703617,
+              "right_slack_ms": 58.334072,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 137136,
+                "io_some_us": 2080,
+                "io_full_us": 111,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 252480,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 229376,
+                    "rios": 0,
+                    "wios": 56
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 111735,
+                    "io_some_us": 1012,
+                    "io_full_us": 81
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 36735,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 106496,
+                    "rios": 0,
+                    "wios": 26
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 23739,
+                    "io_some_us": 537,
+                    "io_full_us": 185
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 40171,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 102400,
+                    "rios": 0,
+                    "wios": 25
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 23516,
+                    "io_some_us": 653,
+                    "io_full_us": 140
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 344476,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 86487,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 73.92,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 22.652
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 12.105
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 15.464
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 3.22
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 209.126165,
+              "left_slack_ms": 87.549855,
+              "right_slack_ms": 26.57631,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 138016,
+                "io_some_us": 2023,
+                "io_full_us": 174,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 256206,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 196608,
+                    "rios": 0,
+                    "wios": 45
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 107223,
+                    "io_some_us": 813,
+                    "io_full_us": 150
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 40773,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 110592,
+                    "rios": 0,
+                    "wios": 25
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 23599,
+                    "io_some_us": 622,
+                    "io_full_us": 254
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 38204,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 106496,
+                    "rios": 0,
+                    "wios": 24
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 20269,
+                    "io_some_us": 487,
+                    "io_full_us": 232
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 340116,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 85501,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 42.024
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 103.521791,
+              "left_slack_ms": 27.42369,
+              "right_slack_ms": 21.098101,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 78785,
+                "io_some_us": 1439,
+                "io_full_us": 8,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 141175,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 159744,
+                    "rios": 0,
+                    "wios": 39
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 66669,
+                    "io_some_us": 565,
+                    "io_full_us": 118
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 33568,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 110592,
+                    "rios": 0,
+                    "wios": 27
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 15858,
+                    "io_some_us": 453,
+                    "io_full_us": 165
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 33831,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 114688,
+                    "rios": 0,
+                    "wios": 28
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 18522,
+                    "io_some_us": 782,
+                    "io_full_us": 271
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 148869,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 52343,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 81.027,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 31.131
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 8.567
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 16.409
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 3.84
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 210.501819,
+              "left_slack_ms": 29.901899,
+              "right_slack_ms": 81.59992,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 136702,
+                "io_some_us": 1946,
+                "io_full_us": 318,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 257558,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 159744,
+                    "rios": 0,
+                    "wios": 37
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 106399,
+                    "io_some_us": 821,
+                    "io_full_us": 310
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 43708,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 110592,
+                    "rios": 0,
+                    "wios": 25
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 17867,
+                    "io_some_us": 547,
+                    "io_full_us": 333
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 42802,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 102400,
+                    "rios": 0,
+                    "wios": 23
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 17959,
+                    "io_some_us": 675,
+                    "io_full_us": 317
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 320194,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 87222,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 44.721
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 208.536072,
+              "left_slack_ms": 75.369668,
+              "right_slack_ms": 75.166404,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 142336,
+                "io_some_us": 2259,
+                "io_full_us": 71,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 261237,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 204800,
+                    "rios": 0,
+                    "wios": 50
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 115881,
+                    "io_some_us": 942,
+                    "io_full_us": 230
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 39308,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 139264,
+                    "rios": 0,
+                    "wios": 34
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 19913,
+                    "io_some_us": 902,
+                    "io_full_us": 280
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 39459,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 135168,
+                    "rios": 0,
+                    "wios": 33
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 18564,
+                    "io_some_us": 890,
+                    "io_full_us": 399
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 358379,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 95584,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 66.167,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 22.124
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 9.766
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 15.514
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 3.952
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 206.217144,
+              "left_slack_ms": 75.40008,
+              "right_slack_ms": 40.817064,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 132217,
+                "io_some_us": 2081,
+                "io_full_us": 107,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 258907,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 217088,
+                    "rios": 0,
+                    "wios": 50
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 107425,
+                    "io_some_us": 955,
+                    "io_full_us": 153
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 45974,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 143360,
+                    "rios": 0,
+                    "wios": 32
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 21611,
+                    "io_some_us": 758,
+                    "io_full_us": 227
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 45774,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 143360,
+                    "rios": 0,
+                    "wios": 32
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 22406,
+                    "io_some_us": 631,
+                    "io_full_us": 238
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 298464,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 84462,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 35.773
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 102.875932,
+              "left_slack_ms": 5.182936,
+              "right_slack_ms": 49.692996,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 67374,
+                "io_some_us": 1379,
+                "io_full_us": 19,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 130631,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 131072,
+                    "rios": 0,
+                    "wios": 32
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 57506,
+                    "io_some_us": 652,
+                    "io_full_us": 61
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 20320,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 65536,
+                    "rios": 0,
+                    "wios": 16
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 12939,
+                    "io_some_us": 606,
+                    "io_full_us": 106
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 21160,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 73728,
+                    "rios": 0,
+                    "wios": 18
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 11467,
+                    "io_some_us": 292,
+                    "io_full_us": 89
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 154984,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 45032,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 68.417,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 21.165
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 14.399
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 17.158
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 4.857
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 207.807399,
+              "left_slack_ms": 96.182936,
+              "right_slack_ms": 30.624463,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 138318,
+                "io_some_us": 2388,
+                "io_full_us": 121,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 287878,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 192512,
+                    "rios": 0,
+                    "wios": 45
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 112181,
+                    "io_some_us": 903,
+                    "io_full_us": 167
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 41473,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 110592,
+                    "rios": 0,
+                    "wios": 25
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 19700,
+                    "io_some_us": 1058,
+                    "io_full_us": 184
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 42530,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 118784,
+                    "rios": 0,
+                    "wios": 27
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 21283,
+                    "io_some_us": 534,
+                    "io_full_us": 207
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 302404,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 80569,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 32.927
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 102.61254,
+              "left_slack_ms": 27.375537,
+              "right_slack_ms": 25.237003,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 70415,
+                "io_some_us": 1646,
+                "io_full_us": 87,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 131649,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 163840,
+                    "rios": 0,
+                    "wios": 40
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 56110,
+                    "io_some_us": 647,
+                    "io_full_us": 91
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 22100,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 94208,
+                    "rios": 0,
+                    "wios": 23
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 14160,
+                    "io_some_us": 703,
+                    "io_full_us": 54
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 23430,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 90112,
+                    "rios": 0,
+                    "wios": 22
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 10764,
+                    "io_some_us": 496,
+                    "io_full_us": 240
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 164700,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 47986,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "mongodb_counter_status": "unavailable"
+    },
+    {
+      "round": 4,
+      "variant": "A",
+      "capacity_sha256": "e46eb3f790ef81885eb85d1bc714200ff95761c03c1a7dee1cc96cce41708b5e",
+      "new_dispatch": {
+        "p95_ms": 71.844,
+        "p99_ms": 73.446
+      },
+      "same_key_replay": {
+        "p95_ms": 36.878,
+        "p99_ms": 42.31
+      },
+      "waves": [
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 73.446,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 28.24
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 11.072
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 15.94
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 3.55
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 102.595185,
+              "left_slack_ms": 1.782858,
+              "right_slack_ms": 2.812327,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 57907,
+                "io_some_us": 444,
+                "io_full_us": 255,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 113674,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 24576,
+                    "rios": 0,
+                    "wios": 4
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 42186,
+                    "io_some_us": 112,
+                    "io_full_us": 112
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 14471,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 24576,
+                    "rios": 0,
+                    "wios": 4
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 5918,
+                    "io_some_us": 58,
+                    "io_full_us": 32
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 13569,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 24576,
+                    "rios": 0,
+                    "wios": 4
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 6584,
+                    "io_some_us": 74,
+                    "io_full_us": 71
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 161592,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 36311,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 34.094
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 206.042018,
+              "left_slack_ms": 48.187673,
+              "right_slack_ms": 99.854345,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 142418,
+                "io_some_us": 2486,
+                "io_full_us": 101,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 293865,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 225280,
+                    "rios": 0,
+                    "wios": 55
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 121100,
+                    "io_some_us": 1037,
+                    "io_full_us": 153
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 53348,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 135168,
+                    "rios": 0,
+                    "wios": 33
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 30132,
+                    "io_some_us": 732,
+                    "io_full_us": 399
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 45134,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 118784,
+                    "rios": 0,
+                    "wios": 29
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 23959,
+                    "io_some_us": 630,
+                    "io_full_us": 261
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 285744,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 82108,
+                    "io_some_us": 30,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 67.026,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 21.712
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 13.615
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 14.89
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 5.279
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 205.073141,
+              "left_slack_ms": 55.627317,
+              "right_slack_ms": 56.445824,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 128570,
+                "io_some_us": 2047,
+                "io_full_us": 75,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 254365,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 176128,
+                    "rios": 0,
+                    "wios": 41
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 99794,
+                    "io_some_us": 940,
+                    "io_full_us": 146
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 48244,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 118784,
+                    "rios": 0,
+                    "wios": 27
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 25182,
+                    "io_some_us": 664,
+                    "io_full_us": 334
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 43403,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 98304,
+                    "rios": 0,
+                    "wios": 22
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 23242,
+                    "io_some_us": 524,
+                    "io_full_us": 176
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 302978,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 78299,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 42.31
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 206.907241,
+              "left_slack_ms": 96.145655,
+              "right_slack_ms": 54.761586,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 135684,
+                "io_some_us": 2288,
+                "io_full_us": 136,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 247145,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 229376,
+                    "rios": 0,
+                    "wios": 54
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 106255,
+                    "io_some_us": 1149,
+                    "io_full_us": 184
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 46735,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 147456,
+                    "rios": 0,
+                    "wios": 34
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 21758,
+                    "io_some_us": 859,
+                    "io_full_us": 428
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 44552,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 135168,
+                    "rios": 0,
+                    "wios": 31
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 20301,
+                    "io_some_us": 626,
+                    "io_full_us": 257
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 332492,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 89873,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 67.286,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 21.596
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 11.755
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 18.85
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 2.434
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 208.661751,
+              "left_slack_ms": 92.554176,
+              "right_slack_ms": 29.107575,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 142731,
+                "io_some_us": 1997,
+                "io_full_us": 106,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 287636,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 212992,
+                    "rios": 0,
+                    "wios": 50
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 116968,
+                    "io_some_us": 918,
+                    "io_full_us": 123
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 45080,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 139264,
+                    "rios": 0,
+                    "wios": 32
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 21749,
+                    "io_some_us": 651,
+                    "io_full_us": 302
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 43438,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 126976,
+                    "rios": 0,
+                    "wios": 29
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 21395,
+                    "io_some_us": 515,
+                    "io_full_us": 279
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 310864,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 94124,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 36.606
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 104.734108,
+              "left_slack_ms": 23.892425,
+              "right_slack_ms": 27.841683,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 78742,
+                "io_some_us": 1447,
+                "io_full_us": 9,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 136119,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 151552,
+                    "rios": 0,
+                    "wios": 37
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 64898,
+                    "io_some_us": 744,
+                    "io_full_us": 28
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 24370,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 90112,
+                    "rios": 0,
+                    "wios": 22
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 12413,
+                    "io_some_us": 647,
+                    "io_full_us": 86
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 23645,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 77824,
+                    "rios": 0,
+                    "wios": 19
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 14814,
+                    "io_some_us": 513,
+                    "io_full_us": 178
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 182367,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 54728,
+                    "io_some_us": 28,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 57.489,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 19.725
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 8.562
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 14.808
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 4.424
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 105.394506,
+              "left_slack_ms": 14.158317,
+              "right_slack_ms": 9.236189,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 53801,
+                "io_some_us": 564,
+                "io_full_us": 125,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 120583,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 28672,
+                    "rios": 0,
+                    "wios": 4
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 41279,
+                    "io_some_us": 204,
+                    "io_full_us": 85
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 12275,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 24576,
+                    "rios": 0,
+                    "wios": 4
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 6242,
+                    "io_some_us": 97,
+                    "io_full_us": 69
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 12917,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 28672,
+                    "rios": 0,
+                    "wios": 4
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 7349,
+                    "io_some_us": 324,
+                    "io_full_us": 44
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 148253,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 30845,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 31.94
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 104.573756,
+              "left_slack_ms": 33.763811,
+              "right_slack_ms": 24.809945,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 78172,
+                "io_some_us": 3300,
+                "io_full_us": 161,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 162677,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 180224,
+                    "rios": 0,
+                    "wios": 44
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 70601,
+                    "io_some_us": 1250,
+                    "io_full_us": 69
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 21976,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 73728,
+                    "rios": 0,
+                    "wios": 18
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 8956,
+                    "io_some_us": 821,
+                    "io_full_us": 555
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 24836,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 86016,
+                    "rios": 0,
+                    "wios": 21
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 8647,
+                    "io_some_us": 1300,
+                    "io_full_us": 860
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 145114,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 44345,
+                    "io_some_us": 78,
+                    "io_full_us": 16
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "create": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 71.994,
+              "execution_dispatch_prepare": {
+                "count": 20,
+                "p95_ms": 24.026
+              },
+              "execution_dispatch_mongo_admission_wait": {
+                "count": 20,
+                "p95_ms": 11.996
+              },
+              "execution_dispatch_mongo_transaction_body": {
+                "count": 20,
+                "p95_ms": 16.082
+              },
+              "execution_dispatch_mongo_transaction_commit": {
+                "count": 20,
+                "p95_ms": 4.843
+              }
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 103.645496,
+              "left_slack_ms": 13.190055,
+              "right_slack_ms": 2.455441,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 57951,
+                "io_some_us": 554,
+                "io_full_us": 163,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 111877,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 40960,
+                    "rios": 0,
+                    "wios": 8
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 42638,
+                    "io_some_us": 152,
+                    "io_full_us": 111
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 16073,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 32768,
+                    "rios": 0,
+                    "wios": 6
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 6519,
+                    "io_some_us": 108,
+                    "io_full_us": 53
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 15838,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 32768,
+                    "rios": 0,
+                    "wios": 6
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 6829,
+                    "io_some_us": 94,
+                    "io_full_us": 22
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 156618,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 40897,
+                    "io_some_us": 1,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          },
+          "replay": {
+            "service": {
+              "count": 20,
+              "service_p95_ms": 31.487
+            },
+            "pressure": {
+              "status": "observed",
+              "sample_span_ms": 103.475165,
+              "left_slack_ms": 39.544559,
+              "right_slack_ms": 18.930606,
+              "host_cpu_ticks": {
+                "steal": 0,
+                "iowait": 0
+              },
+              "host_clock_ticks_per_second": 100,
+              "host_pressure_us": {
+                "cpu_some_us": 80628,
+                "io_some_us": 1492,
+                "io_full_us": 42,
+                "memory_some_us": 0,
+                "memory_full_us": 0
+              },
+              "containers": {
+                "mongo1": {
+                  "cpu": {
+                    "usage_usec": 170380,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 155648,
+                    "rios": 0,
+                    "wios": 38
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 71958,
+                    "io_some_us": 772,
+                    "io_full_us": 154
+                  }
+                },
+                "mongo2": {
+                  "cpu": {
+                    "usage_usec": 23027,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 81920,
+                    "rios": 0,
+                    "wios": 20
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 10340,
+                    "io_some_us": 506,
+                    "io_full_us": 157
+                  }
+                },
+                "mongo3": {
+                  "cpu": {
+                    "usage_usec": 19621,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 69632,
+                    "rios": 0,
+                    "wios": 17
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 9566,
+                    "io_some_us": 485,
+                    "io_full_us": 401
+                  }
+                },
+                "runtime": {
+                  "cpu": {
+                    "usage_usec": 148126,
+                    "nr_throttled": 0,
+                    "throttled_usec": 0
+                  },
+                  "io": {
+                    "rbytes": 0,
+                    "wbytes": 0,
+                    "rios": 0,
+                    "wios": 0
+                  },
+                  "pressure_us": {
+                    "cpu_some_us": 47524,
+                    "io_some_us": 0,
+                    "io_full_us": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "mongodb_counter_status": "unavailable"
+    }
+  ]
+}

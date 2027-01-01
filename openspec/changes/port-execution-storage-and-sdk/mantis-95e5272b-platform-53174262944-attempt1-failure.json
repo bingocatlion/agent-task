@@ -1,0 +1,39 @@
+{
+  "scope": "exact-platform-attempt-failure",
+  "source_sha": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "run_id": 53174262944,
+  "attempt": 1,
+  "artifact": {
+    "id": 18417395012,
+    "sha256": "24bdb2625c97c849acd1f0674cdd3b24ab875f93442f84015a11755cde6adb97"
+  },
+  "jobs": {
+    "successful": 102,
+    "failed": [
+      {
+        "id": 164663130538,
+        "name": "Execution storage Go coverage (scylladb-store-3)"
+      },
+      {
+        "id": 164677191653,
+        "name": "Go statement coverage"
+      },
+      {
+        "id": 164677326076,
+        "name": "platform-required"
+      }
+    ]
+  },
+  "failed_shard": {
+    "passed_count": 42,
+    "failed_test": "TestScyllaExecutionRunFamilyRunnerIntentAndClaim",
+    "reported_location": "run_family_tasks_integration_test.go:23",
+    "required_test_passed": true,
+    "build_failure": false,
+    "timeout": false,
+    "fixture_exit": 1,
+    "cleanup_exit": 0
+  },
+  "failure_detail": "catalog initialization failed at reported assertion; diagnostic outcome published no database error",
+  "formal_release_evidence": false
+}

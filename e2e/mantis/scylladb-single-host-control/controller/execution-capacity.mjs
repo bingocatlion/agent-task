@@ -382,11 +382,12 @@ function summarizeWriteTail(samples, expectedSamples, gatePassed, p95Limit, p99L
 
 export async function collectScyllaCoordinatorMetrics() {
   const timing = /^scylla_storage_proxy_coordinator_(?:cas_)?(?:read|write)_latency_(?:bucket|count|sum)(?:[{ ]|$)/;
-  const pressureCounter = /^scylla_(?:commitlog_flush|commitlog_flush_limit_exceeded|reactor_stalls_count)(?:[{ ]|$)/;
+  const pressureCounter = /^scylla_(?:commitlog_flush|commitlog_flush_limit_exceeded|reactor_stalls_count|reactor_cpu_steal_time_ms|reactor_cpu_used_time_ms|reactor_awake_time_ms_total|reactor_sleep_time_ms_total)(?:[{ ]|$)/;
   const members = ['scylla1', 'scylla2', 'scylla3'];
+  const selectors = new URLSearchParams({ __aggregate__: 'false', __help__: 'false' });
   try {
     return await Promise.all(members.map(async name => {
-      const response = await fetch(`http://${name}:9180/metrics`, {
+      const response = await fetch(`http://${name}:9180/metrics?${selectors}`, {
         redirect: 'error',
         signal: AbortSignal.timeout(3000),
       });

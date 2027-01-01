@@ -1,8 +1,9 @@
 """Verify and redact the same-artifact hosted Linux capacity diagnostic."""
 from hashlib import sha256
 import json
-from math import ceil
+from math import ceil, isfinite
 from pathlib import Path
+import re
 import sys
 
 ledger, fixture, evidence = map(Path, sys.argv[1:4])
@@ -30,6 +31,58 @@ def preparation_timing(samples):
         if values:
             stages[stage] = {'samples': len(values), 'p95_ms': p95(values)}
     return {'samples': len(samples), 'foreground_stage_p95_ms': stages}
+
+
+REACTOR_COUNTERS = (
+    'scylla_reactor_cpu_steal_time_ms',
+    'scylla_reactor_cpu_used_time_ms',
+    'scylla_reactor_awake_time_ms_total',
+    'scylla_reactor_sleep_time_ms_total',
+)
+REACTOR_LINE = re.compile(r'^(scylla_reactor_[a-z_]+)\{([^}]*)\}\s+(\S+)$')
+SHARD_LABEL = re.compile(r'(?:^|,)shard="([0-9]+)"(?:,|$)')
+
+
+def reactor_counters(snapshot):
+    members = {}
+    for member in snapshot:
+        name = member['name']
+        if name not in ('scylla1', 'scylla2', 'scylla3') or name in members:
+            return {}
+        counters = {}
+        for line in member['metrics']:
+            parsed = REACTOR_LINE.fullmatch(line)
+            if not parsed or parsed[1] not in REACTOR_COUNTERS:
+                continue
+            shard = SHARD_LABEL.search(parsed[2])
+            if not shard:
+                continue
+            key = (parsed[1], shard[1])
+            value = float(parsed[3])
+            if key in counters or not isfinite(value) or value < 0:
+                return {}
+            counters[key] = value
+        members[name] = counters
+    return members
+
+
+def reactor_deltas(window):
+    before = reactor_counters(window.get('before') or [])
+    after = reactor_counters(window.get('after') or [])
+    if before.keys() != {'scylla1', 'scylla2', 'scylla3'} or before.keys() != after.keys():
+        return None
+    result = {}
+    for name, old in sorted(before.items()):
+        new = after[name]
+        if not old or old.keys() != new.keys() or any(new[key] < old[key] for key in old):
+            return None
+        if {key[0] for key in old} != set(REACTOR_COUNTERS):
+            return None
+        result[name] = {
+            meter: {shard: new[(meter, shard)] - value for (kind, shard), value in sorted(old.items()) if kind == meter}
+            for meter in REACTOR_COUNTERS
+        }
+    return result
 
 
 manifest = fixture / 'verified-builds.txt'
@@ -99,18 +152,24 @@ for index, arm in enumerate(('control', 'candidate', 'candidate', 'control'), st
         pressure = window.get('linux_guest_pressure') or {}
         before = (pressure.get('before') or {}).get('stall_totals_microseconds') or {}
         after = (pressure.get('after') or {}).get('stall_totals_microseconds') or {}
-        partial_stalls = {}
-        for name in ('cpu', 'io', 'memory'):
-            first = (before.get(name) or {}).get('some')
-            last = (after.get(name) or {}).get('some')
-            partial_stalls[name] = last - first if type(first) is int and type(last) is int and 0 <= first <= last else None
+        stall_deltas = {}
+        for kind in ('some', 'full'):
+            by_resource = {}
+            for name in ('cpu', 'io', 'memory'):
+                first = (before.get(name) or {}).get(kind)
+                last = (after.get(name) or {}).get(kind)
+                by_resource[name] = last - first if type(first) is int and type(last) is int and 0 <= first <= last else None
+            stall_deltas[kind] = by_resource
         replay = report['operations']['dispatch_replay']
         assert replay['verified'] == replay['attempted'] == len(replay['samples']) == count
         assert all(sample['verified'] and sample['http_status'] == 201 and not sample['errors'] for sample in replay['samples'])
         assert {sample['dispatch_key']: sample['run_id'] for sample in replay['samples']} == originals
         rounds.append({
             'round': index, 'arm': arm, 'service_create': metrics, 'service_replay': replay['service'],
-            'server_stage_p95_ms': stages, 'linux_host_some_stall_delta_microseconds': partial_stalls,
+            'server_stage_p95_ms': stages,
+            'linux_host_some_stall_delta_microseconds': stall_deltas['some'],
+            'linux_host_full_stall_delta_microseconds': stall_deltas['full'],
+            'reactor_scheduling_ms_by_member_and_shard': reactor_deltas(window),
             'http_preparation_by_operation': {'create': preparation_timing(op['samples']), 'replay': preparation_timing(replay['samples'])},
             'client_minus_service_p95_ms': round(p95([s['client_round_trip_ms'] - s['service_ms'] for s in op['samples']]), 3),
             'runner_authority_retry_count': sum(elapsed > 0 for elapsed in retry),

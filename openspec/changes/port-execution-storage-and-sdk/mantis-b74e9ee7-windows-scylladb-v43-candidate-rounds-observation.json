@@ -1,0 +1,32 @@
+{
+  "scope": "observed_two_candidate_rounds_windows_scylladb_rf3",
+  "live_run_state": "pending",
+  "formal_comparison_complete": false,
+  "service_gate_ms": {
+    "p95": 150,
+    "p99": 200
+  },
+  "rounds": [
+    {
+      "round": "round-2",
+      "arm": "candidate",
+      "source_commit": "b74e9ee708f84504765e7f4ac1254ea9e40c40aa",
+      "samples": 100,
+      "service_dispatch_create_p95_ms": 359.899,
+      "service_dispatch_replay_p95_ms": 67.069,
+      "reported_settled": 100
+    },
+    {
+      "round": "round-3",
+      "arm": "candidate",
+      "source_commit": "b74e9ee708f84504765e7f4ac1254ea9e40c40aa",
+      "samples": 100,
+      "service_dispatch_create_p95_ms": 435.411,
+      "service_dispatch_replay_p95_ms": 113.599,
+      "reported_settled": null
+    }
+  ],
+  "first_candidate_record_sha256": "bb75da836c9271ea95ef169e351702a4343603708c060c85d6c53d123b472afc",
+  "second_observation_sha256": "debb2a97b69ad7eead8520bf6fbdb279d62c531a62603714eaa4afa4d6aabee5",
+  "release_eligible": false
+}

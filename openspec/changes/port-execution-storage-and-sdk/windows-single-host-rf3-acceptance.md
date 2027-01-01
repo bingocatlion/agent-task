@@ -571,6 +571,8 @@ Windows Server 报告重启后，使用既有 SSH 控制连接核对同一验收
 
 Windows 正式测量已取得首组对照和首组候选，各 100 次。对照 `9da3226b` 派发创建服务端 p95 为 323.116 ms，候选 `b74e9ee7` 为 359.899 ms，候选首轮超过 150 ms。其余测量、p99、故障恢复和资源清理继续由同一作业完成。 [首两轮观察回执](mantis-b74e9ee7-windows-scylladb-v43-first-two-rounds-observation.json)
 
+两轮候选均完成正测，各采样 100 次。候选 `b74e9ee7` 的派发创建服务端 p95 为 359.899 ms、435.411 ms，均超过 150 ms。首轮候选已由原 Runner 全部结算，末轮对照、p99、故障恢复和清理仍待完整回执。 [两轮候选观察回执](mantis-b74e9ee7-windows-scylladb-v43-candidate-rounds-observation.json)
+
 候选 `05395754` 将固定 Runner 票据状态变更前的操作回执、队列头和当前票据校对合并为一次同分区 `LOCAL_SERIAL` 读取。原有 FIFO 和版本条件写继续执行，确切重放仍按不可变回执判定。已启动真实 RF3 回归和成对制品构建，覆盖同分区查询次数、换会话释放后重放、跨任务操作键冲突和旧票据兼容。 [源码提交](https://github.com/bingocatlion/agent-task/commit/053957549736c9cb978eb5a2b61c0202c597d2fd) [真实 RF3 与成对制品作业](https://github.com/bingocatlion/agent-task/actions/runs/53073695920)
 
 后续候选 `7cc22d02` 复用进程内已经核对过的 packed FIFO 队首。每次复用前都重新以 LOCAL_SERIAL 读取 Runner 队列头，跨实例的预留或拒绝使队列版本变更时会重新读取页面和票据。预留仍以实际版本进行条件写。真实 RF3 回归会核查稳定队首从 3 次串行查询降为 1 次，并验证另一客户端推进队列后按新版本读取。 [候选代码](https://github.com/bingocatlion/agent-task/commit/7cc22d02e511a7e4db55e16e79d0e90b3fc57bcb) [队首版本回归](https://github.com/bingocatlion/agent-task/actions/runs/53070408904)

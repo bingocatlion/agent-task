@@ -1,0 +1,166 @@
+name: ScyllaDB fixed admission transition snapshot
+on:
+  push:
+    branches: [codex/mantis-scylla-fixed-transition-snapshot-proof]
+permissions:
+  contents: read
+jobs:
+  execution-capacity-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arm: control
+            commit: 7cc22d02e511a7e4db55e16e79d0e90b3fc57bcb
+            tree: 7c65362857e2b0ad4f4b243e7fe11053abdf7ee4
+          - arm: candidate
+            commit: 053957549736c9cb978eb5a2b61c0202c597d2fd
+            tree: f15e676ad2d424ecf9c1096416a493847be2ab40
+    env:
+      SOURCE_COMMIT: ${{ matrix.commit }}
+      CAPACITY_ARM: ${{ matrix.arm }}
+      SOURCE_TREE: ${{ matrix.tree }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build native adapter web assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Build and identify the release-mode Execution and Runner binaries
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
+          test "$(go env GOVERSION)" = go1.26.12
+          git diff --exit-code -- '*.go' go.mod go.sum migrations
+          package="$RUNNER_TEMP/mantis-physical-capacity"
+          output="$RUNNER_TEMP/mantis-capacity-artifact"
+          mkdir -p "$package" "$output"
+          go build -mod=readonly -trimpath -ldflags='-s -w' -o "$package/agentflow" ./cmd/agentflow
+          go build -mod=readonly -trimpath -ldflags='-s -w' -o "$package/agentflow-runner" ./cmd/agentflow-runner
+          for name in agentflow agentflow-runner; do
+            file "$package/$name" | grep -F 'ELF 64-bit LSB executable, x86-64'
+            go version -m "$package/$name" | tee "$package/$name.buildinfo"
+            grep -F "vcs.revision=$SOURCE_COMMIT" "$package/$name.buildinfo"
+            grep -F 'vcs.modified=false' "$package/$name.buildinfo"
+            if grep -F -e '-cover=' -e '-covermode=' "$package/$name.buildinfo"; then
+              printf 'Coverage instrumentation is invalid for capacity measurements.\n' >&2
+              exit 1
+            fi
+          done
+          {
+            printf 'source_commit=%s\nsource_tree=%s\ncomparison_arm=%s\n' "$SOURCE_COMMIT" "$(git rev-parse 'HEAD^{tree}')" "$CAPACITY_ARM"
+            go version
+            rustc --version
+            node --version
+          } > "$package/provenance.txt"
+          cd "$package"
+          sha256sum agentflow agentflow-runner agentflow.buildinfo agentflow-runner.buildinfo provenance.txt > SHA256SUMS
+          tar -cf - agentflow agentflow-runner agentflow.buildinfo agentflow-runner.buildinfo provenance.txt SHA256SUMS \
+            | zstd -T2 -q -o "$output/mantis-linux-amd64-capacity.tar.zst"
+          cd "$output"
+          sha256sum mantis-linux-amd64-capacity.tar.zst > ARCHIVE.SHA256
+          zstd -t mantis-linux-amd64-capacity.tar.zst
+          cp "$package/provenance.txt" "$output/provenance.txt"
+      - name: Publish the exact Linux capacity binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-linux-amd64-scylla-fixed-transition-snapshot-${{ matrix.arm }}-binaries
+          path: ${{ runner.temp }}/mantis-capacity-artifact
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+  scylla-fixed-transition-snapshot-rf3:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      SOURCE_COMMIT: 053957549736c9cb978eb5a2b61c0202c597d2fd
+      SOURCE_TREE: f15e676ad2d424ecf9c1096416a493847be2ab40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build native adapter web assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify the fixed admission authority read and fences in ScyllaDB RF3
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(go env GOVERSION)" = go1.26.12
+          evidence="$RUNNER_TEMP/mantis-scylla-fixed-transition-snapshot-rf3"
+          original_aio=$(sysctl -n fs.aio-max-nr)
+          trap 'sudo sysctl -q -w fs.aio-max-nr="$original_aio"' EXIT
+          if (( original_aio < 262144 )); then sudo sysctl -q -w fs.aio-max-nr=262144; fi
+          bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" store-4 rf3
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.required_test_passed and .topology=="rf3" and .passed==2 and (.optional_skip_events|length==0)' "$evidence/test-summary.json"
+          python3 -B - "$evidence" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+          evidence = Path(sys.argv[1])
+          with (evidence / "tests.jsonl").open() as stream:
+              events = [json.loads(line) for line in stream]
+          target = "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences"
+          fifo = "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3"
+          subtests = [
+              target,
+              "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/worker-and-session-checks-share-only-a-fresh-runner-fence",
+              target + "/overlapped-absence-cannot-overwrite-a-concurrent-dispatch",
+              target + "/bounded-worker-uses-the-attached-ticket-and-keeps-fifo",
+              target + "/reads-workflow-during-index-staging-and-rechecks-frozen-shard",
+              target + "/requires-both-indexes-before-the-command-is-visible",
+              fifo + "/packed-transition-retains-the-head-fence-across-pages",
+              fifo + "/held-pages-batch-current-lookups-and-skip-settled-hints",
+              fifo + "/packed-fifo-head-reuse-requires-the-current-serial-version",
+              fifo + "/packed-transition-reads-replay-head-and-ticket-together",
+              fifo + "/eight-tickets-and-fixed-lifecycle-use-the-migrated-catalog",
+              fifo + "/legacy-and-packed-auto-share-the-catalog-without-sharing-ticket-keys",
+          ]
+          for name in subtests:
+              cases = [event["Action"] for event in events if event.get("Test") == name]
+              if cases.count("pass") != 1 or any(value in cases for value in ("fail", "skip")):
+                  raise SystemExit(f"{name} did not pass in the RF3 fixture")
+          (evidence / "fixed-transition-snapshot-fence.json").write_text(json.dumps({"passed_subtests": subtests}) + "\n")
+          PY
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-scylla-fixed-transition-snapshot-rf3
+          path: |
+            ${{ runner.temp }}/mantis-scylla-fixed-transition-snapshot-rf3/test-summary.json
+            ${{ runner.temp }}/mantis-scylla-fixed-transition-snapshot-rf3/fixed-transition-snapshot-fence.json
+            ${{ runner.temp }}/mantis-scylla-fixed-transition-snapshot-rf3/test-plan.json
+            ${{ runner.temp }}/mantis-scylla-fixed-transition-snapshot-rf3/status.txt
+            ${{ runner.temp }}/mantis-scylla-fixed-transition-snapshot-rf3/provenance.txt
+          if-no-files-found: error

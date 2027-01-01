@@ -1,0 +1,40 @@
+{
+  "scope": "linux_rf3_mongodb_pressure_retest",
+  "formal_release_evidence": false,
+  "workflow_run": 53184044686,
+  "harness_commit": "7fbf88335d3b01a6e63d033309ebdae7f0bbd6c8",
+  "pressure_preflight": {
+    "scope": "linux_mongodb_pressure_preflight",
+    "formal_release_evidence": false,
+    "members": {
+      "mongo1": {
+        "available": false,
+        "reason": "counter_encoding",
+        "exit_code": 23
+      },
+      "mongo2": {
+        "available": false,
+        "reason": "counter_encoding",
+        "exit_code": 23
+      },
+      "mongo3": {
+        "available": false,
+        "reason": "counter_encoding",
+        "exit_code": 23
+      }
+    },
+    "passed": false
+  },
+  "artifact": 18418883747,
+  "artifact_digest": "sha256:176e0805710791ca72bfab2773fcbffb40ffe0563234638af219a9bc893d1a29",
+  "workflow_conclusion": "failure",
+  "capacity": null,
+  "status": {
+    "phase": "pressure_preflight",
+    "fixture_exit": 1,
+    "cleanup_exit": 0,
+    "formal_release_evidence": false
+  },
+  "pressure_windows_complete": false,
+  "rounds": []
+}

@@ -577,6 +577,8 @@ Windows 正式测量已取得首组对照和首组候选，各 100 次。对照 
 
 Windows 四轮均完成 100 次正式派发测量。末轮对照服务端 p95 为 393.599 ms，两轮候选为 359.899 和 435.411 ms。先前同一对照的首轮为 323.116 ms，本轮同时可见组间波动和候选超限。四轮的完整 p99、故障恢复和清理尚待终态回执。 [四轮测量观察回执](mantis-b74e9ee7-windows-scylladb-v43-four-rounds-observation.json)
 
+`b74e9ee7` 四轮的终态容量回执已核对，原 Runner 结算 400 项正测与 24 项预热。两轮候选派发创建服务端 p95/p99 为 359.899/366.842 ms、435.411/441.363 ms，超过 150/200 ms 门槛。同一 Writer 和 Runner 通过两节点探针。继续缩减到一节点时，环状态显示 1 个节点在线、2 个停止，验收检查未找到原 Writer，因此未执行单节点 HTTP 拒写探针。脚本恢复了三节点容器，原 Runner 回接、撤权及按归属清理仍须验证。 [容量终态及恢复中断回执](mantis-b74e9ee7-windows-scylladb-v43-interrupted-recovery.json)
+
 单次读取候选 `05395754` 已通过 2 项顶层真实 ScyllaDB RF3 用例和 12 个指定子场景。查询观察器确认正常固定票据变更使用一次状态读取，原 FIFO 页读取按需执行，旧操作重放和跨任务冲突均通过。候选及 `7cc22d02` 的未插桩 Linux amd64 原生制品均已按摘要和构建信息核对。若前一候选在 Windows 四轮里未过门槛，待故障恢复、原 Runner 撤权及资源清理凭证齐备后进入同环境对照。 [回归回执](mantis-05395754-scylladb-fixed-transition-snapshot-rf3-regression.json) [成对制品回执](mantis-05395754-linux-amd64-comparison-build-receipt.json)
 
 后续候选 `606880ac` 在等待报表和运行索引时预读冷工作流分片头，再按原开放代次执行条件写。真实 RF3 回归将核对索引阻塞期间完成只读探测，以及另一会话从空分片创建并冻结后原派发仍被拒绝。 [源码提交](https://github.com/bingocatlion/agent-task/commit/606880acbcbf4bdee3fc3a04184ef1ad3c40f753) [真实 RF3 与成对制品作业](https://github.com/bingocatlion/agent-task/actions/runs/53075726013)

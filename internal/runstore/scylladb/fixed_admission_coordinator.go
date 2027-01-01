@@ -730,8 +730,7 @@ type fixedAdmissionTargetOpening struct {
 	operation                                        gocql.UUID
 	runner                                           domain.Runner
 	profileDigest                                    [sha256.Size]byte
-	terminal                                         bool
-	requireExactVersion                              bool
+	terminal, cleanupPending                         bool
 }
 
 func (c *FixedAdmissionCoordinator) readTargetOpening(ctx context.Context, runnerID string) (fixedAdmissionTargetOpening, error) {
@@ -751,15 +750,13 @@ func fixedTargetOpeningProjection(row runnerRow) fixedAdmissionTargetOpening {
 		terminal: slices.ContainsFunc(row.profile.Runtimes, func(runtime domain.RunnerRuntime) bool {
 			return runtime.Provider == "terminal" && runtime.Status == domain.RuntimeStatusOnline
 		}),
+		cleanupPending: row.cleanupPending,
 	}
 }
 
 func (opening fixedAdmissionTargetOpening) sameAuthorityAtClosing(latest runnerRow) bool {
 	if latest.version == opening.version && latest.operation == opening.operation {
 		return true
-	}
-	if opening.requireExactVersion {
-		return false
 	}
 	// Two consecutive versions have exactly one atomic Runner update between
 	// them. A grant, profile or session that changed and changed back requires
@@ -769,6 +766,7 @@ func (opening fixedAdmissionTargetOpening) sameAuthorityAtClosing(latest runnerR
 		opening.status != domain.RunnerStatusOnline || latest.status != opening.status ||
 		latest.state != opening.state || latest.ownerID != opening.runner.OwnerUserID || latest.id != opening.runner.ID ||
 		latest.hash != opening.hash || latest.sessionGeneration != opening.generation ||
+		latest.cleanupPending != opening.cleanupPending ||
 		latest.seenMS < opening.seenMS || latest.serverMS < opening.serverMS ||
 		!slices.Equal(latest.shares, opening.runner.SharedProjectIDs) {
 		return false

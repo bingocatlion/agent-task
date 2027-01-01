@@ -17,8 +17,8 @@ const (
 )
 
 // An opening hint selects the project and account reads for a new request.
-// It is usable only when a closing LOCAL_SERIAL read proves that the same
-// Runner version and operation held throughout those checks.
+// The closing LOCAL_SERIAL read must prove uninterrupted Runner authority,
+// including across at most one consecutive update that left it unchanged.
 type fixedAdmissionOpeningHints struct {
 	mu   sync.Mutex
 	rows map[string]fixedAdmissionOpeningHint
@@ -46,7 +46,6 @@ func (h *fixedAdmissionOpeningHints) remember(row runnerRow, now time.Time) {
 		return
 	}
 	opening := fixedTargetOpeningProjection(row)
-	opening.requireExactVersion = true
 
 	h.mu.Lock()
 	defer h.mu.Unlock()

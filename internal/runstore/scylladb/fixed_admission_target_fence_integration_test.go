@@ -1139,8 +1139,8 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 				})
 			}
 		})
-		t.Run("recent-opening-requires-the-exact-fresh-runner-version", func(t *testing.T) {
-			probe, cancel := context.WithTimeout(ctx, 35*time.Second)
+		t.Run("recent-opening-requires-uninterrupted-fresh-runner-authority", func(t *testing.T) {
+			probe, cancel := context.WithTimeout(ctx, 50*time.Second)
 			defer cancel()
 			project, err := runners.projects.ReadDispatchProject(probe, coordinatorProject)
 			if err != nil || project == nil {
@@ -1150,12 +1150,12 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			coordinator.submitOpenings.remember(row, time.Now())
 			cohort := &coordinator.submitTargetReads
 			cohort.window = 8 * time.Second
 			defer func() { cohort.window = 0 }()
 			type outcome struct {
 				created bool
+				retried bool
 				err     error
 			}
 			submit := func(key string) (runstore.Dispatch, <-chan outcome) {
@@ -1166,15 +1166,21 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 				if !errors.Is(err, runstore.ErrRunDispatchNotFound) || miss == nil {
 					t.Fatalf("obtain the exact dispatch miss: %v", err)
 				}
+				coordinator.submitOpenings.remember(row, time.Now())
 				prepared := coordinator.PrefetchFixedDispatchRunner(probe, miss, coordinatorRunner)
-				if prepared.openingHint == nil || prepared.opening != nil || !prepared.openingHint.requireExactVersion ||
-					prepared.openingHint.version != row.version {
+				if prepared.openingHint == nil || prepared.opening != nil || prepared.openingHint.version != row.version {
 					t.Fatal("expected the recent snapshot to replace only the opening database read")
 				}
 				result := make(chan outcome, 1)
 				go func() {
-					_, created, err := coordinator.SubmitPreparedDispatch(probe, draft, attempt, project, prepared)
-					result <- outcome{created, err}
+					retried := false
+					observed := WithFixedAdmissionSubmitTiming(probe, func(stage string, _ time.Duration) {
+						if stage == "target_retry" {
+							retried = true
+						}
+					})
+					_, created, err := coordinator.SubmitPreparedDispatch(observed, draft, attempt, project, prepared)
+					result <- outcome{created: created, retried: retried, err: err}
 				}()
 				return attempt, result
 			}
@@ -1182,9 +1188,61 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			_, success := submit("recent-opening-with-fresh-closing")
 			closing := waitForFixedTargetCohort(t, probe, cohort, coordinatorRunner, 1)
 			closing.ready <- struct{}{}
-			if result := waitForClosedReadSignal(t, success); result.err != nil || !result.created {
+			if result := waitForClosedReadSignal(t, success); result.err != nil || !result.created || result.retried {
 				t.Fatalf("a matching fresh version did not admit the proposal: %+v", result)
 			}
+
+			_, afterHeartbeat := submit("recent-opening-with-one-unchanged-heartbeat")
+			closing = waitForFixedTargetCohort(t, probe, cohort, coordinatorRunner, 1)
+			heartbeat := time.UnixMilli(max(time.Now().UnixMilli(), row.seenMS+1))
+			if err := fixture.peer.runners.RunnerHeartbeatForSession(coordinatorRunner, row.hash, row.profile.Runtimes,
+				row.profile.RunnerVersion, row.profile.NativeSandboxAvailable, heartbeat, heartbeat.Add(24*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			closing.ready <- struct{}{}
+			waitForClosedReadSignal(t, closing.done)
+			renewed := closing.value.row
+			if closing.err != nil || renewed.version != row.version+1 {
+				t.Fatalf("closing did not read the next committed Runner version: version=%d err=%v", renewed.version, closing.err)
+			}
+			if result := waitForClosedReadSignal(t, afterHeartbeat); result.err != nil || !result.created || result.retried {
+				t.Fatalf("a single unchanged heartbeat did not preserve admission: %+v", result)
+			}
+			expired := renewed
+			expired.serverMS = row.expiresMS
+			if fixedTargetOpeningProjection(row).sameAuthorityAtClosing(expired) {
+				t.Fatal("a cached session expiry was crossed before closing")
+			}
+			changedCleanup := renewed
+			changedCleanup.cleanupPending = !row.cleanupPending
+			if fixedTargetOpeningProjection(row).sameAuthorityAtClosing(changedCleanup) {
+				t.Fatal("a cleanup authority change was treated as unchanged")
+			}
+			row = renewed
+
+			_, afterGap := submit("recent-opening-with-grant-revoked-and-restored")
+			closing = waitForFixedTargetCohort(t, probe, cohort, coordinatorRunner, 1)
+			if err := fixture.peer.runners.SetRunnerSharedProjects(coordinatorRunner, fixture.owner, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := fixture.peer.runners.SetRunnerSharedProjects(coordinatorRunner, fixture.owner, row.shares); err != nil {
+				t.Fatal(err)
+			}
+			closing.ready <- struct{}{}
+			waitForClosedReadSignal(t, closing.done)
+			restored := closing.value.row
+			if closing.err != nil || restored.version != row.version+2 || !slices.Equal(restored.shares, row.shares) {
+				t.Fatalf("closing did not observe the grant restored across two versions: version=%d err=%v", restored.version, closing.err)
+			}
+			fresh := waitForFixedTargetCohort(t, probe, cohort, coordinatorRunner, 1)
+			if fresh == closing {
+				t.Fatal("the intervening grant change did not require a fresh bracket")
+			}
+			fresh.ready <- struct{}{}
+			if result := waitForClosedReadSignal(t, afterGap); result.err != nil || !result.created || !result.retried {
+				t.Fatalf("the restored grant was not admitted using fresh authority: %+v", result)
+			}
+			row = restored
 
 			attempt, denied := submit("recent-opening-with-revoked-grant")
 			closing = waitForFixedTargetCohort(t, probe, cohort, coordinatorRunner, 1)

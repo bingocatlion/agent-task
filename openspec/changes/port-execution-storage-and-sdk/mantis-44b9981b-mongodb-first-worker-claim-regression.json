@@ -1,0 +1,31 @@
+{
+  "scope": "mongodb_first_worker_claim_live_replica_regression",
+  "formal_release_evidence": false,
+  "workflow_run": 53153665070,
+  "workflow_job": 164598328666,
+  "artifact": 18407252177,
+  "artifact_digest": "sha256:58845b890a6d55562f86bd5528dba77661f665aa996a8692a867b09dd9717453",
+  "source_commit": "44b9981bf15cee04963cb7a8eb6ea8760178b806",
+  "source_tree": "729e09257cb9cb490a01803c97c9a6e34b30ca73",
+  "kernel": "6.8.0-1077-azure",
+  "database_image": "mongo@sha256:d0d926f94df099bff534b7ee5b5986458131a22489dfff8664509af0c1e2ca9c",
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "passed_tests": [
+    "TestMongoChildClaimRequiresAncestorNativeReceipt",
+    "TestMongoExecutionExpiredLeaseHasOneSuccessor",
+    "TestMongoExecutionRunLease",
+    "TestMongoFixedAdmissionRechecksGrantsAndExpiryAcrossConnections",
+    "TestMongoFixedDispatchBatchSharesHeldClock",
+    "TestMongoFixedFirstClaimOneWrite",
+    "TestMongoFixedWorkerRejectsLegacyChildClaim",
+    "TestMongoProjectAutoQueueRetainsReceiptAndFencesFirstWorker"
+  ],
+  "first_claim_scenarios": [
+    "generation_one_without_expiry",
+    "legacy_projection",
+    "live_session",
+    "session_expires_after_fence"
+  ],
+  "member_count": 1
+}

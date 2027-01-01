@@ -729,6 +729,10 @@ MongoDB 的 Ubuntu 22.04 对照在 **6.8.0-1077-azure** 内核上完成。真实
 
 Linux 候选从快轮到慢轮的准入等待 p95 由 **11.391 ms** 增至 **27.843 ms**，事务体由 **16.035 ms** 增至 **40.066 ms**，多数派提交由 **4.938 ms** 增至 **5.583 ms**。慢轮有 **15 项**请求记录项目写冲突，快轮无此标记。阶段分位数用于定位耗时，各阶段分位数不相加。跨平台对照支持继续核查准入、事务重试和项目写围栏。 [阶段回执](mantis-014a35ca-mongodb-linux-windows-comparison.json)
 
+MongoDB 候选 `44b9981b` 将常规首次领单的两次 Run 写入合为一次条件更新。项目与 Runner 授权围栏仍在同一事务中执行，租约使用 MongoDB 主节点时钟。真实副本集通过 **8 项具名回归**，涵盖代次 0 和 1、旧记录回退、领单前会话到期和按原顺序退回队列。本轮已核对夹具清理。 [真库回执](mantis-44b9981b-mongodb-first-worker-claim-regression.json) [同提交 CI](https://github.com/bingocatlion/agent-task/actions/runs/53153665070)
+
+在同次 Ubuntu 22.04 三容器认证 TLS RF3 对照中，每轮 100 项，并发 20。候选两轮的新派发 p95 为 **55.876、72.345 ms**。同键重放 p95 为 **28.700、29.518 ms**，两轮均低于 100 ms。旧制品两轮的新派发 p95 为 **144.364、58.856 ms**。重放 p95 为 **75.091、226.818 ms**。原生 Runner 结算 **400 项正式派发和 24 项预热**，退出后凭证已撤销，夹具清理通过。Windows 正式复验需等待同宿主机的其他测试结束。同一提交的 Platform CI 已启动，4.3 仍开放。 [Linux 四轮回执](mantis-44b9981b-linux-mongodb-single-host-rf3-53153665070-diagnostic.json) [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/53156723077)
+
 历史达标依据包括 `e47cf0b4` 在三台独立 ECS 上的正式对照，两轮新建派发服务端 p95/p99 为 **112.523/119.138、129.459/131.856 ms**。更早的单物理主机三副本在 v16 目录、ARM64 数据节点和原生 Runner 上测得新建派发服务端 p95 **76.433、89.360 ms**。两项记录的制品和环境均与当前 Windows v43 不同。 [三机验收](mantis-integrated-scylladb-rf3-e47cf0b4-receipt.json) [早期单机复测](scylladb-execution-middle-authority-capacity-repeat-receipt.json)
 
 Windows 曾用同一 `27e82336` 制品及相同负载做 CPU 绑定对照，新建派发 p95 从 **369.187 ms** 降至 **299.787 ms**，因此资源分配能解释部分差距。`7025b42f` 首个候选轮普通写入 p95 在 **6.144–7.168 ms**，仍观察到 Runner 校验、命令和入队阶段 p95 分别为 **70.386、83.925 和 43.662 ms**。4 秒尖峰轮同时出现三个节点写入长尾和服务端多个阶段耗时增长。新候选将记录 Linux CPU、I/O 和内存压力，以及 ScyllaDB commitlog 和 reactor stall 计数，以区分常态服务端耗时与间歇性尖峰。 [独占核对照](mantis-27e82336-windows-scylladb-exclusive-core-screen.json) [本轮逐阶段摘要](mantis-7025b42f-windows-scylladb-v43-result-summary.json)

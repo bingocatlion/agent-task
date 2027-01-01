@@ -12,7 +12,8 @@ if [[ ${RUNNER_OS:-} != Linux || ${GITHUB_ACTIONS:-} != true ]]; then
 fi
 image=scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
 work=$(mktemp -d "$RUNNER_TEMP/scylladb-host-control.XXXXXX")
-owner="mantis-rf3-b010cf8c-${GITHUB_RUN_ID}-scylla"
+candidate=$(jq -er '.builds.candidate.source_commit | select(test("^[a-f0-9]{40}$"))' "$root/build-pair.json")
+owner="mantis-rf3-${candidate:0:8}-${GITHUB_RUN_ID}-scylla"
 network="$owner"
 runtime_image="mantis-scylla-host-control:$GITHUB_RUN_ID"
 resources=()

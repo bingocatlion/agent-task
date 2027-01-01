@@ -20,6 +20,18 @@ def p95(values):
     return sorted(values)[ceil(.95 * len(values)) - 1] if values else None
 
 
+def preparation_timing(samples):
+    stage_names = ('prepare', 'writer', 'replay_lookup', 'project', 'workflow', 'sandbox')
+    stages = {}
+    for stage in stage_names:
+        key = 'execution_dispatch_' + stage
+        values = [sample['native_dispatch_stages_ms'][key] for sample in samples
+                  if key in sample.get('native_dispatch_stages_ms', {})]
+        if values:
+            stages[stage] = {'samples': len(values), 'p95_ms': p95(values)}
+    return {'samples': len(samples), 'foreground_stage_p95_ms': stages}
+
+
 manifest = fixture / 'verified-builds.txt'
 assert manifest.is_file(), 'The runtime did not attest both release artifacts'
 lines = manifest.read_text().splitlines()
@@ -92,9 +104,14 @@ for index, arm in enumerate(('control', 'candidate', 'candidate', 'control'), st
             first = (before.get(name) or {}).get('some')
             last = (after.get(name) or {}).get('some')
             partial_stalls[name] = last - first if type(first) is int and type(last) is int and 0 <= first <= last else None
+        replay = report['operations']['dispatch_replay']
+        assert replay['verified'] == replay['attempted'] == len(replay['samples']) == count
+        assert all(sample['verified'] and sample['http_status'] == 201 and not sample['errors'] for sample in replay['samples'])
+        assert {sample['dispatch_key']: sample['run_id'] for sample in replay['samples']} == originals
         rounds.append({
-            'round': index, 'arm': arm, 'service_create': metrics, 'service_replay': report['operations']['dispatch_replay']['service'],
+            'round': index, 'arm': arm, 'service_create': metrics, 'service_replay': replay['service'],
             'server_stage_p95_ms': stages, 'linux_host_some_stall_delta_microseconds': partial_stalls,
+            'http_preparation_by_operation': {'create': preparation_timing(op['samples']), 'replay': preparation_timing(replay['samples'])},
             'client_minus_service_p95_ms': round(p95([s['client_round_trip_ms'] - s['service_ms'] for s in op['samples']]), 3),
             'runner_authority_retry_count': sum(elapsed > 0 for elapsed in retry),
             'capacity_sha256': sha256(capacity_path.read_bytes()).hexdigest(),

@@ -17,13 +17,13 @@ jobs:
         with:
           name: mantis-linux-amd64-scylla-runner-opening-hint-control-binaries
           github-token: ${{ github.token }}
-          run-id: 53094707657
+          run-id: 53101881232
           path: ${{ runner.temp }}/mantis-control-builds/control
       - uses: actions/download-artifact@v8
         with:
           name: mantis-linux-amd64-scylla-runner-opening-hint-candidate-binaries
           github-token: ${{ github.token }}
-          run-id: 53094707657
+          run-id: 53101881232
           path: ${{ runner.temp }}/mantis-control-builds/candidate
       - name: Compare both exact artifacts on one authenticated Linux RF3 host
         run: |

@@ -1,0 +1,117 @@
+{
+  "scope": "execution_candidate_local_replica_regression",
+  "formal_release_evidence": false,
+  "source_commit": "5499a97610b673f9cdeb4d53d395a38d1bc34cba",
+  "source_tree": "0e2cbae7968aefe5d1cdc3f15317907bec20053d",
+  "github_workflow_run": 53167398546,
+  "job_id": 164641471588,
+  "artifact": 18411713921,
+  "artifact_digest": "sha256:517e46d6accfb713c937f6d16ea1041dad9296eda86b801b60c56c14913f60c5",
+  "linux_kernel": "6.8.0-1077-azure",
+  "fixture": "MongoDB 8.0.32 loopback replica set with test failpoints",
+  "fixture_cleanup_verified": true,
+  "passed_top_level_count": 14,
+  "passed_subtest_count": 11,
+  "results": [
+    {
+      "test": "TestMongoFixedAdmissionRechecksGrantsAndExpiryAcrossConnections",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBatchSharesHeldClock",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence/queued_member",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence/held_batch_final_check",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence/oversized_held_batch_final_check",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBulkCommand",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBulkErrorSemantics",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBulkTransactionFailures/unsupported_primary",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBulkTransactionFailures/permission_denied",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBulkTransactionFailures/transient_insert",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBulkTransactionFailures/lost_commit_reply",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBulkTransactionFailures",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBulkDerivedKeyDuplicateRollsBack",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedFirstClaimOneWrite/live_session",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedFirstClaimOneWrite/generation_one_without_expiry",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedFirstClaimOneWrite/legacy_projection",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedFirstClaimOneWrite/session_expires_after_fence",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedFirstClaimOneWrite",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoProjectAutoQueueRetainsReceiptAndFencesFirstWorker",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoChildClaimRequiresAncestorNativeReceipt",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedWorkerRejectsLegacyChildClaim",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoExecutionRunLease",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoExecutionExpiredLeaseHasOneSuccessor",
+      "result": "pass"
+    }
+  ]
+}

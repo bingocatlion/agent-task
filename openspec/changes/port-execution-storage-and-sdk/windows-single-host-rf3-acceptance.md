@@ -12,7 +12,7 @@
 
 按原始回执摘要对齐五个未开启 profiler 的候选轮。`95e5272b` 两次首次候选轮的新派发服务端 p95 为 **98.745、110.512 ms**。较慢一轮的请求准备 p95 从 **19.355 ms** 升至 **28.430 ms**，其中工作流读取 p95 从 **3.329 ms** 升至 **9.491 ms**。事务总耗时 p95 从 **62.555 ms** 升至 **65.409 ms**。较慢轮仅 **1 项**记录到重试耗时。不同批次的分段分位数分别统计，下一轮同时核对事务前读取与重试。 [未插桩时段对照](mantis-windows-mongodb-unprofiled-dispatch-phase-comparison.json)
 
-归因采集已改用同一 MongoDB 会话和事务内的预留查询及 Runner 围栏识别派发。18 项本地用例已通过，包括等待取消后的 profiler 恢复，以及无法识别角色的记录保留。Linux 认证 TLS RF3 正在以同一对冻结制品跑四轮真实 Runner 验证。Windows 复验已排队，待 Linux 归因、profiler 还原和夹具清理均验证通过并且 Windows 主机空闲后启动。 [Linux 归因复验](https://github.com/bingocatlion/agent-task/actions/runs/53200900104)
+归因采集已改用同一 MongoDB 会话和事务内的预留查询及 Runner 围栏识别派发。18 项本地用例已通过，包括等待取消后的 profiler 恢复，以及无法识别角色的记录保留。Linux 认证 TLS RF3 已用同一对冻结制品完成四轮，真实 Runner 结算 **400 项正式派发和 24 项预热**。修复后的采集器记录 **3 条**冲突，其中 **2 条**与派发事务的预留查询关联，竞争来源仍待证据。三个成员的 profiler 均已关闭，Runner 撤权和夹具清理通过。两轮候选的新派发服务端 p95 为 **132.271、134.412 ms**，该组用于归因诊断。Windows 复验已通过 Linux 前置验证，最近一次 Windows 启动预检仍发现同机测试，队列等待空闲。 [Linux 真库归因回执](mantis-95e5272b-mongodb-owned-trace-linux-53200900104-qa.json) [Linux CI](https://github.com/bingocatlion/agent-task/actions/runs/53200900104)
 
 **MongoDB Linux 对照。** 同一候选在认证 TLS RF3 上完成四轮、400 项正式派发、24 项预热、撤权与归属清理。候选两轮的新派发服务端 p95/p99 为 **77.265/83.449、76.887/77.571 ms**，同键重放 p95 为 **38.469、35.253 ms**。四轮三成员计数和 40 个压力窗口已核验。这些结果用于比较运行环境，正式发布归档仍需 Windows 证据。 [Linux 对照回执](mantis-linux-mongodb-pressure-53185082858-diagnostic.json)
 

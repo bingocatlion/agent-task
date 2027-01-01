@@ -1,0 +1,221 @@
+{
+  "scope": "windows_mongodb_post_arm_profiler_abort_recovery_diagnostic",
+  "formal_release_evidence": false,
+  "release_eligible": false,
+  "verified_builds": {
+    "control": {
+      "source_commit": "5499a97610b673f9cdeb4d53d395a38d1bc34cba",
+      "source_tree": "0e2cbae7968aefe5d1cdc3f15317907bec20053d",
+      "linux_amd64_archive_sha256": "3e80e652c1c38c3c04b4f7d43825898a35781261e68940b5db5defc9a1af2030",
+      "execution_sha256": "7ec2c19013600df2ac1e6c33c20bf03f1637bd6832f5a863a093e91164806648",
+      "runner_sha256": "24bbe875195cde81a3374ce5bf686d7c4e32d45f7f7230fcf24a1196bde5203f"
+    },
+    "candidate": {
+      "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+      "source_tree": "c81a76a61eb9f70a2b12f6cf28c5132c6659d3b3",
+      "linux_amd64_archive_sha256": "001ec014d842c95075886145e61b275eb3e175ca7fe330c5f538631bcde2aaae",
+      "execution_sha256": "d9a9fe8b111dc9132f18d11ab56206cf35964e1e7c774f64decbe87c28b6fcbf",
+      "runner_sha256": "dccc2cb856e8b6ed58443dae247e119e3b4951b6b74ddb41b96bbe0d422e39f7"
+    }
+  },
+  "failure": {
+    "stage": "collect_trace",
+    "cause_of_missing_profile_coverage": "runtime_client_overrides_uri_app_name",
+    "runtime_app_name_code_path": "cmd/agentflow/execution_database_mongodb.go:60",
+    "projected_replay": {
+      "scope": "windows_owned_mongodb_trace_replay_diagnostic",
+      "formal_release_evidence": false,
+      "original_window_reproduced": false,
+      "read_only": true,
+      "profile_application_counts": {
+        "mantis-execution": 40,
+        "runner-trace-writer": 0,
+        "runner-trace-worker": 0,
+        "runner-trace-api": 0,
+        "runner-trace-monitor": 1
+      },
+      "projected_profile_rows": 41,
+      "anchors": 1,
+      "writer_snapshot_reads": 0,
+      "writer_fence_failures": 0,
+      "projected_oplog_rows": 34,
+      "last_stage": "analyze_projected_rows",
+      "failure_category": "missing_writer_profiling_coverage"
+    },
+    "retry_contender_verified": false
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "profile_enabled_during_measurement": false,
+      "raw_capacity_sha256": "e03fa6e7c72c21ea79aac906b49b7c2a7444c6c30e0708a79c819be8119f0e27",
+      "samples": 100,
+      "capacity_observation": "failed",
+      "settled_in_terminal": 100,
+      "create_service_p95_ms": 124.542,
+      "replay_service_p95_ms": 27.783,
+      "new_dispatches_at_or_above_100_ms": 15,
+      "new_dispatches_with_retry_timing": 15,
+      "create_stage_timings": {
+        "admission_wait": {
+          "observed_samples": 100,
+          "p95_ms": 26.853,
+          "max_ms": 27.263
+        },
+        "transaction": {
+          "observed_samples": 100,
+          "p95_ms": 63.968,
+          "max_ms": 63.968
+        },
+        "transaction_body": {
+          "observed_samples": 100,
+          "p95_ms": 47.428,
+          "max_ms": 47.428
+        },
+        "transaction_commit": {
+          "observed_samples": 100,
+          "p95_ms": 11.041,
+          "max_ms": 11.041
+        },
+        "retry": {
+          "observed_samples": 15,
+          "p95_ms": 11.631,
+          "max_ms": 11.631
+        }
+      },
+      "recomputed_p95_without_recorded_admission_wait_and_retry_ms": 87.02
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "profile_enabled_during_measurement": false,
+      "raw_capacity_sha256": "886a4ef85ee5ab749c269e53c547601bea8501715abcf0cb28ae8f3283771b5a",
+      "samples": 100,
+      "capacity_observation": "failed",
+      "settled_in_terminal": 100,
+      "create_service_p95_ms": 110.512,
+      "replay_service_p95_ms": 29.747,
+      "new_dispatches_at_or_above_100_ms": 57,
+      "new_dispatches_with_retry_timing": 1,
+      "create_stage_timings": {
+        "admission_wait": {
+          "observed_samples": 100,
+          "p95_ms": 10.128,
+          "max_ms": 64.167
+        },
+        "transaction": {
+          "observed_samples": 100,
+          "p95_ms": 65.409,
+          "max_ms": 65.409
+        },
+        "transaction_body": {
+          "observed_samples": 100,
+          "p95_ms": 55.133,
+          "max_ms": 55.133
+        },
+        "transaction_commit": {
+          "observed_samples": 100,
+          "p95_ms": 10.251,
+          "max_ms": 10.251
+        },
+        "retry": {
+          "observed_samples": 1,
+          "p95_ms": 29.078,
+          "max_ms": 29.078
+        }
+      },
+      "recomputed_p95_without_recorded_admission_wait_and_retry_ms": 107.622
+    },
+    {
+      "round": 3,
+      "arm": "candidate",
+      "profile_enabled_during_measurement": true,
+      "raw_capacity_sha256": "af4f44a65ddd7dbc239a900b86597c403ab7f679e4dac7f987bb87873fa22367",
+      "samples": 100,
+      "capacity_observation": "failed",
+      "settled_in_terminal": null,
+      "create_service_p95_ms": 165.967,
+      "replay_service_p95_ms": 29.86,
+      "new_dispatches_at_or_above_100_ms": 78,
+      "new_dispatches_with_retry_timing": 40,
+      "create_stage_timings": {
+        "admission_wait": {
+          "observed_samples": 100,
+          "p95_ms": 9.547,
+          "max_ms": 10.033
+        },
+        "transaction": {
+          "observed_samples": 100,
+          "p95_ms": 123.61,
+          "max_ms": 123.61
+        },
+        "transaction_body": {
+          "observed_samples": 100,
+          "p95_ms": 75.753,
+          "max_ms": 75.753
+        },
+        "transaction_commit": {
+          "observed_samples": 100,
+          "p95_ms": 14.11,
+          "max_ms": 14.11
+        },
+        "retry": {
+          "observed_samples": 40,
+          "p95_ms": 56.711,
+          "max_ms": 56.711
+        }
+      },
+      "recomputed_p95_without_recorded_admission_wait_and_retry_ms": 107.538
+    }
+  ],
+  "closure": {
+    "scope": "windows_owned_mongodb_trace_abort_closure",
+    "formal_release_evidence": false,
+    "owner": "rf3-95e5272b-1798835629131225000",
+    "measured_settled": 200,
+    "warmups_settled": 18,
+    "profile_active_members": 0,
+    "original_runner_exited": true,
+    "credential_revoked": true,
+    "checked_absent": true,
+    "containers_removed": 4,
+    "volumes_removed": 4,
+    "networks_removed": 1,
+    "preservation_sha256": "e466a87eae4b8b24eddcd3a639e08a75629e55eb29996d42841914fa35d02622",
+    "runner_cleanup_sha256": "d317ca83acf82e113520f5cb4b790cef48b1cc45ad408867e10206f6d3cb11f3",
+    "teardown_sha256": "9d9221e9af2742b45ddd3ddf52dc52beccaa41445de689839bbb54f985b4688e"
+  },
+  "profile_status": {
+    "mongo1": {
+      "primary": true,
+      "secondary": false,
+      "profile_level": 0,
+      "filter_present": false
+    },
+    "mongo2": {
+      "primary": false,
+      "secondary": true,
+      "profile_level": 0,
+      "filter_present": false
+    },
+    "mongo3": {
+      "primary": false,
+      "secondary": true,
+      "profile_level": 0,
+      "filter_present": false
+    }
+  },
+  "original_checkpoint_sha256": {
+    "terminal": "229a6e98de816fbb0c7dabc323d9927aadc24978bb10887d0909c18a38160160",
+    "preservation": "e466a87eae4b8b24eddcd3a639e08a75629e55eb29996d42841914fa35d02622",
+    "review": "aede1073281e26dc224a46db7c330dafcd0336099381323f086944a484fd217d",
+    "closure": "5ace26c20391c9b882165bae6a5d80b97a6ff35a5a10f9e3459a613d42351c0b"
+  },
+  "recomputed_timings_are_formal_samples": false,
+  "staging_archives_removed": {
+    "files": 2,
+    "bytes": 116327883,
+    "receipt_sha256": "42347a3aface115a50da22e4461de1c56273049f7edf78c993dc9bcc0faa7b13"
+  }
+}

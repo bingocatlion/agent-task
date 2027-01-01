@@ -4,6 +4,7 @@ package scylladb
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 )
@@ -21,15 +22,21 @@ const (
 type closedReadCohort[K comparable, V any] struct {
 	mu      sync.Mutex
 	pending map[K]*closedReadBatch[V]
-	running map[K]*closedReadBatch[V]
+	running map[K]*closedReadKey[V]
 	active  int
 	window  time.Duration
-	// Serial reads let the next batch gather while a same-key read runs.
-	// The next batch only receives the result of its own read.
-	serializePerKey bool
+	// Limit concurrent reads for one key. The default limit is one when
+	// serialization is enabled. Each sealed batch receives its own read.
+	serializePerKey     bool
+	maxConcurrentPerKey int
 	// prepareContext may add instrumentation after the batch is sealed. It
 	// must not inherit caller authority, deadlines or cancellation.
 	prepareContext func(context.Context, []context.Context) context.Context
+}
+
+type closedReadKey[V any] struct {
+	batches  []*closedReadBatch[V]
+	finished chan struct{}
 }
 
 type closedReadBatch[V any] struct {
@@ -125,8 +132,16 @@ func (c *closedReadCohort[K, V]) read(key K, batch *closedReadBatch[V], read fun
 	defer func() {
 		batch.cancel()
 		c.mu.Lock()
-		if c.running[key] == batch {
-			delete(c.running, key)
+		if running := c.running[key]; running != nil {
+			if index := slices.Index(running.batches, batch); index >= 0 {
+				running.batches = slices.Delete(running.batches, index, index+1)
+				close(running.finished)
+				if len(running.batches) == 0 {
+					delete(c.running, key)
+				} else {
+					running.finished = make(chan struct{})
+				}
+			}
 		}
 		c.active--
 		close(batch.done)
@@ -160,23 +175,28 @@ func (c *closedReadCohort[K, V]) read(key K, batch *closedReadBatch[V], read fun
 func (c *closedReadCohort[K, V]) seal(key K, batch *closedReadBatch[V]) bool {
 	c.mu.Lock()
 	for c.pending[key] == batch {
-		predecessor := c.running[key]
-		if predecessor == nil {
+		running := c.running[key]
+		if running == nil || len(running.batches) < max(1, c.maxConcurrentPerKey) {
 			delete(c.pending, key)
 			if c.serializePerKey {
-				if c.running == nil {
-					c.running = make(map[K]*closedReadBatch[V])
+				if running == nil {
+					if c.running == nil {
+						c.running = make(map[K]*closedReadKey[V])
+					}
+					running = &closedReadKey[V]{finished: make(chan struct{})}
+					c.running[key] = running
 				}
-				c.running[key] = batch
+				running.batches = append(running.batches, batch)
 			}
 			c.mu.Unlock()
 			return true
 		}
-		// Do not seal before the predecessor finishes. Arrivals can still
-		// join this batch while waiting for its independent physical read.
+		// Arrivals can still join while waiting for any running cohort to
+		// finish. They only receive the read started for their own batch.
+		finished := running.finished
 		c.mu.Unlock()
 		select {
-		case <-predecessor.done:
+		case <-finished:
 		case <-batch.ctx.Done():
 			return false
 		}

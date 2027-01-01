@@ -48,13 +48,19 @@ func OpenFixedAdmissionCoordinator(ctx context.Context, session *gocql.Session, 
 	}
 	coalescer := newFixedAdmissionEnqueueCoalescer(queue.enqueueBatchWithConfirmedHead)
 	coalescer.batchLimit = queue.enqueueBatchLimit()
-	return &FixedAdmissionCoordinator{runs: runs, queue: queue, runners: runners,
+	coordinator := &FixedAdmissionCoordinator{runs: runs, queue: queue, runners: runners,
 		coalescer: coalescer,
 		submitTargetReads: closedReadCohort[string, fixedAdmissionRunnerRead]{
 			serializePerKey: true,
 			prepareContext:  fixedAdmissionRunnerReadContext,
 		},
-	}, nil
+	}
+	if runs.packedAdmission {
+		// A delayed read need not stall every new submitter for this Runner.
+		// Each admitted group still closes on its own live serial snapshot.
+		coordinator.submitTargetReads.maxConcurrentPerKey = 2
+	}
+	return coordinator, nil
 }
 
 func (c *FixedAdmissionCoordinator) Submit(ctx context.Context, proposed domain.Run, dispatch runstore.Dispatch) (domain.Run, bool, error) {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -207,6 +208,71 @@ func TestClosedReadCohortSerialReadIsFreshAndIndependentKeysProceed(t *testing.T
 			t.Fatalf("queued caller got %d, %v", got, err)
 		}
 	}
+}
+
+func TestClosedReadCohortBoundedOverlapStartsFreshAndWakesOnEitherCompletion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cohort := closedReadCohort[string, int]{
+			serializePerKey: true, maxConcurrentPerKey: 2, window: time.Hour,
+		}
+		started := make(chan int, 3)
+		release := [3]chan struct{}{make(chan struct{}), make(chan struct{}), make(chan struct{})}
+
+		ctx := t.Context()
+		join := func(id int) *closedReadBatch[int] {
+			return cohort.join(ctx, "runner", func(readCtx context.Context, _ string) (int, error) {
+				started <- id
+				select {
+				case <-release[id-1]:
+					return id, nil
+				case <-readCtx.Done():
+					return 0, readCtx.Err()
+				}
+			})
+		}
+
+		first := join(1)
+		first.ready <- struct{}{}
+		if id := <-started; id != 1 {
+			t.Fatalf("first physical read = %d", id)
+		}
+		second := join(2)
+		if second == first {
+			t.Fatal("the next caller joined an in-flight read")
+		}
+		second.ready <- struct{}{}
+		if id := <-started; id != 2 {
+			t.Fatalf("second physical read = %d", id)
+		}
+		third := join(3)
+		third.ready <- struct{}{}
+		synctest.Wait()
+		select {
+		case id := <-started:
+			t.Fatalf("physical read %d started beyond the limit", id)
+		default:
+		}
+		if joined := join(3); joined != third {
+			t.Fatal("the waiting cohort sealed before a slot became available")
+		}
+
+		close(release[1])
+		if id := <-started; id != 3 {
+			t.Fatalf("the third read did not start after the second completed: %d", id)
+		}
+		close(release[2])
+		close(release[0])
+		for i, batch := range []*closedReadBatch[int]{first, second, third, third} {
+			want := min(i+1, 3)
+			if value, err := cohort.await(ctx, "runner", batch); err != nil || value != want {
+				t.Fatalf("caller %d received %d, %v, want %d", i, value, err, want)
+			}
+		}
+		synctest.Wait()
+		if cohort.active != 0 || len(cohort.running) != 0 {
+			t.Fatal("finished cohorts retained key state")
+		}
+	})
 }
 
 func TestClosedReadCohortSerialCancellationKeepsPhysicalPredecessor(t *testing.T) {

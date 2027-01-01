@@ -1,0 +1,163 @@
+{
+  "scope": "frozen_windows_mongodb_unprofiled_request_phase_budget",
+  "candidate_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "formal_release_evidence": false,
+  "subtraction_is_capacity_result": false,
+  "profiled_rounds_included": false,
+  "source_comparison_sha256": "c578ea24a1af3bc33b7cb088a08373112723b06fc73611516346c6b0b6c9c36f",
+  "source_latest_verification_sha256": "23338fea07df8f91c0123e488ac599c74dcf2f9bd20a13dde04a69b38c53416d",
+  "rounds": [
+    {
+      "case": "frozen_capacity_b1",
+      "source_receipt": "mantis-95e5272b-windows-mongodb-rf3-preverification.json",
+      "raw_capacity_sha256": "ab92fad1fc1db563251bd9a21f02d05ed18fecc0988b48d6fd7c071aa024d091",
+      "requests": 100,
+      "measured_p95_ms": 98.745,
+      "measured_stage_p95_ms": {
+        "workflow": 3.329,
+        "mongo_admission_wait": 10.002,
+        "mongo_retry": 0,
+        "mongo_transaction_body": 51.71,
+        "mongo_transaction_commit": 10.813,
+        "prepare": 19.355
+      },
+      "recorded_retry_requests": 0,
+      "timing_subtraction_estimates": {
+        "workflow_read_only": {
+          "estimated_p95_ms": 97.069,
+          "estimated_at_or_above_100_ms": 0
+        },
+        "admission_wait_only": {
+          "estimated_p95_ms": 90.011,
+          "estimated_at_or_above_100_ms": 0
+        },
+        "transaction_retry_only": {
+          "estimated_p95_ms": 98.745,
+          "estimated_at_or_above_100_ms": 2
+        },
+        "admission_wait_and_transaction_retry": {
+          "estimated_p95_ms": 90.011,
+          "estimated_at_or_above_100_ms": 0
+        },
+        "workflow_read_admission_wait_and_transaction_retry": {
+          "estimated_p95_ms": 88.001,
+          "estimated_at_or_above_100_ms": 0
+        }
+      }
+    },
+    {
+      "case": "frozen_capacity_b2",
+      "source_receipt": "mantis-95e5272b-windows-mongodb-rf3-preverification.json",
+      "raw_capacity_sha256": "1b0881e29e0d977bccadcdfe4775d714e9f6b2bc6f10870fe87fe9a12fe699e9",
+      "requests": 100,
+      "measured_p95_ms": 106.298,
+      "measured_stage_p95_ms": {
+        "workflow": 3.634,
+        "mongo_admission_wait": 10.302,
+        "mongo_retry": 13.696,
+        "mongo_transaction_body": 53.542,
+        "mongo_transaction_commit": 13.534,
+        "prepare": 19.076
+      },
+      "recorded_retry_requests": 20,
+      "timing_subtraction_estimates": {
+        "workflow_read_only": {
+          "estimated_p95_ms": 104.149,
+          "estimated_at_or_above_100_ms": 20
+        },
+        "admission_wait_only": {
+          "estimated_p95_ms": 97.58,
+          "estimated_at_or_above_100_ms": 0
+        },
+        "transaction_retry_only": {
+          "estimated_p95_ms": 94.79,
+          "estimated_at_or_above_100_ms": 0
+        },
+        "admission_wait_and_transaction_retry": {
+          "estimated_p95_ms": 86.889,
+          "estimated_at_or_above_100_ms": 0
+        },
+        "workflow_read_admission_wait_and_transaction_retry": {
+          "estimated_p95_ms": 85.263,
+          "estimated_at_or_above_100_ms": 0
+        }
+      }
+    },
+    {
+      "case": "before_first_profiler_arm",
+      "source_receipt": "mantis-95e5272b-windows-mongodb-profiler-post-arm-abort.json",
+      "raw_capacity_sha256": "886a4ef85ee5ab749c269e53c547601bea8501715abcf0cb28ae8f3283771b5a",
+      "requests": 100,
+      "measured_p95_ms": 110.512,
+      "measured_stage_p95_ms": {
+        "workflow": 9.491,
+        "mongo_admission_wait": 10.128,
+        "mongo_retry": 0,
+        "mongo_transaction_body": 55.133,
+        "mongo_transaction_commit": 10.251,
+        "prepare": 28.43
+      },
+      "recorded_retry_requests": 1,
+      "timing_subtraction_estimates": {
+        "workflow_read_only": {
+          "estimated_p95_ms": 107.342,
+          "estimated_at_or_above_100_ms": 39
+        },
+        "admission_wait_only": {
+          "estimated_p95_ms": 107.622,
+          "estimated_at_or_above_100_ms": 36
+        },
+        "transaction_retry_only": {
+          "estimated_p95_ms": 110.512,
+          "estimated_at_or_above_100_ms": 57
+        },
+        "admission_wait_and_transaction_retry": {
+          "estimated_p95_ms": 107.622,
+          "estimated_at_or_above_100_ms": 36
+        },
+        "workflow_read_admission_wait_and_transaction_retry": {
+          "estimated_p95_ms": 103.349,
+          "estimated_at_or_above_100_ms": 15
+        }
+      }
+    },
+    {
+      "case": "before_second_profiler_arm",
+      "source_receipt": "mantis-95e5272b-windows-mongodb-frozen-roles-verified-summary.json",
+      "raw_capacity_sha256": "f232f53586f41c237cf0f398767b69d60d1e2080d5ea23daa3ccb143a08a589e",
+      "requests": 100,
+      "measured_p95_ms": 114.553,
+      "measured_stage_p95_ms": {
+        "workflow": 4.854,
+        "mongo_admission_wait": 19.073,
+        "mongo_retry": 0,
+        "mongo_transaction_body": 48.319,
+        "mongo_transaction_commit": 9.489,
+        "prepare": 19.756
+      },
+      "recorded_retry_requests": 0,
+      "timing_subtraction_estimates": {
+        "workflow_read_only": {
+          "estimated_p95_ms": 111.878,
+          "estimated_at_or_above_100_ms": 19
+        },
+        "admission_wait_only": {
+          "estimated_p95_ms": 96.768,
+          "estimated_at_or_above_100_ms": 0
+        },
+        "transaction_retry_only": {
+          "estimated_p95_ms": 114.553,
+          "estimated_at_or_above_100_ms": 19
+        },
+        "admission_wait_and_transaction_retry": {
+          "estimated_p95_ms": 96.768,
+          "estimated_at_or_above_100_ms": 0
+        },
+        "workflow_read_admission_wait_and_transaction_retry": {
+          "estimated_p95_ms": 93.364,
+          "estimated_at_or_above_100_ms": 0
+        }
+      }
+    }
+  ]
+}

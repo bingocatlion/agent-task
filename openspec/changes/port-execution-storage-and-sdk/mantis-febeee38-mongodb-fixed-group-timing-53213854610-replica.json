@@ -1,0 +1,22 @@
+{
+  "scope": "real_linux_mongodb_8_0_32_loopback_replica_group_timing_regression",
+  "formal_release_evidence": false,
+  "workflow_run": 53213854610,
+  "source_commit": "febeee381765b8459940600faf24b0be12510786",
+  "source_tree": "e312f00eba852936f3da1e8d9b67cfc83789e6aa",
+  "artifact": 18431525624,
+  "artifact_digest": "sha256:91db949adf5c3db9c09cf37061d3278ade0afb1bc9ec57dc9ded242a6409f674",
+  "tests": [
+    "TestMongoDispatchRetryDetailSeparatesNativeConflictFromOtherRetries",
+    "TestMongoExecutionDispatchTimingAggregatesAbandonedAttempts",
+    "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
+    "TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence",
+    "TestMongoFixedDispatchBulkTransactionFailures",
+    "TestMongoFixedDispatchEmptyPromotionDoesNotContendForBucket",
+    "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry",
+    "TestMongoFixedDispatchRetryTimingAttributesRunnerWriteConflict"
+  ],
+  "passed_tests": 8,
+  "passed_subtests": 9,
+  "cleanup_verified": true
+}

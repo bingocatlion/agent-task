@@ -1,0 +1,16 @@
+{
+  "scope": "real_mongodb_group_timing_candidate_linux_amd64_package",
+  "formal_release_evidence": false,
+  "workflow_run": 53213854610,
+  "commit": "febeee381765b8459940600faf24b0be12510786",
+  "source_tree": "e312f00eba852936f3da1e8d9b67cfc83789e6aa",
+  "artifact": 18431725678,
+  "artifact_digest": "sha256:42f88dd584e1dbbc3b3bc2a7fad5ec875598fa46ed3272c484c29b66d232845d",
+  "archive_sha256": "b0b867e98cee95f55c2c50cc786389f843eedfd303b74a08fcb5bd15ab8fa972",
+  "binary_sha256": {
+    "agentflow": "5bd56ac0bffd3d21ff53f859ab42eba3d320b7a1e05783399ad0adf07131d90d",
+    "agentflow-runner": "db3d11b9fe81774438dac39b51843e081e4f5d1904dafda581707e0dfd863507"
+  },
+  "native_elf_amd64_verified": true,
+  "unzipped_copies_removed": true
+}

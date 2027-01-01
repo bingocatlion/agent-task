@@ -2,7 +2,7 @@
 
 本轮以一台 Windows 主机上的 Docker Desktop Linux 引擎作为正式验收环境。MongoDB 和 ScyllaDB 各运行三个独立数据库容器，共用同一台宿主机。报告记录 Docker 主机身份、容器 ID、数据库成员身份和副本集或机架。三个容器的独立故障验证范围包括进程退出、选主和多数派失效。此前物理三机回执继续作为对应提交及环境的历史记录。
 
-**当前验收进度。** OpenSpec 4.3 仍开放。`014a35ca` 的同提交 Platform 为 **105/105**，Go 语句覆盖率为 **84.8585%**。Windows ScyllaDB 共享配置两轮候选 p95/p99 为 **297.426/299.957、378.453/396.196 ms**，已完成完整故障恢复。同提交 Windows MongoDB 原四轮的新派发候选 p95 为 **104.476、82.871 ms**，CPU 隔离复验已启动并核对三个成员。 [ScyllaDB 四轮回执](mantis-014a35ca-windows-scylladb-linux-profile-v43-capacity-receipt.json) [MongoDB 完整回执](mantis-014a35ca-windows-mongodb-rf3-preverification.json) [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/53120300101)
+**当前验收进度。** OpenSpec 4.3 仍开放。`014a35ca` 的同提交 Platform 为 **105/105**，Go 语句覆盖率为 **84.8585%**。Windows ScyllaDB 共享配置两轮候选 p95/p99 为 **297.426/299.957、378.453/396.196 ms**，已完成完整故障恢复。同提交 Windows MongoDB CPU 隔离的两轮新派发 p95 为 **146.920、173.915 ms**，故障恢复在第二个成员停机阶段中断。 [ScyllaDB 四轮及恢复回执](mantis-014a35ca-windows-scylladb-linux-profile-v43-rf3-preverification.json) [MongoDB 中断回执](mantis-014a35ca-windows-mongodb-cpu-isolated-recovery-interruption.json) [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/53120300101)
 
 **历史同提交对照。**MongoDB `e4b43fff` 已完成四轮及故障恢复，两轮候选的新派发服务端 p95 为 98.632 和 81.774 ms，达到 100 ms 容量门槛。同提交 Platform 105 项通过，Go 语句覆盖率为 84.8335%。ScyllaDB 同提交已完成四轮和故障恢复，两轮候选新派发的 p95/p99 为 349.544/379.944 和 354.383/388.146 ms，超过 150/200 ms 门槛。 [MongoDB 回执](mantis-e4b43fff-windows-mongodb-rf3-preverification.json) [整仓回执](mantis-e4b43fff-platform-coverage-53044960050.json) [ScyllaDB 四轮回执](mantis-e4b43fff-windows-scylladb-v43-rf3-preverification.json)
 
@@ -706,6 +706,10 @@ Windows ScyllaDB 共享配置已完成 **3→2→1→3** 恢复，失去多数�
 ScyllaDB 夹具撤权与清理验证后，Windows MongoDB CPU 隔离夹具已启动。读回三个成员的 CPU 集合 **4–11、12–19、20–27**，执行服务为 **28–51**。三个数据成员健康，强制 TLS，两票多数派日志确认，未认证读返回拒绝。四轮新派发与同键重放、故障恢复和原 Runner 结算继续采证。 [MongoDB 启动回执](mantis-014a35ca-windows-mongodb-cpu-isolated-startup.json)
 
 Windows MongoDB CPU 隔离的前两轮各测量并结算 **100 项**。对照新派发与重放 p95 为 **91.422、30.980 ms**，首个候选为 **146.920、38.691 ms**。首个候选的新派发未达到严格低于 100 ms 的门槛。其余轮次、恢复和按归属清理继续采集。 [首个候选观察回执](mantis-014a35ca-windows-mongodb-cpu-isolated-first-candidate.json)
+
+CPU 隔离的两个候选轮各结算 **100 项**，新派发 p95 为 **146.920、173.915 ms**，重放为 **38.691、41.689 ms**。两个候选的新派发均超过 100 ms。原 Runner 进入恢复并核对单成员降级。停止第二个成员时 Docker API 返回 502，随后 Linux 引擎命名管道消失。原 SSH 控制连接随后也已断开。第四轮原始摘要、失去多数派拒写、完整复员、原 Runner 撤权与按归属清理仍待采证。 [恢复中断观察回执](mantis-014a35ca-windows-mongodb-cpu-isolated-recovery-interruption.json)
+
+独立存储诊断在托管 Linux 已运行。三条写入流使用三份新建命名卷，每窗 **1,200 次** 16 KiB 写入及同步。命名卷两个窗口的 `fdatasync` p95/p99 为 **0.434/0.517、0.393/0.504 ms**，同容器内存对照为 **0.377/0.461、0.347/0.427 ms**。三份卷已按归属移除。Windows 等原 MongoDB 夹具状态恢复核查后再用相同镜像和脚本。该测试衡量独立存储路径，发布仍需原业务容量和恢复回执。 [Linux 存储短测回执](mantis-rf3-volume-linux-53142486982-diagnostic.json) [CI 原始制品](https://github.com/bingocatlion/agent-task/actions/runs/53142486982)
 
 历史达标依据包括 `e47cf0b4` 在三台独立 ECS 上的正式对照，两轮新建派发服务端 p95/p99 为 **112.523/119.138、129.459/131.856 ms**。更早的单物理主机三副本在 v16 目录、ARM64 数据节点和原生 Runner 上测得新建派发服务端 p95 **76.433、89.360 ms**。两项记录的制品和环境均与当前 Windows v43 不同。 [三机验收](mantis-integrated-scylladb-rf3-e47cf0b4-receipt.json) [早期单机复测](scylladb-execution-middle-authority-capacity-repeat-receipt.json)
 

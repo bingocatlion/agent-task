@@ -1,0 +1,47 @@
+{
+  "scope": "windows_mongodb_cpu_isolated_partial_observations",
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "latest_local_verification_utc": "2027-01-01T13:12:48.103876+00:00",
+  "capacity_gate_ms_strictly_below": 100,
+  "candidate_capacity_passed": false,
+  "observed_rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "samples": 100,
+      "settled": 100,
+      "create_p95_ms": 91.422,
+      "replay_p95_ms": 30.98
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "samples": 100,
+      "settled": 100,
+      "create_p95_ms": 146.92,
+      "replay_p95_ms": 38.691
+    },
+    {
+      "round": 3,
+      "arm": "candidate",
+      "samples": 100,
+      "settled": 100,
+      "create_p95_ms": 173.915,
+      "replay_p95_ms": 41.689
+    }
+  ],
+  "raw_four_round_capacity_verified": false,
+  "recovery_started_with_original_runner": true,
+  "degraded_phase_observed_verified": true,
+  "observed_failure": "docker_desktop_linux_engine_pipe_unavailable_during_second_member_stop_after_http_502",
+  "original_runner_revocation_verified": false,
+  "owned_cleanup_verified": false,
+  "authorized_control_socket_present": false,
+  "observer_sha256": {
+    "windows-observe-3.log": "a0441e3812542d0c58470bec11e80cb59d18af8cd17f0f42d266b75d361da2ce",
+    "windows-observe-4.log": "c69976723a8a771250a2c047ccc6a91d6d342e69089a91181d654b549690286c",
+    "windows-observe-6.log": "324d6fb3401b0b895e96d034c27f1f857f95e3aa320e4b33167367000bf641cc",
+    "windows-observe-8.log": "f4f4ec13286482ddaae4fcc5b4f2e9c8839cfb3bee2e43da0dbebcf4fb8ec544"
+  },
+  "attempt_to_preserve_capacity_sha256": "072c1aead60cfa0f2e3b5ca39518accc22a1f268acc9866ac7c48e01c9bb0cbb"
+}

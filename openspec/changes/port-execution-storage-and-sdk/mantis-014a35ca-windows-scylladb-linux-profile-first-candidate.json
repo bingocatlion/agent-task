@@ -1,0 +1,38 @@
+{
+  "scope": "windows_scylladb_linux_profile_first_two_round_observation",
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "create_service_p95_ms_strictly_below": 150,
+  "create_service_p99_ms_strictly_below": 200,
+  "capacity_passed": false,
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "samples": 100,
+      "capacity": "failed",
+      "create_service_p95_ms": 319.118,
+      "replay_service_p95_ms": 80.092
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "samples": 100,
+      "capacity": "failed",
+      "create_service_p95_ms": 297.426,
+      "replay_service_p95_ms": 63.735
+    }
+  ],
+  "settled_at_last_observation": {
+    "round-1": 100
+  },
+  "startup_sha256": "cf5cd5b7b67e8784a1066187d2cd80890790960a7bd7f8ebd6ccee7be08e4444",
+  "observer_snapshots_sha256": {
+    "observe-3.log": "6675f3e525420dae1df114d93303f4237db7c32b70e213ebdf4c7c2e2d4036e4",
+    "observe-6.log": "56656883833445b0a05a083d18e7355ef6695cf315cfc276b94e86904d734e2a"
+  },
+  "same_binary_linux_reactor_diagnostic": {
+    "workflow_run": 53137368703,
+    "workflow_head": "0e4dbc2239ba1563c90b6a42d61f6ac294789d5c",
+    "status_at_observation": "in_progress"
+  }
+}

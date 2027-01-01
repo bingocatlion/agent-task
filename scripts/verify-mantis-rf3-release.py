@@ -153,9 +153,18 @@ def percentiles(samples, field):
             "p99_ms": values[math.ceil(len(values) * 0.99) - 1]}
 
 
-def check_round(folder, entry, number, arm, backend, p95, p99, topology=PHYSICAL_TOPOLOGY, *, require_candidate_pass=True):
+def require_formal_scope(record, detail):
+    require(record.get("formal_release_evidence", True) is True and "windows_host_counter_window" not in record and
+            record.get("diagnostic_profile") != "windows_host_boundary_counters",
+            detail)
+
+
+def check_round(folder, entry, number, arm, backend, p95, p99, topology=PHYSICAL_TOPOLOGY, *,
+                require_candidate_pass=True, for_release=False):
     require(entry["round"] == number and entry["arm"] == arm, "Expected four ordered A/B/B/A rounds")
     measured = read_json(folder / f"round-{number}.capacity.json", entry["capacity_sha256"])
+    if for_release:
+        require_formal_scope(measured, "Diagnostic capacity measurements are ineligible for release")
     require(not measured["errors"] and measured["workload"]["runs"] == 100 and measured["workload"]["concurrency"] == 20,
             "The physical capacity round must contain 100 tasks at concurrency 20")
     require(measured["target"]["backend"] == backend and measured["target"]["topology"] == topology,
@@ -510,6 +519,7 @@ def verify_windows_database_topology(evidence, receipt, backend, *, verify_workl
 
 
 def verify_backend(root, receipt, backend, topology=PHYSICAL_TOPOLOGY):
+    require_formal_scope(receipt, f"{backend} diagnostic backend evidence is ineligible for release")
     prefix = "mongo" if backend == "mongodb" else "scylla"
     p95, p99 = SERVICE_LIMITS[backend]
     require(receipt["p95_strictly_below_ms"] == p95 and receipt["p99_strictly_below_ms"] == p99,
@@ -531,6 +541,9 @@ def verify_backend(root, receipt, backend, topology=PHYSICAL_TOPOLOGY):
                     for arm in ("control", "candidate")),
                 f"{backend} preserved Windows release archives differ from the tested build pair")
     folder = evidence / "evidence"
+    if topology == WINDOWS_TOPOLOGY:
+        require_formal_scope(read_json(folder / "terminal.json"),
+                             f"{backend} diagnostic comparison terminal is ineligible for release")
     if backend == "scylladb":
         verify_scylla_ring_recovery(folder)
     require(len(receipt["rounds"]) == len(ARMS), "Capacity evidence does not contain A/B/B/A rounds")
@@ -538,7 +551,7 @@ def verify_backend(root, receipt, backend, topology=PHYSICAL_TOPOLOGY):
     all_rounds = {}
     all_keys, all_runs = set(), set()
     for number, (round_receipt, arm) in enumerate(zip(receipt["rounds"], ARMS), 1):
-        created = check_round(folder, round_receipt, number, arm, backend, p95, p99, topology)
+        created = check_round(folder, round_receipt, number, arm, backend, p95, p99, topology, for_release=True)
         keys = {key for key, _ in created}
         runs = {run_id for _, run_id in created}
         require(all_keys.isdisjoint(keys) and all_runs.isdisjoint(runs), "Capacity rounds reused a dispatch key or Run ID")

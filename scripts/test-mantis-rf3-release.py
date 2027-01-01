@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().with_name("verify-mantis-rf3-release.py")
@@ -208,6 +209,55 @@ class PhysicalCapacityTests(unittest.TestCase):
                 for copied in (output / "evidence").iterdir():
                     self.assertEqual(copied.read_bytes(), (self.root / copied.name).read_bytes())
                 self.assertEqual(receipt, json.loads((output / "capacity-receipt.json").read_text()))
+
+    def test_diagnostic_scope_survives_normalization_and_is_rejected_for_release(self):
+        terminal = self.windows_capacity_bundle("scylladb")
+        name = "round-2.capacity.json"
+        measured = json.loads((self.root / name).read_text())
+        measured.update(formal_release_evidence=False, windows_host_counter_window={"scope": "diagnostic_only"})
+        terminal["rounds"][1]["capacity_sha256"] = self.write_receipt(name, measured)
+        terminal["formal_release_evidence"] = False
+        self.write_receipt("terminal.json", terminal)
+        output = self.root / "diagnostic"
+        receipt = normalizer.normalize("scylladb", self.root / "terminal.json", self.root, self.root, output)
+        self.assertTrue(receipt["all_candidate_capacity_rounds_passed"])
+        for file in (name, "terminal.json"):
+            self.assertEqual((output / "evidence" / file).read_bytes(), (self.root / file).read_bytes())
+        with self.assertRaisesRegex(ValueError, "Diagnostic capacity measurements are ineligible"):
+            rf3.check_round(output / "evidence", receipt["rounds"][1], 2, "candidate", "scylladb", 150, 200,
+                            rf3.WINDOWS_TOPOLOGY, for_release=True)
+
+    def test_release_scope_keeps_historical_measurements_and_rejects_invalid_scope(self):
+        receipt = self.round("scylladb")
+        args = (self.root, receipt, 2, "candidate", "scylladb", 150, 200)
+        self.assertEqual(len(rf3.check_round(*args, for_release=True)), 100)
+        name = "round-2.capacity.json"
+        measured = json.loads((self.root / name).read_text())
+        measured["formal_release_evidence"] = True
+        receipt["capacity_sha256"] = self.write_receipt(name, measured)
+        self.assertEqual(len(rf3.check_round(*args, for_release=True)), 100)
+        for invalid in ({"formal_release_evidence": None}, {"formal_release_evidence": "false"},
+                        {"windows_host_counter_window": {"scope": "diagnostic_only"}}):
+            with self.subTest(invalid=invalid):
+                receipt["capacity_sha256"] = self.write_receipt(name, {**measured, **invalid})
+                with self.assertRaisesRegex(ValueError, "Diagnostic capacity measurements are ineligible"):
+                    rf3.check_round(*args, for_release=True)
+
+    def test_explicit_diagnostic_backend_receipt_cannot_enter_release_validation(self):
+        with self.assertRaisesRegex(ValueError, "diagnostic backend evidence is ineligible"):
+            rf3.verify_backend(self.root, {"formal_release_evidence": False}, "scylladb", rf3.WINDOWS_TOPOLOGY)
+
+    def test_verified_windows_terminal_still_rejects_diagnostic_scope(self):
+        folder = self.root / "scylla-evidence" / "evidence"
+        folder.mkdir(parents=True)
+        (folder / "terminal.json").write_text(json.dumps({"diagnostic_profile": "windows_host_boundary_counters"}))
+        receipt = {"p95_strictly_below_ms": 150, "p99_strictly_below_ms": 200,
+                   "all_candidate_capacity_rounds_passed": True, "recovery_scope": "all_rounds",
+                   "builds": {"control": {"inner_archive_sha256": "a"}, "candidate": {"inner_archive_sha256": "b"}}}
+        with patch.object(rf3, "verify_windows_database_topology",
+                          return_value={"control_archive_sha256": "a", "candidate_archive_sha256": "b"}):
+            with self.assertRaisesRegex(ValueError, "diagnostic comparison terminal is ineligible"):
+                rf3.verify_backend(self.root, receipt, "scylladb", rf3.WINDOWS_TOPOLOGY)
 
     def test_normalizer_rejects_digest_native_identity_and_threshold_mismatches(self):
         for problem, reason in (("digest", "Digest mismatch"), ("identity", "settlement contains different Run IDs"),

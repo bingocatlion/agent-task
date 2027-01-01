@@ -587,7 +587,9 @@ Windows 四轮均完成 100 次正式派发测量。末轮对照服务端 p95 �
 
 候选 `7025b42f` 的心跳中止回归通过，确认未执行的中止不会提前恢复就绪状态，新的多数派心跳还需通过运行授权检查。真实 ScyllaDB RF3 继续通过 2 项顶层用例与 12 个指定子场景。候选和 `606880ac` 的 Linux amd64 原生制品均已核对源码树、归档、未插桩构建信息及 Execution、Runner 摘要。 [心跳回归回执](mantis-7025b42f-scylladb-heartbeat-abort-recovery-rf3-regression.json) [对照制品回执](mantis-7025b42f-linux-amd64-comparison-build-receipt.json)
 
-同一提交已进入整仓 Platform 作业，继续按 105 项和 Go 84.8% 核验。Windows 已封存本轮经核验的制品和测试脚本，第一台 ScyllaDB 数据容器已经启动。ScyllaDB 四轮容量、故障恢复和清理通过后，在同一台机器依次执行 MongoDB。 [整仓 Platform](https://github.com/bingocatlion/agent-task/actions/runs/53079644959)
+同一提交已进入整仓 Platform 作业，继续按 105 项和 Go 84.8% 核验。Windows 已封存本轮经核验的制品和测试脚本，三个 ScyllaDB 数据容器及执行容器均已启动。ScyllaDB 四轮容量、故障恢复和清理通过后，在同一台机器依次执行 MongoDB。 [整仓 Platform](https://github.com/bingocatlion/agent-task/actions/runs/53079644959)
+
+最终发布校验脚本的 21 项测试和容量采集器的 18 项测试均通过。四轮容量的原始数据会在故障恢复期间独立保全。阶段分析已支持逐请求区分报表写入等待、Runner 授权等待和入队等待，缺失的等待指标单独标记。
 
 单次读取候选 `05395754` 已通过 2 项顶层真实 ScyllaDB RF3 用例和 12 个指定子场景。查询观察器确认正常固定票据变更使用一次状态读取，原 FIFO 页读取按需执行，旧操作重放和跨任务冲突均通过。候选及 `7cc22d02` 的未插桩 Linux amd64 原生制品均已按摘要和构建信息核对。若前一候选在 Windows 四轮里未过门槛，待故障恢复、原 Runner 撤权及资源清理凭证齐备后进入同环境对照。 [回归回执](mantis-05395754-scylladb-fixed-transition-snapshot-rf3-regression.json) [成对制品回执](mantis-05395754-linux-amd64-comparison-build-receipt.json)
 

@@ -127,7 +127,25 @@ try:
         if comparison.fixture_path.is_file() and comparison.runner_path.is_file():
             break
         time.sleep(1)
-    workload.require(runner.poll() is None, "native_runner_stopped_before_upgrade")
+    if runner.poll() is not None:
+        receipt = {
+            "runner_fixture_exit": runner.returncode,
+            "legacy_observer_exit": api.poll(),
+            "legacy_writer_exit": legacy_writer.poll(),
+            "legacy_worker_exit": worker.poll(),
+            "runner_state_present": comparison.runner_path.is_file(),
+        }
+        for name, port in (("legacy_observer_health", 39961), ("legacy_writer_health", 39962)):
+            try:
+                with request.open(f"http://127.0.0.1:{port}/api/health", timeout=2) as response:
+                    receipt[name] = response.status
+            except urllib.error.HTTPError as error:
+                receipt[name] = error.code
+            except (urllib.error.URLError, TimeoutError):
+                receipt[name] = None
+        with (root / "log" / "native-runner-startup.json").open("x", encoding="ascii") as stream:
+            json.dump(receipt, stream, indent=2)
+        raise RuntimeError("native_runner_stopped_before_upgrade")
     comparison.wait_for_fixture()
     comparison.phase = "offline-upgrade"
     exits = [stop(process) for process in (legacy_writer, api, worker)]

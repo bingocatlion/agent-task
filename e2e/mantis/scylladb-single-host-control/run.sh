@@ -229,6 +229,7 @@ phase=collect
 if [[ "$status" != 0 ]]; then
     mkdir "$work/runtime-failure"
     docker logs --tail 160 "$container" > "$work/runtime-failure/runtime.log" 2>&1 || true
+    docker cp "$container:/fixture/log/native-runner-startup.json" "$work/runtime-failure/native-runner-startup.json" 2>/dev/null || true
     for name in legacy-observer legacy-writer legacy-worker native-runner-fixture native-runner-child packed-observer packed-worker; do
         docker cp "$container:/fixture/log/$name.log" "$work/runtime-failure/$name.log" 2>/dev/null || true
     done
@@ -252,7 +253,11 @@ checks = {
     'runner_fixture_native_start_failed': r'Native Runner (?:exited|failed to start|did not become ready)',
     'runner_child_bind_failed': r'bootstrap.*(?:failed|invalid|unauthorized)|failed to bind',
     'runner_child_state_failed': r'failed to (?:load|save|read|write).*state|state.*permission denied',
-    'runner_child_connection_failed': r'connection refused|context deadline exceeded|network is unreachable',
+    'runner_child_connection_refused': r'connection refused',
+    'runner_child_connection_deadline': r'context deadline exceeded|client.timeout exceeded',
+    'runner_child_network_unreachable': r'network is unreachable',
+    'runner_child_registration_started': r'POST .{0,100}/runners/register',
+    'runner_child_registration_completed': r'\bregistered as runner-',
     'runner_fixture_binding_missing': r'API did not issue a Runner binding code',
     'runner_fixture_token_missing': r'API did not issue a fixture bearer token',
     'runner_fixture_observer_grant_missing': r'observer did not read the original Runner project grant',
@@ -272,8 +277,17 @@ for path in source.glob('*.log'):
         failures.extend(f'{method} /api/{scope}: http_{actual}_expected_{expected}'
                         for method, scope, actual, expected in responses)
     files[path.name] = failures
-out.write_text(json.dumps({'allowlisted_failures_by_process': files}, indent=2) + '\n')
-print(json.dumps(files))
+summary = {'allowlisted_observations_by_process': files}
+startup_path = source / 'native-runner-startup.json'
+if startup_path.is_file():
+    startup = json.loads(startup_path.read_text())
+    numeric_fields = ('runner_fixture_exit', 'legacy_observer_exit', 'legacy_writer_exit',
+                      'legacy_worker_exit', 'legacy_observer_health', 'legacy_writer_health')
+    assert all(type(startup[key]) is int or startup[key] is None for key in numeric_fields)
+    assert type(startup['runner_state_present']) is bool
+    summary['runner_startup'] = {key: startup[key] for key in (*numeric_fields, 'runner_state_present')}
+out.write_text(json.dumps(summary, indent=2) + '\n')
+print(json.dumps(summary))
 PY
 fi
 # The summary includes observations and hashes, never the private Runner fixture or authentication logs.

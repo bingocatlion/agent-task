@@ -21,6 +21,7 @@ network_created=false
 built_runtime=false
 phase=configuration
 original_aio=$(sysctl -n fs.aio-max-nr)
+original_userns_restriction=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true)
 mkdir -p "$evidence" "$work/seeds" "$work/releases"
 cp -a "$root/controller" "$work/controller"
 install -m 644 "$root/../execution-scylladb-capacity-fixture.mjs" "$work/controller/"
@@ -46,6 +47,9 @@ cleanup() {
     if $network_created; then docker network rm "$network" >/dev/null || failed=1; fi
     if $built_runtime; then docker image rm "$runtime_image" >/dev/null || failed=1; fi
     if (( original_aio < 262144 )); then sudo sysctl -q -w "fs.aio-max-nr=$original_aio" || failed=1; fi
+    if [[ "$original_userns_restriction" == 1 ]]; then
+        sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=1 || failed=1
+    fi
     rm -rf -- "$work"
     jq -n --arg phase "$phase" --argjson result "$result" --argjson cleanup "$failed" \
         '{phase:$phase,fixture_exit:$result,cleanup_exit:$cleanup,formal_release_evidence:false}' > "$evidence/status.json"
@@ -192,6 +196,10 @@ docker exec "${resources[0]}" python3 -B /mantis-seeds/scylla-bootstrap.py "$own
 jq -e --arg owner "$owner" '.owner==$owner and .authenticated_tls and .durable_writes and .replication.mantis_dc=="3" and (.members | length)==3' "$work/topology.json" >/dev/null
 jq '{authenticated_tls,durable_writes,replication,racks:(.members|map(.rack))}' "$work/topology.json" > "$evidence/topology.json"
 phase=runtime_start
+# The hosted Platform suite uses the same user-namespace setting for bubblewrap.
+if [[ "$original_userns_restriction" == 1 ]]; then
+    sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+fi
 volume="$owner-runtime"
 docker volume create --label "mantis.acceptance.owner=$owner" "$volume" >/dev/null
 volumes+=("$volume")
@@ -218,6 +226,38 @@ jq -n --arg arch "$(uname -m)" --argjson logical_cpus "$(nproc)" \
     '{arch:$arch,logical_cpus:$logical_cpus,memory_kib:$memory_kib,scylla_image:$image,shards_per_member:1,member_memory_mib:1024}' > "$evidence/environment.json"
 status=$(timeout 55m docker wait "$container")
 phase=collect
+if [[ "$status" != 0 ]]; then
+    mkdir "$work/runtime-failure"
+    docker logs --tail 160 "$container" > "$work/runtime-failure/runtime.log" 2>&1 || true
+    for name in legacy-observer legacy-writer legacy-worker native-runner-fixture packed-observer packed-worker; do
+        docker cp "$container:/fixture/log/$name.log" "$work/runtime-failure/$name.log" 2>/dev/null || true
+    done
+    python3 -B - "$work/runtime-failure" "$evidence/runtime-failure.json" <<'PY'
+import json
+from pathlib import Path
+import re
+import sys
+
+source, out = map(Path, sys.argv[1:])
+checks = {
+    'sandbox_user_namespace_denied': r'bwrap:.*(?:permission|not permitted|namespace)',
+    'private_metrics_unavailable': r'Private ScyllaDB metrics preflight failed',
+    'scylla_open_connection_failed': r'could not connect to the ScyllaDB execution keyspace',
+    'scylla_certificate_failed': r'certificate signed by unknown authority|certificate is valid for|certificate verify failed',
+    'legacy_api_unavailable': r'legacy_api_unavailable',
+    'legacy_native_runner_exited': r'native_runner_stopped_before_upgrade',
+    'catalog_action_failed': r'CalledProcessError|wrong_packed_catalog_version',
+    'packed_engine_unavailable': r'packed_engine_unavailable|formal_fixture_process_stopped',
+    'measurement_or_proof_failed': r'linux_control_comparison_incomplete|linux_control_runner_revocation_missing',
+}
+files = {}
+for path in source.glob('*.log'):
+    text = path.read_text(errors='replace')
+    files[path.name] = [name for name, pattern in checks.items() if re.search(pattern, text, re.IGNORECASE)]
+out.write_text(json.dumps({'allowlisted_failures_by_process': files}, indent=2) + '\n')
+print(json.dumps(files))
+PY
+fi
 # The summary includes observations and hashes, never the private Runner fixture or authentication logs.
 for item in verified-builds.txt abba/terminal.json fixture/cleanup.json catalog-v43-preflight/catalog.json; do
     docker cp "$container:/fixture/$item" "$work/$(basename "$item")" 2>/dev/null || true

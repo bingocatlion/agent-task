@@ -1,0 +1,278 @@
+{
+  "scope": "linux_scylla_rf3_partition_cql_exact_repeat",
+  "workflow_run": 53159171810,
+  "result_artifact": 18408554100,
+  "result_artifact_digest": "sha256:7f9aafa9327ab9fe5bf2025ab7fbde94f2305040dcfe6745072c2c7c7e22c2ca",
+  "binary_artifact": 18408234733,
+  "binary_artifact_digest": "sha256:defd0a6bb3ac3d9d0531b3aa8970ea016cfa802ef3467805f587732ef82c3b1c",
+  "samples_total": 2400,
+  "authenticated_tls_rf3": {
+    "authenticated_tls": true,
+    "durable_writes": true,
+    "replication": {
+      "class": "org.apache.cassandra.locator.NetworkTopologyStrategy",
+      "mantis_dc": "3"
+    },
+    "racks": [
+      "rack-1",
+      "rack-2",
+      "rack-3"
+    ]
+  },
+  "status": {
+    "phase": "complete",
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "formal_release_evidence": false
+  },
+  "source_commit": "f30b2567fd72fff2304b3c2d2a7cf702bfc06b9b",
+  "image": "scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682",
+  "linux_kernel": "7.0.0-1020-azure",
+  "probe_sha256": "940872af6e244b54fd9abcabd6a6148c29e4ad1674578d17b380b82035dd4113",
+  "members": 3,
+  "shards_per_member": 1,
+  "payload_bytes": 1028,
+  "formal_release_evidence": false,
+  "rows": [
+    {
+      "operation": "quorum_read",
+      "bucket_limit": 1,
+      "active_partitions": 1,
+      "concurrency": 1,
+      "verified": 100,
+      "p50_ms": 0.343477,
+      "p95_ms": 0.378325,
+      "p99_ms": 0.389662
+    },
+    {
+      "operation": "serial_read",
+      "bucket_limit": 1,
+      "active_partitions": 1,
+      "concurrency": 1,
+      "verified": 100,
+      "p50_ms": 1.224971,
+      "p95_ms": 1.486167,
+      "p99_ms": 1.984588
+    },
+    {
+      "operation": "conditional_insert",
+      "bucket_limit": 1,
+      "active_partitions": 1,
+      "concurrency": 1,
+      "verified": 100,
+      "p50_ms": 1.425356,
+      "p95_ms": 1.638176,
+      "p99_ms": 2.153958
+    },
+    {
+      "operation": "quorum_read",
+      "bucket_limit": 8,
+      "active_partitions": 8,
+      "concurrency": 1,
+      "verified": 100,
+      "p50_ms": 0.336619,
+      "p95_ms": 0.384855,
+      "p99_ms": 0.405285
+    },
+    {
+      "operation": "serial_read",
+      "bucket_limit": 8,
+      "active_partitions": 8,
+      "concurrency": 1,
+      "verified": 100,
+      "p50_ms": 1.187211,
+      "p95_ms": 1.395111,
+      "p99_ms": 1.775571
+    },
+    {
+      "operation": "conditional_insert",
+      "bucket_limit": 8,
+      "active_partitions": 8,
+      "concurrency": 1,
+      "verified": 100,
+      "p50_ms": 1.414396,
+      "p95_ms": 1.58407,
+      "p99_ms": 2.06363
+    },
+    {
+      "operation": "quorum_read",
+      "bucket_limit": 64,
+      "active_partitions": 64,
+      "concurrency": 1,
+      "verified": 100,
+      "p50_ms": 0.340776,
+      "p95_ms": 0.377435,
+      "p99_ms": 0.387935
+    },
+    {
+      "operation": "serial_read",
+      "bucket_limit": 64,
+      "active_partitions": 64,
+      "concurrency": 1,
+      "verified": 100,
+      "p50_ms": 1.166712,
+      "p95_ms": 1.407174,
+      "p99_ms": 1.690815
+    },
+    {
+      "operation": "conditional_insert",
+      "bucket_limit": 64,
+      "active_partitions": 64,
+      "concurrency": 1,
+      "verified": 100,
+      "p50_ms": 1.396324,
+      "p95_ms": 1.572361,
+      "p99_ms": 2.582961
+    },
+    {
+      "operation": "quorum_read",
+      "bucket_limit": 256,
+      "active_partitions": 100,
+      "concurrency": 1,
+      "verified": 100,
+      "p50_ms": 0.33777,
+      "p95_ms": 0.372778,
+      "p99_ms": 0.373767
+    },
+    {
+      "operation": "serial_read",
+      "bucket_limit": 256,
+      "active_partitions": 100,
+      "concurrency": 1,
+      "verified": 100,
+      "p50_ms": 1.160801,
+      "p95_ms": 1.430881,
+      "p99_ms": 2.959361
+    },
+    {
+      "operation": "conditional_insert",
+      "bucket_limit": 256,
+      "active_partitions": 100,
+      "concurrency": 1,
+      "verified": 100,
+      "p50_ms": 1.389118,
+      "p95_ms": 1.591317,
+      "p99_ms": 2.088093
+    },
+    {
+      "operation": "quorum_read",
+      "bucket_limit": 1,
+      "active_partitions": 1,
+      "concurrency": 20,
+      "verified": 100,
+      "p50_ms": 1.632464,
+      "p95_ms": 2.439473,
+      "p99_ms": 2.50031
+    },
+    {
+      "operation": "serial_read",
+      "bucket_limit": 1,
+      "active_partitions": 1,
+      "concurrency": 20,
+      "verified": 100,
+      "p50_ms": 22.265206,
+      "p95_ms": 24.041549,
+      "p99_ms": 24.402714
+    },
+    {
+      "operation": "conditional_insert",
+      "bucket_limit": 1,
+      "active_partitions": 1,
+      "concurrency": 20,
+      "verified": 100,
+      "p50_ms": 26.752209,
+      "p95_ms": 29.235946,
+      "p99_ms": 30.485665
+    },
+    {
+      "operation": "quorum_read",
+      "bucket_limit": 8,
+      "active_partitions": 8,
+      "concurrency": 20,
+      "verified": 100,
+      "p50_ms": 1.530886,
+      "p95_ms": 2.415699,
+      "p99_ms": 2.736806
+    },
+    {
+      "operation": "serial_read",
+      "bucket_limit": 8,
+      "active_partitions": 8,
+      "concurrency": 20,
+      "verified": 100,
+      "p50_ms": 9.199702,
+      "p95_ms": 18.34008,
+      "p99_ms": 19.242805
+    },
+    {
+      "operation": "conditional_insert",
+      "bucket_limit": 8,
+      "active_partitions": 8,
+      "concurrency": 20,
+      "verified": 100,
+      "p50_ms": 8.42041,
+      "p95_ms": 15.402229,
+      "p99_ms": 18.008634
+    },
+    {
+      "operation": "quorum_read",
+      "bucket_limit": 64,
+      "active_partitions": 64,
+      "concurrency": 20,
+      "verified": 100,
+      "p50_ms": 1.508993,
+      "p95_ms": 2.899782,
+      "p99_ms": 3.071185
+    },
+    {
+      "operation": "serial_read",
+      "bucket_limit": 64,
+      "active_partitions": 64,
+      "concurrency": 20,
+      "verified": 100,
+      "p50_ms": 4.947084,
+      "p95_ms": 6.814406,
+      "p99_ms": 7.011324
+    },
+    {
+      "operation": "conditional_insert",
+      "bucket_limit": 64,
+      "active_partitions": 64,
+      "concurrency": 20,
+      "verified": 100,
+      "p50_ms": 6.125337,
+      "p95_ms": 10.24213,
+      "p99_ms": 11.124099
+    },
+    {
+      "operation": "quorum_read",
+      "bucket_limit": 256,
+      "active_partitions": 100,
+      "concurrency": 20,
+      "verified": 100,
+      "p50_ms": 1.529601,
+      "p95_ms": 2.873826,
+      "p99_ms": 3.386146
+    },
+    {
+      "operation": "serial_read",
+      "bucket_limit": 256,
+      "active_partitions": 100,
+      "concurrency": 20,
+      "verified": 100,
+      "p50_ms": 5.112092,
+      "p95_ms": 6.430558,
+      "p99_ms": 7.228921
+    },
+    {
+      "operation": "conditional_insert",
+      "bucket_limit": 256,
+      "active_partitions": 100,
+      "concurrency": 20,
+      "verified": 100,
+      "p50_ms": 5.820237,
+      "p95_ms": 9.954544,
+      "p99_ms": 10.212536
+    }
+  ]
+}

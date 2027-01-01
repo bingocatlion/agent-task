@@ -735,6 +735,8 @@ MongoDB 候选 `44b9981b` 将常规首次领单的两次 Run 写入合为一次�
 
 ScyllaDB `af825167` 在 Linux 单机三容器认证 TLS RF3 中，使用与执行服务相同的 GoCQL 连接配置，在独立表测量 **2,400 次** CQL 操作。每组 100 项，覆盖并发 1 和 20。并发 20 时，1、8、64 和最多 256 桶的条件写 p95 分别为 **34.476、19.133、11.411、11.834 ms**，串行读 p95 分别为 **27.141、14.649、14.726、6.204 ms**。256 桶组在 100 项负载中实际访问 100 个分区。测试使用独立表和持久化 RF3，未执行 Mantis HTTP 派发或 Runner。三个数据库容器、卷及网络已按归属清理。 [CQL 原始回执](mantis-af825167-linux-scylladb-rf3-partition-cql-diagnostic.json) [Linux 真库作业](https://github.com/bingocatlion/agent-task/actions/runs/53158517699)
 
+同一探针代码的 Linux 复跑覆盖另 **2,400 次** 测量。并发 20 时，四组条件写 p95 为 **29.236、15.402、10.242、9.955 ms**。两个试验都观察到单分区的条件写尾延迟高于分散分区。复跑的 Linux amd64 探针已独立验证提交、制品摘要和 ELF，测试回执记录了该二进制实际运行时的 SHA-256。Windows 对照可使用这份精确制品。 [复跑与制品回执](mantis-f30b2567-linux-scylladb-rf3-exact-probe-repeat.json) [同一次 Linux 复跑](https://github.com/bingocatlion/agent-task/actions/runs/53159171810)
+
 历史达标依据包括 `e47cf0b4` 在三台独立 ECS 上的正式对照，两轮新建派发服务端 p95/p99 为 **112.523/119.138、129.459/131.856 ms**。更早的单物理主机三副本在 v16 目录、ARM64 数据节点和原生 Runner 上测得新建派发服务端 p95 **76.433、89.360 ms**。两项记录的制品和环境均与当前 Windows v43 不同。 [三机验收](mantis-integrated-scylladb-rf3-e47cf0b4-receipt.json) [早期单机复测](scylladb-execution-middle-authority-capacity-repeat-receipt.json)
 
 Windows 曾用同一 `27e82336` 制品及相同负载做 CPU 绑定对照，新建派发 p95 从 **369.187 ms** 降至 **299.787 ms**，因此资源分配能解释部分差距。`7025b42f` 首个候选轮普通写入 p95 在 **6.144–7.168 ms**，仍观察到 Runner 校验、命令和入队阶段 p95 分别为 **70.386、83.925 和 43.662 ms**。4 秒尖峰轮同时出现三个节点写入长尾和服务端多个阶段耗时增长。新候选将记录 Linux CPU、I/O 和内存压力，以及 ScyllaDB commitlog 和 reactor stall 计数，以区分常态服务端耗时与间歇性尖峰。 [独占核对照](mantis-27e82336-windows-scylladb-exclusive-core-screen.json) [本轮逐阶段摘要](mantis-7025b42f-windows-scylladb-v43-result-summary.json)

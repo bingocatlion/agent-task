@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [codex/mantis-scylla-native-return-profile-qa]
+    branches: [codex/mantis-scylla-native-return-profile-qa, codex/mantis-sql067-approval-conflict-diagnostic]
 
 permissions:
   contents: read
@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        proof: ${{ fromJSON(inputs.live-processes-only && '["live-processes"]' || '["legacy","rollback","live-processes"]') }}
+        proof: ${{ fromJSON((inputs.live-processes-only || github.ref == 'refs/heads/codex/mantis-sql067-approval-conflict-diagnostic') && '["live-processes"]' || '["legacy","rollback","live-processes"]') }}
     env:
       RETURN_PROOF: ${{ matrix.proof }}
       SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e

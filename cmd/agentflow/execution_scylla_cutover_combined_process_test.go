@@ -185,6 +185,27 @@ func (f mysqlScyllaHandoffFixture) testScyllaCombinedRuntimeProcesses(t *testing
 		}
 		defer response.Body.Close()
 		if response.StatusCode != status {
+			if step == "run-approve" && response.StatusCode == http.StatusConflict {
+				var detail struct{ Code, Error string }
+				category := "unclassified"
+				if json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&detail) == nil {
+					switch {
+					case detail.Code == domain.WorkspaceErrorBusy:
+						category = "checkpoint-busy"
+					case detail.Code == "run_decision_stale" || detail.Error == "节点状态已变化，请刷新后重试":
+						category = "stale-decision"
+					case detail.Error == "运行正在取消，请等待取消完成":
+						category = "cancel-pending"
+					case detail.Error == "run lease is held by another instance":
+						category = "lease-held"
+					case detail.Error == "run lease ownership or generation changed":
+						category = "lease-lost"
+					case detail.Code == "NON_SOP_RUN":
+						category = "non-workflow-run"
+					}
+				}
+				t.Logf("SQL067_FAILURE run-approve conflict-%s", category)
+			}
 			if response.StatusCode == http.StatusInternalServerError {
 				var detail struct{ Error string }
 				if json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&detail) == nil {

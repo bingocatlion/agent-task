@@ -71,6 +71,9 @@ class CombinedReturnVerdictTests(unittest.TestCase):
                 "    execution_scylla_cutover_combined_process_test.go:182: SCYLLA_CUTOVER_OBSERVER phase=placeholder-secret state=connecting",
                 "SQL067_FAILURE runner-share decode placeholder-secret",
                 "SQL067_FAILURE runner-share mysql-1142 placeholder-secret",
+
+                "SQL067_FAILURE run-approve conflict-stale-decision placeholder-secret",
+                "SQL067_FAILURE run-approve conflict-placeholder-secret",
                 "SQL067_FAILURE runner-code-from-fixture transport placeholder-secret",
                 "panic: test timed out after 20m0s",
                 "could not restore predecessor fixture relation run_logs (MySQL error 3105) placeholder-secret",
@@ -95,6 +98,7 @@ class CombinedReturnVerdictTests(unittest.TestCase):
         self.assertIn("SQL067_FAILURE historical-child status-503-expected-200", result["failure_categories"])
         self.assertIn("SQL067_FAILURE runner-share decode", result["failure_categories"])
         self.assertIn("SQL067_FAILURE runner-share mysql-1142", result["failure_categories"])
+        self.assertIn("SQL067_FAILURE run-approve conflict-stale-decision", result["failure_categories"])
         self.assertIn("panic: test timed out after 20m0s", result["failure_categories"])
         self.assertNotIn("runner-code-from-fixture", str(result))
         self.assertNotIn("placeholder-secret", str(result))

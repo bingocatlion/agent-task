@@ -545,4 +545,6 @@ Windows 上 `7fb703be` 与 `e9dffd53` 的新一组已通过三节点协调指标
 
 同一 Windows 夹具通过 3→2→1→3 故障恢复，单节点阶段按预期拒绝需要多数派的写入。恢复后核对 401 项结算，原 Runner 正常退出并撤销凭证。已证明 4 个容器、4 个卷、1 个网络和两份临时制品均已清理，共释放 116,299,695 字节的临时制品空间。ScyllaDB 容量门槛仍失败，OpenSpec 4.3 保持开放。 [故障恢复和清理回执](mantis-e9dffd53-windows-scylladb-v43-closure-summary.json)
 
+候选 `9da3226b` 在 Runner 授权收尾读取期间并行查询命令是否物理存在，继续由原有条件写处理同键并发。受限 Worker 复用已确认的排队票据和命令，减少同一任务的重复串行读取。已有候选的逐请求耗时扣除全部命令读取后，两轮剩余服务端 p95 仍为 401.235 ms、320.194 ms。该测算用于判断此项改动的范围。 [源码提交](https://github.com/bingocatlion/agent-task/commit/9da3226bcdbebe97fb60c0f59bb7c46b6bcbacca) [RF3 回归和对照制品作业](https://github.com/bingocatlion/agent-task/actions/runs/53064040223)
+
 使用 `python3 scripts/analyze-mantis-scylla-rf3-dispatch.py --capacity-dir <capacity> --output <diagnostics.json>` 复算完整四轮正式请求的服务端 p95、p99 和分阶段时间。脚本核验每轮原始文件的 SHA-256、请求数与原 Runner 结算数，再逐请求区分串行阶段与重叠细项。客户端往返扣除服务端计时后的余额单独输出，阶段扣减只供定位性能瓶颈。

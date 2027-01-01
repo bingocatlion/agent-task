@@ -15,6 +15,8 @@ containers=()
 volumes=()
 network_created=false
 built_runtime=false
+pressure_pid=
+pressure_mount=()
 userns=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true)
 mkdir -p "$evidence" "$work"/{capacity,controller,seeds,releases,empty-context}
 
@@ -23,6 +25,10 @@ cleanup() {
     trap - EXIT
     set +e
     local id volume failed=0
+    if [[ -n $pressure_pid ]]; then
+        kill -TERM "$pressure_pid" 2>/dev/null || true
+        wait "$pressure_pid"
+    fi
     if [[ "$phase" == database_start && $result != 0 ]]; then
         for id in "${containers[@]}"; do
             docker logs --tail 100 "$id" > "$work/bootstrap-$id.log" 2>&1 || true
@@ -159,11 +165,16 @@ docker volume create --label "mantis.acceptance.owner=$owner" "$volume" >/dev/nu
 volumes+=("$volume")
 apparmor=()
 if docker info --format '{{json .SecurityOptions}}' | grep -q 'name=apparmor'; then apparmor=(--security-opt apparmor=unconfined); fi
+if [[ ${MANTIS_MONGO_PRESSURE_DIAGNOSTIC:-} == 1 ]]; then
+    mkdir -m 733 "$work/pressure-markers"
+    pressure_mount=(--mount "type=bind,src=$work/pressure-markers,dst=/diagnostic")
+fi
 container=$(docker run -d --pull=never --label "mantis.acceptance.owner=$owner" --name "$owner-runtime" --network "$owner" \
     --security-opt seccomp=unconfined --security-opt systempaths=unconfined ${apparmor[@]+"${apparmor[@]}"} \
     --mount "type=bind,src=$work/controller,dst=/controller,readonly" \
     --mount "type=bind,src=$seed,dst=/fixture-seeds,readonly" \
     --mount "type=bind,src=$work/releases,dst=/release-archives,readonly" \
+    "${pressure_mount[@]}" \
     --mount "type=volume,src=$volume,dst=/fixture" --env "MANTIS_RF3_REPLICA=$owner" \
     --env "MANTIS_RF3_CONTROL_SHA=$(jq -er '.builds.control.linux_amd64_archive_sha256' "$builds")" \
     --env "MANTIS_RF3_CANDIDATE_SHA=$(jq -er '.builds.candidate.linux_amd64_archive_sha256' "$builds")" \
@@ -171,8 +182,17 @@ container=$(docker run -d --pull=never --label "mantis.acceptance.owner=$owner" 
     --env "MANTIS_RF3_CANDIDATE_COMMIT=$(jq -er '.builds.candidate.source_commit' "$builds")" \
     "$runtime_image" bash /controller/enter-runtime.sh)
 containers+=("$container")
+if [[ ${MANTIS_MONGO_PRESSURE_DIAGNOSTIC:-} == 1 ]]; then
+    python3 -B "$root/observe-pressure.py" observe "$work" "$owner" "${containers[@]}" &
+    pressure_pid=$!
+fi
 status=$(timeout 48m docker wait "$container")
 phase=collect
+if [[ -n $pressure_pid ]]; then
+    kill -TERM "$pressure_pid" 2>/dev/null || true
+    wait "$pressure_pid" || true
+    pressure_pid=
+fi
 if [[ "$status" != 0 ]]; then
     docker logs --tail 200 "$container" > "$work/runtime.log" 2>&1 || true
     python3 -B - "$work/runtime.log" "$evidence/fixture-failure.json" <<'PY'
@@ -197,4 +217,20 @@ for round in 1 2 3 4; do
     done
 done
 python3 -B "$root/collect.py" "$builds" "$work" "$evidence"
+if [[ ${MANTIS_MONGO_PRESSURE_DIAGNOSTIC:-} == 1 ]]; then
+    docker cp "$container:/fixture/abba/progress.jsonl" "$work/progress.jsonl"
+    python3 -B "$root/observe-pressure.py" collect "$work" "$evidence/pressure.json"
+    jq -e '
+        .formal_release_evidence == false
+        and (.linux_source.scoped_cgroup_v2_available | length == 4 and all(.[]; .))
+        and (.rounds | length == 4 and all(.[];
+            (.wave_windows_unix_ms | length == 5)
+            and (.pressure_samples | length >= 2)
+            and (.driver_start_unix_ns as $start | .driver_finish_unix_ns as $finish | .mongo |
+                 all(.[]; .before.available and .after.available
+                     and .before.finish_unix_ns <= $start and .after.start_unix_ns >= $finish))
+            and ([.mongo[] | select(.before.primary)] | length == 1)
+            and ([.mongo[] | select(.after.primary)] | length == 1)))
+    ' "$evidence/pressure.json" >/dev/null
+fi
 phase=complete

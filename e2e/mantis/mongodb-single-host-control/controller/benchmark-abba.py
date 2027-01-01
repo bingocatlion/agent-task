@@ -172,13 +172,28 @@ class Comparison:
         require(digest(self.runner_path) == self.runner_digest, "runner_state_changed")
         self.continuity_intact = True
 
+    def pressure_checkpoint(self, label, edge):
+        markers = Path("/diagnostic")
+        if not markers.is_dir() or label.endswith("-warm"):
+            return
+        name = f"{label}.{edge}"
+        (markers / f"{name}.request").touch()
+        deadline = time.monotonic() + 8
+        while not (markers / f"{name}.ack").is_file():
+            if time.monotonic() >= deadline:
+                self.event("pressure_snapshot_unavailable", label=label, edge=edge)
+                return
+            time.sleep(0.05)
+
     def verify_trial(self, label, count, concurrency):
         batch = f"abba-{self.run_id}-{label}"
         self.phase = f"{label}.measure"
         self.check_continuity()
         path = self.raw / f"{label}.capacity.json"
+        self.pressure_checkpoint(label, "before")
         status = self.child(f"{label}.driver", [sys.executable, str(self.root / "driver.py"),
                                                batch, str(count), str(concurrency)], 360, path)
+        self.pressure_checkpoint(label, "after")
         original, result, writes = validate_capacity(load_json(path), status, self.fixture, batch, count, concurrency)
         require(self.keys.isdisjoint(original) and self.runs.isdisjoint(original.values()),
                 "reused_dispatch_identity")

@@ -1,0 +1,48 @@
+name: Mantis MongoDB Linux pressure diagnostic
+
+on:
+  push:
+    branches: [codex/mantis-mongo-linux-pressure-diagnostic]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  exact-archive-pressure-comparison:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: mantis-linux-amd64-mongo-bulk-expiry-candidate-binaries
+          github-token: ${{ github.token }}
+          run-id: 53167398546
+          path: ${{ runner.temp }}/mantis-pressure-builds/control
+      - uses: actions/download-artifact@v8
+        with:
+          name: mantis-linux-amd64-mongo-bulk-expiry-candidate-binaries
+          github-token: ${{ github.token }}
+          run-id: 53173430233
+          path: ${{ runner.temp }}/mantis-pressure-builds/candidate
+      - name: Run the immutable 5499a976 and 95e5272b archives in ABBA order
+        env:
+          MANTIS_MONGO_PRESSURE_DIAGNOSTIC: "1"
+        run: >-
+          bash e2e/mantis/mongodb-single-host-control/run.sh
+          "$RUNNER_TEMP/mantis-pressure-builds" "$RUNNER_TEMP/mantis-mongo-pressure"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongo-linux-pressure-diagnostic
+          path: |
+            ${{ runner.temp }}/mantis-mongo-pressure/environment.json
+            ${{ runner.temp }}/mantis-mongo-pressure/bootstrap.json
+            ${{ runner.temp }}/mantis-mongo-pressure/capacity.json
+            ${{ runner.temp }}/mantis-mongo-pressure/pressure.json
+            ${{ runner.temp }}/mantis-mongo-pressure/status.json
+          if-no-files-found: error
+          retention-days: 14

@@ -386,6 +386,7 @@ export async function runCapacity(config) {
     waves.push(runs.slice(index, index + config.concurrency));
   }
   const startedAt = new Date().toISOString();
+  const waveWindows = [];
   const preflight = [];
   for (const wave of waves) {
     const samples = await Promise.all(wave.map(run => freshKey(config, run)));
@@ -395,11 +396,17 @@ export async function runCapacity(config) {
   if (preflight.length === runs.length && preflight.every(sample => sample.verified)) {
     const runIDs = new Set();
     for (const wave of waves) {
+      const waveStart = Date.now();
       await Promise.all(wave.map(run => measure(config, run, 'dispatch_create', dispatchRoute, 201, runIDs, run.body)));
+      const createFinished = Date.now();
       const created = wave.filter(run => run.id);
       await Promise.all(created.map(run => measure(config, run, 'read_run', `/api/runs/${run.id}`, 200, runIDs)));
+      const replayStarted = Date.now();
       await Promise.all(created.map(run => measure(config, run, 'dispatch_replay', dispatchRoute, 201, runIDs, run.body)));
+      const replayFinished = Date.now();
       await Promise.all(created.map(run => measure(config, run, 'read_dispatch_key', run.lookup, 200, runIDs)));
+      waveWindows.push({wave: waveWindows.length + 1, create_started: waveStart, create_finished: createFinished,
+        replay_started: replayStarted, replay_finished: replayFinished, wave_finished: Date.now()});
       if (wave.some(run => Object.values(run.samples).some(sample => sample.errors.length > 0))) break;
     }
   }
@@ -421,6 +428,7 @@ export async function runCapacity(config) {
   return {
     format: 'mantis-execution-capacity-v1',
     started_at: startedAt,
+    wave_windows_unix_ms: waveWindows,
     target: { origin: config.origin, backend: config.backend, backend_version: config.backendVersion,
       topology: config.topology, metadata_source: 'operator' },
     fixture: { project_id: config.project, workflow_id: config.workflow, runner_id: config.runner, batch: config.batch },

@@ -31,14 +31,33 @@ try {
         wt_checkpoint_ms: ['wiredTiger', 'transaction', 'transaction checkpoint total time (msecs)'],
     };
     const counters = {};
-    for (const [name, path] of Object.entries(fields)) {
-        const value = path.reduce((parent, field) => parent?.[field], status);
-        if (value !== undefined && /^\d+$/.test(String(value))) counters[name] = String(value);
+    for (const name of Object.keys(fields)) {
+        let current = status;
+        for (const key of fields[name]) {
+            if (current === null || current === undefined) break;
+            current = current[key];
+        }
+        let decimal;
+        if (typeof current === 'number' && Number.isSafeInteger(current) && current >= 0) {
+            decimal = String(current);
+        } else if (typeof current === 'bigint' && current >= 0n) {
+            decimal = current.toString();
+        } else if (current && current._bsontype === 'Long') {
+            decimal = current.toString();
+        }
+        if (decimal !== undefined && /^[0-9]+$/.test(decimal)) counters[name] = decimal;
     }
+    snapshotStage = 'replication_date_encoding';
     const dates = {};
-    for (const field of ['lastWriteDate', 'majorityWriteDate']) {
-        const value = hello.lastWrite?.[field]?.getTime?.();
-        if (Number.isSafeInteger(value)) dates[field] = value;
+    const lastWrite = hello.lastWrite;
+    if (lastWrite) {
+        for (const field of ['lastWriteDate', 'majorityWriteDate']) {
+            const date = lastWrite[field];
+            if (date && typeof date.getTime === 'function') {
+                const millis = date.getTime();
+                if (Number.isSafeInteger(millis)) dates[field] = millis;
+            }
+        }
     }
     snapshotStage = 'snapshot_output';
     print(JSON.stringify({

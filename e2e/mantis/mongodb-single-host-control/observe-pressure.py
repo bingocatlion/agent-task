@@ -121,7 +121,8 @@ def snapshot(container):
             except (TypeError, ValueError):
                 diagnostic = None
             if isinstance(diagnostic, dict) and diagnostic.get("failed_stage") in (
-                "script_initialization", "database_authentication", "database_server_status", "counter_encoding", "snapshot_output",
+                "script_initialization", "database_authentication", "database_server_status",
+                "counter_encoding", "replication_date_encoding", "snapshot_output",
             ):
                 failed["reason"] = diagnostic["failed_stage"]
                 mongo_code = diagnostic.get("known_mongo_error")

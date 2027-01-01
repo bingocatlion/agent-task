@@ -1,0 +1,300 @@
+{
+  "scope": "scylladb_exact_artifact_windows_linux_environment_comparison",
+  "formal_release_evidence": false,
+  "windows_is_formal_acceptance_environment": true,
+  "linux_workflow_run": 53192521854,
+  "input_receipt_sha256": {
+    "mantis-95e5272b-windows-scylladb-native-cpu.json": "ec014287864fe84b723c60f2d4836cfd112b093ed9cd9e2ce84347e160539734",
+    "mantis-95e5272b-windows-scylladb-native-cpu-matched-pressure.json": "5dbde68324d11b38c5cda53e526dc2522d71c0f774257578a11e1ba7d8fb81a8",
+    "mantis-95e5272b-linux-scylladb-single-host-rf3-53192521854-diagnostic.json": "3441aa2ac01faa53607377960418625478aca990dada04dcbd9f26277aab45e2"
+  },
+  "paired_builds": {
+    "control": {
+      "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+      "source_tree": "0c96ce843d1e7fd6553a462e81fae1293b44ef69",
+      "linux_amd64_archive_sha256": "dd67dd81b604632f0c9bc6414f542039015f40e9e40ccd43073dbfab4bb26503",
+      "execution_sha256": "f2bf3fe3785d05e17558391b2ba6b09b7e641af42c867422c152ec06e39a0bd8",
+      "runner_sha256": "4192be02c15dbfa8c81384cc4738c2aa4b39d3780c99627d1574c0fa964a9881"
+    },
+    "candidate": {
+      "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+      "source_tree": "c81a76a61eb9f70a2b12f6cf28c5132c6659d3b3",
+      "linux_amd64_archive_sha256": "001ec014d842c95075886145e61b275eb3e175ca7fe330c5f538631bcde2aaae",
+      "execution_sha256": "d9a9fe8b111dc9132f18d11ab56206cf35964e1e7c774f64decbe87c28b6fcbf",
+      "runner_sha256": "dccc2cb856e8b6ed58443dae247e119e3b4951b6b74ddb41b96bbe0d422e39f7"
+    }
+  },
+  "catalog_version": 43,
+  "candidate_thresholds_strictly_below": {
+    "p95_ms": 150,
+    "p99_ms": 200
+  },
+  "samples_per_round": 100,
+  "concurrency": 20,
+  "candidate_rounds_pass_service_latency": {
+    "windows": false,
+    "linux": true
+  },
+  "matched_profile": {
+    "shards_per_member": 1,
+    "member_memory_mib": 1024
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "window": {
+        "windows_report_sha256": "fabf20e32c98dda4b96a7c8a7427d4b594f448edba8132c7c9699131c0ee7afd",
+        "linux_report_sha256": "113b0abc8a9e82106a246dbf33187fada23710854794407930c8ac1bef352414"
+      },
+      "windows": {
+        "create": {
+          "p95_ms": 258.525,
+          "p99_ms": 268.32
+        },
+        "replay": {
+          "p95_ms": 49.516,
+          "p99_ms": 53.876
+        }
+      },
+      "linux": {
+        "create": {
+          "p95_ms": 85.494,
+          "p99_ms": 91.446
+        },
+        "replay": {
+          "p95_ms": 20.623,
+          "p99_ms": 24.198
+        }
+      },
+      "stage_p95_ms": {
+        "authentication": {
+          "windows": 20.624,
+          "linux": 4.754
+        },
+        "prepare": {
+          "windows": 37.625,
+          "linux": 13.095
+        },
+        "target": {
+          "windows": 55.751,
+          "linux": 13.616
+        },
+        "command": {
+          "windows": 111.854,
+          "linux": 40.766
+        },
+        "enqueue": {
+          "windows": 56.264,
+          "linux": 17.108
+        },
+        "attach": {
+          "windows": 30.123,
+          "linux": 10.031
+        }
+      },
+      "io_pressure_stall_delta_microseconds": {
+        "windows_linux_guest": {
+          "some": 517312,
+          "full": 361861
+        },
+        "hosted_linux": {
+          "some": 0,
+          "full": 0
+        }
+      }
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "window": {
+        "windows_report_sha256": "56716c4520cad5bc056003af841c9960918ae2a14c54af723d808f2e4021d335",
+        "linux_report_sha256": "4ff7823639c9e06895c4af63940710455237951ef55ca8e52111ae1aa23ced2e"
+      },
+      "windows": {
+        "create": {
+          "p95_ms": 245.213,
+          "p99_ms": 264.414
+        },
+        "replay": {
+          "p95_ms": 49.476,
+          "p99_ms": 67.849
+        }
+      },
+      "linux": {
+        "create": {
+          "p95_ms": 60.262,
+          "p99_ms": 61.9
+        },
+        "replay": {
+          "p95_ms": 17.159,
+          "p99_ms": 18.013
+        }
+      },
+      "stage_p95_ms": {
+        "authentication": {
+          "windows": 13.315,
+          "linux": 4.894
+        },
+        "prepare": {
+          "windows": 30.073,
+          "linux": 9.236
+        },
+        "target": {
+          "windows": 46.739,
+          "linux": 11.892
+        },
+        "command": {
+          "windows": 101.335,
+          "linux": 23.476
+        },
+        "enqueue": {
+          "windows": 59.792,
+          "linux": 12.613
+        },
+        "attach": {
+          "windows": 24,
+          "linux": 8.353
+        }
+      },
+      "io_pressure_stall_delta_microseconds": {
+        "windows_linux_guest": {
+          "some": 436425,
+          "full": 301381
+        },
+        "hosted_linux": {
+          "some": 33,
+          "full": 0
+        }
+      }
+    },
+    {
+      "round": 3,
+      "arm": "candidate",
+      "window": {
+        "windows_report_sha256": "3ea68ed66d6f3c4016c9acd442de8d615ff0465e131502e5b73352f77156cfb9",
+        "linux_report_sha256": "a8d06a044a2d21f4340e9629565bbf1af3084f738a02685d44b860d3bfbc71e7"
+      },
+      "windows": {
+        "create": {
+          "p95_ms": 268.723,
+          "p99_ms": 280.666
+        },
+        "replay": {
+          "p95_ms": 45.076,
+          "p99_ms": 48.411
+        }
+      },
+      "linux": {
+        "create": {
+          "p95_ms": 110.604,
+          "p99_ms": 111.382
+        },
+        "replay": {
+          "p95_ms": 18.007,
+          "p99_ms": 18.678
+        }
+      },
+      "stage_p95_ms": {
+        "authentication": {
+          "windows": 11.294,
+          "linux": 6.987
+        },
+        "prepare": {
+          "windows": 38.437,
+          "linux": 15.207
+        },
+        "target": {
+          "windows": 52.388,
+          "linux": 12.919
+        },
+        "command": {
+          "windows": 97.482,
+          "linux": 54.816
+        },
+        "enqueue": {
+          "windows": 72.587,
+          "linux": 17.847
+        },
+        "attach": {
+          "windows": 30.579,
+          "linux": 9.14
+        }
+      },
+      "io_pressure_stall_delta_microseconds": {
+        "windows_linux_guest": {
+          "some": 506012,
+          "full": 334531
+        },
+        "hosted_linux": {
+          "some": 0,
+          "full": 0
+        }
+      }
+    },
+    {
+      "round": 4,
+      "arm": "control",
+      "window": {
+        "windows_report_sha256": "d993c75b495ffca036797223e5a1f285e9f520ff904366ad44a2945075921e2c",
+        "linux_report_sha256": "d386a9981b1b7c391182847a6561debaa94e6d587b237c414cf6b4343be14a80"
+      },
+      "windows": {
+        "create": {
+          "p95_ms": 245.784,
+          "p99_ms": 261.776
+        },
+        "replay": {
+          "p95_ms": 45.246,
+          "p99_ms": 58.739
+        }
+      },
+      "linux": {
+        "create": {
+          "p95_ms": 99.565,
+          "p99_ms": 106.195
+        },
+        "replay": {
+          "p95_ms": 17.993,
+          "p99_ms": 18.536
+        }
+      },
+      "stage_p95_ms": {
+        "authentication": {
+          "windows": 16.508,
+          "linux": 4.919
+        },
+        "prepare": {
+          "windows": 52.073,
+          "linux": 15.389
+        },
+        "target": {
+          "windows": 66.008,
+          "linux": 13.084
+        },
+        "command": {
+          "windows": 94.026,
+          "linux": 25.143
+        },
+        "enqueue": {
+          "windows": 67.602,
+          "linux": 15.892
+        },
+        "attach": {
+          "windows": 26.283,
+          "linux": 23.556
+        }
+      },
+      "io_pressure_stall_delta_microseconds": {
+        "windows_linux_guest": {
+          "some": 523853,
+          "full": 350582
+        },
+        "hosted_linux": {
+          "some": 182,
+          "full": 130
+        }
+      }
+    }
+  ]
+}

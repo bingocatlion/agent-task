@@ -1,0 +1,14 @@
+{
+  "scope": "windows_scylladb_native_cpu_collector_smoke",
+  "formal_release_evidence": false,
+  "platform": "existing Windows acceptance host",
+  "windows_ci_run": 53186864440,
+  "source_commit": "bd1b7ebdc71bda730ff95f9b44b3cea40cd4a384",
+  "source_sha256": "b891205ce0f3a4e15d6a26e9a4dff3afd2eeeb34812b1088466b2be2cf2cff4d",
+  "snapshot_sha256": "4fd133cd763fa025b5e604acf06124ccf8ed26ca3725e9afa4e1df6a568539ec",
+  "boot_marker": "available",
+  "native_cpu_counter_status": "available",
+  "active_processor_groups": 1,
+  "physical_disk_status": "unavailable",
+  "capacity_windows_measured": 0
+}

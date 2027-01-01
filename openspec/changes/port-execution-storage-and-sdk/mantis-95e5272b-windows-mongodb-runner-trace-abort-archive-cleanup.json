@@ -1,0 +1,12 @@
+{
+  "scope": "windows_mongodb_aborted_trace_archives_retired",
+  "owner": "rf3-95e5272b-1798830162398740000",
+  "formal_release_evidence": false,
+  "removed_files": 2,
+  "removed_bytes": 116327883,
+  "archive_sha256": {
+    "control.tar.zst": "3e80e652c1c38c3c04b4f7d43825898a35781261e68940b5db5defc9a1af2030",
+    "candidate.tar.zst": "001ec014d842c95075886145e61b275eb3e175ca7fe330c5f538631bcde2aaae"
+  },
+  "reviewed_teardown_sha256": "2d06bae7004b99c00305e050fc2356db5a3de25394964050518bf90afd1ad589"
+}

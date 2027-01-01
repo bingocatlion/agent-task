@@ -25,7 +25,7 @@ DETAIL = (
     "target_project_accounts", "target_closing",
     "target_closing_cql", "target_closing_wait", "target_retry",
     "command_read", "command_report_index", "command_report_bucket_read",
-    "command_report_cas", "command_workflow_target", "command_workflow_target_join",
+    "command_report_publish_wait", "command_report_cas", "command_workflow_target", "command_workflow_target_join",
     "command_workflow_guard", "command_insert_cas", "enqueue_wait", "enqueue_head", "enqueue_cas",
     "enqueue_reconcile_conflict", "enqueue_reconcile_ambiguous",
 )
@@ -93,13 +93,39 @@ def compare_round(capacity, expected, number):
             if count > 1:
                 perfect_overlap[key] = percentiles([rest + max(phase_ms)
                                                     for rest, phase_ms in zip(outside, per_request)])
+    # These waits sit in three disjoint top-level phases. Missing optional
+    # timing is unknown, including in older reports that omitted report wait.
+    waits = (
+        ("execution_dispatch_target_closing_wait", "execution_dispatch_target_closing"),
+        ("execution_dispatch_command_report_publish_wait", "execution_dispatch_command_report_index"),
+        ("execution_dispatch_enqueue_wait", "execution_dispatch_enqueue"),
+    )
+    observed_report = sum(waits[1][0] in row for row in stages)
+    outside_waits = []
+    invalid_waits = 0
+    for total, row in zip(service, stages):
+        if any(wait not in row or parent not in row for wait, parent in waits):
+            continue
+        if any(duration(row[wait]) > duration(row[parent]) + 0.01 for wait, parent in waits):
+            invalid_waits += 1
+            continue
+        outside_waits.append(max(0, total - sum(row[wait] for wait, _ in waits)))
+    wait_attribution = {
+        "report_wait_observed_samples": observed_report,
+        "samples_with_all_three_waits": len(outside_waits),
+        "samples_with_invalid_parent_timing": invalid_waits,
+    }
+    if outside_waits:
+        wait_attribution["same_request_service_without_recorded_waits"] = percentiles(outside_waits)
+
     return {"round": number, "variant": expected["variant"], "raw_capacity_sha256": digest,
             "dispatch_create_server": actual,
             "client_round_trip_minus_server": percentiles([
                 duration(sample["client_round_trip_ms"]) - total
                 for sample, total in zip(samples, service)]),
             "top_level_server_phases": {name: percentiles([row[name] for row in stages]) for name in TOP_LEVEL},
-            "overlapping_detail": detail, "same_request_phase_subtraction": remaining,
+            "overlapping_detail": detail, "wait_attribution": wait_attribution,
+            "same_request_phase_subtraction": remaining,
             "same_request_perfect_phase_overlap": perfect_overlap}
 
 

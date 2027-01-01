@@ -113,6 +113,29 @@ def snapshot(container):
         reason = "child_timeout"
     except subprocess.CalledProcessError as error:
         reason = {21: "auth_failed", 22: "server_status_rejected", 124: "child_timeout"}.get(error.returncode, "child_failed")
+        failed = {"available": False, "reason": reason, "exit_code": error.returncode,
+                  "start_unix_ns": started, "finish_unix_ns": time.time_ns()}
+        if error.returncode == 23:
+            try:
+                diagnostic = json.loads(error.stdout)
+            except (TypeError, ValueError):
+                diagnostic = None
+            if isinstance(diagnostic, dict) and diagnostic.get("failed_stage") in (
+                "script_initialization", "database_authentication", "database_server_status", "counter_encoding", "snapshot_output",
+            ):
+                failed["reason"] = diagnostic["failed_stage"]
+                mongo_code = diagnostic.get("known_mongo_error")
+                if type(mongo_code) is int and mongo_code in (13, 18, 70, 91, 11600, 11602, 13435, 13436, 189):
+                    failed["mongo_error_code"] = mongo_code
+        elif error.returncode == 1:
+            stderr = error.stderr or ""
+            if re.search(r"MongoServerSelectionError|MongoNetworkError|MongoNetworkTimeoutError", stderr):
+                failed["reason"] = "database_connection_failed"
+            elif re.search(r"unrecognized option|unknown option|invalid argument", stderr, re.IGNORECASE):
+                failed["reason"] = "shell_arguments_rejected"
+            elif re.search(r"SyntaxError|ReferenceError|TypeError", stderr):
+                failed["reason"] = "shell_script_rejected"
+        return failed
     except OSError:
         reason = "child_start_failed"
     else:
@@ -141,7 +164,7 @@ def preflight(destination, containers):
         snapshots = dict(zip(MEMBERS, queries.map(snapshot, containers)))
     report = {"scope": "linux_mongodb_pressure_preflight", "formal_release_evidence": False,
               "members": {member: {key: value for key, value in row.items()
-                                   if key in ("available", "reason", "primary", "secondary")}
+                                   if key in ("available", "reason", "primary", "secondary", "exit_code", "mongo_error_code")}
                           for member, row in snapshots.items()}}
     report["passed"] = (all(row["available"] for row in snapshots.values())
                         and sum(row.get("primary", False) for row in snapshots.values()) == 1

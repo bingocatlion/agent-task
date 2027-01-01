@@ -1,0 +1,33 @@
+name: Mantis MongoDB profiler round-trip QA
+
+on:
+  push:
+    branches: [codex/mantis-mongo-profile-roundtrip-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  profiler-roundtrip:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Exercise the narrow profiler filter on an owned MongoDB RF3 fixture
+        env:
+          MANTIS_MONGO_PROFILER_ROUNDTRIP_ONLY: "1"
+        run: >-
+          bash e2e/mantis/mongodb-single-host-control/run.sh
+          /dev/null "$RUNNER_TEMP/mantis-profile-roundtrip"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongo-profiler-roundtrip-qa
+          path: |
+            ${{ runner.temp }}/mantis-profile-roundtrip/bootstrap.json
+            ${{ runner.temp }}/mantis-profile-roundtrip/profile-roundtrip.json
+            ${{ runner.temp }}/mantis-profile-roundtrip/status.json
+          if-no-files-found: error
+          retention-days: 14

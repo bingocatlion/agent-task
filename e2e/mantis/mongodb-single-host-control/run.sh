@@ -75,7 +75,7 @@ PY
     done
     if $network_created; then docker network rm "$owner" >/dev/null || failed=1; fi
     if $built_runtime; then docker image rm "$runtime_image" >/dev/null || failed=1; fi
-    if [[ "$userns" == 1 ]]; then sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=1 || failed=1; fi
+    if [[ "$userns" == 1 && ${MANTIS_MONGO_PROFILER_ROUNDTRIP_ONLY:-} != 1 ]]; then sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=1 || failed=1; fi
     rm -rf -- "$work"
     jq -n --arg phase "$phase" --argjson result "$result" --argjson cleanup "$failed" \
         '{phase:$phase,fixture_exit:$result,cleanup_exit:$cleanup,formal_release_evidence:false}' > "$evidence/status.json"
@@ -92,12 +92,14 @@ if (( kernel_major > 6 || (kernel_major == 6 && kernel_minor >= 19) )); then
     exit 1
 fi
 
-for arm in candidate control; do
-    expected=$(jq -er --arg arm "$arm" '.builds[$arm].linux_amd64_archive_sha256' "$builds")
-    file="$archives/$arm/mantis-linux-amd64-capacity.tar.zst"
-    printf '%s  %s\n' "$expected" "$file" | sha256sum -c --status
-    install -m 644 "$file" "$work/releases/$arm.tar.zst"
-done
+if [[ ${MANTIS_MONGO_PROFILER_ROUNDTRIP_ONLY:-} != 1 ]]; then
+    for arm in candidate control; do
+        expected=$(jq -er --arg arm "$arm" '.builds[$arm].linux_amd64_archive_sha256' "$builds")
+        file="$archives/$arm/mantis-linux-amd64-capacity.tar.zst"
+        printf '%s  %s\n' "$expected" "$file" | sha256sum -c --status
+        install -m 644 "$file" "$work/releases/$arm.tar.zst"
+    done
+fi
 cp "$root"/templates/* "$work/seeds/"
 cp "$root"/controller/* "$work/controller/"
 install -m 644 "$root/../execution-scylladb-capacity-fixture.mjs" "$work/controller/"
@@ -125,10 +127,12 @@ done
 chmod 644 "$seed/ca.crt" "$seed/users.json"
 
 phase=images
-if [[ "$userns" == 1 ]]; then sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0; fi
 docker pull --platform linux/amd64 "$image" >/dev/null
-docker build -f "$root/Runtime.Dockerfile" -t "$runtime_image" "$work/empty-context"
-built_runtime=true
+if [[ ${MANTIS_MONGO_PROFILER_ROUNDTRIP_ONLY:-} != 1 ]]; then
+    if [[ "$userns" == 1 ]]; then sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0; fi
+    docker build -f "$root/Runtime.Dockerfile" -t "$runtime_image" "$work/empty-context"
+    built_runtime=true
+fi
 phase=database_start
 docker network create --internal --label "mantis.acceptance.owner=$owner" "$owner" >/dev/null
 network_created=true
@@ -158,6 +162,29 @@ sleep 120
 docker exec "${containers[0]}" mongosh "mongodb://mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=$owner&tls=true" \
     --quiet --tlsCAFile /run/mantis-tls/ca.crt --file /fixture-seeds/verify-owned-bootstrap.js > "$evidence/bootstrap.json"
 jq -e --arg owner "$owner" '.fixture_owner==$owner and .healthy_data_members==3 and .majority_vote_count==2 and .majority_journal and .tls_mode=="requireTLS" and .unauthenticated_read_code==13' "$evidence/bootstrap.json" >/dev/null
+
+if [[ ${MANTIS_MONGO_PROFILER_ROUNDTRIP_ONLY:-} == 1 ]]; then
+    phase=profiler_roundtrip_qa
+    uri="mongodb://mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=$owner&tls=true&appName=runner-trace-monitor&serverSelectionTimeoutMS=2500"
+    profile_status=0
+    timeout 25s docker exec "${containers[0]}" mongosh "$uri" --norc --quiet --tlsCAFile /run/mantis-tls/ca.crt \
+        --file /fixture-seeds/profile-roundtrip-qa.js > "$work/profile-roundtrip.stdout" 2> "$work/profile-roundtrip.stderr" || profile_status=$?
+    if ! jq -e --argjson shell_exit "$profile_status" '
+        select(.scope=="mongodb_owned_profiler_roundtrip_qa" and .formal_release_evidence==false and .mongo_version=="8.0.32") |
+        {scope, formal_release_evidence, mongo_version, passed, checks,
+         failed_stage:(.failed_stage|select(.==null or test("^[a-z_]+$"))),
+         error_category:(.error_category|select(.==null or test("^[A-Za-z_]+$"))), shell_exit:$shell_exit}
+    ' "$work/profile-roundtrip.stdout" > "$evidence/profile-roundtrip.json"; then
+        jq -n --argjson shell_exit "$profile_status" '
+            {scope:"mongodb_owned_profiler_roundtrip_qa",formal_release_evidence:false,passed:false,
+             failed_stage:"shell_output",shell_exit:$shell_exit}' > "$evidence/profile-roundtrip.json"
+    fi
+    if (( profile_status != 0 )); then exit "$profile_status"; fi
+    jq -e '.passed and .checks.baseline_checked and .checks.filter_roundtrip and .checks.trace_armed and
+           .checks.anchor_observed and .checks.profile_restored' "$evidence/profile-roundtrip.json" >/dev/null
+    phase=complete_profiler_roundtrip_qa
+    exit 0
+fi
 
 if [[ ${MANTIS_MONGO_PRESSURE_DIAGNOSTIC:-} == 1 ]]; then
     phase=pressure_preflight

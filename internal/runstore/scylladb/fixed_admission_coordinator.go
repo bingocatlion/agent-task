@@ -32,6 +32,7 @@ type FixedAdmissionCoordinator struct {
 	runners           *RunnersRepo
 	coalescer         *fixedAdmissionEnqueueCoalescer
 	submitTargetReads closedReadCohort[string, fixedAdmissionRunnerRead]
+	submitOpenings    fixedAdmissionOpeningHints
 }
 
 func OpenFixedAdmissionCoordinator(ctx context.Context, session *gocql.Session, keyspace string,
@@ -111,25 +112,32 @@ func (c *FixedAdmissionCoordinator) SubmitPreparedDispatch(ctx context.Context, 
 			return row.membership(), true, nil
 		}
 	}
-	usedPrefetch := false
-	if snapshot != nil && miss != nil && miss.runs == c.runs && miss.dispatch == dispatch &&
-		miss.opening != nil && miss.openingRunner == proposed.ExecutionContext.ExecutionRunnerID {
-		reads.opening = func(ctx context.Context, id string) (fixedAdmissionTargetOpening, error) {
-			select {
-			case opening, ok := <-miss.opening:
-				if ok {
-					usedPrefetch = true
-					return opening, nil
-				}
-			case <-ctx.Done():
-				return fixedAdmissionTargetOpening{}, ctx.Err()
+	usedPrefetch, usedHint := false, false
+	preparedMiss := snapshot != nil && miss != nil && miss.runs == c.runs && miss.dispatch == dispatch
+	if preparedMiss && miss.openingRunner == proposed.ExecutionContext.ExecutionRunnerID {
+		if miss.openingHint != nil {
+			reads.opening = func(context.Context, string) (fixedAdmissionTargetOpening, error) {
+				usedPrefetch, usedHint = true, true
+				return *miss.openingHint, nil
 			}
-			return readOpening(ctx, id)
+		} else if miss.opening != nil {
+			reads.opening = func(ctx context.Context, id string) (fixedAdmissionTargetOpening, error) {
+				select {
+				case opening, ok := <-miss.opening:
+					if ok {
+						usedPrefetch = true
+						return opening, nil
+					}
+				case <-ctx.Done():
+					return fixedAdmissionTargetOpening{}, ctx.Err()
+				}
+				return readOpening(ctx, id)
+			}
 		}
 	}
 	var absence <-chan bool
 	var closingReads int
-	if c.runs.packedAdmission && snapshot != nil && miss != nil && miss.runs == c.runs && miss.dispatch == dispatch {
+	if c.runs.packedAdmission && preparedMiss {
 		if id, err := RunIDForDispatch(dispatch.ProjectID, dispatch.DispatchKey); err == nil {
 			closeRunner := reads.closing
 			reads.closing = func(ctx context.Context, runnerID string) (runnerRow, error) {
@@ -137,13 +145,18 @@ func (c *FixedAdmissionCoordinator) SubmitPreparedDispatch(ctx context.Context, 
 					absence = c.runs.readPackedDispatchAbsence(ctx, strings.TrimPrefix(id, runIDPrefix))
 				}
 				closingReads++
-				return closeRunner(ctx, runnerID)
+				row, err := closeRunner(ctx, runnerID)
+				if err == nil {
+					c.submitOpenings.remember(row, time.Now())
+				}
+				return row, err
 			}
 		}
 	}
 	_, err := c.targetLimitWithReads(ctx, proposed, reads, targetTimings)
 	if usedPrefetch && ctx.Err() == nil && (errors.Is(err, runstore.ErrRunTargetDenied) ||
-		errors.Is(err, runstore.ErrRunTargetUnavailable) || errors.Is(err, ErrFixedNativeScriptUnsupported)) {
+		errors.Is(err, runstore.ErrRunTargetUnavailable) || errors.Is(err, ErrFixedNativeScriptUnsupported) ||
+		usedHint && errors.Is(err, runstore.ErrRunDispatchForbidden)) {
 		// An earlier opening can reject a grant or capability newly restored
 		// during preparation. Repeat the existing fresh authorization path.
 		projectMatches = false
@@ -158,8 +171,7 @@ func (c *FixedAdmissionCoordinator) SubmitPreparedDispatch(ctx context.Context, 
 	if !projectMatches {
 		return domain.Run{}, false, ErrDispatchProjectChanged
 	}
-	if snapshot != nil && miss != nil && miss.runs == c.runs && miss.dispatch == dispatch &&
-		(c.runs.packedAdmission || c.runs.supportsFixedDispatchMiss()) {
+	if preparedMiss && (c.runs.packedAdmission || c.runs.supportsFixedDispatchMiss()) {
 		// This read only seeds the queue CAS. Index staging still waits for
 		// live authority and the canonical command lookup.
 		stop := c.coalescer.prepareColdHead(ctx, proposed.ExecutionContext.ExecutionRunnerID, c.queue.readHead)
@@ -719,6 +731,7 @@ type fixedAdmissionTargetOpening struct {
 	runner                                           domain.Runner
 	profileDigest                                    [sha256.Size]byte
 	terminal                                         bool
+	requireExactVersion                              bool
 }
 
 func (c *FixedAdmissionCoordinator) readTargetOpening(ctx context.Context, runnerID string) (fixedAdmissionTargetOpening, error) {
@@ -744,6 +757,9 @@ func fixedTargetOpeningProjection(row runnerRow) fixedAdmissionTargetOpening {
 func (opening fixedAdmissionTargetOpening) sameAuthorityAtClosing(latest runnerRow) bool {
 	if latest.version == opening.version && latest.operation == opening.operation {
 		return true
+	}
+	if opening.requireExactVersion {
+		return false
 	}
 	// Two consecutive versions have exactly one atomic Runner update between
 	// them. A grant, profile or session that changed and changed back requires

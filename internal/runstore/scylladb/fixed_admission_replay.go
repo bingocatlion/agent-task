@@ -5,6 +5,7 @@ package scylladb
 import (
 	"context"
 	"errors"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/runstore"
@@ -19,6 +20,7 @@ type FixedDispatchMiss struct {
 	dispatch      runstore.Dispatch
 	openingRunner string
 	opening       <-chan fixedAdmissionTargetOpening
+	openingHint   *fixedAdmissionTargetOpening
 	packedAbsent  bool
 }
 
@@ -30,8 +32,16 @@ func (c *FixedAdmissionCoordinator) PrefetchFixedDispatchRunner(ctx context.Cont
 		return miss
 	}
 	prepared := *miss
+	prepared.openingRunner = runnerID
+	prepared.opening, prepared.openingHint = nil, nil
+	if c.runs.packedAdmission {
+		if opening, ok := c.submitOpenings.recent(runnerID, time.Now()); ok {
+			prepared.openingHint = &opening
+			return &prepared
+		}
+	}
 	result := make(chan fixedAdmissionTargetOpening, 1)
-	prepared.openingRunner, prepared.opening = runnerID, result
+	prepared.opening = result
 	go func() {
 		defer close(result)
 		row, err := c.readSubmitTargetRunner(ctx, runnerID, nil, fixedTargetOpeningWaitStage)

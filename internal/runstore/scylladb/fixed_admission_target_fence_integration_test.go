@@ -1131,6 +1131,75 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 				})
 			}
 		})
+		t.Run("recent-opening-requires-the-exact-fresh-runner-version", func(t *testing.T) {
+			probe, cancel := context.WithTimeout(ctx, 35*time.Second)
+			defer cancel()
+			project, err := runners.projects.ReadDispatchProject(probe, coordinatorProject)
+			if err != nil || project == nil {
+				t.Fatalf("read the project for a prepared claim: %v", err)
+			}
+			row, err := fixture.peer.runners.readRunner(probe, coordinatorRunner, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			coordinator.submitOpenings.remember(row, time.Now())
+			cohort := &coordinator.submitTargetReads
+			cohort.window = 8 * time.Second
+			defer func() { cohort.window = 0 }()
+			type outcome struct {
+				created bool
+				err     error
+			}
+			submit := func(key string) (runstore.Dispatch, <-chan outcome) {
+				t.Helper()
+				attempt := dispatch
+				attempt.DispatchKey = key
+				_, miss, err := coordinator.CheckFixedDispatchReplay(probe, attempt)
+				if !errors.Is(err, runstore.ErrRunDispatchNotFound) || miss == nil {
+					t.Fatalf("obtain the exact dispatch miss: %v", err)
+				}
+				prepared := coordinator.PrefetchFixedDispatchRunner(probe, miss, coordinatorRunner)
+				if prepared.openingHint == nil || prepared.opening != nil || !prepared.openingHint.requireExactVersion ||
+					prepared.openingHint.version != row.version {
+					t.Fatal("expected the recent snapshot to replace only the opening database read")
+				}
+				result := make(chan outcome, 1)
+				go func() {
+					_, created, err := coordinator.SubmitPreparedDispatch(probe, draft, attempt, project, prepared)
+					result <- outcome{created, err}
+				}()
+				return attempt, result
+			}
+
+			_, success := submit("recent-opening-with-fresh-closing")
+			closing := waitForFixedTargetCohort(t, probe, cohort, coordinatorRunner, 1)
+			closing.ready <- struct{}{}
+			if result := waitForClosedReadSignal(t, success); result.err != nil || !result.created {
+				t.Fatalf("a matching fresh version did not admit the proposal: %+v", result)
+			}
+
+			attempt, denied := submit("recent-opening-with-revoked-grant")
+			closing = waitForFixedTargetCohort(t, probe, cohort, coordinatorRunner, 1)
+			if err := fixture.peer.runners.SetRunnerSharedProjects(coordinatorRunner, fixture.owner, nil); err != nil {
+				t.Fatal(err)
+			}
+			closing.ready <- struct{}{}
+			waitForClosedReadSignal(t, closing.done)
+			if closing.err != nil || closing.value.row.version <= row.version {
+				t.Fatalf("closing read did not observe the independently revoked Runner: %v", closing.err)
+			}
+			retry := waitForFixedTargetCohort(t, probe, cohort, coordinatorRunner, 1)
+			if retry == closing {
+				t.Fatal("a mismatch must discard the historical opening before retrying")
+			}
+			retry.ready <- struct{}{}
+			if result := waitForClosedReadSignal(t, denied); result.created || !errors.Is(result.err, runstore.ErrRunTargetDenied) {
+				t.Fatalf("revoked Runner admitted a dispatch using an older snapshot: %+v", result)
+			}
+			if _, err := fixture.peer.ReplayFixedDispatch(probe, attempt); !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+				t.Fatalf("the denied attempt published a command: %v", err)
+			}
+		})
 	})
 	if !t.Failed() {
 		t.Log("scylla-runner-prefetch request_local=true opening_before_prepare=true fresh_closing=true revoked_grant_rejected=true exact_replay=true")

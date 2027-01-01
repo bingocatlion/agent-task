@@ -1,0 +1,14 @@
+{
+  "member": "scylla3",
+  "probe_stdout_sha256": "980bf79a81dec4ebf6ce809df0c9c0101108b312fe8428e2cfc61c32e1871614",
+  "read_only_probe_sha256": "c82fdd65633ad6a39eef30abe4026d0decea7b355ace174acecaf525560ba7df",
+  "scope": "same_image_windows_scylladb_reactor_counter_presence_precheck",
+  "selected_collector_sha256": "4cfc9315b9fce38c626f26acae250931e57858e5570b9a021e1d6da7587abac9",
+  "shards_per_metric": {
+    "scylla_reactor_awake_time_ms_total": 4,
+    "scylla_reactor_cpu_steal_time_ms": 4,
+    "scylla_reactor_cpu_used_time_ms": 4,
+    "scylla_reactor_sleep_time_ms_total": 4
+  },
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558"
+}

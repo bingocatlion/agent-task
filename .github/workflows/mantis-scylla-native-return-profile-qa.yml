@@ -21,6 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         proof: ${{ fromJSON((inputs.live-processes-only || github.ref == 'refs/heads/codex/mantis-sql067-approval-conflict-diagnostic') && '["live-processes"]' || '["legacy","rollback","live-processes"]') }}
+        sample: ${{ fromJSON(github.ref == 'refs/heads/codex/mantis-sql067-approval-conflict-diagnostic' && '[1,2,3]' || '[1]') }}
     env:
       RETURN_PROOF: ${{ matrix.proof }}
       SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
@@ -384,7 +385,7 @@ jobs:
         if: ${{ !cancelled() && matrix.proof != 'legacy' }}
         uses: actions/upload-artifact@v7
         with:
-          name: execution-scylla-combined-return-${{ matrix.proof }}-arm64
+          name: ${{ github.ref == 'refs/heads/codex/mantis-sql067-approval-conflict-diagnostic' && format('execution-scylla-combined-return-{0}-arm64-sample-{1}', matrix.proof, matrix.sample) || format('execution-scylla-combined-return-{0}-arm64', matrix.proof) }}
           path: |
             ${{ runner.temp }}/scylla-native-return/report-test.cover
             ${{ runner.temp }}/scylla-native-return/process.cover

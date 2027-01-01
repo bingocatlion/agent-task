@@ -16,8 +16,8 @@ jobs:
             commit: 7025b42f595d1f5b7665001ad49c13deca32c6be
             tree: 075fd0b3736883c00dfb9c17d08ab000eebe4718
           - arm: candidate
-            commit: 3aa3ba6cb08b1d6f9b4800cd52d7912483889295
-            tree: 7c57cd03aa1f8743486cb185e5f14f3e72ed6f0c
+            commit: b1999b640505bb54bd5a6b95eb3b0f3080d7b4fc
+            tree: a1c12964a6d644e57280163c68641286a1f13bb9
     env:
       SOURCE_COMMIT: ${{ matrix.commit }}
       CAPACITY_ARM: ${{ matrix.arm }}
@@ -91,8 +91,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: 3aa3ba6cb08b1d6f9b4800cd52d7912483889295
-      SOURCE_TREE: 7c57cd03aa1f8743486cb185e5f14f3e72ed6f0c
+      SOURCE_COMMIT: b1999b640505bb54bd5a6b95eb3b0f3080d7b4fc
+      SOURCE_TREE: a1c12964a6d644e57280163c68641286a1f13bb9
     steps:
       - uses: actions/checkout@v7.0.1
         with:

@@ -6,13 +6,23 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [r
 if ($errors.Count -ne 0) { throw "Snapshot parse error at line $($errors[0].Extent.StartLineNumber): $($errors[0].Message)" }
 $allowlist = @('Read-RawCounters','Read-PhysicalDiskCounters','Read-SystemScheduling','Read-ProcessorScheduling',
               'Read-DockerVMProcesses','Read-BootMarker','Get-Partition','Get-CimInstance','Where-Object',
-              'Sort-Object','ConvertTo-Json')
+              'Sort-Object','ConvertTo-Json','Read-NativeProcessorTotal','Add-Type')
 $commands = $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.CommandAst]
 }, $true)
 foreach ($command in $commands) {
     if ($command.GetCommandName() -cnotin $allowlist) { throw 'Unexpected command in the read-only collector.' }
+    if ($command.GetCommandName() -ceq 'Add-Type') {
+        $source = $command.CommandElements[2].Value
+        if ($command.CommandElements[1].ParameterName -cne 'TypeDefinition' -or
+            $source -isnot [string] -or $source -cnotmatch 'extern bool GetSystemTimes' -or
+            $source -cnotmatch 'extern ushort GetActiveProcessorGroupCount' -or
+            [regex]::Matches($source, '\[DllImport\("kernel32\.dll"').Count -ne 2 -or
+            [regex]::Matches($source, '\[DllImport\(').Count -ne 2) {
+            throw 'Unexpected native calls in the read-only CPU collector.'
+        }
+    }
 }
 
 $fixtureState = @{mode = 'normal'}

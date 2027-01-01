@@ -742,5 +742,11 @@
     "mantis-b010cf8c-windows-scylladb-v43-server-attribution.json": "0ee36ad712b4f8535cdb396c365f07a7463112d0befff9ba322e544d7a2ac428",
     "mantis-b010cf8c-windows-scylladb-coordinator-windows.json": "0f5303e6903013da0d66ade8e5e77aa7e9e4e91bf7a845aff97ec6ee44b894c7"
   },
-  "release_eligible": false
+  "release_eligible": false,
+  "host_storage": {
+    "drive": "H:",
+    "bus_type": "NVMe",
+    "physical_media_type": "SSD",
+    "source_sha256": "66b08476192095d4b697021bdf24468ca4a828f9c3049f691dcaae05f84ea911"
+  }
 }

@@ -1,0 +1,40 @@
+{
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "scope": "windows_mongodb_rf3_first_two_round_observation",
+  "capacity_gates": {
+    "create_service_p95_ms_strictly_below": 100,
+    "replay_service_p95_ms_strictly_below": 100
+  },
+  "capacity_passed": false,
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "samples": 100,
+      "original_runner_settlements": 100,
+      "create_service_p95_ms": 95.214,
+      "replay_service_p95_ms": 28.572,
+      "capacity": "passed"
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "samples": 100,
+      "original_runner_settlements": 100,
+      "create_service_p95_ms": 104.476,
+      "replay_service_p95_ms": 32.027,
+      "capacity": "failed"
+    }
+  ],
+  "observer_snapshots_sha256": {
+    "windows-observe-3.log": "51efa01156283ef59748fa37353b8d98709634aa9b70bbd7768215db11433966",
+    "windows-observe-4.log": "914be6d8e009f668e6ef2d0cbb3c040c75a3abe4cd8937a5020378798e844e3d"
+  },
+  "historical_context": {
+    "source_commit": "e4b43fff544cce8e84abdfb2da0053687f143d86",
+    "matching_mongodb_store_tree": "bd96c9435fa7c0d46d1b73e7322b6fe00b73da8a",
+    "capacity_receipt_sha256": "ff0869ac6664e90f5edff0a0de7d88e2de9ecd537f3a60b556a2e5260c99ece1",
+    "historical_create_service_p95_ms": 98.632,
+    "windows_fixture_derived_from_historical_slot": true
+  }
+}

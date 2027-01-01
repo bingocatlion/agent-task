@@ -1,0 +1,27 @@
+{
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "scope": "windows_mongodb_rf3_candidate_round_observation",
+  "capacity_passed": false,
+  "rounds": [
+    {
+      "round": 2,
+      "arm": "candidate",
+      "samples": 100,
+      "original_runner_settlements": 100,
+      "create_service_p95_ms": 104.476,
+      "replay_service_p95_ms": 32.027,
+      "capacity": "failed"
+    },
+    {
+      "round": 3,
+      "arm": "candidate",
+      "samples": 100,
+      "original_runner_settlements": 100,
+      "create_service_p95_ms": 82.871,
+      "replay_service_p95_ms": 21.729,
+      "capacity": "passed"
+    }
+  ],
+  "first_candidate_receipt_sha256": "062bef9c7d6b157a4e2768ad617213ca7580339b75acf777b843407cb90ecc92",
+  "second_candidate_observer_sha256": "077f6e171969cb8844fb60ca554790dd1339df04ff3933154537f65596c63227"
+}

@@ -16,8 +16,8 @@ jobs:
             commit: 47db7e481e8bde05f51c69d9ee914ed22c18cc30
             tree: e3c2ed2128ab3df8c34f2d6c9efc3018839cf94a
           - arm: candidate
-            commit: 102a28736d1ed1f34400fedec5f1541e1c426bfc
-            tree: b56f8a95362b4bb04c67dbd4966eaeb797f4f13b
+            commit: 014a35ca9962b70f4e15342b36a9296b9bee0558
+            tree: 0c96ce843d1e7fd6553a462e81fae1293b44ef69
     env:
       SOURCE_COMMIT: ${{ matrix.commit }}
       CAPACITY_ARM: ${{ matrix.arm }}
@@ -91,8 +91,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: 102a28736d1ed1f34400fedec5f1541e1c426bfc
-      SOURCE_TREE: b56f8a95362b4bb04c67dbd4966eaeb797f4f13b
+      SOURCE_COMMIT: 014a35ca9962b70f4e15342b36a9296b9bee0558
+      SOURCE_TREE: 0c96ce843d1e7fd6553a462e81fae1293b44ef69
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -124,7 +124,8 @@ jobs:
           original_aio=$(sysctl -n fs.aio-max-nr)
           trap 'sudo sysctl -q -w fs.aio-max-nr="$original_aio"' EXIT
           if (( original_aio < 262144 )); then sudo sysctl -q -w fs.aio-max-nr=262144; fi
-          bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" store-4 rf3
+          MANTIS_EXECUTION_TEST_SCYLLADB_ALL_COORDINATORS=1 \
+            bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" store-4 rf3
           cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
           jq -e '.required_test_passed and .topology=="rf3" and .passed==2 and (.optional_skip_events|length==0)' "$evidence/test-summary.json"
           python3 -B - "$evidence" <<'PY'
@@ -139,6 +140,7 @@ jobs:
           subtests = [
               target,
               "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/worker-and-session-checks-share-only-a-fresh-runner-fence",
+              target + "/slow-packed-replay-retains-authoritative-result/single-coordinator-keeps-serial-read",
               target + "/slow-packed-replay-retains-authoritative-result/missing",
               target + "/slow-packed-replay-retains-authoritative-result/existing",
               target + "/overlapped-absence-cannot-overwrite-a-concurrent-dispatch",

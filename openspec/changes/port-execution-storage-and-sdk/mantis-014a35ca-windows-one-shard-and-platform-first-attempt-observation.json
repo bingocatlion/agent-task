@@ -1,0 +1,46 @@
+{
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "scope": "windows_scylladb_v43_one_shard_candidate_progress",
+  "capacity_passed": false,
+  "final_four_round_and_recovery_receipt_pending_at_observation": true,
+  "scylla_shards_per_member": 1,
+  "candidate_rounds": [
+    {
+      "round": "round-2",
+      "samples": 100,
+      "create_service_p95_ms": 502.53,
+      "replay_service_p95_ms": 74.138,
+      "original_runner_settlements_observed": 100
+    },
+    {
+      "round": "round-3",
+      "samples": 100,
+      "create_service_p95_ms": 451.729,
+      "replay_service_p95_ms": 97.321,
+      "original_runner_settlements_observed": 100
+    }
+  ],
+  "observer_snapshots_sha256": {
+    "observe-6.log": "c470a077d4644fdba2b2902a11ebd49fe3719f8843a758df8bfc43d10929edd5",
+    "observe-10.log": "c007fe0cbee7c9799c879dd6aee0a121bd96bd913aca857c25b72d366a75631e",
+    "observe-11.log": "18ce38818a42c04d76f89f49f6234acce2123b5642cad0ca91943f6744207146"
+  },
+  "platform_attempt_1": {
+    "conclusion": "failure",
+    "head_sha": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+    "id": 53120300101,
+    "run_attempt": 1,
+    "status": "completed",
+    "job": 164493796777,
+    "test": "TestMySQLScyllaIssueDispatchReportHistory",
+    "failed_phase": "SQL067_FAILURE run-approve status-409-expected-200",
+    "last_completed_runtime_phase": "dispatch-created",
+    "failure_response_classified": false,
+    "verified_cleanup_markers": [
+      "owned_mysql_containers_remaining=0",
+      "owned_mysql_networks_remaining=0",
+      "scylla_cleanup=0"
+    ],
+    "public_job_log_sha256": "47f4e7584b627dd3aa2832c328e957a9846bf7c8766b253feefc202b295be0e0"
+  }
+}

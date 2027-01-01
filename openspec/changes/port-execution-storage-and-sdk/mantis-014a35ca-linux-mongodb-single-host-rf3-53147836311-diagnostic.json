@@ -1,0 +1,16 @@
+{
+  "scope": "linux_mongodb_same_frozen_binary_diagnostic",
+  "formal_release_evidence": false,
+  "complete_linux_diagnostic": false,
+  "workflow_run": 53147836311,
+  "workflow_conclusion": "failure",
+  "workflow_commit": "43c62b48514b39028c3099c0eaace9e46ed3085a",
+  "artifact": 18404538382,
+  "artifact_digest": "sha256:1ad7e666ed39c980b175cb0cc9959586330bda1de9ca248798cda22dee688844",
+  "status": {
+    "phase": "database_start",
+    "fixture_exit": 1,
+    "cleanup_exit": 0,
+    "formal_release_evidence": false
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "bootstrap-failure": {
+    "stopped_member_observations": [
+      [
+        "MongoDB cannot start: Linux kernel versions 6.19 and newer has a known incompatibility with this version of MongoDB. See https://jira.mongodb.org/browse/SERVER-121912 for more information. "
+      ],
+      [
+        "MongoDB cannot start: Linux kernel versions 6.19 and newer has a known incompatibility with this version of MongoDB. See https://jira.mongodb.org/browse/SERVER-121912 for more information. "
+      ],
+      [
+        "MongoDB cannot start: Linux kernel versions 6.19 and newer has a known incompatibility with this version of MongoDB. See https://jira.mongodb.org/browse/SERVER-121912 for more information. "
+      ]
+    ]
+  },
+  "status": {
+    "phase": "database_start",
+    "fixture_exit": 1,
+    "cleanup_exit": 0,
+    "formal_release_evidence": false
+  },
+  "workflow_run": 53148895037,
+  "workflow_commit": "4cc46b2e16fb9b8a30d2ad643392f5f5371ec4c4",
+  "artifact_digest": "sha256:360004991601b68f24020828706659eceed74a67aa4aa0e608d63fe1520dd8fa",
+  "formal_release_evidence": false
+}

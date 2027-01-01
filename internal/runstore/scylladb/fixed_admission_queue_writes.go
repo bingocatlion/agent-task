@@ -119,28 +119,16 @@ func (q *FixedAdmissionQueue) changeAdmissionTicketWithHead(ctx context.Context,
 	ticket.Version, ticket.State, ticket.OperationID = expected.Version+1, to, op
 	evidence := fixedAdmissionEvidence{Ticket: ticket, PreviousOperationID: expected.OperationID}
 	for range fixedAdmissionCASAttempts {
-		if proof, found, err := q.readOperation(ctx, ticket.RunnerID, op); err != nil || found {
-			return checkFixedTransitionReplay(proof, evidence, err)
-		}
-		current, err := head.readHead(ctx, ticket.RunnerID)
+		snapshot, err := q.readAdmissionTransition(ctx, head, kind, ticket.RunnerID, ticket.RunID, op)
 		if err != nil {
 			return FixedAdmissionTicket{}, err
 		}
-		var actual FixedAdmissionTicket
-		var found bool
-		physicalKind := kind
-		var page int64
-		if current.packed {
-			var row currentAdmissionTicket
-			row, found, err = q.readCurrentAdmissionTicket(ctx, ticket.RunnerID, ticket.RunID)
-			actual, physicalKind, page = row.ticket, row.kind, row.pageFirst
-		} else {
-			actual, found, err = q.readAdmissionTicketAtKind(ctx, ticket.RunnerID, ticket.RunID, kind)
+		if snapshot.replay.Ticket.Version != 0 {
+			return checkFixedTransitionReplay(snapshot.replay, evidence, nil)
 		}
-		if err != nil {
-			return FixedAdmissionTicket{}, err
-		}
-		if !found || actual != expected {
+		current, row := snapshot.head, snapshot.ticket
+		actual, physicalKind, page := row.ticket, row.kind, row.pageFirst
+		if actual != expected {
 			proof, _, err := q.readOperation(ctx, ticket.RunnerID, op)
 			return checkFixedTransitionReplay(proof, evidence, err)
 		}

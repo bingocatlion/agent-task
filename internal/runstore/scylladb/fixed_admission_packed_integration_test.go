@@ -19,14 +19,20 @@ import (
 )
 
 type fixedAdmissionReadObserver struct {
-	table     string
-	batched   atomic.Int32
-	single    atomic.Int32
-	fifoReads atomic.Int32
+	table           string
+	batched         atomic.Int32
+	single          atomic.Int32
+	fifoReads       atomic.Int32
+	transitionReads atomic.Int32
+	receiptReads    atomic.Int32
 }
 
 func (o *fixedAdmissionReadObserver) ObserveQuery(_ context.Context, query gocql.ObservedQuery) {
 	switch {
+	case strings.HasPrefix(query.Statement, "SELECT kind,run_id,version,next_seq,occupied,receipt,ticket_version,current_ticket,page_first_seq FROM "+o.table):
+		o.transitionReads.Add(1)
+	case strings.HasPrefix(query.Statement, "SELECT receipt,version FROM "+o.table):
+		o.receiptReads.Add(1)
 	case strings.HasPrefix(query.Statement, "SELECT kind,run_id,version,receipt,ticket_version,current_ticket,page_first_seq FROM "+o.table):
 		o.batched.Add(1)
 	case strings.HasPrefix(query.Statement, "SELECT kind,version,receipt,ticket_version,current_ticket,page_first_seq FROM "+o.table):
@@ -258,6 +264,75 @@ func TestScyllaExecutionPackedFixedAdmissionRuntimeRF3(t *testing.T) {
 		}
 		assertHead(offers[2].ticket, 3)
 		assertHead(offers[2].ticket, 1)
+	})
+
+	t.Run("packed-transition-reads-replay-head-and-ticket-together", func(t *testing.T) {
+		const runner = "packed-runtime-transition-snapshot"
+		if err := ActivatePackedFixedAdmissionRunner(ctx, session, keyspace, runner); err != nil {
+			t.Fatal(err)
+		}
+		offers := queue.enqueueBatch(ctx, runner, entries(t, runner)[:2])
+		first, second := offers[0].ticket, offers[1].ticket
+		for _, offer := range offers {
+			if offer.err != nil {
+				t.Fatal(offer.err)
+			}
+		}
+		cluster, err := testScyllaConnection(t, keyspace).cluster()
+		if err != nil {
+			t.Fatal(err)
+		}
+		observer := &fixedAdmissionReadObserver{table: queue.table}
+		cluster.QueryObserver = observer
+		workerSession, err := cluster.CreateSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(workerSession.Close)
+		worker, err := OpenFixedAdmissionQueue(ctx, workerSession, keyspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		reserveID := fixedAdmissionTestOperation(t)
+		held, err := worker.Reserve(ctx, first, 1, reserveID)
+		if err != nil || !verifyRunTicket(held, FixedAdmissionHeld) {
+			t.Fatalf("reserve the first ticket: ticket=%+v err=%v", held, err)
+		}
+		if n := observer.transitionReads.Load(); n != 1 {
+			t.Fatalf("reserve made %d transition snapshots, want 1", n)
+		}
+		if n := observer.fifoReads.Load(); n != 1 {
+			t.Fatalf("reserve made %d standalone FIFO reads, want only the page read", n)
+		}
+
+		releaseID := fixedAdmissionTestOperation(t)
+		final, err := peer.Release(ctx, held, releaseID)
+		if err != nil || !verifyRunTicket(final, FixedAdmissionReleased) {
+			t.Fatalf("independent session could not release the original hold: ticket=%+v err=%v", final, err)
+		}
+		if replay, err := worker.Reserve(ctx, first, 1, reserveID); err != nil || replay != held {
+			t.Fatalf("reserve replay must return the original hold after release: ticket=%+v err=%v", replay, err)
+		}
+		if _, err := worker.Reserve(ctx, second, 1, reserveID); !errors.Is(err, ErrFixedAdmissionConflict) {
+			t.Fatalf("operation replay admitted a different ticket: %v", err)
+		}
+		if _, err := worker.Release(ctx, held, first.OperationID); !errors.Is(err, ErrFixedAdmissionConflict) {
+			t.Fatalf("release reused the immutable initial-operation key: %v", err)
+		}
+		if replay, err := worker.Release(ctx, held, releaseID); err != nil || replay != final {
+			t.Fatalf("release replay must return the original receipt: ticket=%+v err=%v", replay, err)
+		}
+		if _, err := worker.Reject(ctx, second, fixedAdmissionTestOperation(t)); err != nil {
+			t.Fatalf("reject the next queued ticket: %v", err)
+		}
+		if n := observer.transitionReads.Load(); n != 6 {
+			t.Fatalf("six operations made %d transition snapshots, want 6", n)
+		}
+		if observer.receiptReads.Load() != 0 || observer.single.Load() != 0 || observer.fifoReads.Load() != 2 {
+			t.Fatalf("transition issued separate receipt, ticket or head reads: receipt=%d ticket=%d fifo=%d",
+				observer.receiptReads.Load(), observer.single.Load(), observer.fifoReads.Load())
+		}
 	})
 
 	t.Run("packed-transition-retains-the-head-fence-across-pages", func(t *testing.T) {

@@ -1,0 +1,35 @@
+name: Mantis ScyllaDB RF3 partition contention probe
+on:
+  push:
+    branches: [codex/mantis-scylla-rf3-partition-probe]
+permissions:
+  contents: read
+jobs:
+  partition-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Build authenticated CQL probe
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -o "$RUNNER_TEMP/partition-probe" ./e2e/mantis/scylladb-single-host-control/partition-probe
+          file "$RUNNER_TEMP/partition-probe" | grep -F 'ELF 64-bit LSB executable, x86-64'
+      - name: Measure ScyllaDB RF3 quorum reads, serial reads, and conditional inserts
+        run: |
+          export MANTIS_SCYLLA_PARTITION_PROBE="$RUNNER_TEMP/partition-probe"
+          bash e2e/mantis/scylladb-single-host-control/run.sh "$RUNNER_TEMP/unused" "$RUNNER_TEMP/scylla-partition-result"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-scylla-rf3-partition-probe
+          path: |
+            ${{ runner.temp }}/scylla-partition-result/topology.json
+            ${{ runner.temp }}/scylla-partition-result/status.json
+            ${{ runner.temp }}/scylla-partition-result/partition-probe.json
+          if-no-files-found: error

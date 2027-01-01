@@ -10,9 +10,18 @@ if [[ ${RUNNER_OS:-} != Linux || ${GITHUB_ACTIONS:-} != true ]]; then
     printf '%s\n' 'Run this control on the hosted Linux runner.' >&2
     exit 1
 fi
+partition_probe=${MANTIS_SCYLLA_PARTITION_PROBE:-}
+if [[ -n "$partition_probe" ]]; then
+    [[ "$partition_probe" == "$RUNNER_TEMP/"* && -x "$partition_probe" ]] || exit 1
+fi
 image=scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
 work=$(mktemp -d "$RUNNER_TEMP/scylladb-host-control.XXXXXX")
-candidate=$(jq -er '.builds.candidate.source_commit | select(test("^[a-f0-9]{40}$"))' "$root/build-pair.json")
+if [[ -n "$partition_probe" ]]; then
+    candidate=${GITHUB_SHA:?The diagnostic revision is required}
+    [[ "$candidate" =~ ^[a-f0-9]{40}$ ]] || exit 1
+else
+    candidate=$(jq -er '.builds.candidate.source_commit | select(test("^[a-f0-9]{40}$"))' "$root/build-pair.json")
+fi
 owner="mantis-rf3-${candidate:0:8}-${GITHUB_RUN_ID}-scylla"
 network="$owner"
 runtime_image="mantis-scylla-host-control:$GITHUB_RUN_ID"
@@ -58,12 +67,14 @@ cleanup() {
     exit "$failed"
 }
 trap cleanup EXIT
-for arm in candidate control; do
-    expected=$(jq -er --arg arm "$arm" '.builds[$arm].linux_amd64_archive_sha256' "$root/build-pair.json")
-    test -s "$archives/$arm/mantis-linux-amd64-capacity.tar.zst"
-    printf '%s  %s\n' "$expected" "$archives/$arm/mantis-linux-amd64-capacity.tar.zst" | sha256sum -c --status
-    cp "$archives/$arm/mantis-linux-amd64-capacity.tar.zst" "$work/releases/$arm.tar.zst"
-done
+if [[ -z "$partition_probe" ]]; then
+    for arm in candidate control; do
+        expected=$(jq -er --arg arm "$arm" '.builds[$arm].linux_amd64_archive_sha256' "$root/build-pair.json")
+        test -s "$archives/$arm/mantis-linux-amd64-capacity.tar.zst"
+        printf '%s  %s\n' "$expected" "$archives/$arm/mantis-linux-amd64-capacity.tar.zst" | sha256sum -c --status
+        cp "$archives/$arm/mantis-linux-amd64-capacity.tar.zst" "$work/releases/$arm.tar.zst"
+    done
+fi
 python3 - "$work/seeds/users.json" <<'PY'
 import json
 from pathlib import Path
@@ -75,6 +86,9 @@ seed="$work/seeds"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$work/ca.key" -out "$seed/ca.crt" \
     -subj '/CN=Mantis Linux control CA' >/dev/null 2>&1
 install -m 644 "$root/scylla-bootstrap.py" "$seed/scylla-bootstrap.py"
+if [[ -n "$partition_probe" ]]; then
+    install -m 755 "$partition_probe" "$seed/partition-probe"
+fi
 chmod 755 "$seed"
 chmod 644 "$seed/users.json" "$seed/ca.crt"
 phase=images
@@ -85,9 +99,11 @@ case "$version" in
     2025.1.17|2025.1.17-*) ;;
     *) printf 'Unexpected ScyllaDB control version: %s\n' "$version" >&2; exit 1 ;;
 esac
-mkdir "$work/build-context"
-docker build -f "$root/Runtime.Dockerfile" -t "$runtime_image" "$work/build-context" > "$work/runtime-image.log" 2>&1
-built_runtime=true
+if [[ -z "$partition_probe" ]]; then
+    mkdir "$work/build-context"
+    docker build -f "$root/Runtime.Dockerfile" -t "$runtime_image" "$work/build-context" > "$work/runtime-image.log" 2>&1
+    built_runtime=true
+fi
 phase=database_start
 docker network create --internal --subnet 172.29.42.0/24 --label "mantis.acceptance.owner=$owner" "$network" >/dev/null
 network_created=true
@@ -196,6 +212,18 @@ phase=database_tls_bootstrap
 docker exec "${resources[0]}" python3 -B /mantis-seeds/scylla-bootstrap.py "$owner" "${addresses[@]}" > "$work/topology.json"
 jq -e --arg owner "$owner" '.owner==$owner and .authenticated_tls and .durable_writes and .replication.mantis_dc=="3" and (.members | length)==3' "$work/topology.json" >/dev/null
 jq '{authenticated_tls,durable_writes,replication,racks:(.members|map(.rack))}' "$work/topology.json" > "$evidence/topology.json"
+if [[ -n "$partition_probe" ]]; then
+    phase=partition_probe
+    docker exec "${resources[0]}" /mantis-seeds/partition-probe "$owner" "${addresses[@]}" > "$work/partition-probe.json"
+    jq -e 'length==24 and all(.[]; .verified==100 and .p50_ms>0 and .p99_ms>=.p95_ms and .p95_ms>=.p50_ms)' \
+        "$work/partition-probe.json" >/dev/null
+    jq -n --arg commit "$candidate" --arg image "$image" --arg kernel "$(uname -r)" \
+        --arg probe_sha "$(sha256sum "$partition_probe" | cut -d' ' -f1)" --slurpfile rows "$work/partition-probe.json" \
+        '{source_commit:$commit, image:$image, linux_kernel:$kernel, probe_sha256:$probe_sha, members:3,
+          shards_per_member:1, payload_bytes:1028, formal_release_evidence:false, rows:$rows[0]}' > "$evidence/partition-probe.json"
+    phase=complete
+    exit 0
+fi
 phase=runtime_start
 # The hosted Platform suite uses the same user-namespace setting for bubblewrap.
 if [[ "$original_userns_restriction" == 1 ]]; then

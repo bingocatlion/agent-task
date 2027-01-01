@@ -615,6 +615,12 @@ Windows 四轮均已完成。同一原 Runner 结算 400 项测量派发和 24 �
 
 同一 `b1999b64` Windows 作业已完成 **3→2→1→3**，核验失去多数派时拒绝操作，恢复后由原 Runner 核对 **401 项**结算。Runner 已正常退出并撤销凭证，本轮 4 个容器、4 个卷、1 个网络及两份暂存归档已按归属清理。两轮 ScyllaDB 容量仍未达到门槛，该提交的同环境 MongoDB 与最终集成放行仍待满足发布条件。 [故障恢复与清理回执](mantis-b1999b64-windows-scylladb-v43-rf3-preverification.json)
 
+历史 `e47cf0b4` 使用与三台 ECS 验收完全相同的 Execution 和 Runner 制品，在当前 Windows 认证 TLS RF3、v25 目录上完成四轮派发测量。两轮候选新派发服务端 p95/p99 为 **626.547/652.966 ms**、**847.141/916.114 ms**。原三机相同制品两轮为 **112.523/119.138 ms**、**129.459/131.856 ms**。Windows 诊断中，两轮候选均结算 100 项，末轮对照只有 99 项结算凭证，总计 **399/400**，预热 **24/24**。原 Runner 已正常退出并撤权，测试容器、卷、网络及两份暂存归档已清理。 [历史诊断回执](mantis-e47cf0b4-windows-historical-rf3-capacity-diagnostic.json) [同制品环境对照](mantis-e47cf0b4-scylladb-windows-physical-comparison.json)
+
+两轮历史 Windows 候选的客户端往返扣除服务端处理后的 p95 为 **23.021、26.346 ms**。三个 ScyllaDB 节点的普通写入 p95 区间为 **5.120–7.168 ms**，第一节点的条件读取 p95 区间在两轮均达到 **163.840–196.608 ms**。Runner 目标校验 p95 为 **228.970、412.448 ms**，入队 p95 为 **262.262、313.189 ms**。当前证据将时差定位在 Windows 环境下的服务端条件读取、授权及入队路径，具体硬件或调度因素仍待区分。 [节点与阶段数据](mantis-e47cf0b4-scylladb-windows-physical-comparison.json)
+
+`b010cf8c` 对缓存 Runner 快照保留请求内项目与账户查询及实时 `LOCAL_SERIAL` 收尾。快照与收尾之间若只有一次连续更新，只有能够证明会话、共享、所有者和运行能力等授权字段持续一致时才复用已完成的检查。双版本变化、授权撤回和超过原会话有效期仍触发重新核对或拒绝。精确提交通过 2 项真库 RF3 用例及 13 个指定子场景，同提交双制品已核验。Windows 已开始与 `b1999b64` 对照，Platform 已进入队列，MongoDB 及双库发布校验继续由同一候选的门槛触发。 [真实 RF3 回归](mantis-b010cf8c-scylladb-runner-opening-hint-rf3-regression.json) [未插桩对照制品](mantis-b010cf8c-linux-amd64-comparison-build-receipt.json) [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/53096732351)
+
 历史达标依据包括 `e47cf0b4` 在三台独立 ECS 上的正式对照，两轮新建派发服务端 p95/p99 为 **112.523/119.138、129.459/131.856 ms**。更早的单物理主机三副本在 v16 目录、ARM64 数据节点和原生 Runner 上测得新建派发服务端 p95 **76.433、89.360 ms**。两项记录的制品和环境均与当前 Windows v43 不同。 [三机验收](mantis-integrated-scylladb-rf3-e47cf0b4-receipt.json) [早期单机复测](scylladb-execution-middle-authority-capacity-repeat-receipt.json)
 
 Windows 曾用同一 `27e82336` 制品及相同负载做 CPU 绑定对照，新建派发 p95 从 **369.187 ms** 降至 **299.787 ms**，因此资源分配能解释部分差距。`7025b42f` 首个候选轮普通写入 p95 在 **6.144–7.168 ms**，仍观察到 Runner 校验、命令和入队阶段 p95 分别为 **70.386、83.925 和 43.662 ms**。4 秒尖峰轮同时出现三个节点写入长尾和服务端多个阶段耗时增长。新候选将记录 Linux CPU、I/O 和内存压力，以及 ScyllaDB commitlog 和 reactor stall 计数，以区分常态服务端耗时与间歇性尖峰。 [独占核对照](mantis-27e82336-windows-scylladb-exclusive-core-screen.json) [本轮逐阶段摘要](mantis-7025b42f-windows-scylladb-v43-result-summary.json)

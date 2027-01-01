@@ -1,0 +1,77 @@
+{
+  "scope": "historical_windows_scylladb_rf3_capacity_host_comparison",
+  "counts_toward_current_release": false,
+  "source_commit": "e47cf0b485cc40f9c3faf720dc48b19d1b3c1968",
+  "control_commit": "ebb12775d1065e7ba0670abf8332645cae029514",
+  "catalog_version": 25,
+  "capacity": {
+    "comparison_complete": false,
+    "capacity_evidence_status": "diagnostic_incomplete_settlement",
+    "all_candidate_capacity_rounds_passed": false,
+    "settled_round_runs": 399,
+    "settled_warmup_runs": 24,
+    "rounds": [
+      {
+        "round": 1,
+        "arm": "control",
+        "terminal_original_runs": 100,
+        "create_service": {
+          "samples": 100,
+          "p95_ms": 603.463,
+          "p99_ms": 656.109
+        },
+        "capacity_sha256": "7197824e54dff3c17fe82a449967d37bb02971976c5a64db0bc5918caca0d635",
+        "settlement_sha256": "f3723db1d6b2b317577d83a0db5c1768ac729f46dc6c45fe39fd5102b77b91e2"
+      },
+      {
+        "round": 2,
+        "arm": "candidate",
+        "terminal_original_runs": 100,
+        "create_service": {
+          "samples": 100,
+          "p95_ms": 626.547,
+          "p99_ms": 652.966
+        },
+        "capacity_sha256": "214ba0fc5a63205e2c2021a57d9dd2adf0ac29de174f4068ff0833fade6d9773",
+        "settlement_sha256": "9536acd92e245ed1a368f12d6c9d4ddc4ba6e5255e99e1a152b9f944b2f83562"
+      },
+      {
+        "round": 3,
+        "arm": "candidate",
+        "terminal_original_runs": 100,
+        "create_service": {
+          "samples": 100,
+          "p95_ms": 847.141,
+          "p99_ms": 916.114
+        },
+        "capacity_sha256": "99e66f26d99ad838f8e01afbf8e236da669c28c50e79f8c0c29879dc801cc2ae",
+        "settlement_sha256": "9505945ddd52ca1e061952fda89b70cf341e4c9215eceb6c1b632baccaed9edc"
+      },
+      {
+        "round": 4,
+        "arm": "control",
+        "terminal_original_runs": 99,
+        "create_service": {
+          "samples": 100,
+          "p95_ms": 761.998,
+          "p99_ms": 802.67
+        },
+        "capacity_sha256": "5b70e1df58c4e1c6e729a45c4b8853dc8265d0710de59459fff1921182f39700",
+        "settlement_sha256": "5dfa309bbed73007d3d4544720e4d2d5eb718582f3989c6f6d553c72698520cf"
+      }
+    ]
+  },
+  "same_runner_exited_with_credentials_revoked": true,
+  "owned_resources_remaining": 0,
+  "staged_archives_removed": 2,
+  "staged_archive_bytes_removed": 114426788,
+  "raw_evidence_sha256": {
+    "verified-builds.txt": "f844535a45b1e96cf7551b58ecba897f807a30c609324da3c4dcf8e70f216790",
+    "scylladb-topology-before.json": "b337800b2909ccbf4d6d373005c295f1e553d3d19657a961bfe7848c806fd4ee",
+    "terminal.json": "7fdae13f4f44e7a10e0b3997dae3efaa4c6fdd95bfeed1595b3cfdd1339f3d3d",
+    "progress.jsonl": "2079925f20834a25d846a721c6df107332606af88f9d6a02f14eb104129db30b",
+    "closed.json": "e4bf8579f13d6a3d596da1b0594e76bec1ea9dc086c3f284708e91d0be308eed",
+    "cleanup.json": "d317ca83acf82e113520f5cb4b790cef48b1cc45ad408867e10206f6d3cb11f3",
+    "schema.json": "793de1a74ee726b161903f80601069b5d3db8b52f89c8a7881c9a110cc91a208"
+  }
+}

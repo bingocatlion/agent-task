@@ -1,0 +1,836 @@
+{
+  "scope": "historical_artifact_windows_vs_physical_scylladb_diagnostic",
+  "source_commit": "e47cf0b485cc40f9c3faf720dc48b19d1b3c1968",
+  "control_commit": "ebb12775d1065e7ba0670abf8332645cae029514",
+  "historical_physical_candidate_capacity_passed": true,
+  "windows_catalog_version": 25,
+  "windows_measured_requests": 400,
+  "windows_native_settled": 399,
+  "windows_capacity_comparison_complete": false,
+  "windows_runner_credentials_revoked": true,
+  "windows_owned_resources_remaining": 0,
+  "formal_release_evidence": false,
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "windows_create_service": {
+        "samples": 100,
+        "p95_ms": 603.463,
+        "p99_ms": 656.109
+      },
+      "physical_create_service": {
+        "samples": 100,
+        "p50_ms": 99.867,
+        "p95_ms": 128.153,
+        "p99_ms": 132.345,
+        "max_ms": 133.148
+      },
+      "windows_client_minus_service_p95_ms": 21.501,
+      "windows_server_phase_p95": {
+        "authentication": {
+          "samples": 100,
+          "p95_ms": 66.195
+        },
+        "dispatch_prepare": {
+          "samples": 100,
+          "p95_ms": 191.533
+        },
+        "dispatch_target": {
+          "samples": 100,
+          "p95_ms": 239.902
+        },
+        "dispatch_command": {
+          "samples": 100,
+          "p95_ms": 35.453
+        },
+        "dispatch_enqueue": {
+          "samples": 100,
+          "p95_ms": 248.259
+        },
+        "dispatch_attach": {
+          "samples": 100,
+          "p95_ms": 37.972
+        }
+      },
+      "windows_coordinators": {
+        "round": 1,
+        "variant": "A",
+        "raw_capacity_sha256": "7197824e54dff3c17fe82a449967d37bb02971976c5a64db0bc5918caca0d635",
+        "status": "complete",
+        "settlement_verifier_wall_ms": 251548.973,
+        "linux_guest_pressure": {
+          "before_utc": "2027-01-01T05:14:23.090000+00:00",
+          "after_utc": "2027-01-01T05:14:31.911000+00:00",
+          "stall_delta_microseconds": {
+            "cpu": {
+              "some": 1325474,
+              "full": 0
+            },
+            "io": {
+              "some": 2237919,
+              "full": 3913
+            },
+            "memory": {
+              "some": 0,
+              "full": 0
+            }
+          }
+        },
+        "measured_from_utc": "2027-01-01T05:14:23.143000+00:00",
+        "measured_to_utc": "2027-01-01T05:14:31.905000+00:00",
+        "members": [
+          {
+            "member": "scylla1",
+            "before_utc": "2027-01-01T05:14:23.125000+00:00",
+            "after_utc": "2027-01-01T05:14:31.943000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 12640,
+              "commitlog_flush_limit_exceeded": 0,
+              "reactor_stalls": 12
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 220,
+                "sum_microseconds": 3881990.0,
+                "p95_bucket_ms": [
+                  49.152,
+                  57.344
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 1997,
+                "sum_microseconds": 83560900.0,
+                "p95_bucket_ms": [
+                  163.84,
+                  196.608
+                ]
+              },
+              "write_latency": {
+                "operations": 15366,
+                "sum_microseconds": 37869700.0,
+                "p95_bucket_ms": [
+                  5.12,
+                  6.144
+                ]
+              },
+              "read_latency": {
+                "operations": 27177,
+                "sum_microseconds": 17655040.0,
+                "p95_bucket_ms": [
+                  0.0,
+                  0.64
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla2",
+            "before_utc": "2027-01-01T05:14:23.136000+00:00",
+            "after_utc": "2027-01-01T05:14:31.955000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 12617,
+              "commitlog_flush_limit_exceeded": 0,
+              "reactor_stalls": 13
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 31,
+                "sum_microseconds": 318464.0,
+                "p95_bucket_ms": [
+                  14.336,
+                  16.384
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 105,
+                "sum_microseconds": 1125380.0,
+                "p95_bucket_ms": [
+                  16.384,
+                  20.48
+                ]
+              },
+              "write_latency": {
+                "operations": 12575,
+                "sum_microseconds": 27728700.0,
+                "p95_bucket_ms": [
+                  5.12,
+                  6.144
+                ]
+              },
+              "read_latency": {
+                "operations": 11893,
+                "sum_microseconds": 7663200.0,
+                "p95_bucket_ms": [
+                  0.0,
+                  0.64
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla3",
+            "before_utc": "2027-01-01T05:14:23.143000+00:00",
+            "after_utc": "2027-01-01T05:14:31.949000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 12177,
+              "commitlog_flush_limit_exceeded": 0,
+              "reactor_stalls": 7
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 69,
+                "sum_microseconds": 816132.0,
+                "p95_bucket_ms": [
+                  20.48,
+                  24.576
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 327,
+                "sum_microseconds": 5819390.0,
+                "p95_bucket_ms": [
+                  65.536,
+                  81.92
+                ]
+              },
+              "write_latency": {
+                "operations": 12836,
+                "sum_microseconds": 31368400.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 13569,
+                "sum_microseconds": 8737700.0,
+                "p95_bucket_ms": [
+                  0.0,
+                  0.64
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "windows_native_settled": 100
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "windows_create_service": {
+        "samples": 100,
+        "p95_ms": 626.547,
+        "p99_ms": 652.966
+      },
+      "physical_create_service": {
+        "samples": 100,
+        "p50_ms": 89.507,
+        "p95_ms": 112.523,
+        "p99_ms": 119.138,
+        "max_ms": 119.765
+      },
+      "windows_client_minus_service_p95_ms": 23.021,
+      "windows_server_phase_p95": {
+        "authentication": {
+          "samples": 100,
+          "p95_ms": 64.28
+        },
+        "dispatch_prepare": {
+          "samples": 100,
+          "p95_ms": 137.835
+        },
+        "dispatch_target": {
+          "samples": 100,
+          "p95_ms": 228.97
+        },
+        "dispatch_command": {
+          "samples": 100,
+          "p95_ms": 41.282
+        },
+        "dispatch_enqueue": {
+          "samples": 100,
+          "p95_ms": 262.262
+        },
+        "dispatch_attach": {
+          "samples": 100,
+          "p95_ms": 47.443
+        }
+      },
+      "windows_coordinators": {
+        "round": 2,
+        "variant": "B",
+        "raw_capacity_sha256": "214ba0fc5a63205e2c2021a57d9dd2adf0ac29de174f4068ff0833fade6d9773",
+        "status": "complete",
+        "settlement_verifier_wall_ms": 253740.136,
+        "linux_guest_pressure": {
+          "before_utc": "2027-01-01T05:21:04.618000+00:00",
+          "after_utc": "2027-01-01T05:21:13.915000+00:00",
+          "stall_delta_microseconds": {
+            "cpu": {
+              "some": 1309570,
+              "full": 0
+            },
+            "io": {
+              "some": 2462624,
+              "full": 11746
+            },
+            "memory": {
+              "some": 0,
+              "full": 0
+            }
+          }
+        },
+        "measured_from_utc": "2027-01-01T05:21:04.673000+00:00",
+        "measured_to_utc": "2027-01-01T05:21:13.910000+00:00",
+        "members": [
+          {
+            "member": "scylla1",
+            "before_utc": "2027-01-01T05:21:04.656000+00:00",
+            "after_utc": "2027-01-01T05:21:13.956000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 13029,
+              "commitlog_flush_limit_exceeded": 5,
+              "reactor_stalls": 9
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 241,
+                "sum_microseconds": 4882000.0,
+                "p95_bucket_ms": [
+                  57.344,
+                  65.536
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 2076,
+                "sum_microseconds": 89250000.0,
+                "p95_bucket_ms": [
+                  163.84,
+                  196.608
+                ]
+              },
+              "write_latency": {
+                "operations": 15729,
+                "sum_microseconds": 40730000.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 28045,
+                "sum_microseconds": 18208640.0,
+                "p95_bucket_ms": [
+                  0.0,
+                  0.64
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla2",
+            "before_utc": "2027-01-01T05:21:04.667000+00:00",
+            "after_utc": "2027-01-01T05:21:13.944000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 13163,
+              "commitlog_flush_limit_exceeded": 0,
+              "reactor_stalls": 4
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 17,
+                "sum_microseconds": 182280.0,
+                "p95_bucket_ms": [
+                  24.576,
+                  28.672
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 67,
+                "sum_microseconds": 627700.0,
+                "p95_bucket_ms": [
+                  14.336,
+                  16.384
+                ]
+              },
+              "write_latency": {
+                "operations": 12777,
+                "sum_microseconds": 28697000.0,
+                "p95_bucket_ms": [
+                  5.12,
+                  6.144
+                ]
+              },
+              "read_latency": {
+                "operations": 11797,
+                "sum_microseconds": 7605000.0,
+                "p95_bucket_ms": [
+                  0.0,
+                  0.64
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla3",
+            "before_utc": "2027-01-01T05:21:04.673000+00:00",
+            "after_utc": "2027-01-01T05:21:13.949000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 12522,
+              "commitlog_flush_limit_exceeded": 4,
+              "reactor_stalls": 7
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 67,
+                "sum_microseconds": 831400.0,
+                "p95_bucket_ms": [
+                  24.576,
+                  28.672
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 324,
+                "sum_microseconds": 4697100.0,
+                "p95_bucket_ms": [
+                  49.152,
+                  57.344
+                ]
+              },
+              "write_latency": {
+                "operations": 13047,
+                "sum_microseconds": 32293000.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 13769,
+                "sum_microseconds": 8894000.0,
+                "p95_bucket_ms": [
+                  0.0,
+                  0.64
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "windows_native_settled": 100
+    },
+    {
+      "round": 3,
+      "arm": "candidate",
+      "windows_create_service": {
+        "samples": 100,
+        "p95_ms": 847.141,
+        "p99_ms": 916.114
+      },
+      "physical_create_service": {
+        "samples": 100,
+        "p50_ms": 104.654,
+        "p95_ms": 129.459,
+        "p99_ms": 131.856,
+        "max_ms": 135.566
+      },
+      "windows_client_minus_service_p95_ms": 26.346,
+      "windows_server_phase_p95": {
+        "authentication": {
+          "samples": 100,
+          "p95_ms": 78.42
+        },
+        "dispatch_prepare": {
+          "samples": 100,
+          "p95_ms": 248.459
+        },
+        "dispatch_target": {
+          "samples": 100,
+          "p95_ms": 412.448
+        },
+        "dispatch_command": {
+          "samples": 100,
+          "p95_ms": 42.858
+        },
+        "dispatch_enqueue": {
+          "samples": 100,
+          "p95_ms": 313.189
+        },
+        "dispatch_attach": {
+          "samples": 100,
+          "p95_ms": 53.099
+        }
+      },
+      "windows_coordinators": {
+        "round": 3,
+        "variant": "B",
+        "raw_capacity_sha256": "99e66f26d99ad838f8e01afbf8e236da669c28c50e79f8c0c29879dc801cc2ae",
+        "status": "complete",
+        "settlement_verifier_wall_ms": 255907.904,
+        "linux_guest_pressure": {
+          "before_utc": "2027-01-01T05:27:49.391000+00:00",
+          "after_utc": "2027-01-01T05:28:00.466000+00:00",
+          "stall_delta_microseconds": {
+            "cpu": {
+              "some": 1439761,
+              "full": 0
+            },
+            "io": {
+              "some": 2298904,
+              "full": 28973
+            },
+            "memory": {
+              "some": 0,
+              "full": 0
+            }
+          }
+        },
+        "measured_from_utc": "2027-01-01T05:27:49.441000+00:00",
+        "measured_to_utc": "2027-01-01T05:28:00.460000+00:00",
+        "members": [
+          {
+            "member": "scylla1",
+            "before_utc": "2027-01-01T05:27:49.441000+00:00",
+            "after_utc": "2027-01-01T05:28:00.512000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 13629,
+              "commitlog_flush_limit_exceeded": 7,
+              "reactor_stalls": 6
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 257,
+                "sum_microseconds": 8158000.0,
+                "p95_bucket_ms": [
+                  114.688,
+                  131.072
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 2167,
+                "sum_microseconds": 108920000.0,
+                "p95_bucket_ms": [
+                  163.84,
+                  196.608
+                ]
+              },
+              "write_latency": {
+                "operations": 16751,
+                "sum_microseconds": 47160000.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 29546,
+                "sum_microseconds": 19295640.0,
+                "p95_bucket_ms": [
+                  0.0,
+                  0.64
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla2",
+            "before_utc": "2027-01-01T05:27:49.421000+00:00",
+            "after_utc": "2027-01-01T05:28:00.505000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 13581,
+              "commitlog_flush_limit_exceeded": 7,
+              "reactor_stalls": 32
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 31,
+                "sum_microseconds": 611320.0,
+                "p95_bucket_ms": [
+                  20.48,
+                  24.576
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 155,
+                "sum_microseconds": 1623000.0,
+                "p95_bucket_ms": [
+                  16.384,
+                  20.48
+                ]
+              },
+              "write_latency": {
+                "operations": 13588,
+                "sum_microseconds": 32940640.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 13240,
+                "sum_microseconds": 8594000.0,
+                "p95_bucket_ms": [
+                  0.0,
+                  0.64
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla3",
+            "before_utc": "2027-01-01T05:27:49.434000+00:00",
+            "after_utc": "2027-01-01T05:28:00.523000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 12885,
+              "commitlog_flush_limit_exceeded": 0,
+              "reactor_stalls": 22
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 56,
+                "sum_microseconds": 645200.0,
+                "p95_bucket_ms": [
+                  20.48,
+                  24.576
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 261,
+                "sum_microseconds": 5865000.0,
+                "p95_bucket_ms": [
+                  81.92,
+                  98.304
+                ]
+              },
+              "write_latency": {
+                "operations": 13719,
+                "sum_microseconds": 37321664.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 14029,
+                "sum_microseconds": 9116000.0,
+                "p95_bucket_ms": [
+                  0.0,
+                  0.64
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "windows_native_settled": 100
+    },
+    {
+      "round": 4,
+      "arm": "control",
+      "windows_create_service": {
+        "samples": 100,
+        "p95_ms": 761.998,
+        "p99_ms": 802.67
+      },
+      "physical_create_service": {
+        "samples": 100,
+        "p50_ms": 98.743,
+        "p95_ms": 118.813,
+        "p99_ms": 126.711,
+        "max_ms": 132.837
+      },
+      "windows_client_minus_service_p95_ms": 19.307,
+      "windows_server_phase_p95": {
+        "authentication": {
+          "samples": 100,
+          "p95_ms": 68.609
+        },
+        "dispatch_prepare": {
+          "samples": 100,
+          "p95_ms": 202.749
+        },
+        "dispatch_target": {
+          "samples": 100,
+          "p95_ms": 369.223
+        },
+        "dispatch_command": {
+          "samples": 100,
+          "p95_ms": 50.748
+        },
+        "dispatch_enqueue": {
+          "samples": 100,
+          "p95_ms": 344.486
+        },
+        "dispatch_attach": {
+          "samples": 100,
+          "p95_ms": 58.734
+        }
+      },
+      "windows_coordinators": {
+        "round": 4,
+        "variant": "A",
+        "raw_capacity_sha256": "5b70e1df58c4e1c6e729a45c4b8853dc8265d0710de59459fff1921182f39700",
+        "status": "complete",
+        "settlement_verifier_wall_ms": null,
+        "linux_guest_pressure": {
+          "before_utc": "2027-01-01T05:34:37.956000+00:00",
+          "after_utc": "2027-01-01T05:34:49.711000+00:00",
+          "stall_delta_microseconds": {
+            "cpu": {
+              "some": 1345170,
+              "full": 0
+            },
+            "io": {
+              "some": 2455709,
+              "full": 6125
+            },
+            "memory": {
+              "some": 0,
+              "full": 0
+            }
+          }
+        },
+        "measured_from_utc": "2027-01-01T05:34:37.996000+00:00",
+        "measured_to_utc": "2027-01-01T05:34:49.693000+00:00",
+        "members": [
+          {
+            "member": "scylla1",
+            "before_utc": "2027-01-01T05:34:37.977000+00:00",
+            "after_utc": "2027-01-01T05:34:49.746000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 14039,
+              "commitlog_flush_limit_exceeded": 2,
+              "reactor_stalls": 10
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 261,
+                "sum_microseconds": 8834000.0,
+                "p95_bucket_ms": [
+                  131.072,
+                  163.84
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 2235,
+                "sum_microseconds": 118120000.0,
+                "p95_bucket_ms": [
+                  196.608,
+                  229.376
+                ]
+              },
+              "write_latency": {
+                "operations": 17407,
+                "sum_microseconds": 52510000.0,
+                "p95_bucket_ms": [
+                  7.168,
+                  8.192
+                ]
+              },
+              "read_latency": {
+                "operations": 30494,
+                "sum_microseconds": 20040640.0,
+                "p95_bucket_ms": [
+                  0.0,
+                  0.64
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla2",
+            "before_utc": "2027-01-01T05:34:37.989000+00:00",
+            "after_utc": "2027-01-01T05:34:49.732000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 14198,
+              "commitlog_flush_limit_exceeded": 3,
+              "reactor_stalls": 3
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 27,
+                "sum_microseconds": 327600.0,
+                "p95_bucket_ms": [
+                  20.48,
+                  24.576
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 96,
+                "sum_microseconds": 950200.0,
+                "p95_bucket_ms": [
+                  16.384,
+                  20.48
+                ]
+              },
+              "write_latency": {
+                "operations": 14120,
+                "sum_microseconds": 35670000.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 13155,
+                "sum_microseconds": 8543000.0,
+                "p95_bucket_ms": [
+                  0.0,
+                  0.64
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla3",
+            "before_utc": "2027-01-01T05:34:37.996000+00:00",
+            "after_utc": "2027-01-01T05:34:49.740000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 13729,
+              "commitlog_flush_limit_exceeded": 6,
+              "reactor_stalls": 5
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 66,
+                "sum_microseconds": 945100.0,
+                "p95_bucket_ms": [
+                  28.672,
+                  32.768
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 372,
+                "sum_microseconds": 8446000.0,
+                "p95_bucket_ms": [
+                  98.304,
+                  114.688
+                ]
+              },
+              "write_latency": {
+                "operations": 14475,
+                "sum_microseconds": 40070000.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 15420,
+                "sum_microseconds": 9993000.0,
+                "p95_bucket_ms": [
+                  0.0,
+                  0.64
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "windows_native_settled": 99
+    }
+  ],
+  "windows_receipt_sha256": "e88b2017312892ddd29a97ab4ed3838bcd2b807cc68c0cb5cfc7b88d293475d4"
+}

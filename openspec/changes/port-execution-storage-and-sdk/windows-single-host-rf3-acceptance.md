@@ -565,6 +565,10 @@ Windows Server 报告重启后，使用既有 SSH 控制连接核对同一验收
 
 队首读取候选 `7cc22d02` 每次仍以当前 Runner 分区的 `LOCAL_SERIAL` 读取确认版本。版本相同时复用已校验的 FIFO 队首，版本变化后重新读取。真实 ScyllaDB RF3 已通过 2 项顶层用例、9 个指定子场景，覆盖独立会话推进版本后的队首失效、FIFO、授权撤销和历史票据游标。已核对候选及对照 `b74e9ee7` 的同作业未插桩 Linux amd64 Execution、Runner 制品。容量结论等待 Windows 单机三容器的正式对照。 [源码提交](https://github.com/bingocatlion/agent-task/commit/7cc22d02e511a7e4db55e16e79d0e90b3fc57bcb) [真实 RF3 作业](https://github.com/bingocatlion/agent-task/actions/runs/53070408904) [回归回执](mantis-7cc22d02-scylladb-packed-fifo-head-reuse-rf3-regression.json) [对照制品回执](mantis-7cc22d02-linux-amd64-comparison-build-receipt.json)
 
+Windows 正式测量已取得首组对照和首组候选，各 100 次。对照 `9da3226b` 派发创建服务端 p95 为 323.116 ms，候选 `b74e9ee7` 为 359.899 ms，候选首轮超过 150 ms。其余测量、p99、故障恢复和资源清理继续由同一作业完成。 [首两轮观察回执](mantis-b74e9ee7-windows-scylladb-v43-first-two-rounds-observation.json)
+
+候选 `05395754` 将固定 Runner 票据状态变更前的操作回执、队列头和当前票据校对合并为一次同分区 `LOCAL_SERIAL` 读取。原有 FIFO 和版本条件写继续执行，确切重放仍按不可变回执判定。已启动真实 RF3 回归和成对制品构建，覆盖同分区查询次数、换会话释放后重放、跨任务操作键冲突和旧票据兼容。 [源码提交](https://github.com/bingocatlion/agent-task/commit/053957549736c9cb978eb5a2b61c0202c597d2fd) [真实 RF3 与成对制品作业](https://github.com/bingocatlion/agent-task/actions/runs/53073695920)
+
 后续候选 `7cc22d02` 复用进程内已经核对过的 packed FIFO 队首。每次复用前都重新以 LOCAL_SERIAL 读取 Runner 队列头，跨实例的预留或拒绝使队列版本变更时会重新读取页面和票据。预留仍以实际版本进行条件写。真实 RF3 回归会核查稳定队首从 3 次串行查询降为 1 次，并验证另一客户端推进队列后按新版本读取。 [候选代码](https://github.com/bingocatlion/agent-task/commit/7cc22d02e511a7e4db55e16e79d0e90b3fc57bcb) [队首版本回归](https://github.com/bingocatlion/agent-task/actions/runs/53070408904)
 
 使用 `python3 scripts/analyze-mantis-scylla-rf3-dispatch.py --capacity-dir <capacity> --output <diagnostics.json>` 复算完整四轮正式请求的服务端 p95、p99 和分阶段时间。脚本核验每轮原始文件的 SHA-256、请求数与原 Runner 结算数，再逐请求区分串行阶段与重叠细项。客户端往返扣除服务端计时后的余额单独输出，阶段扣减只供定位性能瓶颈。

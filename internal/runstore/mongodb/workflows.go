@@ -33,6 +33,7 @@ type WorkflowsRepo struct {
 	db           *mongo.Database
 	lookups      WorkflowLookups
 	snapshotRead bool
+	currentReads workflowSnapshotReads
 }
 
 func OpenWorkflowsRepo(ctx context.Context, db *mongo.Database, lookups WorkflowLookups) (*WorkflowsRepo, error) {
@@ -136,15 +137,30 @@ func (r *WorkflowsRepo) WorkflowContext(ctx context.Context, id string) (domain.
 		}
 		return doc.definition()
 	}
-	readFromSnapshot := transaction[domain.WorkflowDefinition]
-	if r.snapshotRead {
-		readFromSnapshot = readExecutionSnapshot[domain.WorkflowDefinition]
+	var wf domain.WorkflowDefinition
+	var err error
+	switch {
+	case !r.snapshotRead:
+		wf, err = transaction(ctx, r.db.Client(), read)
+	case ctx != context.Background():
+		// Keep explicit caller contexts on their original path, including
+		// sessions, deadlines and command-monitoring values.
+		wf, err = readExecutionSnapshot(ctx, r.db.Client(), read)
+	default:
+		ctx, cancel := context.WithTimeout(ctx, operationTimeout)
+		defer cancel()
+		wf, err = r.currentReads.definition(ctx, id, r.readWorkflowSnapshot)
 	}
-	wf, err := readFromSnapshot(ctx, r.db.Client(), read)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return domain.WorkflowDefinition{}, false, nil
 	}
 	return wf, err == nil, err
+}
+
+func (r *WorkflowsRepo) readWorkflowSnapshot(ctx context.Context, id string) (workflowDoc, error) {
+	return readExecutionSnapshot(ctx, r.db.Client(), func(ctx context.Context) (workflowDoc, error) {
+		return r.resolveWorkflowDoc(ctx, id)
+	})
 }
 
 func (r *WorkflowsRepo) GenericWorkflowByID(id string) (domain.WorkflowDefinition, bool) {

@@ -384,13 +384,7 @@ export async function collectScyllaCoordinatorMetrics() {
   const timing = /^scylla_storage_proxy_coordinator_(?:cas_)?(?:read|write)_latency_(?:bucket|count|sum)(?:[{ ]|$)/;
   const pressureCounter = /^scylla_(?:commitlog_flush|commitlog_flush_limit_exceeded|reactor_stalls_count)(?:[{ ]|$)/;
   const members = ['scylla1', 'scylla2', 'scylla3'];
-  const selectors = new URLSearchParams([
-    ['__aggregate__', 'false'],
-    ['__help__', 'false'],
-    ['__name__', 'scylla_storage_proxy_coordinator_*'],
-    ['__name__', 'scylla_commitlog_flush*'],
-    ['__name__', 'scylla_reactor_stalls_count'],
-  ]);
+  const selectors = new URLSearchParams({ __aggregate__: 'false', __help__: 'false' });
   try {
     return await Promise.all(members.map(async name => {
       const response = await fetch(`http://${name}:9180/metrics?${selectors}`, {

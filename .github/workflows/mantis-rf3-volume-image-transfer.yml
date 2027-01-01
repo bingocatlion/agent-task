@@ -1,0 +1,34 @@
+name: Mantis RF3 volume diagnostic image transfer
+
+on:
+  push:
+    branches: [codex/mantis-rf3-volume-control]
+    paths:
+      - .github/workflows/mantis-rf3-volume-image-transfer.yml
+
+permissions:
+  contents: read
+
+jobs:
+  export-volume-control-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Freeze the Linux control image for the Windows probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref=node@sha256:2fa6c977460b56d4d8278947ab56faeb312bc4cc6c4cf78920c6de27812f51c5
+          id=sha256:721846ed95316302f0c728d84efb9e7a65d242e101ed45ee6e1cb8cfdbaecb83
+          docker pull --platform linux/amd64 "$ref"
+          test "$(docker image inspect --format '{{.Id}}|{{.Os}}|{{.Architecture}}' "$ref")" = "$id|linux|amd64"
+          mkdir transfer
+          docker image save "$id" | gzip -1 > transfer/volume-control-image.tar.gz
+          sha256sum transfer/volume-control-image.tar.gz | cut -d' ' -f1 > transfer/archive-sha256.txt
+          printf '%s\n' "$id" > transfer/image-id.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mantis-volume-control-image
+          path: transfer
+          compression-level: 0
+          retention-days: 1

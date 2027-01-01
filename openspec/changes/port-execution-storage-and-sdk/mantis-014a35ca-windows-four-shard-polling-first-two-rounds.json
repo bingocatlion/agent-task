@@ -1,0 +1,39 @@
+{
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "scope": "windows_scylla_polling_four_shard_first_two_rounds",
+  "applicable_gates": {
+    "create_service_p95_ms_strictly_below": 150,
+    "create_service_p99_ms_strictly_below": 200
+  },
+  "reported_quantiles": [
+    "p95"
+  ],
+  "capacity_passed": false,
+  "fixture_startup_verified": true,
+  "runtime_witness_sha256": "1cbb894e7f7bc5163b68da71115e5081b927f09fd528b4a6971b4dc1c14c2213",
+  "observer_snapshots_sha256": {
+    "observe-3.log": "ffb55ea12fbcac30a6f78ea92e4d7d2d1bbd914f82bf02847b782c1d22809bb7",
+    "observe-6.log": "efe7fcd07d97f7f2e09d5547301228583a89c12bc51cc3f79b9c6e8f6464d232"
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "samples": 100,
+      "create_service_p95_ms": 295.957,
+      "replay_service_p95_ms": 73.085,
+      "capacity": "failed"
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "samples": 100,
+      "create_service_p95_ms": 293.606,
+      "replay_service_p95_ms": 77.399,
+      "capacity": "failed"
+    }
+  ],
+  "settlement_verified_at_observation": {
+    "round-1": 100
+  }
+}

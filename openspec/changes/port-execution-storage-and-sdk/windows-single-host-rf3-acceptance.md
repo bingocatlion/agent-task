@@ -547,4 +547,6 @@ Windows 上 `7fb703be` 与 `e9dffd53` 的新一组已通过三节点协调指标
 
 候选 `9da3226b` 在 Runner 授权收尾读取期间并行查询命令是否物理存在，继续由原有条件写处理同键并发。受限 Worker 复用已确认的排队票据和命令，减少同一任务的重复串行读取。已有候选的逐请求耗时扣除全部命令读取后，两轮剩余服务端 p95 仍为 401.235 ms、320.194 ms。该测算用于判断此项改动的范围。 [源码提交](https://github.com/bingocatlion/agent-task/commit/9da3226bcdbebe97fb60c0f59bb7c46b6bcbacca) [RF3 回归和对照制品作业](https://github.com/bingocatlion/agent-task/actions/runs/53064040223)
 
+候选 `9da3226b` 已通过真实 ScyllaDB RF3 回归，两项顶层用例和六个指定场景通过。覆盖命令存在检查与 Runner 授权读取重叠、并发同键保留获胜命令、受限 Worker 保留原排队票据与 FIFO、工作流冻结以及索引发布前置检查。已独立核对候选 `9da3226b` 和对照 `e9dffd53` 的同作业 Linux amd64 Execution、Runner 制品与来源摘要。 [RF3 回归回执](mantis-9da3226b-scylladb-packed-dispatch-overlap-rf3-regression.json) [对照制品回执](mantis-9da3226b-linux-amd64-comparison-build-receipt.json) Windows 单机三容器的同环境 A/B/B/A 已启动，已校验本轮两份制品并拉起第一节点。新候选的正式容量、故障恢复和清理待本轮回执。
+
 使用 `python3 scripts/analyze-mantis-scylla-rf3-dispatch.py --capacity-dir <capacity> --output <diagnostics.json>` 复算完整四轮正式请求的服务端 p95、p99 和分阶段时间。脚本核验每轮原始文件的 SHA-256、请求数与原 Runner 结算数，再逐请求区分串行阶段与重叠细项。客户端往返扣除服务端计时后的余额单独输出，阶段扣减只供定位性能瓶颈。

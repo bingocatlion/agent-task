@@ -18,18 +18,23 @@ import (
 	"github.com/gocql/gocql"
 )
 
-type heldTicketPageObserver struct {
-	table   string
-	batched atomic.Int32
-	single  atomic.Int32
+type fixedAdmissionReadObserver struct {
+	table     string
+	batched   atomic.Int32
+	single    atomic.Int32
+	fifoReads atomic.Int32
 }
 
-func (o *heldTicketPageObserver) ObserveQuery(_ context.Context, query gocql.ObservedQuery) {
+func (o *fixedAdmissionReadObserver) ObserveQuery(_ context.Context, query gocql.ObservedQuery) {
 	switch {
 	case strings.HasPrefix(query.Statement, "SELECT kind,run_id,version,receipt,ticket_version,current_ticket,page_first_seq FROM "+o.table):
 		o.batched.Add(1)
 	case strings.HasPrefix(query.Statement, "SELECT kind,version,receipt,ticket_version,current_ticket,page_first_seq FROM "+o.table):
 		o.single.Add(1)
+	case strings.HasPrefix(query.Statement, "SELECT version,next_seq,occupied,receipt FROM "+o.table),
+		strings.HasPrefix(query.Statement, "SELECT sequence,version,receipt FROM "+o.table),
+		strings.HasPrefix(query.Statement, "SELECT version,receipt,ticket_version,current_ticket,page_first_seq FROM "+o.table):
+		o.fifoReads.Add(1)
 	}
 }
 
@@ -181,7 +186,7 @@ func TestScyllaExecutionPackedFixedAdmissionRuntimeRF3(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		observer := &heldTicketPageObserver{table: queue.table}
+		observer := &fixedAdmissionReadObserver{table: queue.table}
 		cluster.QueryObserver = observer
 		readerSession, err := cluster.CreateSession()
 		if err != nil {
@@ -202,6 +207,57 @@ func TestScyllaExecutionPackedFixedAdmissionRuntimeRF3(t *testing.T) {
 		if tail, cursor, err := reader.ListHeld(ctx, runner, held[len(held)-2].Sequence, 1); err != nil || len(tail) != 0 || cursor != last.Sequence {
 			t.Fatalf("single stale hint became a candidate or stalled the cursor: cursor=%d err=%v", cursor, err)
 		}
+	})
+
+	t.Run("packed-fifo-head-reuse-requires-the-current-serial-version", func(t *testing.T) {
+		const runner = "packed-runtime-head-reuse"
+		if err := ActivatePackedFixedAdmissionRunner(ctx, session, keyspace, runner); err != nil {
+			t.Fatal(err)
+		}
+		offers := queue.enqueueBatch(ctx, runner, entries(t, runner))
+		for _, offer := range offers {
+			if offer.err != nil {
+				t.Fatal(offer.err)
+			}
+		}
+		cluster, err := testScyllaConnection(t, keyspace).cluster()
+		if err != nil {
+			t.Fatal(err)
+		}
+		observer := &fixedAdmissionReadObserver{table: queue.table}
+		cluster.QueryObserver = observer
+		readerSession, err := cluster.CreateSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(readerSession.Close)
+		reader, err := OpenFixedAdmissionQueue(ctx, readerSession, keyspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertHead := func(want FixedAdmissionTicket, queries int32) {
+			t.Helper()
+			before := observer.fifoReads.Load()
+			ticket, found, err := reader.Head(ctx, runner)
+			if err != nil || !found || ticket != want {
+				t.Fatalf("expected the current FIFO head: found=%t err=%v", found, err)
+			}
+			if observed := observer.fifoReads.Load() - before; observed != queries {
+				t.Fatalf("FIFO head read made %d serial queries, want %d", observed, queries)
+			}
+		}
+		assertHead(offers[0].ticket, 3)
+		assertHead(offers[0].ticket, 1)
+		if _, err := peer.Reserve(ctx, offers[0].ticket, 1, fixedAdmissionTestOperation(t)); err != nil {
+			t.Fatal(err)
+		}
+		assertHead(offers[1].ticket, 3)
+		assertHead(offers[1].ticket, 1)
+		if _, err := peer.Reject(ctx, offers[1].ticket, fixedAdmissionTestOperation(t)); err != nil {
+			t.Fatal(err)
+		}
+		assertHead(offers[2].ticket, 3)
+		assertHead(offers[2].ticket, 1)
 	})
 
 	t.Run("packed-transition-retains-the-head-fence-across-pages", func(t *testing.T) {

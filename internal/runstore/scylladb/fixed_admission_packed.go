@@ -480,6 +480,47 @@ func (q *FixedAdmissionQueue) verifyPackedAutoTicket(ctx context.Context, ticket
 	return nil
 }
 
+const packedFIFOHeadSnapshotLimit = 128
+
+type packedFIFOHeadSnapshot struct {
+	head   fixedAdmissionHead
+	ticket FixedAdmissionTicket
+}
+
+func (q *FixedAdmissionQueue) packedFIFOHeadAtVersion(ctx context.Context, runner string,
+	head fixedAdmissionHead,
+) (FixedAdmissionTicket, bool, error) {
+	q.packedHeadsMu.Lock()
+	previous, found := q.packedHeads[runner]
+	q.packedHeadsMu.Unlock()
+	if found && previous.head == head {
+		if err := ctx.Err(); err != nil {
+			return FixedAdmissionTicket{}, false, err
+		}
+		// The caller just read this head at LOCAL_SERIAL. Every change to
+		// the packed FIFO and its queued tickets advances that version in
+		// the same conditional batch. Reserve still checks the live rows.
+		return previous.ticket, true, nil
+	}
+	ticket, found, err := q.readPackedFIFOHead(ctx, runner)
+	if err != nil || !found {
+		return ticket, found, err
+	}
+	q.packedHeadsMu.Lock()
+	defer q.packedHeadsMu.Unlock()
+	if newest := q.packedHeads[runner]; newest.head.version <= head.version {
+		if q.packedHeads == nil {
+			q.packedHeads = make(map[string]packedFIFOHeadSnapshot)
+		} else if newest.head.version == 0 && len(q.packedHeads) >= packedFIFOHeadSnapshotLimit {
+			clear(q.packedHeads)
+		}
+		// A miss may have read a newer FIFO. Its earlier version will then
+		// fail the next serial head check, so the hint cannot skip rereading.
+		q.packedHeads[runner] = packedFIFOHeadSnapshot{head: head, ticket: ticket}
+	}
+	return ticket, true, nil
+}
+
 func (q *FixedAdmissionQueue) readPackedFIFOHead(ctx context.Context, runner string) (FixedAdmissionTicket, bool, error) {
 	page, err := q.readPackedAdmissionPage(ctx, runner, 0)
 	if errors.Is(err, gocql.ErrNotFound) {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"sync"
 
 	"agentflow/internal/domain"
 
@@ -44,10 +45,12 @@ var (
 // Runner. Authentication and the separate run command are the coordinator's
 // responsibility.
 type FixedAdmissionQueue struct {
-	session      *gocql.Session
-	table        string
-	heldIndex    bool
-	packedLayout bool
+	session       *gocql.Session
+	table         string
+	heldIndex     bool
+	packedLayout  bool
+	packedHeadsMu sync.Mutex
+	packedHeads   map[string]packedFIFOHeadSnapshot
 }
 
 // FixedAdmissionTicket identifies one permanently scoped offer. Sequence is
@@ -256,7 +259,7 @@ func (q *FixedAdmissionQueue) Head(ctx context.Context, runnerID string) (FixedA
 			return FixedAdmissionTicket{}, false, err
 		}
 		if before.packed {
-			if ticket, found, err := q.readPackedFIFOHead(ctx, runnerID); err != nil || found {
+			if ticket, found, err := q.packedFIFOHeadAtVersion(ctx, runnerID, before); err != nil || found {
 				return ticket, found, err
 			}
 			after, err := q.readHead(ctx, runnerID)

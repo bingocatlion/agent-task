@@ -1,0 +1,475 @@
+{
+  "workflow_run": 53107248022,
+  "workflow_conclusion": "success",
+  "workflow_commit": "4c0c7380e8c4680591f636cd934e70f15735d8c0",
+  "job": 164453058802,
+  "artifact": 18388794906,
+  "artifact_digest": "sha256:518c21d400f1555c19f21440591ea93bd51c291faf98d0f5df772a38e8dbef68",
+  "complete_linux_diagnostic": true,
+  "formal_release_evidence": false,
+  "topology": {
+    "authenticated_tls": true,
+    "durable_writes": true,
+    "replication": {
+      "class": "org.apache.cassandra.locator.NetworkTopologyStrategy",
+      "mantis_dc": "3"
+    },
+    "racks": [
+      "rack-1",
+      "rack-2",
+      "rack-3"
+    ]
+  },
+  "environment": {
+    "arch": "x86_64",
+    "logical_cpus": 4,
+    "memory_kib": 16367504,
+    "scylla_image": "scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682",
+    "shards_per_member": 1,
+    "member_memory_mib": 1024
+  },
+  "status": {
+    "phase": "complete",
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "formal_release_evidence": false
+  },
+  "capacity": {
+    "scope": "same_artifacts_linux_single_host_scylladb_diagnostic",
+    "formal_release_evidence": false,
+    "runtime_exit": 0,
+    "catalog_version": 43,
+    "builds": {
+      "control": {
+        "source_commit": "b010cf8c5fc8bceb2a94c42672d5af4f61a56bae",
+        "source_tree": "3f8280146744cbd633515a062100856e185ff99f",
+        "linux_amd64_archive_sha256": "27f7baa4255896676d035b9f4c4b58cc50a3f9e18c0d9f77f2e1e63a4f5bc8eb",
+        "execution_sha256": "04c69acee1b4e9b0d8d2c47e2b861330f86edd19e01be09b1e1a441be1324bb2",
+        "runner_sha256": "226bdfa7c4f1c856892b17b440219565f6a57c568ccc3824aa11483004c757d3",
+        "artifact": 18387330346
+      },
+      "candidate": {
+        "source_commit": "47db7e481e8bde05f51c69d9ee914ed22c18cc30",
+        "source_tree": "e3c2ed2128ab3df8c34f2d6c9efc3018839cf94a",
+        "linux_amd64_archive_sha256": "506fc013fa14bdc1e06433c71545a8156a20d3ca3a16b4a6b1378c0e6da8e465",
+        "execution_sha256": "59879a0406b6aeaa0601e99a95316c6497685cbc8b94c8d62ba037ba4b5f09eb",
+        "runner_sha256": "83636a6ef0ba3b5847f69a1c55fee7a1a74e35978b22f2bd7ee20b2447f5c3c5",
+        "artifact": 18386202642
+      }
+    },
+    "terminal_reason": "write_gate_failed",
+    "rounds": [
+      {
+        "round": 1,
+        "arm": "control",
+        "service_create": {
+          "samples": 100,
+          "p50_ms": 271.458,
+          "p95_ms": 404.071,
+          "p99_ms": 409.645,
+          "max_ms": 409.925
+        },
+        "service_replay": {
+          "samples": 100,
+          "p50_ms": 16.537,
+          "p95_ms": 28.254,
+          "p99_ms": 28.935,
+          "max_ms": 251.187
+        },
+        "server_stage_p95_ms": {
+          "authentication": {
+            "samples": 100,
+            "p95_ms": 6.698
+          },
+          "dispatch_prepare": {
+            "samples": 100,
+            "p95_ms": 11.809
+          },
+          "dispatch_target": {
+            "samples": 100,
+            "p95_ms": 221.166
+          },
+          "dispatch_command": {
+            "samples": 100,
+            "p95_ms": 362.44
+          },
+          "dispatch_enqueue": {
+            "samples": 100,
+            "p95_ms": 17.827
+          },
+          "dispatch_attach": {
+            "samples": 100,
+            "p95_ms": 251.047
+          }
+        },
+        "linux_host_some_stall_delta_microseconds": {
+          "cpu": 356475,
+          "io": 76577,
+          "memory": 0
+        },
+        "http_preparation_by_operation": {
+          "create": {
+            "samples": 100,
+            "foreground_stage_p95_ms": {
+              "prepare": {
+                "samples": 100,
+                "p95_ms": 11.809
+              },
+              "writer": {
+                "samples": 100,
+                "p95_ms": 4.863
+              },
+              "replay_lookup": {
+                "samples": 100,
+                "p95_ms": 5.838
+              },
+              "project": {
+                "samples": 100,
+                "p95_ms": 0.026
+              },
+              "workflow": {
+                "samples": 100,
+                "p95_ms": 1.721
+              },
+              "sandbox": {
+                "samples": 100,
+                "p95_ms": 3.779
+              }
+            }
+          },
+          "replay": {
+            "samples": 100,
+            "foreground_stage_p95_ms": {
+              "prepare": {
+                "samples": 100,
+                "p95_ms": 19.002
+              },
+              "writer": {
+                "samples": 100,
+                "p95_ms": 12.837
+              },
+              "replay_lookup": {
+                "samples": 100,
+                "p95_ms": 13.914
+              }
+            }
+          }
+        },
+        "client_minus_service_p95_ms": 18.578,
+        "runner_authority_retry_count": 0,
+        "capacity_sha256": "b528f982cd2d7f3106ce2e9e587a6f621dcb49c661b860e299aa55f4845cc4dc",
+        "settlement_sha256": "e5a15e68c3824e2e986e962e98d4ea3b19ba85bd749b579e33dd7d5df1d3fbe2",
+        "original_runs_settled": 100
+      },
+      {
+        "round": 2,
+        "arm": "candidate",
+        "service_create": {
+          "samples": 100,
+          "p50_ms": 78.456,
+          "p95_ms": 102.331,
+          "p99_ms": 109.807,
+          "max_ms": 110.194
+        },
+        "service_replay": {
+          "samples": 100,
+          "p50_ms": 13.429,
+          "p95_ms": 23.151,
+          "p99_ms": 25.221,
+          "max_ms": 25.897
+        },
+        "server_stage_p95_ms": {
+          "authentication": {
+            "samples": 100,
+            "p95_ms": 5.435
+          },
+          "dispatch_prepare": {
+            "samples": 100,
+            "p95_ms": 21.442
+          },
+          "dispatch_target": {
+            "samples": 100,
+            "p95_ms": 19.591
+          },
+          "dispatch_command": {
+            "samples": 100,
+            "p95_ms": 53.265
+          },
+          "dispatch_enqueue": {
+            "samples": 100,
+            "p95_ms": 16.716
+          },
+          "dispatch_attach": {
+            "samples": 100,
+            "p95_ms": 17.413
+          }
+        },
+        "linux_host_some_stall_delta_microseconds": {
+          "cpu": 341302,
+          "io": 4221,
+          "memory": 0
+        },
+        "http_preparation_by_operation": {
+          "create": {
+            "samples": 100,
+            "foreground_stage_p95_ms": {
+              "prepare": {
+                "samples": 100,
+                "p95_ms": 21.442
+              },
+              "writer": {
+                "samples": 100,
+                "p95_ms": 13.536
+              },
+              "replay_lookup": {
+                "samples": 100,
+                "p95_ms": 5.546
+              },
+              "project": {
+                "samples": 100,
+                "p95_ms": 0.023
+              },
+              "workflow": {
+                "samples": 100,
+                "p95_ms": 1.877
+              },
+              "sandbox": {
+                "samples": 100,
+                "p95_ms": 7.59
+              }
+            }
+          },
+          "replay": {
+            "samples": 100,
+            "foreground_stage_p95_ms": {
+              "prepare": {
+                "samples": 100,
+                "p95_ms": 19.181
+              },
+              "writer": {
+                "samples": 100,
+                "p95_ms": 11.023
+              },
+              "replay_lookup": {
+                "samples": 100,
+                "p95_ms": 15.254
+              }
+            }
+          }
+        },
+        "client_minus_service_p95_ms": 18.222,
+        "runner_authority_retry_count": 0,
+        "capacity_sha256": "ace352593cba14a9053caf1c18907698bb9d08881c505350be25cf9bbdeaf825",
+        "settlement_sha256": "f4c2441c83329973962ade14aad778ddd6a68171bc7a2fce520167ae08d27e6a",
+        "original_runs_settled": 100
+      },
+      {
+        "round": 3,
+        "arm": "candidate",
+        "service_create": {
+          "samples": 100,
+          "p50_ms": 343.25,
+          "p95_ms": 479.292,
+          "p99_ms": 485.383,
+          "max_ms": 485.671
+        },
+        "service_replay": {
+          "samples": 100,
+          "p50_ms": 16.031,
+          "p95_ms": 204.36,
+          "p99_ms": 217.116,
+          "max_ms": 220.306
+        },
+        "server_stage_p95_ms": {
+          "authentication": {
+            "samples": 100,
+            "p95_ms": 5.544
+          },
+          "dispatch_prepare": {
+            "samples": 100,
+            "p95_ms": 397.232
+          },
+          "dispatch_target": {
+            "samples": 100,
+            "p95_ms": 33.408
+          },
+          "dispatch_command": {
+            "samples": 100,
+            "p95_ms": 369.868
+          },
+          "dispatch_enqueue": {
+            "samples": 100,
+            "p95_ms": 23.058
+          },
+          "dispatch_attach": {
+            "samples": 100,
+            "p95_ms": 33.705
+          }
+        },
+        "linux_host_some_stall_delta_microseconds": {
+          "cpu": 351619,
+          "io": 24,
+          "memory": 0
+        },
+        "http_preparation_by_operation": {
+          "create": {
+            "samples": 100,
+            "foreground_stage_p95_ms": {
+              "prepare": {
+                "samples": 100,
+                "p95_ms": 397.232
+              },
+              "writer": {
+                "samples": 100,
+                "p95_ms": 9.04
+              },
+              "replay_lookup": {
+                "samples": 100,
+                "p95_ms": 394.008
+              },
+              "project": {
+                "samples": 100,
+                "p95_ms": 0.026
+              },
+              "workflow": {
+                "samples": 100,
+                "p95_ms": 2.015
+              },
+              "sandbox": {
+                "samples": 100,
+                "p95_ms": 6.322
+              }
+            }
+          },
+          "replay": {
+            "samples": 100,
+            "foreground_stage_p95_ms": {
+              "prepare": {
+                "samples": 100,
+                "p95_ms": 200.106
+              },
+              "writer": {
+                "samples": 100,
+                "p95_ms": 12.35
+              },
+              "replay_lookup": {
+                "samples": 100,
+                "p95_ms": 195.262
+              }
+            }
+          }
+        },
+        "client_minus_service_p95_ms": 20.359,
+        "runner_authority_retry_count": 0,
+        "capacity_sha256": "b5811b4a2e3feed682b68b73d9ddbed4560b0f66ff1fd585f75109da6405e105",
+        "settlement_sha256": "98ee9bfc528956da75c4aaa422147937b1c073c1a3e1613ac845ecf905a7f493",
+        "original_runs_settled": 100
+      },
+      {
+        "round": 4,
+        "arm": "control",
+        "service_create": {
+          "samples": 100,
+          "p50_ms": 78.201,
+          "p95_ms": 206.154,
+          "p99_ms": 209.651,
+          "max_ms": 211.782
+        },
+        "service_replay": {
+          "samples": 100,
+          "p50_ms": 13.225,
+          "p95_ms": 20.296,
+          "p99_ms": 21.092,
+          "max_ms": 21.116
+        },
+        "server_stage_p95_ms": {
+          "authentication": {
+            "samples": 100,
+            "p95_ms": 5.496
+          },
+          "dispatch_prepare": {
+            "samples": 100,
+            "p95_ms": 12.083
+          },
+          "dispatch_target": {
+            "samples": 100,
+            "p95_ms": 19.701
+          },
+          "dispatch_command": {
+            "samples": 100,
+            "p95_ms": 156.393
+          },
+          "dispatch_enqueue": {
+            "samples": 100,
+            "p95_ms": 16.312
+          },
+          "dispatch_attach": {
+            "samples": 100,
+            "p95_ms": 17.954
+          }
+        },
+        "linux_host_some_stall_delta_microseconds": {
+          "cpu": 353051,
+          "io": 28,
+          "memory": 0
+        },
+        "http_preparation_by_operation": {
+          "create": {
+            "samples": 100,
+            "foreground_stage_p95_ms": {
+              "prepare": {
+                "samples": 100,
+                "p95_ms": 12.083
+              },
+              "writer": {
+                "samples": 100,
+                "p95_ms": 5.383
+              },
+              "replay_lookup": {
+                "samples": 100,
+                "p95_ms": 5.443
+              },
+              "project": {
+                "samples": 100,
+                "p95_ms": 0.029
+              },
+              "workflow": {
+                "samples": 100,
+                "p95_ms": 2.597
+              },
+              "sandbox": {
+                "samples": 100,
+                "p95_ms": 3.622
+              }
+            }
+          },
+          "replay": {
+            "samples": 100,
+            "foreground_stage_p95_ms": {
+              "prepare": {
+                "samples": 100,
+                "p95_ms": 15.506
+              },
+              "writer": {
+                "samples": 100,
+                "p95_ms": 8.713
+              },
+              "replay_lookup": {
+                "samples": 100,
+                "p95_ms": 11.022
+              }
+            }
+          }
+        },
+        "client_minus_service_p95_ms": 21.477,
+        "runner_authority_retry_count": 0,
+        "capacity_sha256": "9a93674cca2b2380c3ff3b1170633f317054c3b0c21784d503fb4465a49e7c89",
+        "settlement_sha256": "d7ab7f134aa2d18a6949c08c75a6b948f4835c1dbc358e8dae68ea32488a3054",
+        "original_runs_settled": 100
+      }
+    ],
+    "settled_warmup_runs": 24,
+    "comparison_complete": true,
+    "runner_credential_revoked": true
+  }
+}

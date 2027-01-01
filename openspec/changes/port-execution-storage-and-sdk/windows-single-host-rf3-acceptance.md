@@ -639,6 +639,10 @@ Windows `47db7e48` 四轮各完成 100 项正式派发，原 Runner 共结算 **
 
 Windows 两轮候选的 Runner 收尾读取排队 p95 为 **35.984、10.179 ms**。候选 `6127ecaa` 将 v43 packed 派发允许的同一 Runner 在途读取由一组调整为两组。每组只向该次读取开始前加入的请求返回结果，并继续使用实时 LOCAL_SERIAL 收尾校验。单测覆盖第二组提前完成时第三组可以开始，以及后续请求只接收其所属组的独立结果。本机以 Go 1.26.1 对隔离的 cohort 单测执行 10 次竞态检测通过。Go 1.26.12 真库回归与精确成对制品构建已启动，通过后再测 Windows 同环境。 [候选提交](https://github.com/bingocatlion/agent-task/commit/6127ecaaf66685410166d5d7876fd96fce0a05b3) [真实 RF3 与制品验证](https://github.com/bingocatlion/agent-task/actions/runs/53110048563)
 
+与 Windows 完全相同的 `b010cf8c`／`47db7e48` 制品已完成 Linux 单机三容器 RF3 四轮，原 Runner 结算了 400 项正式请求和 24 项预热并退出撤权，夹具清理完成。两轮候选服务端 p95/p99 为 **102.331/109.807 ms**、**479.292/485.383 ms**。慢轮新建的原键查询 p95 为 **394.008 ms**，同键重放的查询 p95 为 **195.262 ms**，同窗只记录到 **24 μs** 的 I/O 压力停顿。该组是环境对照。 [Linux 四轮与准备阶段回执](mantis-47db7e48-linux-single-host-rf3-53107248022-diagnostic.json)
+
+独立候选 `102a2873` 针对慢轮的原键查询。在同一 packed POST 查找路径内，精确 LOCAL_SERIAL 只读查询挂起 50 ms 时，驱动最多向下一台本地协调节点发起一次同查询，沿用数据库一致性与原任务键裁决。已加入真实 RF3 用例，分别让首次响应延后，校验第二台协调节点仍能返回精确缺失或已存在的原 Run。该候选与 Runner 读取并发分开构建、分开验收。 [候选提交](https://github.com/bingocatlion/agent-task/commit/102a28736d1ed1f34400fedec5f1541e1c426bfc) [真库与制品作业](https://github.com/bingocatlion/agent-task/actions/runs/53111540151) [驱动的延迟备选读行为](https://gocql-driver.docs.scylladb.com/v1.20.0/speculative-execution.html)
+
 历史达标依据包括 `e47cf0b4` 在三台独立 ECS 上的正式对照，两轮新建派发服务端 p95/p99 为 **112.523/119.138、129.459/131.856 ms**。更早的单物理主机三副本在 v16 目录、ARM64 数据节点和原生 Runner 上测得新建派发服务端 p95 **76.433、89.360 ms**。两项记录的制品和环境均与当前 Windows v43 不同。 [三机验收](mantis-integrated-scylladb-rf3-e47cf0b4-receipt.json) [早期单机复测](scylladb-execution-middle-authority-capacity-repeat-receipt.json)
 
 Windows 曾用同一 `27e82336` 制品及相同负载做 CPU 绑定对照，新建派发 p95 从 **369.187 ms** 降至 **299.787 ms**，因此资源分配能解释部分差距。`7025b42f` 首个候选轮普通写入 p95 在 **6.144–7.168 ms**，仍观察到 Runner 校验、命令和入队阶段 p95 分别为 **70.386、83.925 和 43.662 ms**。4 秒尖峰轮同时出现三个节点写入长尾和服务端多个阶段耗时增长。新候选将记录 Linux CPU、I/O 和内存压力，以及 ScyllaDB commitlog 和 reactor stall 计数，以区分常态服务端耗时与间歇性尖峰。 [独占核对照](mantis-27e82336-windows-scylladb-exclusive-core-screen.json) [本轮逐阶段摘要](mantis-7025b42f-windows-scylladb-v43-result-summary.json)

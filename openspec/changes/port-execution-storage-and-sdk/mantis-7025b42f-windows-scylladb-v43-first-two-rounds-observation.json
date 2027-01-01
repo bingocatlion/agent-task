@@ -1,0 +1,33 @@
+{
+  "scope": "observed_first_two_windows_scylladb_rf3_capacity_rounds",
+  "measurement_status": "in_progress",
+  "service_gate_ms": {
+    "p95_strictly_below": 150,
+    "p99_strictly_below": 200
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "source_commit": "606880acbcbf4bdee3fc3a04184ef1ad3c40f753",
+      "verified_samples": 100,
+      "service_dispatch_create_p95_ms": 284.781,
+      "service_dispatch_replay_p95_ms": 69.179,
+      "reported_settled": 100
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "source_commit": "7025b42f595d1f5b7665001ad49c13deca32c6be",
+      "verified_samples": 100,
+      "service_dispatch_create_p95_ms": 250.975,
+      "service_dispatch_replay_p95_ms": 72.79,
+      "reported_settled": null
+    }
+  ],
+  "source_observations_sha256": {
+    "observe-3.log": "1da05e9c4d1b2a7d564717ec046a1dfc81d21530a18631457b5a15fb73c70edc",
+    "observe-6.log": "18cdaadf8c2edfe75af8128710927f01922b3f9ddf0570299d31e3779b745658"
+  },
+  "release_eligible": false
+}

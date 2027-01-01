@@ -591,6 +591,10 @@ Windows 四轮均完成 100 次正式派发测量。末轮对照服务端 p95 �
 
 最终发布校验脚本的 21 项测试和容量采集器的 18 项测试均通过。四轮容量的原始数据会在故障恢复期间独立保全。阶段分析已支持逐请求区分报表写入等待、Runner 授权等待和入队等待，缺失的等待指标单独标记。
 
+Windows 首轮对照 `606880ac` 与首轮候选 `7025b42f` 均完成 100 次正式派发。新建派发的服务端 p95 分别为 284.781 ms 和 250.975 ms，候选首轮仍超过 150 ms。首轮对照 100 项已由原 Runner 结算。剩余轮次、完整 p99 和故障恢复继续由同一作业采集。 [首两轮观察回执](mantis-7025b42f-windows-scylladb-v43-first-two-rounds-observation.json)
+
+候选 `3aa3ba6c` 用短期打开快照选择本次的项目和账户读取。关闭读取仍使用实时 `LOCAL_SERIAL`，只有版本和操作 ID 完全相符才可复用快照。一旦 Runner 变更或旧权限结论可能过时，会重新走当前授权检查。已启动成对制品构建和真实 RF3 回归，重点验证跨会话撤权及被拒派发没有产生原任务。 [源码提交](https://github.com/bingocatlion/agent-task/commit/3aa3ba6cb08b1d6f9b4800cd52d7912483889295) [真实 RF3 专项](https://github.com/bingocatlion/agent-task/actions/runs/53082386453)
+
 单次读取候选 `05395754` 已通过 2 项顶层真实 ScyllaDB RF3 用例和 12 个指定子场景。查询观察器确认正常固定票据变更使用一次状态读取，原 FIFO 页读取按需执行，旧操作重放和跨任务冲突均通过。候选及 `7cc22d02` 的未插桩 Linux amd64 原生制品均已按摘要和构建信息核对。若前一候选在 Windows 四轮里未过门槛，待故障恢复、原 Runner 撤权及资源清理凭证齐备后进入同环境对照。 [回归回执](mantis-05395754-scylladb-fixed-transition-snapshot-rf3-regression.json) [成对制品回执](mantis-05395754-linux-amd64-comparison-build-receipt.json)
 
 后续候选 `606880ac` 在等待报表和运行索引时预读冷工作流分片头，再按原开放代次执行条件写。真实 RF3 回归将核对索引阻塞期间完成只读探测，以及另一会话从空分片创建并冻结后原派发仍被拒绝。 [源码提交](https://github.com/bingocatlion/agent-task/commit/606880acbcbf4bdee3fc3a04184ef1ad3c40f753) [真实 RF3 与成对制品作业](https://github.com/bingocatlion/agent-task/actions/runs/53075726013)

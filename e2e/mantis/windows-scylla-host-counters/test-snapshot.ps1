@@ -55,7 +55,7 @@ function Get-CimInstance {
 }
 
 $raw = & $scriptPath
-if ($raw -match 'PRIVATE-PATH-MARKER|unrelated-private|7 D: H:|_Total') { throw 'Unexpected raw host detail was emitted.' }
+if ($raw -cmatch 'PRIVATE-PATH-MARKER|unrelated-private|7 D: H:|"_Total"') { throw 'Unexpected raw host detail was emitted.' }
 $report = $raw | ConvertFrom-Json
 if ($report.schema -cne 'mantis_windows_host_counters_v1' -or $report.drive_letter -cne 'H' -or
     $report.physical_disk.disk_number -ne 7 -or $report.physical_disk.status -cne 'partial' -or

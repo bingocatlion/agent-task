@@ -124,6 +124,19 @@ PY
     printf 'The isolated ScyllaDB member did not accept verified TLS on port 9042.\n' >&2
     return 1
 }
+wait_for_ring() {
+    local expected=$1 normal=0 attempt
+    for ((attempt=1;attempt<=40;attempt++)); do
+        if docker exec "${resources[0]}" nodetool status > "$work/ring-status.txt" 2>&1; then
+            normal=$(awk '$1 == "UN" {count++} END {print count+0}' "$work/ring-status.txt")
+            if [[ "$normal" == "$expected" ]]; then return 0; fi
+        fi
+        sleep 3
+    done
+    printf 'Expected %s normal members in the isolated ring, observed %s.\n' "$expected" "$normal" >&2
+    tail -18 "$work/ring-status.txt" >&2
+    return 1
+}
 for index in 1 2 3; do
     address="172.29.42.$((10+index))"
     addresses+=("$address")
@@ -167,17 +180,13 @@ YAML
         --mount "type=bind,src=$seed/scylla$index.yaml,dst=/etc/scylla/scylla.yaml,readonly" \
         --mount "type=bind,src=$seed/rack-$index.properties,dst=/etc/scylla/cassandra-rackdc.properties,readonly" \
         --mount "type=volume,src=$volume,dst=/var/lib/scylla" "$image" \
+        --seeds 172.29.42.11 --endpoint-snitch GossipingPropertyFileSnitch \
         --smp=1 --memory=1024M --developer-mode=1 --overprovisioned=1 --reactor-backend=epoll)
     resources+=("$container")
     wait_for_cql "$container" "$address"
-    printf 'ScyllaDB member %s CQL TLS ready.\n' "$index"
+    wait_for_ring "$index"
+    printf 'ScyllaDB member %s accepted CQL TLS and joined the isolated ring.\n' "$index"
 done
-for ((attempt=1;attempt<=30;attempt++)); do
-    normal=$(docker exec "${resources[0]}" nodetool status | awk '$1=="UN" {count++} END {print count+0}')
-    if [[ "$normal" == 3 ]]; then break; fi
-    sleep 3
-done
-[[ "$normal" == 3 ]]
 phase=database_tls_bootstrap
 docker exec "${resources[0]}" python3 -B /mantis-seeds/scylla-bootstrap.py "$owner" "${addresses[@]}" > "$work/topology.json"
 jq -e --arg owner "$owner" '.owner==$owner and .authenticated_tls and .durable_writes and .replication.mantis_dc=="3" and (.members | length)==3' "$work/topology.json" >/dev/null

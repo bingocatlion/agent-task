@@ -228,7 +228,7 @@ function runMockCapacity(t, { backend = 'mongodb', create, replay, concurrency =
     const key = body.dispatchKey;
     const timings = stored.has(key) ? replay : create;
     const index = Number(key.split('-').at(-1)) - 1;
-    const { service = 1, client = 1, stage, invalidIdentity } = timings[index] ?? {};
+    const { service = 1, client = 1, stage, reportWait, workflowJoin, invalidIdentity } = timings[index] ?? {};
     const payload = {
       id: key, workflowId: body.workflowId, input: body.input, dispatchSettled: true,
       executionContext: { projectId: body.projectId, executionRunnerId: body.runnerId },
@@ -238,6 +238,8 @@ function runMockCapacity(t, { backend = 'mongodb', create, replay, concurrency =
     const timing = [];
     if (service !== null) timing.push(`execution_system;dur=${service}`);
     if (stage !== undefined) timing.push(`execution_dispatch_prepare;dur=${stage}`);
+    if (reportWait !== undefined) timing.push(`execution_dispatch_command_report_publish_wait;dur=${reportWait}`);
+    if (workflowJoin !== undefined) timing.push(`execution_dispatch_command_workflow_target_join;dur=${workflowJoin}`);
     const response = invalidIdentity ? { ...payload, input: 'wrong fixture' } : payload;
     return Response.json(response, { status: 201, headers: { 'server-timing': timing.join(', ') } });
   });
@@ -294,6 +296,23 @@ test('counts Scylla samples at and above the strict p99 boundary', async t => {
   assert.equal(create.p99.samples_at_or_above_limit, 1);
   const replay = report.operations.dispatch_replay.tail_diagnostics;
   assert.equal(replay.p99.samples_at_or_above_limit, 2);
+});
+
+test('reports Scylla index wait and workflow join on the same service-tail sample', async t => {
+  const report = await runMockCapacity(t, {
+    backend: 'scylladb',
+    create: [{ service: 220, reportWait: 39, workflowJoin: 9 }, ...Array(19).fill({ service: 60 })],
+    replay: Array(20).fill({ service: 30 }),
+  });
+  const create = report.operations.dispatch_create;
+  assert.equal(report.write_gate.status, 'failed');
+  assert.equal(create.service.p99_ms, 220);
+  assert.equal(create.native_dispatch_stages.execution_dispatch_command_report_publish_wait.p95_ms, 39);
+  assert.equal(create.native_dispatch_stages.execution_dispatch_command_workflow_target_join.p95_ms, 9);
+  assert.deepEqual(create.tail_diagnostics.p99.sample.native_dispatch_stages_ms, {
+    execution_dispatch_command_report_publish_wait: 39,
+    execution_dispatch_command_workflow_target_join: 9,
+  });
 });
 
 test('labels partial ranks and excludes requests with missing service measurements or failed verification', async t => {

@@ -28,6 +28,19 @@ jobs:
             throw 'This fixture requires Windows PowerShell 5.1.'
           }
           & .\test-snapshot.ps1
+      - name: Exercise the native Windows CPU fallback
+        shell: powershell
+        run: |
+          $snapshot = & .\snapshot.ps1 -NativeCpuOnly | ConvertFrom-Json
+          if ($snapshot.scope -cne 'diagnostic_only' -or $snapshot.boot.status -cne 'ok' -or
+              $snapshot.native_processor_total.status -cne 'ok' -or
+              $snapshot.native_processor_total.source -cne 'get_system_times' -or
+              $snapshot.native_processor_total.processor_groups -ne 1 -or
+              $snapshot.physical_disk.status -cne 'unavailable' -or
+              @($snapshot.native_processor_total.raw.PSObject.Properties).Count -ne 3) {
+            throw 'Native processor counters unavailable or incorrectly scoped.'
+          }
+          'native_windows_cpu_counters=available'
       - uses: actions/setup-python@v5.6.0
         with:
           python-version: '3.11'

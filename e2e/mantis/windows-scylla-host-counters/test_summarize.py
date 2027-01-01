@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from summarize import SCHEMA, UINT64_MAX, summarize
+from summarize import SCHEMA, UINT64_MAX, summarize, summarize_native_cpu
 
 
 def section(**counters):
@@ -128,6 +128,37 @@ class HostCounterTests(unittest.TestCase):
         last["vm_processes"]["processes"][0]["name"] = "personal-process"
         with self.assertRaisesRegex(ValueError, "unexpected process identity"):
             summarize(first, last)
+
+
+class NativeProcessorTests(unittest.TestCase):
+    def test_busy_and_privileged_deltas_exclude_idle_from_kernel(self):
+        first = self.point(0, 100, 120, 50)
+        last = self.point(2, 200, 260, 110)
+        result = summarize_native_cpu(first, last)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["metrics"]["busy_percent"]["value"], 50)
+        self.assertEqual(result["metrics"]["privileged_percent"]["value"], 20)
+        self.assertEqual(result["metrics"]["user_percent"]["value"], 30)
+
+    def test_invalid_scope_clock_and_counters_remain_unavailable(self):
+        first = self.point(0, 100, 120, 50)
+        last = self.point(2, 200, 260, 110)
+        cases = (
+            (first, self.point(2, 99, 260, 110), "counter_reset_or_wrapped"),
+            (first, self.point(2, 300, 260, 110), "native_cpu_counter_relationship_invalid"),
+            (last, first, "native_cpu_observation_order_invalid"),
+            (first, {**last, "processor_groups": 2}, "native_cpu_scope_unverified"),
+        )
+        for before, after, reason in cases:
+            with self.subTest(reason=reason):
+                self.assertEqual(summarize_native_cpu(before, after), {"status": "unavailable", "reason": reason})
+
+    @staticmethod
+    def point(second, idle, kernel, user):
+        stamp = f"2027-01-02T00:00:{second:02}.0000000Z"
+        return {"status": "ok", "source": "get_system_times", "processor_groups": 1,
+                "observed_start_utc": stamp, "observed_end_utc": stamp,
+                "raw": {"Idle100NS": str(idle), "Kernel100NS": str(kernel), "User100NS": str(user)}}
 
 
 if __name__ == "__main__":

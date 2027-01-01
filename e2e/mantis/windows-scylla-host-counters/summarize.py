@@ -143,6 +143,29 @@ def summarize_cpu(window):
     }
 
 
+def summarize_native_cpu(before, after):
+    if [item.get("status") for item in (before, after)] != ["ok", "ok"]:
+        return {"status": "unavailable", "reason": "native_cpu_unavailable"}
+    if any(item.get("source") != "get_system_times" or item.get("processor_groups") != 1 for item in (before, after)):
+        return {"status": "unavailable", "reason": "native_cpu_scope_unverified"}
+    stamps = [item.get(field) for item in (before, after) for field in ("observed_start_utc", "observed_end_utc")]
+    if any(not isinstance(item, str) or not UTC.fullmatch(item) for item in stamps) or not stamps[0] <= stamps[1] < stamps[2] <= stamps[3]:
+        return {"status": "unavailable", "reason": "native_cpu_observation_order_invalid"}
+    window = SampleWindow(before, after)
+    try:
+        idle, kernel, user = (window.delta(key) for key in ("Idle100NS", "Kernel100NS", "User100NS"))
+        total = kernel + user
+        if total <= 0 or idle > kernel:
+            raise CounterUnavailable("native_cpu_counter_relationship_invalid")
+    except CounterUnavailable as error:
+        return {"status": "unavailable", "reason": str(error)}
+    return {"status": "ok", "source": "get_system_times", "processor_groups": 1,
+            "first_observed_utc": stamps[1], "last_observed_utc": stamps[3],
+            "metrics": {"busy_percent": metric(lambda: Fraction(100 * (total - idle), total)),
+                        "privileged_percent": metric(lambda: Fraction(100 * (kernel - idle), total)),
+                        "user_percent": metric(lambda: Fraction(100 * user, total))}}
+
+
 def summarize_process(window):
     cpu = {f"cpu_{kind}_percent": "Percent" + kind.title() + "Time" for kind in ("processor", "user", "privileged")}
     rates = {
@@ -226,6 +249,7 @@ def summarize(before, after):
         "system": summarize_window(before.get("system", {}), after.get("system", {}), summarize_system),
         "processor_total": summarize_window(before.get("processor_total", {}), after.get("processor_total", {}), summarize_cpu),
         "vm_processes": compare_processes(before.get("vm_processes", {}), after.get("vm_processes", {})),
+        "native_processor_total": summarize_native_cpu(before.get("native_processor_total", {}), after.get("native_processor_total", {})),
     }
 
 

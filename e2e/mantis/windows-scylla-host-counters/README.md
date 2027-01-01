@@ -41,3 +41,7 @@ The Python tests create synthetic JSON values in memory.
 The PowerShell test invokes the native parser, verifies the collector's command allowlist and replaces both storage and CIM cmdlets with mocks. The mock supplies synthetic disk and host counter values.
 
     powershell.exe -NoProfile -NonInteractive -File test-snapshot.ps1
+
+## Native CPU measurement
+
+When the performance counter providers cannot produce host samples, run `snapshot.ps1 -NativeCpuOnly` for an explicitly CPU-only observation. It records three cumulative Windows system CPU counters on machines with one active processor group. The delta reader requires the same boot and ordered samples. It reports the CPU time from that observation window and leaves host disk, scheduler and process counters unavailable. The measurement never qualifies a capacity or recovery result. [Windows system timing API](https://learn.microsoft.com/en-us/windows/desktop/api/processthreadsapi/nf-processthreadsapi-getsystemtimes)

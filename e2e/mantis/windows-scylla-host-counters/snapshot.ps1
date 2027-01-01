@@ -1,4 +1,6 @@
 # Read-only Windows PowerShell 5.1 counter observation for an owned RF3 arm.
+param([switch]$NativeCpuOnly)
+
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Invariant = [Globalization.CultureInfo]::InvariantCulture
@@ -128,8 +130,72 @@ function Read-BootMarker {
     [ordered]@{status = 'unavailable'; reason = 'boot_marker_missing'}
 }
 
+function Read-NativeProcessorTotal {
+    try {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class MantisNativeProcessorCounters {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileTime {
+        public uint Low;
+        public uint High;
+        public ulong Value { get { return ((ulong)High << 32) | Low; } }
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern ushort GetActiveProcessorGroupCount();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetSystemTimes(out FileTime idle, out FileTime kernel, out FileTime user);
+
+    public static ulong[] Read() {
+        // On multiple groups, GetSystemTimes only describes the caller's group.
+        if (GetActiveProcessorGroupCount() != 1) return new ulong[0];
+        FileTime idle, kernel, user;
+        if (!GetSystemTimes(out idle, out kernel, out user)) return new ulong[0];
+        return new ulong[] {idle.Value, kernel.Value, user.Value};
+    }
+}
+'@ -ErrorAction Stop
+        $before = [DateTime]::UtcNow.ToString('o', $Invariant)
+        $values = [MantisNativeProcessorCounters]::Read()
+        $after = [DateTime]::UtcNow.ToString('o', $Invariant)
+        if ($values.Count -ne 3) {
+            return [ordered]@{status='unavailable';reason='native_times_or_processor_group_unavailable'}
+        }
+        return [ordered]@{
+            status='ok';source='get_system_times';processor_groups=1;
+            observed_start_utc=$before;observed_end_utc=$after;
+            raw=[ordered]@{
+                Idle100NS=$values[0].ToString($Invariant);
+                Kernel100NS=$values[1].ToString($Invariant);
+                User100NS=$values[2].ToString($Invariant)
+            }
+        }
+    } catch {
+        return [ordered]@{status='unavailable';reason='native_times_query_failed'}
+    }
+}
+
 $started = [datetime]::UtcNow.ToString('o', $Invariant)
 $boot = Read-BootMarker
+if ($NativeCpuOnly) {
+    $native = Read-NativeProcessorTotal
+    [ordered]@{
+        schema='mantis_windows_host_counters_v1';scope='diagnostic_only';drive_letter='H';
+        observed_start_utc=$started;observed_end_utc=[DateTime]::UtcNow.ToString('o', $Invariant);
+        boot=$boot;native_processor_total=$native;
+        physical_disk=[ordered]@{status='unavailable';reason='native_cpu_only'};
+        system=[ordered]@{status='unavailable';reason='native_cpu_only'};
+        processor_total=[ordered]@{status='unavailable';reason='native_cpu_only'};
+        vm_processes=[ordered]@{status='unavailable';reason='native_cpu_only';processes=@()}
+    } | ConvertTo-Json -Depth 7 -Compress
+    return
+}
+
 $disk = Read-PhysicalDiskCounters 'H'
 $system = Read-SystemScheduling
 $processor = Read-ProcessorScheduling

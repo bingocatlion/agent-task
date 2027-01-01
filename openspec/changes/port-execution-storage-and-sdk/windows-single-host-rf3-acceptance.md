@@ -607,6 +607,10 @@ Windows 四轮均已完成。同一原 Runner 结算 400 项测量派发和 24 �
 
 `b1999b64` 通过 ScyllaDB RF3 两项顶层用例及 13 个指定子场景。包括冷打开时两个独立会话竞争同一派发键，以及热快照下跨会话撤权后拒绝新派发。候选和 `7025b42f` 对照的未插桩 Linux amd64 Execution 与原生 Runner 已核对提交、源码树、文件摘要及归档摘要。Windows 已封存两套制品和测试控制器，并开始启动三容器夹具。 [真库回执](mantis-b1999b64-scylladb-runner-opening-hint-rf3-regression.json) [对照制品回执](mantis-b1999b64-linux-amd64-comparison-build-receipt.json)
 
+历史达标依据包括 `e47cf0b4` 在三台独立 ECS 上的正式对照，两轮新建派发服务端 p95/p99 为 **112.523/119.138、129.459/131.856 ms**。更早的单物理主机三副本在 v16 目录、ARM64 数据节点和原生 Runner 上测得新建派发服务端 p95 **76.433、89.360 ms**。两项记录的制品和环境均与当前 Windows v43 不同。 [三机验收](mantis-integrated-scylladb-rf3-e47cf0b4-receipt.json) [早期单机复测](scylladb-execution-middle-authority-capacity-repeat-receipt.json)
+
+Windows 曾用同一 `27e82336` 制品及相同负载做 CPU 绑定对照，新建派发 p95 从 **369.187 ms** 降至 **299.787 ms**，因此资源分配能解释部分差距。`7025b42f` 首个候选轮普通写入 p95 在 **6.144–7.168 ms**，仍观察到 Runner 校验、命令和入队阶段 p95 分别为 **70.386、83.925 和 43.662 ms**。4 秒尖峰轮同时出现三个节点写入长尾和服务端多个阶段耗时增长。新候选将记录 Linux CPU、I/O 和内存压力，以及 ScyllaDB commitlog 和 reactor stall 计数，以区分常态服务端耗时与间歇性尖峰。 [独占核对照](mantis-27e82336-windows-scylladb-exclusive-core-screen.json) [本轮逐阶段摘要](mantis-7025b42f-windows-scylladb-v43-result-summary.json)
+
 候选 `3aa3ba6c` 用短期打开快照选择本次的项目和账户读取。关闭读取仍使用实时 `LOCAL_SERIAL`，只有版本和操作 ID 完全相符才可复用快照。一旦 Runner 变更或旧权限结论可能过时，会重新走当前授权检查。已启动成对制品构建和真实 RF3 回归，重点验证跨会话撤权及被拒派发没有产生原任务。 [源码提交](https://github.com/bingocatlion/agent-task/commit/3aa3ba6cb08b1d6f9b4800cd52d7912483889295) [真实 RF3 专项](https://github.com/bingocatlion/agent-task/actions/runs/53082386453)
 
 单次读取候选 `05395754` 已通过 2 项顶层真实 ScyllaDB RF3 用例和 12 个指定子场景。查询观察器确认正常固定票据变更使用一次状态读取，原 FIFO 页读取按需执行，旧操作重放和跨任务冲突均通过。候选及 `7cc22d02` 的未插桩 Linux amd64 原生制品均已按摘要和构建信息核对。若前一候选在 Windows 四轮里未过门槛，待故障恢复、原 Runner 撤权及资源清理凭证齐备后进入同环境对照。 [回归回执](mantis-05395754-scylladb-fixed-transition-snapshot-rf3-regression.json) [成对制品回执](mantis-05395754-linux-amd64-comparison-build-receipt.json)

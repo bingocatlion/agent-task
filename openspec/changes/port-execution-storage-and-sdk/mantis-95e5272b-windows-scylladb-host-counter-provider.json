@@ -1,0 +1,84 @@
+{
+  "scope": "windows_owned_host_counter_provider_probe",
+  "formal_release_evidence": false,
+  "legacy_counter_status": {
+    "boot": {
+      "status": "ok",
+      "reason": null
+    },
+    "physical_disk": {
+      "status": "unavailable",
+      "reason": "physical_disk_query_failed"
+    },
+    "system": {
+      "status": "unavailable",
+      "reason": "system_counters_query_failed"
+    },
+    "processor_total": {
+      "status": "unavailable",
+      "reason": "processor_counters_query_failed"
+    },
+    "vm_processes": {
+      "status": "unavailable",
+      "reason": "process_counters_query_failed"
+    }
+  },
+  "replacement_status": "ok",
+  "replacement_reason": null,
+  "replacement_wall_ms": 18876,
+  "replacement_counter_status": {
+    "boot": {
+      "status": "ok",
+      "reason": null
+    },
+    "physical_disk": {
+      "status": "unavailable",
+      "reason": "physical_disk_query_failed"
+    },
+    "system": {
+      "status": "unavailable",
+      "reason": "system_counters_query_failed"
+    },
+    "processor_total": {
+      "status": "unavailable",
+      "reason": "processor_counters_query_failed"
+    },
+    "vm_processes": {
+      "status": "unavailable",
+      "reason": "process_counters_query_failed"
+    }
+  },
+  "windows_management_status": "Running",
+  "administrator_role": true,
+  "provider_checks": {
+    "cim_operating_system": {
+      "status": "ok",
+      "records": 1,
+      "wall_ms": 139
+    },
+    "wmi_operating_system": {
+      "status": "ok",
+      "records": 1,
+      "wall_ms": 63
+    },
+    "cim_physical_disk": {
+      "status": "unavailable",
+      "type": "CimException",
+      "hresult": -2146233088,
+      "status_code": "1",
+      "wall_ms": 3058
+    },
+    "drive_partition": {
+      "status": "ok",
+      "records": 1,
+      "wall_ms": 1485
+    },
+    "performance_counter_category": {
+      "status": "unavailable",
+      "type": "MethodInvocationException",
+      "hresult": -2146233087,
+      "status_code": {},
+      "wall_ms": 1775
+    }
+  }
+}

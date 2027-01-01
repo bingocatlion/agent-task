@@ -1,0 +1,21 @@
+{
+  "scope": "owned_aborted_scylladb_host_boundary_probe",
+  "terminal_complete": false,
+  "warmups_settled": 6,
+  "measured_settled": 0,
+  "child_started": true,
+  "child_completed": true,
+  "exit_code": null,
+  "stdout_size": 604,
+  "stderr_size": 0,
+  "valid_snapshot": true,
+  "child_wall_ms": 20180,
+  "disk_status": "unavailable",
+  "cpu_status": "unavailable",
+  "vm_status": "unavailable",
+  "formal_release_evidence": false,
+  "control_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "candidate_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "native_replacement_synthetic_checks_passed": 6,
+  "legacy_launcher_requires_exit_code_zero": true
+}

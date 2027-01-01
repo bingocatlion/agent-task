@@ -1,7 +1,7 @@
-name: ScyllaDB continuous Runner authority in RF3
+name: ScyllaDB report publication and Runner authority in RF3
 on:
   push:
-    branches: [codex/mantis-scylla-opening-continuous-authority-proof]
+    branches: [codex/mantis-scylla-report-publish-window-proof]
 permissions:
   contents: read
 jobs:
@@ -13,11 +13,11 @@ jobs:
       matrix:
         include:
           - arm: control
-            commit: b1999b640505bb54bd5a6b95eb3b0f3080d7b4fc
-            tree: a1c12964a6d644e57280163c68641286a1f13bb9
-          - arm: candidate
             commit: b010cf8c5fc8bceb2a94c42672d5af4f61a56bae
             tree: 3f8280146744cbd633515a062100856e185ff99f
+          - arm: candidate
+            commit: 47db7e481e8bde05f51c69d9ee914ed22c18cc30
+            tree: e3c2ed2128ab3df8c34f2d6c9efc3018839cf94a
     env:
       SOURCE_COMMIT: ${{ matrix.commit }}
       CAPACITY_ARM: ${{ matrix.arm }}
@@ -91,8 +91,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: b010cf8c5fc8bceb2a94c42672d5af4f61a56bae
-      SOURCE_TREE: 3f8280146744cbd633515a062100856e185ff99f
+      SOURCE_COMMIT: 47db7e481e8bde05f51c69d9ee914ed22c18cc30
+      SOURCE_TREE: e3c2ed2128ab3df8c34f2d6c9efc3018839cf94a
     steps:
       - uses: actions/checkout@v7.0.1
         with:

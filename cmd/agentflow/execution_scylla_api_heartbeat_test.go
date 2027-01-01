@@ -84,3 +84,51 @@ func TestScyllaAPIHeartbeatDoesNotReopenOnCancelledAttempt(t *testing.T) {
 		t.Fatalf("cancelled heartbeat reopened the API: ready=%t error=%v", heartbeat.ready(), err)
 	}
 }
+
+type scyllaHeartbeatQueryError struct {
+	error
+	potentiallyExecuted bool
+}
+
+func (e scyllaHeartbeatQueryError) Unwrap() error { return e.error }
+
+func (e scyllaHeartbeatQueryError) PotentiallyExecuted() bool { return e.potentiallyExecuted }
+
+func TestScyllaAPIHeartbeatRetriesUnexecutedReplicaAbortWithoutRestoringReadiness(t *testing.T) {
+	cause := errors.New("abort requested")
+	aborted := fmt.Errorf("heartbeat: %w", scyllaHeartbeatQueryError{error: cause})
+	for _, err := range []error{
+		cause,
+		scyllaHeartbeatQueryError{error: cause, potentiallyExecuted: true},
+		scyllaHeartbeatQueryError{error: errors.New("abort requested for another operation")},
+		scyllaHeartbeatQueryError{error: runstore.ErrRunLeaseLost},
+	} {
+		if scyllaAPIHeartbeatTransient(err) {
+			t.Fatalf("unexpected retry for %v", err)
+		}
+	}
+	if !scyllaAPIHeartbeatTransient(aborted) {
+		t.Fatal("unexecuted replica abort must retry")
+	}
+
+	var heartbeat scyllaAPIHeartbeat
+	previous := time.Now()
+	heartbeat.confirmed.Store(&previous)
+	if err := heartbeat.renew(t.Context(), func(context.Context) error { return aborted }, func(context.Context) error {
+		t.Fatal("an aborted heartbeat cannot begin runtime reauthorization")
+		return nil
+	}); !errors.Is(err, cause) || heartbeat.ready() {
+		t.Fatalf("aborted heartbeat left readiness open: ready=%t err=%v", heartbeat.ready(), err)
+	}
+	checks := 0
+	if err := heartbeat.renew(t.Context(), func(context.Context) error { return nil }, func(context.Context) error {
+		checks++
+		if heartbeat.ready() {
+			t.Fatal("a heartbeat write alone reopened readiness before authorization")
+		}
+		return nil
+	}); err != nil || checks != 1 || !heartbeat.ready() {
+		t.Fatalf("fresh heartbeat and runtime authorization did not recover readiness: ready=%t checks=%d err=%v",
+			heartbeat.ready(), checks, err)
+	}
+}

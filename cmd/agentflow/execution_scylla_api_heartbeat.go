@@ -55,7 +55,24 @@ func (h *scyllaAPIHeartbeat) renew(ctx context.Context, publish, checkRuntime fu
 
 func scyllaAPIHeartbeatTransient(err error) bool {
 	var unavailable *gocql.RequestErrUnavailable
-	return errors.As(err, &unavailable) || errors.Is(err, gocql.ErrNoConnections) ||
+	if errors.As(err, &unavailable) || errors.Is(err, gocql.ErrNoConnections) ||
 		errors.Is(err, gocql.ErrNoConnectionsInPool) || errors.Is(err, gocql.ErrTimeoutNoResponse) ||
-		errors.Is(err, context.DeadlineExceeded)
+		errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+
+	// Scylla can abort a request before execution as replicas leave the
+	// ring. Keep the readiness fence closed while retrying the heartbeat.
+	// Match the driver wrapper and the exact cause; other server errors
+	// can indicate lost runtime authority and must still stop the API.
+	var query interface {
+		error
+		PotentiallyExecuted() bool
+		Unwrap() error
+	}
+	if !errors.As(err, &query) || query.PotentiallyExecuted() {
+		return false
+	}
+	cause := query.Unwrap()
+	return cause != nil && cause.Error() == "abort requested"
 }

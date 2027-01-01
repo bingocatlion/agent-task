@@ -543,4 +543,6 @@ Windows 上 `7fb703be` 与 `e9dffd53` 的新一组已通过三节点协调指标
 
 完整 A/B/B/A 已由同一个 Runner 结算 400 项正式请求和 24 项预热。候选两轮的派发创建服务端 p95/p99 为 414.118/417.937 ms、354.913/372.708 ms，均超出 150/200 ms 门槛。三节点四轮均有协调指标。两轮候选普通写入 p95 桶分别为 8.192–10.240 ms、7.168–8.192 ms，`scylla1` 的条件读在两轮都落在 229.376–262.144 ms。`scylla2` 条件写 p95 桶分别为 98.304–114.688 ms 和 131.072–163.840 ms。节点采样覆盖预检、完整 HTTP 请求组和期间的 Runner 活动。应用端仍由目标校验、命令提交和入队贡献主要延迟。逐样本扣除最慢的两段，剩余 p95 仍为 163.945 ms 和 158.989 ms。 [完整容量诊断](mantis-e9dffd53-windows-scylladb-v43-capacity-diagnostics.json)
 
+同一 Windows 夹具通过 3→2→1→3 故障恢复，单节点阶段按预期拒绝需要多数派的写入。恢复后核对 401 项结算，原 Runner 正常退出并撤销凭证。已证明 4 个容器、4 个卷、1 个网络和两份临时制品均已清理，共释放 116,299,695 字节的临时制品空间。ScyllaDB 容量门槛仍失败，OpenSpec 4.3 保持开放。 [故障恢复和清理回执](mantis-e9dffd53-windows-scylladb-v43-closure-summary.json)
+
 使用 `python3 scripts/analyze-mantis-scylla-rf3-dispatch.py --capacity-dir <capacity> --output <diagnostics.json>` 复算完整四轮正式请求的服务端 p95、p99 和分阶段时间。脚本核验每轮原始文件的 SHA-256、请求数与原 Runner 结算数，再逐请求区分串行阶段与重叠细项。客户端往返扣除服务端计时后的余额单独输出，阶段扣减只供定位性能瓶颈。

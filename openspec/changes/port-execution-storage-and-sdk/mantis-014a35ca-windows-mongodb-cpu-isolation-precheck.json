@@ -1,0 +1,15 @@
+{
+  "scope": "windows_mongodb_pinned_profile_precheck",
+  "launch_syntax": "valid",
+  "archived_fixture": "verified",
+  "unrelated_settings_preserved": true,
+  "cpu_plan": {
+    "mongo1": "4-11",
+    "mongo2": "12-19",
+    "mongo3": "20-27",
+    "runtime": "28-51"
+  },
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "probe_stdout_sha256": "601488cebb6fc88fd78064a97e0133820743c72b89e0618e46d08de6ffaee728",
+  "launcher_sha256": "6cbd3305d86f4f581aefef5f126cc985dfd6ed7c82a15938aaa6277d84f0bb48"
+}

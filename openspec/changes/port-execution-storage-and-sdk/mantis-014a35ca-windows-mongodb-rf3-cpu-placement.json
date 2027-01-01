@@ -1,0 +1,76 @@
+{
+  "scope": "windows_mongodb_existing_fixture_resource_readback",
+  "members": [
+    {
+      "name": "mongo1",
+      "allowed_cpus": "",
+      "allowed_memory_nodes": "",
+      "cpu_quota": 0,
+      "cpu_period": 0,
+      "memory_limit_bytes": 0,
+      "running": false
+    },
+    {
+      "name": "mongo2",
+      "allowed_cpus": "",
+      "allowed_memory_nodes": "",
+      "cpu_quota": 0,
+      "cpu_period": 0,
+      "memory_limit_bytes": 0,
+      "running": true
+    },
+    {
+      "name": "mongo3",
+      "allowed_cpus": "",
+      "allowed_memory_nodes": "",
+      "cpu_quota": 0,
+      "cpu_period": 0,
+      "memory_limit_bytes": 0,
+      "running": false
+    },
+    {
+      "name": "runtime",
+      "allowed_cpus": "",
+      "allowed_memory_nodes": "",
+      "cpu_quota": 0,
+      "cpu_period": 0,
+      "memory_limit_bytes": 0,
+      "running": true
+    }
+  ],
+  "baseline_config": [
+    {
+      "name": "mongo1",
+      "declared_cpus": null,
+      "declared_cpu_limit": null,
+      "declared_memory_limit": null
+    },
+    {
+      "name": "mongo2",
+      "declared_cpus": null,
+      "declared_cpu_limit": null,
+      "declared_memory_limit": null
+    },
+    {
+      "name": "mongo3",
+      "declared_cpus": null,
+      "declared_cpu_limit": null,
+      "declared_memory_limit": null
+    },
+    {
+      "name": "runtime",
+      "declared_cpus": null,
+      "declared_cpu_limit": null,
+      "declared_memory_limit": null
+    }
+  ],
+  "processor_topology": [
+    {
+      "NumberOfCores": 32,
+      "NumberOfLogicalProcessors": 64
+    }
+  ],
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "probe_stdout_sha256": "2619f9547591bbb6b8d6fe0d59d22fec6528d53bf43a8eb71c162d7d49cb4796",
+  "probe_phase": "recovery_before_members_rejoined"
+}

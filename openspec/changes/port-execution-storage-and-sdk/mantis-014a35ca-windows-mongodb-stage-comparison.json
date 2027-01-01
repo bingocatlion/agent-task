@@ -1,0 +1,305 @@
+{
+  "scope": "windows_mongodb_rf3_phase_attribution_same_store_tree",
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "reference_source_commit": "e4b43fff544cce8e84abdfb2da0053687f143d86",
+  "matching_mongodb_store_tree": "bd96c9435fa7c0d46d1b73e7322b6fe00b73da8a",
+  "request_limit_ms": 100,
+  "phase_percentiles_not_additive": true,
+  "retry_subtraction_is_counterfactual": true,
+  "historical_candidate_rounds": [
+    {
+      "round": "round-2",
+      "capacity_sha256": "2876c7732d30c1bb4e0c08378715388be6febaa2ea4e6d3ae175ae23ea8e1c29",
+      "create_server_p95_ms": 98.632,
+      "replay_server_p95_ms": 23.981,
+      "create_at_or_above_100ms": 1,
+      "per_request_create_minus_retry_p95_ms": 98.632,
+      "phase_p95": [
+        {
+          "phase": "execution_authentication",
+          "observed_requests": 100,
+          "sample_p95_ms": 4.305,
+          "requests_at_or_above_limit_with_phase": 1
+        },
+        {
+          "phase": "execution_dispatch_prepare",
+          "observed_requests": 100,
+          "sample_p95_ms": 18.181,
+          "requests_at_or_above_limit_with_phase": 1
+        },
+        {
+          "phase": "execution_dispatch_engine_prepare",
+          "observed_requests": 100,
+          "sample_p95_ms": 3.963,
+          "requests_at_or_above_limit_with_phase": 1
+        },
+        {
+          "phase": "execution_dispatch_mongo_admission_wait",
+          "observed_requests": 100,
+          "sample_p95_ms": 9.956,
+          "requests_at_or_above_limit_with_phase": 1
+        },
+        {
+          "phase": "execution_dispatch_mongo_admission_batch",
+          "observed_requests": 100,
+          "sample_p95_ms": 62.956,
+          "requests_at_or_above_limit_with_phase": 1
+        },
+        {
+          "phase": "execution_dispatch_mongo_transaction_body",
+          "observed_requests": 100,
+          "sample_p95_ms": 51.84,
+          "requests_at_or_above_limit_with_phase": 1
+        },
+        {
+          "phase": "execution_dispatch_mongo_transaction_commit",
+          "observed_requests": 100,
+          "sample_p95_ms": 11.084,
+          "requests_at_or_above_limit_with_phase": 1
+        },
+        {
+          "phase": "execution_dispatch_mongo_transaction",
+          "observed_requests": 100,
+          "sample_p95_ms": 62.956,
+          "requests_at_or_above_limit_with_phase": 1
+        },
+        {
+          "phase": "execution_dispatch_engine_finalize",
+          "observed_requests": 100,
+          "sample_p95_ms": 10.528,
+          "requests_at_or_above_limit_with_phase": 1
+        },
+        {
+          "phase": "execution_dispatch_replay_lookup",
+          "observed_requests": 100,
+          "sample_p95_ms": 6.7,
+          "requests_at_or_above_limit_with_phase": 1
+        }
+      ]
+    },
+    {
+      "round": "round-3",
+      "capacity_sha256": "fc3fc0f70e443a5eb75c9a888846a64e1a58081c978f1297880a518a427216cd",
+      "create_server_p95_ms": 81.774,
+      "replay_server_p95_ms": 31.096,
+      "create_at_or_above_100ms": 0,
+      "per_request_create_minus_retry_p95_ms": 81.774,
+      "phase_p95": [
+        {
+          "phase": "execution_authentication",
+          "observed_requests": 100,
+          "sample_p95_ms": 4.324,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_prepare",
+          "observed_requests": 100,
+          "sample_p95_ms": 19.088,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_engine_prepare",
+          "observed_requests": 100,
+          "sample_p95_ms": 4.279,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_mongo_admission_wait",
+          "observed_requests": 100,
+          "sample_p95_ms": 9.56,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_mongo_admission_batch",
+          "observed_requests": 100,
+          "sample_p95_ms": 47.998,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_mongo_transaction_body",
+          "observed_requests": 100,
+          "sample_p95_ms": 39.925,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_mongo_transaction_commit",
+          "observed_requests": 100,
+          "sample_p95_ms": 9.599,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_mongo_transaction",
+          "observed_requests": 100,
+          "sample_p95_ms": 47.998,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_engine_finalize",
+          "observed_requests": 100,
+          "sample_p95_ms": 9.302,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_replay_lookup",
+          "observed_requests": 100,
+          "sample_p95_ms": 6.118,
+          "requests_at_or_above_limit_with_phase": 0
+        }
+      ]
+    }
+  ],
+  "frozen_candidate_rounds": [
+    {
+      "round": "round-2",
+      "capacity_sha256": "8c7d3b6c664ee3df9a76be23b963555f93465ef97bdc6b870349f2bbefb2fe88",
+      "create_server_p95_ms": 104.476,
+      "replay_server_p95_ms": 32.027,
+      "create_at_or_above_100ms": 12,
+      "per_request_create_minus_retry_p95_ms": 104.476,
+      "phase_p95": [
+        {
+          "phase": "execution_authentication",
+          "observed_requests": 100,
+          "sample_p95_ms": 6.28,
+          "requests_at_or_above_limit_with_phase": 12
+        },
+        {
+          "phase": "execution_dispatch_prepare",
+          "observed_requests": 100,
+          "sample_p95_ms": 19.207,
+          "requests_at_or_above_limit_with_phase": 12
+        },
+        {
+          "phase": "execution_dispatch_engine_prepare",
+          "observed_requests": 100,
+          "sample_p95_ms": 4.192,
+          "requests_at_or_above_limit_with_phase": 12
+        },
+        {
+          "phase": "execution_dispatch_mongo_admission_wait",
+          "observed_requests": 100,
+          "sample_p95_ms": 9.521,
+          "requests_at_or_above_limit_with_phase": 12
+        },
+        {
+          "phase": "execution_dispatch_mongo_admission_batch",
+          "observed_requests": 100,
+          "sample_p95_ms": 64.349,
+          "requests_at_or_above_limit_with_phase": 12
+        },
+        {
+          "phase": "execution_dispatch_mongo_transaction_body",
+          "observed_requests": 100,
+          "sample_p95_ms": 50.024,
+          "requests_at_or_above_limit_with_phase": 12
+        },
+        {
+          "phase": "execution_dispatch_mongo_transaction_commit",
+          "observed_requests": 100,
+          "sample_p95_ms": 12.605,
+          "requests_at_or_above_limit_with_phase": 12
+        },
+        {
+          "phase": "execution_dispatch_mongo_transaction",
+          "observed_requests": 100,
+          "sample_p95_ms": 64.349,
+          "requests_at_or_above_limit_with_phase": 12
+        },
+        {
+          "phase": "execution_dispatch_mongo_retry",
+          "observed_requests": 20,
+          "sample_p95_ms": 10.217,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_mongo_write_conflict_project",
+          "observed_requests": 20,
+          "sample_p95_ms": 10.217,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_engine_finalize",
+          "observed_requests": 100,
+          "sample_p95_ms": 8.067,
+          "requests_at_or_above_limit_with_phase": 12
+        },
+        {
+          "phase": "execution_dispatch_replay_lookup",
+          "observed_requests": 100,
+          "sample_p95_ms": 8.444,
+          "requests_at_or_above_limit_with_phase": 12
+        }
+      ]
+    },
+    {
+      "round": "round-3",
+      "capacity_sha256": "8b45f68b1c071625db568ba36a121db52ea0bfe7f30f9683f1792ca1b4efa513",
+      "create_server_p95_ms": 82.871,
+      "replay_server_p95_ms": 21.729,
+      "create_at_or_above_100ms": 0,
+      "per_request_create_minus_retry_p95_ms": 82.871,
+      "phase_p95": [
+        {
+          "phase": "execution_authentication",
+          "observed_requests": 100,
+          "sample_p95_ms": 7.442,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_prepare",
+          "observed_requests": 100,
+          "sample_p95_ms": 13.453,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_engine_prepare",
+          "observed_requests": 100,
+          "sample_p95_ms": 3.975,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_mongo_admission_wait",
+          "observed_requests": 100,
+          "sample_p95_ms": 9.458,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_mongo_admission_batch",
+          "observed_requests": 100,
+          "sample_p95_ms": 53.16,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_mongo_transaction_body",
+          "observed_requests": 100,
+          "sample_p95_ms": 44.087,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_mongo_transaction_commit",
+          "observed_requests": 100,
+          "sample_p95_ms": 9.245,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_mongo_transaction",
+          "observed_requests": 100,
+          "sample_p95_ms": 53.16,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_engine_finalize",
+          "observed_requests": 100,
+          "sample_p95_ms": 7.353,
+          "requests_at_or_above_limit_with_phase": 0
+        },
+        {
+          "phase": "execution_dispatch_replay_lookup",
+          "observed_requests": 100,
+          "sample_p95_ms": 4.576,
+          "requests_at_or_above_limit_with_phase": 0
+        }
+      ]
+    }
+  ]
+}

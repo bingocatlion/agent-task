@@ -1,0 +1,72 @@
+name: Mantis MongoDB owned Runner trace on Linux
+
+on:
+  push:
+    branches: [codex/mantis-mongo-owned-trace-linux-qa]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  owned-runner-trace:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the exact cross-run artifact identities
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pair=e2e/mantis/mongodb-single-host-control/build-pair.json
+          for arm in control candidate; do
+            id=$(jq -er --arg arm "$arm" '.builds[$arm].artifact' "$pair")
+            digest=$(jq -er --arg arm "$arm" '.builds[$arm].artifact_digest' "$pair")
+            case "$arm" in
+              control) [[ "$id" == 18411664097 ]]; run=53167398546 ;;
+              candidate) [[ "$id" == 18414289568 ]]; run=53173430233 ;;
+            esac
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" |
+              jq -e --argjson id "$id" --argjson run "$run" --arg digest "$digest" '
+                .id == $id and .workflow_run.id == $run and .expired == false and .digest == $digest
+              ' >/dev/null
+          done
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: 18411664097
+          github-token: ${{ github.token }}
+          run-id: 53167398546
+          merge-multiple: true
+          path: ${{ runner.temp }}/mantis-owned-trace-builds/control
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: 18414289568
+          github-token: ${{ github.token }}
+          run-id: 53173430233
+          merge-multiple: true
+          path: ${{ runner.temp }}/mantis-owned-trace-builds/candidate
+      - name: Run the owned authenticated RF3 fixture in ABBA order
+        env:
+          MANTIS_MONGO_OWNED_TRACE: "1"
+        run: >-
+          bash e2e/mantis/mongodb-single-host-control/run.sh
+          "$RUNNER_TEMP/mantis-owned-trace-builds" "$RUNNER_TEMP/mantis-owned-trace-evidence"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongo-owned-trace-linux-qa
+          path: |
+            ${{ runner.temp }}/mantis-owned-trace-evidence/environment.json
+            ${{ runner.temp }}/mantis-owned-trace-evidence/bootstrap.json
+            ${{ runner.temp }}/mantis-owned-trace-evidence/capacity.json
+            ${{ runner.temp }}/mantis-owned-trace-evidence/capacity-progress.json
+            ${{ runner.temp }}/mantis-owned-trace-evidence/runner-contention.json
+            ${{ runner.temp }}/mantis-owned-trace-evidence/trace-failure.json
+            ${{ runner.temp }}/mantis-owned-trace-evidence/runner-cleanup.json
+            ${{ runner.temp }}/mantis-owned-trace-evidence/profiler-cleanup.json
+            ${{ runner.temp }}/mantis-owned-trace-evidence/status.json
+          if-no-files-found: error
+          retention-days: 14

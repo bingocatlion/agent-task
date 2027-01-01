@@ -127,6 +127,7 @@ class Comparison:
         self.runs = set()
         self.continuity_checked = False
         self.continuity_intact = False
+        self.trace = Path("/runner-trace") if os.getenv("MANTIS_MONGO_OWNED_TRACE") == "1" else None
 
     def event(self, name, **fields):
         record = {"event": name, "phase": self.phase, "comparison_id": self.run_id,
@@ -191,8 +192,25 @@ class Comparison:
         self.check_continuity()
         path = self.raw / f"{label}.capacity.json"
         self.pressure_checkpoint(label, "before")
-        status = self.child(f"{label}.driver", [sys.executable, str(self.root / "driver.py"),
-                                               batch, str(count), str(concurrency)], 360, path)
+        trace = self.trace if label == "round-3" else None
+        if trace is not None:
+            pending = trace / "request.tmp"
+            with pending.open("x", encoding="ascii") as marker:
+                marker.write(sha256(self.fixture["runner"].encode("utf-8")).hexdigest())
+            pending.rename(trace / "request")
+            try:
+                self.wait_for_trace(trace, "armed", 20)
+            except InvalidEvidence:
+                # A late observer cannot start profiling after dispatch aborts.
+                (trace / "stop").touch(exist_ok=True)
+                raise
+        try:
+            status = self.child(f"{label}.driver", [sys.executable, str(self.root / "driver.py"),
+                                                   batch, str(count), str(concurrency)], 360, path)
+        finally:
+            if trace is not None:
+                (trace / "stop").touch(exist_ok=False)
+                self.wait_for_trace(trace, "restored", 30)
         self.pressure_checkpoint(label, "after")
         original, result, writes = validate_capacity(load_json(path), status, self.fixture, batch, count, concurrency)
         require(self.keys.isdisjoint(original) and self.runs.isdisjoint(original.values()),
@@ -222,6 +240,10 @@ class Comparison:
                 fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise InvalidEvidence("fixture_capacity_lock_busy") from None
+            if self.trace is not None:
+                self.phase = "profile-preflight"
+                require(self.trace.is_dir(), "runner_trace_mount_missing")
+                self.wait_for_trace(self.trace, "filter-preflight-ready", 120)
             self.wait_for_fixture()
             self.event("started", job=self.job, order=list(ORDER), calm_seconds=CALM_SECONDS)
             for index, variant in enumerate(ORDER, 1):
@@ -242,6 +264,13 @@ class Comparison:
             self.phase = "complete"
             self.check_continuity()
 
+    def wait_for_trace(self, directory, name, timeout):
+        deadline = time.monotonic() + timeout
+        while not (directory / name).is_file():
+            if (directory / "failed").is_file() or time.monotonic() >= deadline:
+                raise InvalidEvidence("runner_trace_checkpoint_failed")
+            time.sleep(0.05)
+
     def finish(self, reason):
         complete = (self.phase == "complete" and len(self.rounds) == len(ORDER) and
                     self.warmup_settlements == 6 * len(ORDER) and len(self.runs) == 106 * len(ORDER) and
@@ -252,6 +281,8 @@ class Comparison:
                    "last_phase": self.phase, "rounds": self.rounds, "warmup_original_runs_settled": self.warmup_settlements,
                    "measured_original_runs_settled": sum(arm["original_runs_settled"] for arm in self.rounds),
                    "same_runner_state_last_checked": self.continuity_intact, "quarantine_phase": "separate"}
+        if self.trace is not None:
+            summary.update(formal_release_evidence=False, diagnostic_profile="mongodb_runner_contention")
         pending = self.output / "terminal.tmp"
         with pending.open("x", encoding="utf-8") as stream:
             json.dump(summary, stream, indent=2)

@@ -1,0 +1,43 @@
+{
+  "bootstrap": {
+    "authenticated_app_role": {
+      "db": "mantis_execution",
+      "role": "readWrite"
+    },
+    "fixture_owner": "mantis-rf3-014a35ca-1798802785801423000-mongo",
+    "format": "mantis-windows-rf3-mongodb-bootstrap-v1",
+    "healthy_data_members": 3,
+    "majority_journal": true,
+    "majority_vote_count": 2,
+    "members": [
+      {
+        "arbiter_only": false,
+        "host": "mongo1:27017",
+        "member_id": "0:mongo1:27017",
+        "votes": 1
+      },
+      {
+        "arbiter_only": false,
+        "host": "mongo2:27017",
+        "member_id": "1:mongo2:27017",
+        "votes": 1
+      },
+      {
+        "arbiter_only": false,
+        "host": "mongo3:27017",
+        "member_id": "2:mongo3:27017",
+        "votes": 1
+      }
+    ],
+    "tls_mode": "requireTLS",
+    "unauthenticated_read_code": 13
+  },
+  "bootstrap_witness_sha256": "06956cadda18812bf95f5ac2ec45131e2b4bf3c4d72db50de35aa61982897117",
+  "build_run": 53114115710,
+  "linux_amd64_archive_sha256": "dd67dd81b604632f0c9bc6414f542039015f40e9e40ccd43073dbfab4bb26503",
+  "scope": "windows_mongodb_rf3_runtime_and_auth_tls_bootstrap",
+  "scylladb_closure_sha256": "c599bd7ca45679f4d6f0406029b5257a789f8b41fa72c3bc18efcdfab0c8a5a3",
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "source_tree": "0c96ce843d1e7fd6553a462e81fae1293b44ef69",
+  "windows_launcher_stdout_sha256": "3ce1a6f397e473a71c968d16507e9fce52f5366dff71c0ebc650d226d702602e"
+}

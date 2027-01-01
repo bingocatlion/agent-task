@@ -1,7 +1,7 @@
-name: ScyllaDB recent Runner opening hint
+name: ScyllaDB continuous Runner authority in RF3
 on:
   push:
-    branches: [codex/mantis-scylla-runner-opening-hint-proof]
+    branches: [codex/mantis-scylla-opening-continuous-authority-proof]
 permissions:
   contents: read
 jobs:
@@ -13,11 +13,11 @@ jobs:
       matrix:
         include:
           - arm: control
-            commit: 7025b42f595d1f5b7665001ad49c13deca32c6be
-            tree: 075fd0b3736883c00dfb9c17d08ab000eebe4718
-          - arm: candidate
             commit: b1999b640505bb54bd5a6b95eb3b0f3080d7b4fc
             tree: a1c12964a6d644e57280163c68641286a1f13bb9
+          - arm: candidate
+            commit: b010cf8c5fc8bceb2a94c42672d5af4f61a56bae
+            tree: 3f8280146744cbd633515a062100856e185ff99f
     env:
       SOURCE_COMMIT: ${{ matrix.commit }}
       CAPACITY_ARM: ${{ matrix.arm }}
@@ -91,8 +91,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: b1999b640505bb54bd5a6b95eb3b0f3080d7b4fc
-      SOURCE_TREE: a1c12964a6d644e57280163c68641286a1f13bb9
+      SOURCE_COMMIT: b010cf8c5fc8bceb2a94c42672d5af4f61a56bae
+      SOURCE_TREE: 3f8280146744cbd633515a062100856e185ff99f
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -142,7 +142,7 @@ jobs:
               target + "/overlapped-absence-cannot-overwrite-a-concurrent-dispatch",
               target + "/bounded-worker-uses-the-attached-ticket-and-keeps-fifo",
               target + "/reads-workflow-during-index-staging-and-rechecks-frozen-shard",
-              target + "/recent-opening-requires-the-exact-fresh-runner-version",
+              target + "/recent-opening-requires-uninterrupted-fresh-runner-authority",
               target + "/requires-both-indexes-before-the-command-is-visible",
               fifo + "/packed-transition-retains-the-head-fence-across-pages",
               fifo + "/held-pages-batch-current-lookups-and-skip-settled-hints",

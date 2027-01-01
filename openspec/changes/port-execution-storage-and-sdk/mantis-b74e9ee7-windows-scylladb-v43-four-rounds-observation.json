@@ -1,0 +1,52 @@
+{
+  "scope": "observed_four_measurements_windows_scylladb_rf3",
+  "service_gate_ms": {
+    "p95": 150,
+    "p99": 200
+  },
+  "rounds": [
+    {
+      "round": "round-1",
+      "arm": "control",
+      "source_commit": "9da3226bcdbebe97fb60c0f59bb7c46b6bcbacca",
+      "samples": 100,
+      "service_dispatch_create_p95_ms": 323.116,
+      "service_dispatch_replay_p95_ms": 61.532,
+      "reported_settled": 100
+    },
+    {
+      "round": "round-2",
+      "arm": "candidate",
+      "source_commit": "b74e9ee708f84504765e7f4ac1254ea9e40c40aa",
+      "samples": 100,
+      "service_dispatch_create_p95_ms": 359.899,
+      "service_dispatch_replay_p95_ms": 67.069,
+      "reported_settled": 100
+    },
+    {
+      "round": "round-3",
+      "arm": "candidate",
+      "source_commit": "b74e9ee708f84504765e7f4ac1254ea9e40c40aa",
+      "samples": 100,
+      "service_dispatch_create_p95_ms": 435.411,
+      "service_dispatch_replay_p95_ms": 113.599,
+      "reported_settled": 100
+    },
+    {
+      "round": "round-4",
+      "arm": "control",
+      "source_commit": "9da3226bcdbebe97fb60c0f59bb7c46b6bcbacca",
+      "samples": 100,
+      "service_dispatch_create_p95_ms": 393.599,
+      "service_dispatch_replay_p95_ms": 97.534,
+      "reported_settled": null
+    }
+  ],
+  "source_observations_sha256": {
+    "mantis-b74e9ee7-windows-scylladb-v43-first-two-rounds-observation.json": "bb75da836c9271ea95ef169e351702a4343603708c060c85d6c53d123b472afc",
+    "mantis-b74e9ee7-windows-scylladb-v43-candidate-rounds-observation.json": "295aa4ddc69e2af4439ed58f2eb6946d180acc1e3875561ddae57fd51edd8436",
+    "observe-14.log": "23f2b91f5d10381119eb6182f27992715b7b0699c33fe0d55cc842ef5cbd14ee"
+  },
+  "formal_recovery_and_cleanup_receipt_available": false,
+  "release_eligible": false
+}

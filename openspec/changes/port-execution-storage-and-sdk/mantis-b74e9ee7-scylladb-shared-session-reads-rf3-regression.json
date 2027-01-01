@@ -1,0 +1,22 @@
+{
+  "source_commit": "b74e9ee708f84504765e7f4ac1254ea9e40c40aa",
+  "source_tree": "7faac277ac0d3cee5748fb520d62b947359f6726",
+  "workflow_run": 53068739388,
+  "job": 164330999672,
+  "artifact": 18374025141,
+  "artifact_digest": "sha256:f94520b56747c987fa457ffba0633c0e8ab7de93626e411f3e2b58ffe24aabe0",
+  "passed": 2,
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "shared_session_reads_verified": true,
+  "passed_packed_subtests": [
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/worker-and-session-checks-share-only-a-fresh-runner-fence",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences/overlapped-absence-cannot-overwrite-a-concurrent-dispatch",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences/bounded-worker-uses-the-attached-ticket-and-keeps-fifo",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences/reads-workflow-during-index-staging-and-rechecks-frozen-shard",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences/requires-both-indexes-before-the-command-is-visible",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3/packed-transition-retains-the-head-fence-across-pages",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3/held-pages-batch-current-lookups-and-skip-settled-hints"
+  ]
+}

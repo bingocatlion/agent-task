@@ -83,18 +83,24 @@ def compare_round(capacity, expected, number):
                             "positive_duration_samples": sum(value > 0 for value in measured),
                             **percentiles(measured)}
     remaining = {}
+    perfect_overlap = {}
     for count in range(1, len(TARGET_COMMAND_ENQUEUE) + 1):
         for phases in combinations(TARGET_COMMAND_ENQUEUE, count):
             key = "+".join(name.removeprefix("execution_dispatch_") for name in phases)
-            remaining[key] = percentiles([max(0, total - sum(row[name] for name in phases))
-                                          for total, row in zip(service, stages)])
+            per_request = [[row[name] for name in phases] for row in stages]
+            outside = [max(0, total - sum(phase_ms)) for total, phase_ms in zip(service, per_request)]
+            remaining[key] = percentiles(outside)
+            if count > 1:
+                perfect_overlap[key] = percentiles([rest + max(phase_ms)
+                                                    for rest, phase_ms in zip(outside, per_request)])
     return {"round": number, "variant": expected["variant"], "raw_capacity_sha256": digest,
             "dispatch_create_server": actual,
             "client_round_trip_minus_server": percentiles([
                 duration(sample["client_round_trip_ms"]) - total
                 for sample, total in zip(samples, service)]),
             "top_level_server_phases": {name: percentiles([row[name] for row in stages]) for name in TOP_LEVEL},
-            "overlapping_detail": detail, "same_request_phase_subtraction": remaining}
+            "overlapping_detail": detail, "same_request_phase_subtraction": remaining,
+            "same_request_perfect_phase_overlap": perfect_overlap}
 
 
 def main():
@@ -113,6 +119,7 @@ def main():
               "terminal_sha256": sha256(terminal_raw).hexdigest(),
               "samples_per_round": 100, "concurrency": 20,
               "phase_subtraction_is_measured_capacity": False,
+              "phase_overlap_is_measured_capacity": False,
               "rounds": [compare_round(capacity, row, number) for number, row in enumerate(rounds, 1)]}
     with arguments.output.open("x", encoding="utf-8") as destination:
         json.dump(result, destination, indent=2, allow_nan=False)

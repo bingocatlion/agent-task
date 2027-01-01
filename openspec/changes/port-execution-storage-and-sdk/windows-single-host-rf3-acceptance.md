@@ -551,8 +551,16 @@ Windows 上 `7fb703be` 与 `e9dffd53` 的新一组已通过三节点协调指标
 
 Windows 实测 `9da3226b` 两个候选轮各采样 100 次，派发创建服务端 p95 为 314.215 ms 和 328.170 ms，均超过 150 ms。末轮对照、完整 p99 和 3→2→1→3 恢复仍在同一作业中。 [运行中容量回执](mantis-9da3226b-windows-scylladb-v43-capacity-observation.json)
 
+`9da3226b` 完成同 Runner 的 A/B/B/A 四轮正式测量及 400 项正测、24 项预热结算。两轮候选服务端 p95/p99 为 314.215/316.972 ms、328.170/353.135 ms，容量失败。命令前置读取剩余 p95 为 0.023/0.013 ms，Runner 授权收尾 p95 为 68.644/60.279 ms，报表索引为 43.612/58.764 ms，入队为 63.494/70.297 ms。两轮候选的协调节点普通写入 p95 落在 6.144–8.192 ms，最慢节点的条件读 p95 落在 98.304–114.688 ms。逐请求扣除 Runner 权限和命令两个完整阶段后，候选 p95 仍分别为 132.248 ms 和 158.571 ms，该复算用于定位后续优化。 [完整容量与节点分段回执](mantis-9da3226b-windows-scylladb-v43-capacity-diagnostics.json) 按同一请求逐条复算，目标授权、命令和入队三段即使完全重叠且各段耗时维持实测值，候选两轮 p95/p99 仍为 181.269/212.129 ms、195.200/205.490 ms。需要缩短串行数据库操作本身，复算结果用于给优化定量。
+
+`9da3226b` 同一 Windows 夹具完成 3→2→1→3 恢复，单节点阶段拒绝需要多数派的写入，恢复后核验 401 项结算。原 Runner 正常退出并撤权，4 个容器、4 个卷、1 个网络及两份临时制品均已按所有权清理，临时制品释放 116,311,257 字节。 [恢复与清理回执](mantis-9da3226b-windows-scylladb-v43-closure-summary.json)
+
 后续候选 `feda6f98` 在同一 Runner 分区按最多 8 张提示批量读取当前票据，继续逐张校验原票据和当前 epoch，游标仍跨过已经释放的旧提示。真实 RF3 回归核对 13 条提示使用 2 次有界的当前票据读取，已结算的历史和 packed 提示被排除，游标和 FIFO 顺序通过检查。Windows 本轮使用 `9da3226b` 对照 `e9dffd53`。 [候选代码](https://github.com/bingocatlion/agent-task/commit/feda6f9837c8b9bccb3039d7067a7815d161070b) [批量票据 RF3 回归](https://github.com/bingocatlion/agent-task/actions/runs/53067505149) [回归回执](mantis-feda6f98-scylladb-held-ticket-pages-rf3-regression.json) [对照制品回执](mantis-feda6f98-linux-amd64-comparison-build-receipt.json)
 
 在批量校对排队票据之上，`b74e9ee7` 让同一 Runner 或账号的并发授权校验复用该行的实时串行读取，并去掉任务发起人和 Runner 归属人相同时重复的账号读取。旧会话和已删除账号的检查均列入真实 RF3 回归。这个候选只有在本轮 Windows 完成清理、回归通过并核对制品后，才会进入同环境对照。 [候选代码](https://github.com/bingocatlion/agent-task/commit/b74e9ee708f84504765e7f4ac1254ea9e40c40aa) [会话授权 RF3 回归](https://github.com/bingocatlion/agent-task/actions/runs/53068739388)
+
+`b74e9ee7` 已通过真实 ScyllaDB RF3 的两项顶层回归和八个指定场景。复用读取时旧会话在同批授权校验中被拒绝，会话轮换后须读取新版本，账号已移除也会被拒绝。候选和 `9da3226b` 的 Linux amd64 原生制品已核验。 [授权回归回执](mantis-b74e9ee7-scylladb-shared-session-reads-rf3-regression.json) [对照制品回执](mantis-b74e9ee7-linux-amd64-comparison-build-receipt.json) 前一轮完成清理后，Windows 已校验本轮制品并启动 `b74e9ee7` 对照 `9da3226b` 的第一节点。正式四轮和故障恢复待运行回执。
+
+后续候选 `7cc22d02` 复用进程内已经核对过的 packed FIFO 队首。每次复用前都重新以 LOCAL_SERIAL 读取 Runner 队列头，跨实例的预留或拒绝使队列版本变更时会重新读取页面和票据。预留仍以实际版本进行条件写。真实 RF3 回归会核查稳定队首从 3 次串行查询降为 1 次，并验证另一客户端推进队列后按新版本读取。 [候选代码](https://github.com/bingocatlion/agent-task/commit/7cc22d02e511a7e4db55e16e79d0e90b3fc57bcb) [队首版本回归](https://github.com/bingocatlion/agent-task/actions/runs/53070408904)
 
 使用 `python3 scripts/analyze-mantis-scylla-rf3-dispatch.py --capacity-dir <capacity> --output <diagnostics.json>` 复算完整四轮正式请求的服务端 p95、p99 和分阶段时间。脚本核验每轮原始文件的 SHA-256、请求数与原 Runner 结算数，再逐请求区分串行阶段与重叠细项。客户端往返扣除服务端计时后的余额单独输出，阶段扣减只供定位性能瓶颈。

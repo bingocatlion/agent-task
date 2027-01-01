@@ -1,0 +1,29 @@
+{
+  "source_commit": "9da3226bcdbebe97fb60c0f59bb7c46b6bcbacca",
+  "recovered_settlements": 401,
+  "same_runner_exited_with_credentials_revoked": true,
+  "docker_removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "evidence_archive": "mantis-9da3226b-windows-scylladb-v43-rf3-preverification-evidence.zip",
+  "evidence_archive_sha256": "81c50cb8d11dc3394363271f3c7f8542c40a22fad92dac26124facff236b5163",
+  "release_eligible": false,
+  "scope": "windows_scylladb_v43_exact_abba_recovery_and_cleaned_fixture",
+  "control_source_commit": "e9dffd535c0def70d9dd739a146e4b040b89eb2b",
+  "candidate_capacity_passed": false,
+  "capacity_terminal_sha256": "f577cd4bfabfa5d1c84c36697ebec8ecd3584822f4223294888e2588d5260a3b",
+  "recovered_phase_order": [
+    3,
+    2,
+    1,
+    3
+  ],
+  "lost_majority_writes_refused": true,
+  "measured_original_runs_settled": 400,
+  "warmup_original_runs_settled": 24,
+  "staged_archives_removed": 2,
+  "staged_archive_bytes_removed": 116311257,
+  "source_receipt_sha256": "382e3259c16b8e796e9e050114a9dae5ae3a7243b93e73469db4c311b99ffd75"
+}

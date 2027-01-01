@@ -538,3 +538,5 @@ ScyllaDB `e4b43fff` 在 Windows 认证 TLS 三容器 RF3 的 v43 目录上完成
 | 3 | 96.129 ms | 105.670 ms | 94.065 ms | 354.383 ms |
 
 Windows 上 `7fb703be` 与 `e9dffd53` 的新一组已通过三节点协调指标端点预检，完成首轮对照制品的 6 项原生 Runner 预热。随后进入四轮容量测量，协调直方图按各轮 HTTP 测量窗口留存。 [新组启动回执](mantis-e9dffd53-windows-scylladb-v43-startup-observation.json)
+
+原 Windows 作业已完成首两轮各 100 次正式请求。对照 `7fb703be` 与候选 `e9dffd53` 的派发创建服务端 p95 分别为 454.829 ms、414.118 ms，首轮对照 100 项已由原 Runner 结算，候选第一轮仍在结算。该候选轮超过 150 ms 门槛，四轮容量、p99、故障恢复和清理仍待完整回执。 [首两轮观察回执](mantis-e9dffd53-windows-scylladb-v43-first-two-rounds-observation.json)

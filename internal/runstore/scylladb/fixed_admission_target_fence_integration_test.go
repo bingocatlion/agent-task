@@ -831,6 +831,14 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			t.Fatal(request.Err())
 		}
 		t.Run("overlapped-absence-cannot-overwrite-a-concurrent-dispatch", func(t *testing.T) {
+			// A new coordinator keeps this race on the physical opening path.
+			// The preceding dispatch may have populated its own opening hint.
+			cold, err := OpenFixedAdmissionCoordinator(ctx, session, keyspace, runs, runners)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cohort := &cold.submitTargetReads
+			cohort.window = 8 * time.Second
 			peerSession := fixture.peer.runs.session
 			peerRuns, err := OpenRunsRepo(ctx, peerSession, keyspace)
 			if err != nil {
@@ -844,18 +852,18 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			attempt.DispatchKey = "packed-absence-concurrent-dispatch"
 			probe, cancel := context.WithTimeout(ctx, 20*time.Second)
 			defer cancel()
-			_, miss, err := coordinator.CheckFixedDispatchReplay(probe, attempt)
+			_, miss, err := cold.CheckFixedDispatchReplay(probe, attempt)
 			if !errors.Is(err, runstore.ErrRunDispatchNotFound) || miss == nil {
 				t.Fatalf("obtain a replay miss: %v", err)
 			}
-			prepared := coordinator.PrefetchFixedDispatchRunner(probe, miss, coordinatorRunner)
+			prepared := cold.PrefetchFixedDispatchRunner(probe, miss, coordinatorRunner)
 			opening := waitForFixedTargetCohort(t, probe, cohort, coordinatorRunner, 1)
 			opening.ready <- struct{}{}
 			waitForClosedReadSignal(t, opening.done)
 			read := make(chan struct{}, 1)
 			observed := context.WithValue(probe, fixedDispatchAbsenceObserverKey{}, func() { read <- struct{}{} })
 			go func() {
-				run, fresh, err := coordinator.SubmitPreparedDispatch(observed, draft, attempt, snapshot, prepared)
+				run, fresh, err := cold.SubmitPreparedDispatch(observed, draft, attempt, snapshot, prepared)
 				finished <- result{run, fresh, err, nil}
 			}()
 			closing := waitForFixedTargetCohort(t, probe, cohort, coordinatorRunner, 1)

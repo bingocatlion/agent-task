@@ -68,9 +68,9 @@ func (c *FixedAdmissionCoordinator) recoverPreparedRunsInScope(ctx context.Conte
 				return err
 			}
 			if queued := command.fixedAdmission.Queued; queued != nil {
-				// The submitter attached after the index header read. Replay the
-				// immutable receipt to finish its idempotent index deletion.
-				if _, err := c.attachFixedTicket(ctx, *queued); err != nil {
+				// The authoritative command already accepted this exact ticket.
+				// Only its idempotent submission-index deletion remains.
+				if err := c.deleteFixedSubmissionIndex(ctx, command.run, queued.RunnerID); err != nil {
 					return err
 				}
 				continue
@@ -102,17 +102,20 @@ func (c *FixedAdmissionCoordinator) attachFixedTicketAfterSubmit(ctx context.Con
 	if err != nil {
 		return run, err
 	}
+	return run, c.deleteFixedSubmissionIndex(ctx, run, ticket.RunnerID)
+}
+
+func (c *FixedAdmissionCoordinator) deleteFixedSubmissionIndex(ctx context.Context, run domain.Run, runnerID string) error {
 	address, err := commandAddress(run.ID)
 	if err != nil {
-		return run, err
+		return err
 	}
 	shard, valid := runIndexShard(address, runIndexProjectShards)
 	ns, dated := runCreatedAtNS(run)
 	if !valid || !dated {
-		return run, ErrFixedAdmissionConflict
+		return ErrFixedAdmissionConflict
 	}
 	stmt := "DELETE FROM " + c.runs.index + " WHERE scope=? AND shard=? AND month=? AND created_at_ns=? AND command_id=?"
-	err = c.runs.query(ctx, stmt, runIndexFixedSubmitPrefix+ticket.RunnerID, shard, runIndexMonth(ns), ns, address).
+	return c.runs.query(ctx, stmt, runIndexFixedSubmitPrefix+runnerID, shard, runIndexMonth(ns), ns, address).
 		Consistency(gocql.LocalQuorum).Idempotent(true).Exec()
-	return run, err
 }

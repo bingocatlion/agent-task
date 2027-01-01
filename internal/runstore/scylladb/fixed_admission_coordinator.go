@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -126,6 +127,20 @@ func (c *FixedAdmissionCoordinator) SubmitPreparedDispatch(ctx context.Context, 
 			return readOpening(ctx, id)
 		}
 	}
+	var absence <-chan bool
+	var closingReads int
+	if c.runs.packedAdmission && snapshot != nil && miss != nil && miss.runs == c.runs && miss.dispatch == dispatch {
+		if id, err := RunIDForDispatch(dispatch.ProjectID, dispatch.DispatchKey); err == nil {
+			closeRunner := reads.closing
+			reads.closing = func(ctx context.Context, runnerID string) (runnerRow, error) {
+				if closingReads == 0 && projectMatches {
+					absence = c.runs.readPackedDispatchAbsence(ctx, strings.TrimPrefix(id, runIDPrefix))
+				}
+				closingReads++
+				return closeRunner(ctx, runnerID)
+			}
+		}
+	}
 	_, err := c.targetLimitWithReads(ctx, proposed, reads, targetTimings)
 	if usedPrefetch && ctx.Err() == nil && (errors.Is(err, runstore.ErrRunTargetDenied) ||
 		errors.Is(err, runstore.ErrRunTargetUnavailable) || errors.Is(err, ErrFixedNativeScriptUnsupported)) {
@@ -145,11 +160,23 @@ func (c *FixedAdmissionCoordinator) SubmitPreparedDispatch(ctx context.Context, 
 	}
 	if snapshot != nil && miss != nil && miss.runs == c.runs && miss.dispatch == dispatch &&
 		(c.runs.packedAdmission || c.runs.supportsFixedDispatchMiss()) {
-		// This read only seeds the queue CAS. A packed dispatch still reads
-		// its canonical command before staging either of its indexes.
+		// This read only seeds the queue CAS. Index staging still waits for
+		// live authority and the canonical command lookup.
 		stop := c.coalescer.prepareColdHead(ctx, proposed.ExecutionContext.ExecutionRunnerID, c.queue.readHead)
 		if stop != nil {
 			defer stop()
+		}
+	}
+	if err == nil && absence != nil && closingReads == 1 {
+		select {
+		case absent := <-absence:
+			if absent {
+				prepared := *miss
+				prepared.packedAbsent = true
+				miss = &prepared
+			}
+		case <-ctx.Done():
+			return domain.Run{}, false, ctx.Err()
 		}
 	}
 	var acknowledgedInsert fixedAdmissionInsert
@@ -317,15 +344,6 @@ func (c *FixedAdmissionCoordinator) promoteRunner(ctx context.Context, runnerID 
 		if pinnedRunID != "" && head.RunID != pinnedRunID {
 			return changes, nil
 		}
-		if scope == promoteBoundedNative {
-			// decideFixedAdmissionHead attaches the ticket before validation.
-			// Inspect the frozen command first, even for terminal denials.
-			if _, err := c.readBoundedAdmission(ctx, runnerID, head.RunID); unsupportedNativeAdmission(err) {
-				return changes, nil
-			} else if err != nil {
-				return changes, err
-			}
-		}
 		resolved, err := c.decideFixedAdmissionHead(ctx, head, scope)
 		switch {
 		case errors.Is(err, runstore.ErrRunTargetUnavailable), errors.Is(err, ErrFixedAdmissionAtCapacity):
@@ -362,7 +380,23 @@ func recordFixedAdmissionChange(changes *runstore.FixedQueueChanges, ticket Fixe
 }
 
 func (c *FixedAdmissionCoordinator) decideFixedAdmissionHead(ctx context.Context, ticket FixedAdmissionTicket, scope fixedPromotionScope) (FixedAdmissionTicket, error) {
-	run, err := c.attachFixedTicket(ctx, ticket)
+	var run domain.Run
+	var err error
+	if scope == promoteBoundedNative {
+		// Inspect the frozen command before the bounded Worker can attach or
+		// reject its ticket. A matching stored receipt already proves attach.
+		command, readErr := c.readBoundedAdmission(ctx, ticket.RunnerID, ticket.RunID)
+		if readErr != nil {
+			return FixedAdmissionTicket{}, readErr
+		}
+		if queued := command.fixedAdmission.Queued; queued != nil && *queued == ticket {
+			run = command.run
+			err = c.deleteFixedSubmissionIndex(ctx, run, ticket.RunnerID)
+		}
+	}
+	if run.ID == "" {
+		run, err = c.attachFixedTicket(ctx, ticket)
+	}
 	if err != nil {
 		return FixedAdmissionTicket{}, err
 	}

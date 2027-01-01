@@ -8,6 +8,8 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/runstore"
+
+	"github.com/gocql/gocql"
 )
 
 // FixedDispatchMiss records the absence of the exact command row during this
@@ -17,6 +19,7 @@ type FixedDispatchMiss struct {
 	dispatch      runstore.Dispatch
 	openingRunner string
 	opening       <-chan fixedAdmissionTargetOpening
+	packedAbsent  bool
 }
 
 // PrefetchFixedDispatchRunner overlaps only the opening authority read with
@@ -37,6 +40,22 @@ func (c *FixedAdmissionCoordinator) PrefetchFixedDispatchRunner(ctx context.Cont
 		}
 	}()
 	return &prepared
+}
+
+// readPackedDispatchAbsence runs during the first closing Runner read. Only
+// physical absence may be reused. Existing commands and read failures take
+// the ordinary command lookup path after target authorization.
+func (r *RunsRepo) readPackedDispatchAbsence(ctx context.Context, address string) <-chan bool {
+	checked := make(chan bool, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+		defer cancel()
+		var stored string
+		statement := "SELECT command_id FROM " + r.table + " WHERE command_id = ?"
+		err := r.query(ctx, statement, address).Consistency(gocql.LocalSerial).Scan(&stored)
+		checked <- errors.Is(err, gocql.ErrNotFound)
+	}()
+	return checked
 }
 
 // ReplayFixedDispatch completes an interrupted submission before acknowledging

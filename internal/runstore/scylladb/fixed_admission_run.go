@@ -186,7 +186,8 @@ func (r *RunsRepo) createFixedAdmissionRunForSubmit(ctx context.Context, run dom
 	defer cancel()
 	proposed := &fixedRunAdmissionEvidence{RunnerID: run.ExecutionContext.ExecutionRunnerID}
 	ordinary := r.supportsFixedDispatchMiss()
-	physicalMiss := miss != nil && miss.runs == r && miss.dispatch == dispatch && ordinary
+	physicalMiss := miss != nil && miss.runs == r && miss.dispatch == dispatch &&
+		(ordinary || r.packedAdmission && miss.packedAbsent)
 	if !ordinary && !r.packedAdmission {
 		acknowledgedInsert = nil
 	}

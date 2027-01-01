@@ -38,6 +38,7 @@ func (fixedDispatchSettlementObserver) ObserveBatch(ctx context.Context, batch g
 }
 
 type fixedDispatchIndexObserverKey struct{}
+type fixedDispatchAbsenceObserverKey struct{}
 
 type fixedDispatchIndexObserver struct {
 	*fixedAttachQueryObserver
@@ -46,6 +47,10 @@ type fixedDispatchIndexObserver struct {
 
 func (o fixedDispatchIndexObserver) ObserveQuery(ctx context.Context, query gocql.ObservedQuery) {
 	o.fixedAttachQueryObserver.ObserveQuery(ctx, query)
+	if observed, ok := ctx.Value(fixedDispatchAbsenceObserverKey{}).(func()); ok &&
+		query.Statement == "SELECT command_id FROM "+o.table+" WHERE command_id = ?" {
+		observed()
+	}
 	if pause, ok := ctx.Value(fixedDispatchIndexObserverKey{}).(func()); ok &&
 		strings.HasPrefix(query.Statement, "INSERT INTO "+o.indexBuckets+" ") {
 		pause()
@@ -692,9 +697,12 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			stages map[string]bool
 		}
 		finished := make(chan result, 1)
+		absence := make(chan struct{}, 1)
+		withAbsence := context.WithValue(request, fixedDispatchAbsenceObserverKey{}, func() { absence <- struct{}{} })
+		beforeReads := attachQueries.counts()[1]
 		go func() {
 			stages := make(map[string]bool)
-			observed := WithFixedAdmissionSubmitTiming(request, func(stage string, _ time.Duration) { stages[stage] = true })
+			observed := WithFixedAdmissionSubmitTiming(withAbsence, func(stage string, _ time.Duration) { stages[stage] = true })
 			run, fresh, err := coordinator.SubmitPreparedDispatch(observed, draft, dispatch, snapshot, prepared)
 			finished <- result{run, fresh, err, stages}
 		}()
@@ -702,11 +710,15 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 		if closing == opening {
 			t.Fatal("migrated catalog reused the opening for closing authority")
 		}
+		waitForClosedReadSignal(t, absence)
 		closing.ready <- struct{}{}
 		select {
 		case got := <-finished:
 			if got.err != nil || !got.fresh || got.run.ID == "" {
 				t.Fatalf("packed dispatch failed after fresh closing authority: %+v", got)
+			}
+			if reads := attachQueries.counts()[1] - beforeReads; reads != 1 {
+				t.Fatalf("packed command lookup made %d serial reads, want just the overlapped absence observation", reads)
 			}
 			select {
 			case proposal := <-coldHeadUsed:
@@ -733,6 +745,51 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 		case <-request.Done():
 			t.Fatal(request.Err())
 		}
+		t.Run("overlapped-absence-cannot-overwrite-a-concurrent-dispatch", func(t *testing.T) {
+			peerSession := fixture.peer.runs.session
+			peerRuns, err := OpenRunsRepo(ctx, peerSession, keyspace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer, err := OpenFixedAdmissionCoordinator(ctx, peerSession, keyspace, peerRuns, openTestRunners(t, ctx, peerSession, keyspace))
+			if err != nil {
+				t.Fatal(err)
+			}
+			attempt := dispatch
+			attempt.DispatchKey = "packed-absence-concurrent-dispatch"
+			probe, cancel := context.WithTimeout(ctx, 20*time.Second)
+			defer cancel()
+			_, miss, err := coordinator.CheckFixedDispatchReplay(probe, attempt)
+			if !errors.Is(err, runstore.ErrRunDispatchNotFound) || miss == nil {
+				t.Fatalf("obtain a replay miss: %v", err)
+			}
+			prepared := coordinator.PrefetchFixedDispatchRunner(probe, miss, coordinatorRunner)
+			opening := waitForFixedTargetCohort(t, probe, cohort, coordinatorRunner, 1)
+			opening.ready <- struct{}{}
+			waitForClosedReadSignal(t, opening.done)
+			read := make(chan struct{}, 1)
+			observed := context.WithValue(probe, fixedDispatchAbsenceObserverKey{}, func() { read <- struct{}{} })
+			go func() {
+				run, fresh, err := coordinator.SubmitPreparedDispatch(observed, draft, attempt, snapshot, prepared)
+				finished <- result{run, fresh, err, nil}
+			}()
+			closing := waitForFixedTargetCohort(t, probe, cohort, coordinatorRunner, 1)
+			waitForClosedReadSignal(t, read)
+			winner := attempt
+			winner.Fingerprint += "-concurrent"
+			created, fresh, err := peer.Submit(probe, draft, winner)
+			if err != nil || !fresh {
+				t.Fatalf("independent session could not publish first: fresh=%t err=%v", fresh, err)
+			}
+			closing.ready <- struct{}{}
+			loser := waitForClosedReadSignal(t, finished)
+			if loser.fresh || !errors.Is(loser.err, runstore.ErrRunDispatchConflict) {
+				t.Fatalf("absence observation overrode the concurrent command: %+v", loser)
+			}
+			if got, err := peer.ReplayFixedDispatch(probe, winner); err != nil || got.ID != created.ID {
+				t.Fatalf("concurrent winner did not retain the original run: %v", err)
+			}
+		})
 		t.Run("offer-while-settling-then-attach-with-exact-proof", func(t *testing.T) {
 			cohort.window = 0
 			peerSession := fixture.peer.runs.session
@@ -797,6 +854,42 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			}
 			if got := attachQueries.counts(); got != [4]int32{before[0] + 1, before[1] + 1, before[2] + 1, before[3]} {
 				t.Fatalf("packed attachment did not use the post-offer clock and exact insert proof: before=%v after=%v", before, got)
+			}
+		})
+		t.Run("bounded-worker-uses-the-attached-ticket-and-keeps-fifo", func(t *testing.T) {
+			proposed, attempt := projectAutoProposal("packed-bounded-already-attached", fixture.actor, false)
+			flow := saveScyllaWorkflow(t, workflows, domain.WorkflowDefinition{
+				ID: "packed-bounded-script", Name: "Packed bounded script", ProjectID: coordinatorProject,
+				AutoSelectSandbox: true, Nodes: proposed.WorkflowSnapshot.Nodes,
+			})
+			flow, err := workflows.PublishWorkflow(flow.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			flow.AutoSelectSandbox = false
+			flow.SandboxProfileID = proposed.WorkflowSnapshot.SandboxProfileID
+			flow.SandboxSnapshot = proposed.WorkflowSnapshot.SandboxSnapshot
+			proposed.WorkflowID = flow.ID
+			proposed.WorkflowSnapshot = flow
+			proposed.ExecutionContext.WorkflowVersion = flow.Version
+			queued, created, err := coordinator.Submit(ctx, proposed, attempt)
+			if err != nil || !created {
+				t.Fatalf("submit bounded FIFO tail: created=%t err=%v", created, err)
+			}
+			ticket, found, err := coordinator.queue.ReadTicket(ctx, coordinatorRunner, queued.ID)
+			if err != nil || !found || ticket.State != FixedAdmissionQueued {
+				t.Fatalf("expected the persisted tail ticket: found=%t err=%v", found, err)
+			}
+			before := attachQueries.counts()
+			if _, err := coordinator.decideFixedAdmissionHead(ctx, ticket, promoteBoundedNative); !errors.Is(err, ErrFixedAdmissionNotHead) {
+				t.Fatalf("bounded Worker passed older queued work: %v", err)
+			}
+			after := attachQueries.counts()
+			if after[1] != before[1]+1 || after[2] != before[2] || after[3] != before[3] {
+				t.Fatalf("bounded Worker reread or rewrote the attached command: before=%v after=%v", before, after)
+			}
+			if still, found, err := coordinator.queue.ReadTicket(ctx, coordinatorRunner, queued.ID); err != nil || !found || still != ticket {
+				t.Fatalf("FIFO rejection changed the original tail ticket: found=%t err=%v", found, err)
 			}
 		})
 		t.Run("reads-workflow-during-index-staging-and-rechecks-frozen-shard", func(t *testing.T) {

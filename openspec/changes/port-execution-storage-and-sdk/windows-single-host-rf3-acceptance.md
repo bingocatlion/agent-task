@@ -8,6 +8,8 @@
 
 第二个候选轮成功开启 profiler，采样后已关闭并还原过滤器状态。归因汇总失败于 Writer 覆盖校验。只读复核在原夹具读到 **40 条** `mantis-execution` 记录和 **1 条**采样锚点。制品在解析连接串后覆盖 `appName`，按连接串附加的 Writer 和 Worker 标签没有出现在采样中。首个候选轮的 **57 项**新派发达到或超过 **100 ms**，仅 **1 项**记录到重试耗时。第二个候选轮的原始样本中 **40 项**记录到重试耗时，具体竞争来源仍未证实。 逐条扣除已记录的准入等待和重试耗时后，两轮候选的复算 p95 仍为 **107.622、107.538 ms**。三个成员已核实 profiler 关闭，原 Runner 已退出并撤权，按归属清理 **4 个容器、4 个卷、1 个网络**，并校验移除 **2 份**暂存归档。正式容量门槛仍开放。 [采样中止、根因及清理回执](mantis-95e5272b-windows-mongodb-profiler-post-arm-abort.json)
 
+归因采集已改用同一 MongoDB 会话和事务内的预留查询及 Runner 围栏识别派发。18 项本地用例已通过，包括等待取消后的 profiler 恢复，以及无法识别角色的记录保留。Linux 认证 TLS RF3 正在以同一对冻结制品跑四轮真实 Runner 验证。Windows 复验已排队，待 Linux 归因、恢复和清理均验证通过并且 Windows 主机空闲后启动。 [Linux 归因复验](https://github.com/bingocatlion/agent-task/actions/runs/53200900104)
+
 **MongoDB Linux 对照。** 同一候选在认证 TLS RF3 上完成四轮、400 项正式派发、24 项预热、撤权与归属清理。候选两轮的新派发服务端 p95/p99 为 **77.265/83.449、76.887/77.571 ms**，同键重放 p95 为 **38.469、35.253 ms**。四轮三成员计数和 40 个压力窗口已核验。这些结果用于比较运行环境，正式发布归档仍需 Windows 证据。 [Linux 对照回执](mantis-linux-mongodb-pressure-53185082858-diagnostic.json)
 
 **ScyllaDB Windows。** `95e5272b` 两个候选的新派发服务端 p95/p99 为 **245.213/264.414、268.723/280.666 ms**，均高于 **150/200 ms**。四轮原 Runner 结算 400 项正式派发和 24 项预热。三成员恢复后核对 401 项原任务及探针，撤权和归属清理通过。主机 H 盘物理时延待采证。 [四轮、恢复与清理回执](mantis-95e5272b-windows-scylladb-native-cpu.json) [四轮匹配计数](mantis-95e5272b-windows-scylladb-native-cpu-matched-pressure.json)

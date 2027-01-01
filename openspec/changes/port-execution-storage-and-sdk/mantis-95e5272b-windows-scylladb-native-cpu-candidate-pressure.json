@@ -1,0 +1,241 @@
+{
+  "scope": "windows_scylladb_native_cpu_candidate_partial",
+  "formal_release_evidence": false,
+  "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "projection_sha256": "9d8264fd5a9afb3f21902df7a90266c9d3cf014c82c3b2ad0b37589ae9df7f9e",
+  "windows_h_disk_latency_measured": false,
+  "rounds": [
+    {
+      "round": 2,
+      "capacity_sha256": "56716c4520cad5bc056003af841c9960918ae2a14c54af723d808f2e4021d335",
+      "create": {
+        "samples": 100,
+        "p95_ms": 245.213,
+        "p99_ms": 264.414
+      },
+      "replay": {
+        "samples": 100,
+        "p95_ms": 49.476,
+        "p99_ms": 67.849
+      },
+      "create_stage_percentiles": {
+        "authentication": {
+          "samples": 100,
+          "p95_ms": 13.315,
+          "p99_ms": 13.474
+        },
+        "dispatch_prepare": {
+          "samples": 100,
+          "p95_ms": 30.073,
+          "p99_ms": 37.279
+        },
+        "dispatch_target": {
+          "samples": 100,
+          "p95_ms": 46.739,
+          "p99_ms": 57.764
+        },
+        "dispatch_command": {
+          "samples": 100,
+          "p95_ms": 101.335,
+          "p99_ms": 113.374
+        },
+        "dispatch_enqueue": {
+          "samples": 100,
+          "p95_ms": 59.792,
+          "p99_ms": 63.226
+        },
+        "dispatch_workflow_settle_join": {
+          "samples": 100,
+          "p95_ms": 0.001,
+          "p99_ms": 0.003
+        },
+        "dispatch_attach": {
+          "samples": 100,
+          "p95_ms": 24,
+          "p99_ms": 26.101
+        }
+      },
+      "windows_native_cpu": {
+        "status": "ok",
+        "source": "get_system_times",
+        "processor_groups": 1,
+        "first_observed_utc": "2027-01-01T19:51:38.1517574Z",
+        "last_observed_utc": "2027-01-01T19:51:42.9132032Z",
+        "metrics": {
+          "busy_percent": {
+            "status": "ok",
+            "value": 7.373059
+          },
+          "privileged_percent": {
+            "status": "ok",
+            "value": 6.942665
+          },
+          "user_percent": {
+            "status": "ok",
+            "value": 0.430394
+          }
+        }
+      },
+      "guest_http_measurement_seconds": 3.756,
+      "guest_pressure_stall_counter_delta_us": {
+        "cpu": {
+          "some": 166824,
+          "full": 0
+        },
+        "io": {
+          "some": 436425,
+          "full": 301381
+        },
+        "memory": {
+          "some": 0,
+          "full": 0
+        }
+      },
+      "scylladb_reactor_counter_delta_by_member": {
+        "scylla1": {
+          "scylla_commitlog_flush/0": 3790,
+          "scylla_commitlog_flush_limit_exceeded/0": 2,
+          "scylla_reactor_awake_time_ms_total/0": 1726,
+          "scylla_reactor_cpu_steal_time_ms/0": 0,
+          "scylla_reactor_cpu_used_time_ms/0": 1813,
+          "scylla_reactor_sleep_time_ms_total/0": 3223,
+          "scylla_reactor_stalls_count/0": 0
+        },
+        "scylla2": {
+          "scylla_commitlog_flush/0": 3568,
+          "scylla_commitlog_flush_limit_exceeded/0": 1,
+          "scylla_reactor_awake_time_ms_total/0": 1966,
+          "scylla_reactor_cpu_steal_time_ms/0": 0,
+          "scylla_reactor_cpu_used_time_ms/0": 2041,
+          "scylla_reactor_sleep_time_ms_total/0": 2983,
+          "scylla_reactor_stalls_count/0": 0
+        },
+        "scylla3": {
+          "scylla_commitlog_flush/0": 2960,
+          "scylla_commitlog_flush_limit_exceeded/0": 0,
+          "scylla_reactor_awake_time_ms_total/0": 2427,
+          "scylla_reactor_cpu_steal_time_ms/0": 0,
+          "scylla_reactor_cpu_used_time_ms/0": 2484,
+          "scylla_reactor_sleep_time_ms_total/0": 2521,
+          "scylla_reactor_stalls_count/0": 0
+        }
+      }
+    },
+    {
+      "round": 3,
+      "capacity_sha256": "3ea68ed66d6f3c4016c9acd442de8d615ff0465e131502e5b73352f77156cfb9",
+      "create": {
+        "samples": 100,
+        "p95_ms": 268.723,
+        "p99_ms": 280.666
+      },
+      "replay": {
+        "samples": 100,
+        "p95_ms": 45.076,
+        "p99_ms": 48.411
+      },
+      "create_stage_percentiles": {
+        "authentication": {
+          "samples": 100,
+          "p95_ms": 11.294,
+          "p99_ms": 11.497
+        },
+        "dispatch_prepare": {
+          "samples": 100,
+          "p95_ms": 38.437,
+          "p99_ms": 38.595
+        },
+        "dispatch_target": {
+          "samples": 100,
+          "p95_ms": 52.388,
+          "p99_ms": 52.67
+        },
+        "dispatch_command": {
+          "samples": 100,
+          "p95_ms": 97.482,
+          "p99_ms": 101.303
+        },
+        "dispatch_enqueue": {
+          "samples": 100,
+          "p95_ms": 72.587,
+          "p99_ms": 76.545
+        },
+        "dispatch_workflow_settle_join": {
+          "samples": 100,
+          "p95_ms": 0.001,
+          "p99_ms": 0.002
+        },
+        "dispatch_attach": {
+          "samples": 100,
+          "p95_ms": 30.579,
+          "p99_ms": 34.793
+        }
+      },
+      "windows_native_cpu": {
+        "status": "ok",
+        "source": "get_system_times",
+        "processor_groups": 1,
+        "first_observed_utc": "2027-01-01T19:58:02.1989053Z",
+        "last_observed_utc": "2027-01-01T19:58:07.2758118Z",
+        "metrics": {
+          "busy_percent": {
+            "status": "ok",
+            "value": 7.036966
+          },
+          "privileged_percent": {
+            "status": "ok",
+            "value": 6.695225
+          },
+          "user_percent": {
+            "status": "ok",
+            "value": 0.34174
+          }
+        }
+      },
+      "guest_http_measurement_seconds": 4.036,
+      "guest_pressure_stall_counter_delta_us": {
+        "cpu": {
+          "some": 157911,
+          "full": 0
+        },
+        "io": {
+          "some": 506012,
+          "full": 334531
+        },
+        "memory": {
+          "some": 0,
+          "full": 0
+        }
+      },
+      "scylladb_reactor_counter_delta_by_member": {
+        "scylla1": {
+          "scylla_commitlog_flush/0": 4313,
+          "scylla_commitlog_flush_limit_exceeded/0": 0,
+          "scylla_reactor_awake_time_ms_total/0": 1856,
+          "scylla_reactor_cpu_steal_time_ms/0": 0,
+          "scylla_reactor_cpu_used_time_ms/0": 1969,
+          "scylla_reactor_sleep_time_ms_total/0": 3362,
+          "scylla_reactor_stalls_count/0": 1
+        },
+        "scylla2": {
+          "scylla_commitlog_flush/0": 3866,
+          "scylla_commitlog_flush_limit_exceeded/0": 0,
+          "scylla_reactor_awake_time_ms_total/0": 2070,
+          "scylla_reactor_cpu_steal_time_ms/0": 0,
+          "scylla_reactor_cpu_used_time_ms/0": 2161,
+          "scylla_reactor_sleep_time_ms_total/0": 3147,
+          "scylla_reactor_stalls_count/0": 1
+        },
+        "scylla3": {
+          "scylla_commitlog_flush/0": 3245,
+          "scylla_commitlog_flush_limit_exceeded/0": 3,
+          "scylla_reactor_awake_time_ms_total/0": 2713,
+          "scylla_reactor_cpu_steal_time_ms/0": 0,
+          "scylla_reactor_cpu_used_time_ms/0": 2751,
+          "scylla_reactor_sleep_time_ms_total/0": 2504,
+          "scylla_reactor_stalls_count/0": 1
+        }
+      }
+    }
+  ]
+}

@@ -730,6 +730,15 @@ func (r *RunsRepo) stageDispatchPrerequisites(ctx context.Context, command runCo
 	go func() {
 		started := time.Now()
 		reference, err := r.prepareWorkflowRunReference(targetCtx, command)
+		if err == nil && reference != nil && reference.epoch == 0 {
+			fence := r.workflowReferences.references
+			if !fence.headHints.contains(reference.partition) {
+				// This probe only selects the later CAS. The reference
+				// write still waits for both indexes.
+				_, readErr := fence.readHead(targetCtx, reference.partition, gocql.LocalQuorum)
+				reference.headAbsent = errors.Is(readErr, gocql.ErrNotFound)
+			}
+		}
 		target <- targetResult{reference: reference, err: err, elapsed: time.Since(started)}
 	}()
 	if err := r.stageDispatchIndexes(ctx, command, writeRunIndex, mark); err != nil {

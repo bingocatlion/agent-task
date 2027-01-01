@@ -54,10 +54,11 @@ func workflowRunOperation(scope workflowReferencePartition, command workflowRefe
 }
 
 type preparedWorkflowRunReference struct {
-	partition workflowReferencePartition
-	epoch     int64
-	command   workflowReferenceCommand
-	version   int64
+	partition  workflowReferencePartition
+	epoch      int64
+	command    workflowReferenceCommand
+	version    int64
+	headAbsent bool
 }
 
 func (r *RunsRepo) prepareWorkflowRunReference(ctx context.Context, next runCommand) (*preparedWorkflowRunReference, error) {
@@ -78,7 +79,8 @@ func (r *RunsRepo) reserveWorkflowRunReference(ctx context.Context, prepared *pr
 		return nil, nil
 	}
 	mark := fixedAdmissionSubmitTimer(ctx)
-	receipt, err := r.workflowReferences.references.reserveOpenWorkflowReference(ctx, prepared.partition, prepared.epoch, prepared.command)
+	receipt, err := r.workflowReferences.references.reservePreparedWorkflowReference(ctx, prepared.partition,
+		prepared.epoch, prepared.command, prepared.headAbsent)
 	mark("command_workflow_guard")
 	if err != nil {
 		return nil, err
@@ -132,10 +134,20 @@ func (r *WorkflowsRepo) workflowReferenceTarget(ctx context.Context, id, project
 func (f workflowReferenceFence) reserveOpenWorkflowReference(ctx context.Context, part workflowReferencePartition,
 	epoch int64, command workflowReferenceCommand,
 ) (workflowReferenceReceipt, error) {
+	return f.reservePreparedWorkflowReference(ctx, part, epoch, command, false)
+}
+
+func (f workflowReferenceFence) reservePreparedWorkflowReference(ctx context.Context, part workflowReferencePartition,
+	epoch int64, command workflowReferenceCommand, headAbsent bool,
+) (workflowReferenceReceipt, error) {
 	if epoch == 0 && !f.headHints.contains(part) {
-		// The quorum read only picks a write path. A missing hint still
-		// needs the absent-head condition, including during a freeze.
-		if _, err := f.readHead(ctx, part, gocql.LocalQuorum); errors.Is(err, gocql.ErrNotFound) {
+		if !headAbsent {
+			_, err := f.readHead(ctx, part, gocql.LocalQuorum)
+			headAbsent = errors.Is(err, gocql.ErrNotFound)
+		}
+		// The quorum read only picks a write path. The absent-head CAS
+		// still fences a concurrent creation or freeze.
+		if headAbsent {
 			receipt, err := f.reserveWithHead(ctx, part, epoch, command, true)
 			if !errors.Is(err, errWorkflowReferenceStale) {
 				return receipt, err

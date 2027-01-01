@@ -39,16 +39,22 @@ func (fixedDispatchSettlementObserver) ObserveBatch(ctx context.Context, batch g
 
 type fixedDispatchIndexObserverKey struct{}
 type fixedDispatchAbsenceObserverKey struct{}
+type fixedDispatchWorkflowShardObserverKey struct{}
 
 type fixedDispatchIndexObserver struct {
 	*fixedAttachQueryObserver
-	indexBuckets string
+	indexBuckets   string
+	workflowShards string
 }
 
 func (o fixedDispatchIndexObserver) ObserveQuery(ctx context.Context, query gocql.ObservedQuery) {
 	o.fixedAttachQueryObserver.ObserveQuery(ctx, query)
 	if observed, ok := ctx.Value(fixedDispatchAbsenceObserverKey{}).(func()); ok &&
 		query.Statement == "SELECT command_id FROM "+o.table+" WHERE command_id = ?" {
+		observed()
+	}
+	if observed, ok := ctx.Value(fixedDispatchWorkflowShardObserverKey{}).(func()); ok &&
+		strings.HasPrefix(query.Statement, "SELECT epoch,closed,operation_id FROM "+o.workflowShards+" ") {
 		observed()
 	}
 	if pause, ok := ctx.Value(fixedDispatchIndexObserverKey{}).(func()); ok &&
@@ -658,6 +664,7 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 		cluster.QueryObserver = fixedDispatchIndexObserver{
 			fixedAttachQueryObserver: attachQueries,
 			indexBuckets:             qualifiedTable(keyspace, runIndexBucketsTable),
+			workflowShards:           qualifiedTable(keyspace, workflowReferenceFenceTable),
 		}
 		cluster.BatchObserver = fixedDispatchSettlementObserver{}
 		session, err = cluster.CreateSession()
@@ -1004,12 +1011,8 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			refKey, shard := ref.address()
 			part.shard = shard
 			fence := peer.workflowReferences.references
-			if err := fence.initialize(ctx, part); err != nil {
-				t.Fatal(err)
-			}
-			head, err := fence.head(ctx, part)
-			if err != nil || head.closed {
-				t.Fatalf("expected an open workflow shard: %+v, %v", head, err)
+			if _, err := fence.head(ctx, part); !errors.Is(err, gocql.ErrNotFound) {
+				t.Fatalf("expected the targeted workflow shard to be absent: %v", err)
 			}
 
 			probe, cancel := context.WithTimeout(ctx, 9*time.Second)
@@ -1018,13 +1021,17 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			workflowReads.window = 7 * time.Second
 			defer func() { workflowReads.window = 0 }()
 			indexStarted, releaseIndex := make(chan struct{}), make(chan struct{})
-			var indexOnce sync.Once
+			shardRead := make(chan struct{})
+			var indexOnce, shardOnce sync.Once
 			call := context.WithValue(probe, fixedDispatchIndexObserverKey{}, func() {
 				indexOnce.Do(func() { close(indexStarted) })
 				select {
 				case <-releaseIndex:
 				case <-probe.Done():
 				}
+			})
+			call = context.WithValue(call, fixedDispatchWorkflowShardObserverKey{}, func() {
+				shardOnce.Do(func() { close(shardRead) })
 			})
 			finished := make(chan error, 1)
 			done := make(chan struct{})
@@ -1044,12 +1051,20 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			if workflowRead.err != nil || workflowRead.value.heads.effective().generation != part.generation {
 				t.Fatalf("overlapping workflow read did not see the intended generation: %v", workflowRead.err)
 			}
+			waitForClosedReadSignal(t, shardRead)
 			if _, err := fence.readReceipt(probe, part, refKey); !errors.Is(err, gocql.ErrNotFound) {
 				t.Fatalf("workflow reference was reserved before the index was ready: %v", err)
 			}
 			operation, err := gocql.RandomUUID()
 			if err != nil {
 				t.Fatal(err)
+			}
+			if err := fence.initialize(probe, part); err != nil {
+				t.Fatal(err)
+			}
+			head, err := fence.head(probe, part)
+			if err != nil || head.closed {
+				t.Fatalf("expected the peer to initialize the workflow shard: %+v, %v", head, err)
 			}
 			if _, err := fence.transition(probe, part, head, operation); err != nil {
 				t.Fatal(err)

@@ -12,6 +12,19 @@ for attempt in 1 2 3; do
   sleep 120
 done
 [[ $ready == 1 ]]
+probe=$(mktemp -d "$root/native-sandbox-check.XXXXXX")
+trap 'rmdir -- "$probe"' EXIT
+if ! timeout 2s bwrap --die-with-parent --new-session \
+    --unshare-user --unshare-pid --unshare-ipc --unshare-uts \
+    --ro-bind / / --tmpfs /tmp --bind "$probe" "$probe" --chdir "$probe" \
+    --proc /proc --dev-bind /dev /dev -- /usr/bin/true \
+    2>"$root/log/native-sandbox-check.log"; then
+    echo 'Hosted Linux Runner bubblewrap preflight failed.' >&2
+    exit 1
+fi
+rmdir -- "$probe"
+trap - EXIT
+echo 'Hosted Linux Runner bubblewrap preflight passed.'
 # The fixture's source lives below scripts/e2e/mantis; its private state is a separate sibling.
 cat > "$root/native-runner-entry" <<'WRAPPER'
 #!/bin/sh

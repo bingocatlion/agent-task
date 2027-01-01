@@ -230,7 +230,7 @@ if [[ "$status" != 0 ]]; then
     mkdir "$work/runtime-failure"
     docker logs --tail 160 "$container" > "$work/runtime-failure/runtime.log" 2>&1 || true
     docker cp "$container:/fixture/log/native-runner-startup.json" "$work/runtime-failure/native-runner-startup.json" 2>/dev/null || true
-    for name in legacy-observer legacy-writer legacy-worker native-runner-fixture native-runner-child packed-observer packed-worker; do
+    for name in legacy-observer legacy-writer legacy-worker native-runner-fixture native-runner-child native-sandbox-check packed-observer packed-worker; do
         docker cp "$container:/fixture/log/$name.log" "$work/runtime-failure/$name.log" 2>/dev/null || true
     done
     python3 -B - "$work/runtime-failure" "$evidence/runtime-failure.json" <<'PY'
@@ -242,6 +242,9 @@ import sys
 source, out = map(Path, sys.argv[1:])
 checks = {
     'sandbox_user_namespace_denied': r'bwrap:.*(?:permission|not permitted|namespace)',
+    'sandbox_proc_mount_failed': r'bwrap:.*(?:mount|proc).*(?:permission|not permitted|denied)',
+    'sandbox_preflight_failed': r'Hosted Linux Runner bubblewrap preflight failed',
+    'sandbox_preflight_passed': r'Hosted Linux Runner bubblewrap preflight passed',
     'private_metrics_unavailable': r'Private ScyllaDB metrics preflight failed',
     'scylla_open_connection_failed': r'could not connect to the ScyllaDB execution keyspace',
     'scylla_certificate_failed': r'certificate signed by unknown authority|certificate is valid for|certificate verify failed',

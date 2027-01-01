@@ -1,0 +1,26 @@
+{
+  "source_commit": "7025b42f595d1f5b7665001ad49c13deca32c6be",
+  "source_tree": "075fd0b3736883c00dfb9c17d08ab000eebe4718",
+  "workflow_run": 53078363831,
+  "job": 164361958829,
+  "artifact": 18377442165,
+  "artifact_digest": "sha256:a63812b134af150a0501ad28429d7cca05151589384938a3c4a69db36862d4a9",
+  "passed": 2,
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "heartbeat_abort_recovery_verified": true,
+  "passed_packed_subtests": [
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/worker-and-session-checks-share-only-a-fresh-runner-fence",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences/overlapped-absence-cannot-overwrite-a-concurrent-dispatch",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences/bounded-worker-uses-the-attached-ticket-and-keeps-fifo",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences/reads-workflow-during-index-staging-and-rechecks-frozen-shard",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences/requires-both-indexes-before-the-command-is-visible",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3/packed-transition-retains-the-head-fence-across-pages",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3/held-pages-batch-current-lookups-and-skip-settled-hints",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3/packed-fifo-head-reuse-requires-the-current-serial-version",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3/packed-transition-reads-replay-head-and-ticket-together",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3/eight-tickets-and-fixed-lifecycle-use-the-migrated-catalog",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3/legacy-and-packed-auto-share-the-catalog-without-sharing-ticket-keys"
+  ]
+}

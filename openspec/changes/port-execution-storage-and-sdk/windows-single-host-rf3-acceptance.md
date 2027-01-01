@@ -585,6 +585,10 @@ Windows 四轮均完成 100 次正式派发测量。末轮对照服务端 p95 �
 
 修复候选 `7025b42f` 在普通 API 心跳收到该未执行的中止后关闭就绪状态并重试。后续多数派心跳和运行授权都成功时才恢复接收请求。已排队等待专项回归和制品核验，之后以该候选开启新的 Windows 四轮与故障恢复验收。 [修复提交](https://github.com/bingocatlion/agent-task/commit/7025b42f595d1f5b7665001ad49c13deca32c6be) [专项与真实 RF3 作业](https://github.com/bingocatlion/agent-task/actions/runs/53078363831)
 
+候选 `7025b42f` 的心跳中止回归通过，确认未执行的中止不会提前恢复就绪状态，新的多数派心跳还需通过运行授权检查。真实 ScyllaDB RF3 继续通过 2 项顶层用例与 12 个指定子场景。候选和 `606880ac` 的 Linux amd64 原生制品均已核对源码树、归档、未插桩构建信息及 Execution、Runner 摘要。 [心跳回归回执](mantis-7025b42f-scylladb-heartbeat-abort-recovery-rf3-regression.json) [对照制品回执](mantis-7025b42f-linux-amd64-comparison-build-receipt.json)
+
+同一提交已进入整仓 Platform 作业，继续按 105 项和 Go 84.8% 核验。Windows 先执行 ScyllaDB 四轮容量与故障恢复，门槛和清理凭证通过后，在同一台机器依次执行 MongoDB，避免两套容量测试争用资源。 [整仓 Platform](https://github.com/bingocatlion/agent-task/actions/runs/53079644959)
+
 单次读取候选 `05395754` 已通过 2 项顶层真实 ScyllaDB RF3 用例和 12 个指定子场景。查询观察器确认正常固定票据变更使用一次状态读取，原 FIFO 页读取按需执行，旧操作重放和跨任务冲突均通过。候选及 `7cc22d02` 的未插桩 Linux amd64 原生制品均已按摘要和构建信息核对。若前一候选在 Windows 四轮里未过门槛，待故障恢复、原 Runner 撤权及资源清理凭证齐备后进入同环境对照。 [回归回执](mantis-05395754-scylladb-fixed-transition-snapshot-rf3-regression.json) [成对制品回执](mantis-05395754-linux-amd64-comparison-build-receipt.json)
 
 后续候选 `606880ac` 在等待报表和运行索引时预读冷工作流分片头，再按原开放代次执行条件写。真实 RF3 回归将核对索引阻塞期间完成只读探测，以及另一会话从空分片创建并冻结后原派发仍被拒绝。 [源码提交](https://github.com/bingocatlion/agent-task/commit/606880acbcbf4bdee3fc3a04184ef1ad3c40f753) [真实 RF3 与成对制品作业](https://github.com/bingocatlion/agent-task/actions/runs/53075726013)

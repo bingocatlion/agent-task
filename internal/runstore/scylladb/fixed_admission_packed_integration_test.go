@@ -4,13 +4,34 @@ package scylladb
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
+
+	"github.com/gocql/gocql"
 )
+
+type heldTicketPageObserver struct {
+	table   string
+	batched atomic.Int32
+	single  atomic.Int32
+}
+
+func (o *heldTicketPageObserver) ObserveQuery(_ context.Context, query gocql.ObservedQuery) {
+	switch {
+	case strings.HasPrefix(query.Statement, "SELECT kind,run_id,version,receipt,ticket_version,current_ticket,page_first_seq FROM "+o.table):
+		o.batched.Add(1)
+	case strings.HasPrefix(query.Statement, "SELECT kind,version,receipt,ticket_version,current_ticket,page_first_seq FROM "+o.table):
+		o.single.Add(1)
+	}
+}
 
 func TestScyllaExecutionPackedFixedAdmissionRuntimeRF3(t *testing.T) {
 	_, session, keyspace := testScyllaCatalogWithReplication(t, 3)
@@ -100,6 +121,86 @@ func TestScyllaExecutionPackedFixedAdmissionRuntimeRF3(t *testing.T) {
 		}
 		if hold, err := peer.Load(ctx, runner); err != nil || hold.OccupiedRuns != 0 || hold.QueuedRuns != 7 {
 			t.Fatalf("packed transition changed unrelated Runner counters: %+v, err=%v", hold, err)
+		}
+	})
+
+	t.Run("held-pages-batch-current-lookups-and-skip-settled-hints", func(t *testing.T) {
+		const runner = "packed-runtime-held-pages"
+		legacyID := fixedAdmissionTestRun(t, runner+"-legacy")
+		oldQueued, err := legacy.Enqueue(ctx, runner, legacyID, packedAdmissionInitialOperation(legacyID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldHeld, err := legacy.Reserve(ctx, oldQueued, 0, fixedAdmissionTestOperation(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldReleased, err := legacy.Release(ctx, oldHeld, fixedAdmissionTestOperation(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := legacy.AckPending(ctx, oldReleased); err != nil {
+			t.Fatal(err)
+		}
+		if err := ActivatePackedFixedAdmissionRunner(ctx, session, keyspace, runner); err != nil {
+			t.Fatal(err)
+		}
+		first := entries(t, runner+"-first")
+		second := entries(t, runner+"-second")[:4]
+		queued := append(queue.enqueueBatch(ctx, runner, first), queue.enqueueBatch(ctx, runner, second)...)
+		held := make([]FixedAdmissionTicket, 0, len(queued))
+		for _, result := range queued {
+			if result.err != nil {
+				t.Fatal(result.err)
+			}
+			ticket, err := queue.Reserve(ctx, result.ticket, 0, fixedAdmissionTestOperation(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			held = append(held, ticket)
+		}
+		last := held[len(held)-1]
+		if _, err := peer.Release(ctx, last, fixedAdmissionTestOperation(t)); err != nil {
+			t.Fatal(err)
+		}
+		// A stale migration-style index hint can survive independently of the
+		// authoritative ticket. Restore two such hints to exercise both layouts.
+		for _, stale := range []FixedAdmissionTicket{oldHeld, last} {
+			body, err := json.Marshal(stale)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stmt := "INSERT INTO " + queue.table + " (runner_id,kind,sequence,run_id,version,receipt) VALUES (?,?,?,?,?,?) IF NOT EXISTS"
+			applied, err := queue.query(ctx, stmt, runner, fixedAdmissionHeldKind, stale.Sequence, stale.RunID, stale.Version, body).
+				Consistency(gocql.LocalQuorum).SerialConsistency(gocql.LocalSerial).DefaultTimestamp(false).MapScanCAS(make(map[string]any))
+			if err != nil || !applied {
+				t.Fatalf("could not insert a stale held hint: applied=%t err=%v", applied, err)
+			}
+		}
+		cluster, err := testScyllaConnection(t, keyspace).cluster()
+		if err != nil {
+			t.Fatal(err)
+		}
+		observer := &heldTicketPageObserver{table: queue.table}
+		cluster.QueryObserver = observer
+		readerSession, err := cluster.CreateSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(readerSession.Close)
+		reader, err := OpenFixedAdmissionQueue(ctx, readerSession, keyspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		live, next, err := reader.ListHeld(ctx, runner, 0, 32)
+		if err != nil || !slices.Equal(live, held[:len(held)-1]) || next != last.Sequence {
+			t.Fatalf("held page lost live FIFO order or skipped its stale cursor: live=%d next=%d err=%v", len(live), next, err)
+		}
+		if observer.batched.Load() != 2 || observer.single.Load() != 0 {
+			t.Fatalf("thirteen hints must use two bounded Runner-partition reads: batched=%d single=%d", observer.batched.Load(), observer.single.Load())
+		}
+		if tail, cursor, err := reader.ListHeld(ctx, runner, held[len(held)-2].Sequence, 1); err != nil || len(tail) != 0 || cursor != last.Sequence {
+			t.Fatalf("single stale hint became a candidate or stalled the cursor: cursor=%d err=%v", cursor, err)
 		}
 	})
 

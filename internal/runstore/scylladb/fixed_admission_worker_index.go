@@ -5,6 +5,9 @@ package scylladb
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
 
 	"github.com/gocql/gocql"
 	"golang.org/x/sync/errgroup"
@@ -14,19 +17,13 @@ import (
 // cursor advances across stale candidates too. A Worker must claim through the
 // run coordinator, since an index row alone is never an execution grant.
 func (q *FixedAdmissionQueue) ListHeld(ctx context.Context, runnerID string, after int64, limit int) ([]FixedAdmissionTicket, int64, error) {
-	return q.listHeld(ctx, runnerID, after, limit, q.ReadTicket)
-}
-
-func (q *FixedAdmissionQueue) listHeld(ctx context.Context, runnerID string, after int64, limit int,
-	readTicket func(context.Context, string, string) (FixedAdmissionTicket, bool, error),
-) ([]FixedAdmissionTicket, int64, error) {
 	if !q.heldIndex || !validRunnerID(runnerID) || after < 0 || limit <= 0 || limit > fixedAdmissionPendingLimit {
 		return nil, after, errFixedAdmissionInvalid
 	}
 	stmt := "SELECT sequence,run_id,version,receipt FROM " + q.table +
 		" WHERE runner_id=? AND kind=? AND sequence>? LIMIT ?"
 	rows := q.query(ctx, stmt, runnerID, fixedAdmissionHeldKind, after, limit).Consistency(gocql.LocalSerial).Iter()
-	out := make([]FixedAdmissionTicket, 0, limit)
+	candidates := make([]FixedAdmissionTicket, 0, limit)
 	next := after
 	for {
 		var seq, version int64
@@ -37,23 +34,99 @@ func (q *FixedAdmissionQueue) listHeld(ctx context.Context, runnerID string, aft
 		}
 		ticket, err := decodeFixedAdmissionTicket(raw, runnerID, runID, version)
 		if err != nil || seq <= next || ticket.Sequence != seq || ticket.State != FixedAdmissionHeld {
-			rows.Close()
+			_ = rows.Close()
 			return nil, after, errFixedAdmissionCorrupt
 		}
 		next = seq
-		live, found, err := readTicket(ctx, runnerID, runID)
-		if err != nil {
-			rows.Close()
-			return nil, after, err
-		}
-		if found && live == ticket {
-			out = append(out, ticket)
-		}
+		candidates = append(candidates, ticket)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, after, catalogFailure(ctx, "could not read ScyllaDB fixed Worker candidates")
 	}
+	out := make([]FixedAdmissionTicket, 0, len(candidates))
+	for page := range slices.Chunk(candidates, packedAdmissionWidth) {
+		if !q.packedLayout || len(page) == 1 {
+			for _, ticket := range page {
+				live, found, err := q.ReadTicket(ctx, runnerID, ticket.RunID)
+				if err != nil {
+					return nil, after, err
+				}
+				if found && live == ticket {
+					out = append(out, ticket)
+				}
+			}
+			continue
+		}
+		variants, err := q.readHeldTicketVariants(ctx, runnerID, page)
+		if err != nil {
+			return nil, after, err
+		}
+		for _, ticket := range page {
+			live, found, err := q.resolveAdmissionTicketVariants(ctx, ticket.RunID, variants[ticket.RunID])
+			if err != nil {
+				return nil, after, err
+			}
+			if found && live.ticket == ticket {
+				out = append(out, ticket)
+			}
+		}
+	}
 	return out, next, nil
+}
+
+// Validate a page of held hints together, at LOCAL_SERIAL in one Runner
+// partition. Each hint must still match the exact current ticket and epoch.
+func (q *FixedAdmissionQueue) readHeldTicketVariants(ctx context.Context, runner string,
+	candidates []FixedAdmissionTicket,
+) (map[string]admissionTicketVariants, error) {
+	variants := make(map[string]admissionTicketVariants, len(candidates))
+	ids := make(map[fixedEnqueueRowKey]string, 3*len(candidates))
+	args := make([]any, 1, 1+6*len(candidates))
+	args[0] = runner
+	for _, candidate := range candidates {
+		id := candidate.RunID
+		if _, duplicate := variants[id]; duplicate {
+			continue
+		}
+		variants[id] = admissionTicketVariants{}
+		keys := [3]fixedEnqueueRowKey{
+			{kind: fixedAdmissionTicketKind, id: id},
+			{kind: packedAdmissionAutoTicketKind, id: id},
+			{kind: fixedAdmissionOperationKind, id: packedAdmissionInitialOperation(id).String()},
+		}
+		for _, key := range keys {
+			if _, duplicate := ids[key]; duplicate {
+				return nil, errFixedAdmissionCorrupt
+			}
+			ids[key] = id
+			args = append(args, key.kind, key.id)
+		}
+	}
+	stmt := "SELECT kind,run_id,version,receipt,ticket_version,current_ticket,page_first_seq FROM " + q.table +
+		" WHERE runner_id=? AND (kind,sequence,run_id) IN (" + strings.Repeat("(?,0,?),", len(ids)-1) + "(?,0,?))"
+	rows := q.query(ctx, stmt, args...).Consistency(gocql.LocalSerial).Iter()
+	for {
+		var key fixedEnqueueRowKey
+		var version, currentVersion, first int64
+		var receipt, current []byte
+		if !rows.Scan(&key.kind, &key.id, &version, &receipt, &currentVersion, &current, &first) {
+			break
+		}
+		id, expected := ids[key]
+		if !expected {
+			return nil, errors.Join(errFixedAdmissionCorrupt, rows.Close())
+		}
+		delete(ids, key)
+		entry := variants[id]
+		if err := entry.decode(runner, id, key.kind, version, currentVersion, first, receipt, current); err != nil {
+			return nil, errors.Join(err, rows.Close())
+		}
+		variants[id] = entry
+	}
+	if err := rows.Close(); err != nil {
+		return nil, catalogFailure(ctx, "could not read ScyllaDB held ticket variants")
+	}
+	return variants, nil
 }
 
 // Only the explicit migration traverses historical ticket rows. Existing

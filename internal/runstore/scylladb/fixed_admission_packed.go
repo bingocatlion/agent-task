@@ -388,8 +388,7 @@ func (q *FixedAdmissionQueue) readCurrentAdmissionTicket(ctx context.Context, ru
 		" WHERE runner_id=? AND (kind,sequence,run_id) IN ((?,0,?),(?,0,?),(?,0,?))"
 	rows := q.query(ctx, statement, runner, fixedAdmissionTicketKind, runID, packedAdmissionAutoTicketKind, runID,
 		fixedAdmissionOperationKind, packedAdmissionInitialOperation(runID).String()).Consistency(gocql.LocalSerial).Iter()
-	var legacy, auto, fixed FixedAdmissionTicket
-	var fixedPage int64
+	var variants admissionTicketVariants
 	for {
 		var kind int
 		var version, currentVersion, page int64
@@ -397,32 +396,50 @@ func (q *FixedAdmissionQueue) readCurrentAdmissionTicket(ctx context.Context, ru
 		if !rows.Scan(&kind, &version, &receipt, &currentVersion, &current, &page) {
 			break
 		}
-		var err error
-		switch kind {
-		case fixedAdmissionTicketKind:
-			legacy, err = decodeFixedAdmissionTicket(receipt, runner, runID, version)
-		case packedAdmissionAutoTicketKind:
-			auto, err = decodeFixedAdmissionTicket(receipt, runner, runID, version)
-		case fixedAdmissionOperationKind:
-			fixed, fixedPage, err = decodePackedFixedTicket(runner, runID, version, currentVersion, page, receipt, current)
-			if errors.Is(err, gocql.ErrNotFound) {
-				err = nil
-			}
-		default:
-			err = errFixedAdmissionCorrupt
-		}
-		if err != nil {
+		if err := variants.decode(runner, runID, kind, version, currentVersion, page, receipt, current); err != nil {
 			return currentAdmissionTicket{}, false, errors.Join(err, rows.Close())
 		}
 	}
 	if err := rows.Close(); err != nil {
 		return currentAdmissionTicket{}, false, catalogFailure(ctx, "could not read ScyllaDB fixed admission ticket variants")
 	}
+	return q.resolveAdmissionTicketVariants(ctx, runID, variants)
+}
+
+type admissionTicketVariants struct {
+	legacy, auto, fixed FixedAdmissionTicket
+	fixedPage           int64
+}
+
+func (v *admissionTicketVariants) decode(runner, runID string, kind int, version, currentVersion, page int64,
+	receipt, current []byte,
+) error {
+	var err error
+	switch kind {
+	case fixedAdmissionTicketKind:
+		v.legacy, err = decodeFixedAdmissionTicket(receipt, runner, runID, version)
+	case packedAdmissionAutoTicketKind:
+		v.auto, err = decodeFixedAdmissionTicket(receipt, runner, runID, version)
+	case fixedAdmissionOperationKind:
+		v.fixed, v.fixedPage, err = decodePackedFixedTicket(runner, runID, version, currentVersion, page, receipt, current)
+		if errors.Is(err, gocql.ErrNotFound) {
+			return nil
+		}
+	default:
+		return errFixedAdmissionCorrupt
+	}
+	return err
+}
+
+func (q *FixedAdmissionQueue) resolveAdmissionTicketVariants(ctx context.Context, runID string,
+	variants admissionTicketVariants,
+) (currentAdmissionTicket, bool, error) {
+	legacy, auto, fixed := variants.legacy, variants.auto, variants.fixed
 	if fixed.Version != 0 {
 		if legacy.Version != 0 || auto.Version != 0 {
 			return currentAdmissionTicket{}, false, errFixedAdmissionCorrupt
 		}
-		return currentAdmissionTicket{ticket: fixed, kind: fixedAdmissionOperationKind, pageFirst: fixedPage}, true, nil
+		return currentAdmissionTicket{ticket: fixed, kind: fixedAdmissionOperationKind, pageFirst: variants.fixedPage}, true, nil
 	}
 	if auto.Version != 0 {
 		if legacy.Version != 0 && (legacy.State != FixedAdmissionReleased || legacy.Epoch >= auto.Epoch ||

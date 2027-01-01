@@ -1,0 +1,39 @@
+{
+  "scope": "windows_mongodb_profiler_filter_preflight_and_unprofiled_rounds",
+  "formal_release_evidence": false,
+  "fixture_owner": "rf3-95e5272b-1798835629131225000",
+  "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "first_observed_utc": "2027-01-01T20:42:00.7471965+00:00",
+  "latest_observed_utc": "2027-01-01T20:46:21.2392639+00:00",
+  "bootstrap": {
+    "authenticated_tls": "requireTLS",
+    "healthy_data_members": 3,
+    "majority_votes": 2,
+    "majority_journal": true
+  },
+  "profiler_filter_roundtrip_with_profiling_disabled": true,
+  "profiler_armed_observed": false,
+  "observations_sha256": [
+    "df999673f077c332b2169bbcbb571488e98e237c08116478acacf28322ad7f0e",
+    "653565e893587ea16926b3f7c857eb704e8dd7f4ec8de7fe217ebae9077470dd"
+  ],
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "samples": 100,
+      "create_service_p95_ms": 124.542,
+      "replay_service_p95_ms": 27.783,
+      "settled_observed": 100
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "samples": 100,
+      "create_service_p95_ms": 110.512,
+      "replay_service_p95_ms": 29.747,
+      "settled_observed": null
+    }
+  ],
+  "scheduled_profiled_round": 3
+}

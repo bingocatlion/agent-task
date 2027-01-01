@@ -130,16 +130,19 @@ func (r *RunsRepo) lockRunLease(ctx context.Context, runID string) (runLeaseStat
 }
 
 func (r *RunsRepo) lockRun(ctx context.Context, runID string, projection bson.D, dest any) error {
-	fields := bson.D{
-		{Key: "lease_read_at", Value: "$$NOW"},
-		{Key: "lease_command", Value: bson.NewObjectID()},
-	}
 	opts := options.FindOneAndUpdate().SetReturnDocument(options.After)
 	if projection != nil {
 		opts.SetProjection(projection)
 	}
 	return r.db.Collection(runSnapshots).FindOneAndUpdate(ctx, idFilter(runID),
-		mongo.Pipeline{setFields(fields)}, opts).Decode(dest)
+		mongo.Pipeline{setFields(runLeaseCommandFields())}, opts).Decode(dest)
+}
+
+func runLeaseCommandFields() bson.D {
+	return bson.D{
+		{Key: "lease_read_at", Value: "$$NOW"},
+		{Key: "lease_command", Value: bson.NewObjectID()},
+	}
 }
 
 func (r *RunsRepo) updateRunLease(ctx context.Context, filter bson.D, update any) error {

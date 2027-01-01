@@ -60,6 +60,16 @@ func (r *FixedTargetLifecycle) TryAcquireRunLease(id, instanceID string, generat
 				!errors.Is(decisionErr, runstore.ErrRunTargetDenied) && !errors.Is(decisionErr, runstore.ErrRunTargetUnavailable) {
 				return fixedLeaseResult{}, decisionErr
 			}
+			if decisionErr == nil && !lockBucket && observed.FixedFirstClaim &&
+				observed.LeaseState.Lease.Generation == 0 && (generation == 0 || generation == 1) &&
+				observed.ParentRunID == "" && run.ExecutionContext.ParentRunID == "" && !isNestedRunID(id) {
+				claimed, err := r.tryFixedFirstClaim(ctx, observed, instanceID, ttl, policy.RunnerSessionExpiresAt)
+				if err != nil || claimed {
+					return fixedLeaseResult{}, err
+				}
+				// A nonmatch can be an expired session or a legacy BSON
+				// projection. Reuse the locked path to decide how to proceed.
+			}
 		}
 
 		var childAttachment error
@@ -136,6 +146,47 @@ func (r *FixedTargetLifecycle) TryAcquireRunLease(id, instanceID string, generat
 		return err
 	}
 	return result.rejected
+}
+
+func (r *FixedTargetLifecycle) tryFixedFirstClaim(ctx context.Context, observed runSnapshot, instanceID string,
+	ttl time.Duration, sessionExpiresAt *time.Time,
+) (bool, error) {
+	filter := append(idFilter(observed.ID), admissionFilter(observed.AdmissionBucket, "held")...)
+	filter = append(filter,
+		bson.E{Key: "status", Value: "running"},
+		bson.E{Key: "fixed_first_claim", Value: true},
+		bson.E{Key: "lease.generation", Value: 0},
+		bson.E{Key: "lease.owner", Value: ""},
+		bson.E{Key: "parent_run_id", Value: ""},
+		bson.E{Key: "control.cancel", Value: false},
+		bson.E{Key: "control.pause", Value: false},
+	)
+	if sessionExpiresAt != nil {
+		// The Runner registry stores nanoseconds and MongoDB samples the
+		// clock in milliseconds. Round the cutoff up to preserve a strict
+		// comparison even when expiry falls between BSON timestamps.
+		cutoff := sessionExpiresAt.Truncate(time.Millisecond)
+		if cutoff.Before(*sessionExpiresAt) {
+			cutoff = cutoff.Add(time.Millisecond)
+		}
+		filter = append(filter, bson.E{Key: "$expr", Value: bson.D{{Key: "$lt", Value: bson.A{"$$NOW", cutoff}}}})
+	}
+	// Lease.Acquire advances an unowned generation-0 run to generation 1.
+	// Truncate TTL to BSON precision, as when encoding its computed expiry.
+	lease := bson.D{
+		{Key: "owner", Value: bson.D{{Key: "$literal", Value: instanceID}}},
+		{Key: "generation", Value: 1},
+		{Key: "until", Value: bson.D{{Key: "$add", Value: bson.A{"$$NOW", ttl.Milliseconds()}}}},
+	}
+	fields := append(runLeaseCommandFields(),
+		bson.E{Key: "lease", Value: lease},
+		bson.E{Key: "fixed_first_claim", Value: false},
+	)
+	result, err := r.db.Collection(runSnapshots).UpdateOne(ctx, filter, mongo.Pipeline{setFields(fields)})
+	if err != nil {
+		return false, err
+	}
+	return result.MatchedCount == 1, nil
 }
 
 func needsChildClaimAuthorization(snapshot runSnapshot) bool {

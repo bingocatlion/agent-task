@@ -1,0 +1,43 @@
+{
+  "verification_scope": "historical_builds_verified_for_windows_diagnostic",
+  "build_run": "https://github.com/bingocatlion/agent-task/actions/runs/51805191613",
+  "builds": {
+    "control": {
+      "source_commit": "ebb12775d1065e7ba0670abf8332645cae029514",
+      "source_tree": "1e05f7cb6fc39fcd0d39eaa730c2cd393b4999ab",
+      "artifact_id": 17856585458,
+      "github_artifact_digest": "sha256:2371ca7fd5f01e62ecbfc2acaaf9e51da5fbfa0ef601cd14fea11a33927b06ff",
+      "inner_archive_sha256": "a6a9bdc56c6128d8fe4344e887f123d19dce2705986771e5caa359686d673113",
+      "execution_sha256": "59e64ceb0081433cd56acec8b8f17113c422e8e0ef4e58311d3044caf63ae522",
+      "runner_sha256": "21f5ee914e67ce358fb204296808e9b6816e6192c7a48406683896d4edb3fded"
+    },
+    "candidate": {
+      "source_commit": "e47cf0b485cc40f9c3faf720dc48b19d1b3c1968",
+      "source_tree": "45ae9f3af41e190c4435372f8a91248d6df898d7",
+      "artifact_id": 17855964888,
+      "github_artifact_digest": "sha256:777f646ced194d24add2c5445a9e25efce6304290c1d84f29a106686cd20bc7b",
+      "inner_archive_sha256": "d87e5d5eb0c253338e440fc13a2ea97052e9af1c211d14d97b8ba08320d56b15",
+      "execution_sha256": "324f6a11eb9d569a9fdc74e7947a5843c35d252f15c80a24350ce0d24281e5dc",
+      "runner_sha256": "885705c3b761e20cc9ab2aad20acd9604225d380d29c087c548cefbe3b351db6"
+    }
+  },
+  "physical_topology": {
+    "physical_hosts": [
+      "Server2",
+      "Server3",
+      "Server4"
+    ],
+    "fixture": "ScyllaDB 2025.1.17 RF3 in three racks, authenticated CQL TLS and quorum, four shards and 6 GiB per node",
+    "writer_and_runner": "Server3",
+    "wireguard_jump": "Server1"
+  },
+  "workload": {
+    "runs_per_round": 100,
+    "concurrency": 20,
+    "rounds": "A/B/B/A",
+    "timing": "Execution server processing, with client round-trip recorded separately"
+  },
+  "physical_candidate_passed": true,
+  "windows_diagnostic_completed": false,
+  "counts_toward_current_release": false
+}

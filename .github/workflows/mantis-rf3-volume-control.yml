@@ -1,0 +1,71 @@
+name: Mantis RF3 volume latency control
+
+on:
+  push:
+    branches: [codex/mantis-rf3-volume-control]
+    paths:
+      - .github/workflows/mantis-rf3-volume-control.yml
+      - scripts/measure-mantis-rf3-volume.mjs
+
+permissions:
+  contents: read
+
+jobs:
+  linux-volume-control:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Measure three isolated Docker volumes and tmpfs
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=node:22.17.0-bookworm
+          prefix="mantis-volume-control-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mounts=()
+          created=()
+          mkdir evidence
+          cleanup() {
+            local failed=0
+            local container_owner
+            if container_owner=$(docker container inspect --format '{{index .Config.Labels "mantis.acceptance.owner"}}' "$prefix" 2>/dev/null); then
+              [[ "$container_owner" == "$prefix" ]] || return 1
+              docker container rm -f "$prefix" >/dev/null || return 1
+            fi
+            for volume in "${created[@]}"; do
+              local owner
+              if ! owner=$(docker volume inspect --format '{{index .Labels "mantis.acceptance.owner"}}' "$volume"); then
+                failed=1
+                continue
+              fi
+              [[ "$owner" == "$prefix" ]] || return 1
+              docker volume rm "$volume" >/dev/null || failed=1
+            done
+            (( failed == 0 ))
+          }
+          trap cleanup EXIT
+          docker pull --platform linux/amd64 "$image" >/dev/null
+          docker image inspect "$image" --format '{{json .RepoDigests}}' > evidence/image-repo-digests.json
+          docker image inspect "$image" --format '{{.Id}}' > evidence/image-id.txt
+          script=scripts/measure-mantis-rf3-volume.mjs
+          sha256sum "$script" | cut -d' ' -f1 > evidence/script-sha256.txt
+          for lane in 1 2 3; do
+            volume="$prefix-$lane"
+            if docker volume inspect "$volume" >/dev/null 2>&1; then exit 1; fi
+            docker volume create --label "mantis.acceptance.owner=$prefix" "$volume" >/dev/null
+            created+=("$volume")
+            mounts+=(--mount "type=volume,source=$volume,target=/probe/volume$lane,volume-nocopy")
+          done
+          timeout --kill-after=3s 90s docker run --rm -i --name "$prefix" --network none --read-only \
+            --label "mantis.acceptance.owner=$prefix" \
+            --tmpfs /probe/memory:rw,nosuid,nodev,noexec,size=16m "${mounts[@]}" \
+            "$image" node --input-type=module - < "$script" > evidence/raw.json
+          cleanup
+          trap - EXIT
+          jq -n --argjson count "${#created[@]}" '{removed_named_volumes:$count}' > evidence/cleanup.json
+      - name: Upload isolated volume diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: mantis-linux-volume-control
+          path: evidence
+          retention-days: 14

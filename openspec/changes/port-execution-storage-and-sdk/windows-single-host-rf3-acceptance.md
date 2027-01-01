@@ -673,6 +673,8 @@ Windows 单分片对照的两个候选轮各完成 100 项新建派发，并由�
 
 Windows 四分片轮询对照已验证三成员认证 TLS RF3 和实际容器参数。已完成首轮对照与首轮候选各 **100 项**测量，新建派发服务端 p95 为 **295.957、293.606 ms**，同键重放 p95 为 **73.085、77.399 ms**。原 Runner 已结算首轮对照全部任务。首轮候选超过 150 ms，余下轮次、恢复、凭证撤销和清理仍在执行。同一冻结提交的 MongoDB 复验将在这次 ScyllaDB 完成恢复和归属清理后使用独立夹具启动。 [前两轮观察回执](mantis-014a35ca-windows-four-shard-polling-first-two-rounds.json)
 
+第二个轮询候选轮也已完成 **100 项**测量，新建派发服务端 p95 为 **325.460 ms**，同键重放为 **65.116 ms**。原 Runner 已结算首个候选的 100 项。末轮与恢复仍在采集。MongoDB 后续窗口已准备相同冻结制品，等待当前夹具完成恢复及归属清理。之后的 ScyllaDB 对照使用此前 Linux 达标的数据库配置组合，每成员 1 个分片、1 GiB 和共享环境设置。同一 Windows 引擎仍使用独立卷、认证 TLS 和 RF3。已为后续测量准备分片调度时间采样，四轮负载和门槛继续适用。 [候选轮次回执](mantis-014a35ca-windows-four-shard-polling-candidate-rounds.json) [Linux 同制品四轮回执](mantis-014a35ca-linux-single-host-rf3-53116337869-diagnostic.json)
+
 历史达标依据包括 `e47cf0b4` 在三台独立 ECS 上的正式对照，两轮新建派发服务端 p95/p99 为 **112.523/119.138、129.459/131.856 ms**。更早的单物理主机三副本在 v16 目录、ARM64 数据节点和原生 Runner 上测得新建派发服务端 p95 **76.433、89.360 ms**。两项记录的制品和环境均与当前 Windows v43 不同。 [三机验收](mantis-integrated-scylladb-rf3-e47cf0b4-receipt.json) [早期单机复测](scylladb-execution-middle-authority-capacity-repeat-receipt.json)
 
 Windows 曾用同一 `27e82336` 制品及相同负载做 CPU 绑定对照，新建派发 p95 从 **369.187 ms** 降至 **299.787 ms**，因此资源分配能解释部分差距。`7025b42f` 首个候选轮普通写入 p95 在 **6.144–7.168 ms**，仍观察到 Runner 校验、命令和入队阶段 p95 分别为 **70.386、83.925 和 43.662 ms**。4 秒尖峰轮同时出现三个节点写入长尾和服务端多个阶段耗时增长。新候选将记录 Linux CPU、I/O 和内存压力，以及 ScyllaDB commitlog 和 reactor stall 计数，以区分常态服务端耗时与间歇性尖峰。 [独占核对照](mantis-27e82336-windows-scylladb-exclusive-core-screen.json) [本轮逐阶段摘要](mantis-7025b42f-windows-scylladb-v43-result-summary.json)

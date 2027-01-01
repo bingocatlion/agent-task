@@ -1,0 +1,33 @@
+{
+  "scope": "windows_scylla_polling_four_shard_candidate_rounds",
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "measured_first_two_rounds_sha256": "46084187aaa6eac0b475d843f431983435eb92b804763862c13532153e04df97",
+  "completed_rounds_observed": 3,
+  "candidate_rounds": [
+    {
+      "round": 2,
+      "arm": "candidate",
+      "samples": 100,
+      "create_service_p95_ms": 293.606,
+      "replay_service_p95_ms": 77.399,
+      "capacity": "failed"
+    },
+    {
+      "round": 3,
+      "arm": "candidate",
+      "samples": 100,
+      "create_service_p95_ms": 325.46,
+      "replay_service_p95_ms": 65.116,
+      "capacity": "failed"
+    }
+  ],
+  "settlement_verified_at_observation": {
+    "round-1": 100,
+    "round-2": 100
+  },
+  "capacity_passed": false,
+  "observer_snapshots_sha256": {
+    "observe-8.log": "a95019b82afde94af4f94f7055850067ba02c4b3bf3816da6aab6915223ce40a",
+    "observe-10.log": "83d6f72cf5617d49f64a7a27c5f4bd52d51838e049c27d5fd901137cb897e67c"
+  }
+}

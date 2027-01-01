@@ -1,0 +1,32 @@
+{
+  "scope": "same_binary_mongodb_cpu_isolation_first_candidate_observation",
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "startup_sha256": "c29c3367debbfcbec405aaeec76babd89155f8cd147cfb8f0fbd4d10001bf6ed",
+  "observer_sha256": {
+    "windows-observe-3.log": "a0441e3812542d0c58470bec11e80cb59d18af8cd17f0f42d266b75d361da2ce",
+    "windows-observe-4.log": "c69976723a8a771250a2c047ccc6a91d6d342e69089a91181d654b549690286c"
+  },
+  "capacity_gate_ms_strictly_below": 100,
+  "first_candidate_passed": false,
+  "complete": false,
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "settled": 100,
+      "samples": 100,
+      "create_p95_ms": 91.422,
+      "replay_p95_ms": 30.98,
+      "capacity": "passed"
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "settled": 100,
+      "samples": 100,
+      "create_p95_ms": 146.92,
+      "replay_p95_ms": 38.691,
+      "capacity": "failed"
+    }
+  ]
+}

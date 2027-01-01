@@ -705,6 +705,8 @@ Windows ScyllaDB 共享配置已完成 **3→2→1→3** 恢复，失去多数�
 
 ScyllaDB 夹具撤权与清理验证后，Windows MongoDB CPU 隔离夹具已启动。读回三个成员的 CPU 集合 **4–11、12–19、20–27**，执行服务为 **28–51**。三个数据成员健康，强制 TLS，两票多数派日志确认，未认证读返回拒绝。四轮新派发与同键重放、故障恢复和原 Runner 结算继续采证。 [MongoDB 启动回执](mantis-014a35ca-windows-mongodb-cpu-isolated-startup.json)
 
+Windows MongoDB CPU 隔离的前两轮各测量并结算 **100 项**。对照新派发与重放 p95 为 **91.422、30.980 ms**，首个候选为 **146.920、38.691 ms**。首个候选的新派发未达到严格低于 100 ms 的门槛。其余轮次、恢复和按归属清理继续采集。 [首个候选观察回执](mantis-014a35ca-windows-mongodb-cpu-isolated-first-candidate.json)
+
 历史达标依据包括 `e47cf0b4` 在三台独立 ECS 上的正式对照，两轮新建派发服务端 p95/p99 为 **112.523/119.138、129.459/131.856 ms**。更早的单物理主机三副本在 v16 目录、ARM64 数据节点和原生 Runner 上测得新建派发服务端 p95 **76.433、89.360 ms**。两项记录的制品和环境均与当前 Windows v43 不同。 [三机验收](mantis-integrated-scylladb-rf3-e47cf0b4-receipt.json) [早期单机复测](scylladb-execution-middle-authority-capacity-repeat-receipt.json)
 
 Windows 曾用同一 `27e82336` 制品及相同负载做 CPU 绑定对照，新建派发 p95 从 **369.187 ms** 降至 **299.787 ms**，因此资源分配能解释部分差距。`7025b42f` 首个候选轮普通写入 p95 在 **6.144–7.168 ms**，仍观察到 Runner 校验、命令和入队阶段 p95 分别为 **70.386、83.925 和 43.662 ms**。4 秒尖峰轮同时出现三个节点写入长尾和服务端多个阶段耗时增长。新候选将记录 Linux CPU、I/O 和内存压力，以及 ScyllaDB commitlog 和 reactor stall 计数，以区分常态服务端耗时与间歇性尖峰。 [独占核对照](mantis-27e82336-windows-scylladb-exclusive-core-screen.json) [本轮逐阶段摘要](mantis-7025b42f-windows-scylladb-v43-result-summary.json)

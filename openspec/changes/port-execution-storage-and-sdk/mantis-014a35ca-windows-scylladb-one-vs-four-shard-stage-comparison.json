@@ -1,0 +1,200 @@
+{
+  "scope": "windows_same_binaries_scylla_shard_count_contrast",
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "samples_per_round": 100,
+  "concurrency": 20,
+  "phase_p95_are_not_additive": true,
+  "wait_subtraction_is_counterfactual": true,
+  "source_sha256": {
+    "mantis-014a35ca-windows-scylladb-v43-server-attribution.json": "aa034b49a40084062795e9282f5ea3a80289033b80b3f460bfed140290139b62",
+    "mantis-014a35ca-windows-scylladb-one-shard-v43-server-attribution.json": "53ed02199032e863476b5a428dcf9b9ddf7f8e264aa5d92447ad03050681b4a4",
+    "mantis-014a35ca-windows-shard-fixture-config-comparison.json": "358e0c0fe4244729b1cf6ec19cff665abf0c8c9f6575417ffc89177a1f861a18"
+  },
+  "fixture_comparison_source": "mantis-014a35ca-windows-shard-fixture-config-comparison.json",
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "A",
+      "four_shards": {
+        "service": {
+          "p50_ms": 249.134,
+          "p95_ms": 301.221,
+          "p99_ms": 336.201
+        },
+        "client_minus_service_p95_ms": 51.524,
+        "phases_p95_ms": {
+          "prepare": 52.576,
+          "target": 54.377,
+          "command": 115.562,
+          "enqueue": 109.337,
+          "attach": 29.92
+        },
+        "details_p95_ms": {
+          "target_closing_cql": 40.592,
+          "enqueue_cas": 46.573,
+          "enqueue_wait": 65.366
+        },
+        "service_without_recorded_waits_p95_ms": 255.232
+      },
+      "one_shard": {
+        "service": {
+          "p50_ms": 251.653,
+          "p95_ms": 316.572,
+          "p99_ms": 379.538
+        },
+        "client_minus_service_p95_ms": 27.264,
+        "phases_p95_ms": {
+          "prepare": 59.371,
+          "target": 81.441,
+          "command": 102.654,
+          "enqueue": 66.066,
+          "attach": 30.565
+        },
+        "details_p95_ms": {
+          "target_closing_cql": 40.136,
+          "enqueue_cas": 49.74,
+          "enqueue_wait": 38.278
+        },
+        "service_without_recorded_waits_p95_ms": 297.918
+      }
+    },
+    {
+      "round": 2,
+      "arm": "B",
+      "four_shards": {
+        "service": {
+          "p50_ms": 233.124,
+          "p95_ms": 272.603,
+          "p99_ms": 314.52
+        },
+        "client_minus_service_p95_ms": 56.574,
+        "phases_p95_ms": {
+          "prepare": 60.772,
+          "target": 49.538,
+          "command": 87.118,
+          "enqueue": 96.096,
+          "attach": 37.914
+        },
+        "details_p95_ms": {
+          "target_closing_cql": 32.295,
+          "enqueue_cas": 34.753,
+          "enqueue_wait": 75.597
+        },
+        "service_without_recorded_waits_p95_ms": 253.459
+      },
+      "one_shard": {
+        "service": {
+          "p50_ms": 406.105,
+          "p95_ms": 502.53,
+          "p99_ms": 528.194
+        },
+        "client_minus_service_p95_ms": 32.337,
+        "phases_p95_ms": {
+          "prepare": 72.24,
+          "target": 151.64,
+          "command": 153.522,
+          "enqueue": 177.782,
+          "attach": 42.171
+        },
+        "details_p95_ms": {
+          "target_closing_cql": 76.709,
+          "enqueue_cas": 106.063,
+          "enqueue_wait": 88.408
+        },
+        "service_without_recorded_waits_p95_ms": 435.258
+      }
+    },
+    {
+      "round": 3,
+      "arm": "B",
+      "four_shards": {
+        "service": {
+          "p50_ms": 216.513,
+          "p95_ms": 281.012,
+          "p99_ms": 299.193
+        },
+        "client_minus_service_p95_ms": 46.315,
+        "phases_p95_ms": {
+          "prepare": 53.727,
+          "target": 57.491,
+          "command": 91.454,
+          "enqueue": 80.933,
+          "attach": 29.407
+        },
+        "details_p95_ms": {
+          "target_closing_cql": 40.057,
+          "enqueue_cas": 41.142,
+          "enqueue_wait": 33.039
+        },
+        "service_without_recorded_waits_p95_ms": 247.156
+      },
+      "one_shard": {
+        "service": {
+          "p50_ms": 362.015,
+          "p95_ms": 451.729,
+          "p99_ms": 472.657
+        },
+        "client_minus_service_p95_ms": 33.551,
+        "phases_p95_ms": {
+          "prepare": 77.187,
+          "target": 143.269,
+          "command": 128.197,
+          "enqueue": 118.735,
+          "attach": 33.87
+        },
+        "details_p95_ms": {
+          "target_closing_cql": 59.916,
+          "enqueue_cas": 53.2,
+          "enqueue_wait": 71.618
+        },
+        "service_without_recorded_waits_p95_ms": 363.733
+      }
+    },
+    {
+      "round": 4,
+      "arm": "A",
+      "four_shards": {
+        "service": {
+          "p50_ms": 249.023,
+          "p95_ms": 352.331,
+          "p99_ms": 373.73
+        },
+        "client_minus_service_p95_ms": 38.055,
+        "phases_p95_ms": {
+          "prepare": 71.127,
+          "target": 125.038,
+          "command": 97.31,
+          "enqueue": 71.763,
+          "attach": 31.497
+        },
+        "details_p95_ms": {
+          "target_closing_cql": 56.425,
+          "enqueue_cas": 31.773,
+          "enqueue_wait": 39.142
+        },
+        "service_without_recorded_waits_p95_ms": 303.146
+      },
+      "one_shard": {
+        "service": {
+          "p50_ms": 278.012,
+          "p95_ms": 353.334,
+          "p99_ms": 355.3
+        },
+        "client_minus_service_p95_ms": 50.728,
+        "phases_p95_ms": {
+          "prepare": 44.932,
+          "target": 87.03,
+          "command": 108.659,
+          "enqueue": 82.59,
+          "attach": 63.974
+        },
+        "details_p95_ms": {
+          "target_closing_cql": 35.449,
+          "enqueue_cas": 34.088,
+          "enqueue_wait": 52.559
+        },
+        "service_without_recorded_waits_p95_ms": 306.088
+      }
+    }
+  ]
+}

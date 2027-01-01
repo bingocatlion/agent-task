@@ -1,0 +1,1164 @@
+{
+  "scope": "windows_scylladb_rf3_dispatch_server_attribution",
+  "terminal_sha256": "ca939628f81d5ca20ef29f54cc47655efa50fdf303b29778a786df9c4b31189c",
+  "samples_per_round": 100,
+  "concurrency": 20,
+  "phase_subtraction_is_measured_capacity": false,
+  "phase_overlap_is_measured_capacity": false,
+  "rounds": [
+    {
+      "round": 1,
+      "variant": "A",
+      "raw_capacity_sha256": "80c365b98f0104025d2382659b89c95d71836870ad0cb1197ef08af66abafb51",
+      "dispatch_create_server": {
+        "p50_ms": 251.653,
+        "p95_ms": 316.572,
+        "p99_ms": 379.538
+      },
+      "client_round_trip_minus_server": {
+        "p50_ms": 16.048,
+        "p95_ms": 27.264,
+        "p99_ms": 31.332
+      },
+      "top_level_server_phases": {
+        "execution_authentication": {
+          "p50_ms": 14.359,
+          "p95_ms": 58.779,
+          "p99_ms": 58.902
+        },
+        "execution_dispatch_prepare": {
+          "p50_ms": 44.465,
+          "p95_ms": 59.371,
+          "p99_ms": 68.747
+        },
+        "execution_dispatch_target": {
+          "p50_ms": 51.837,
+          "p95_ms": 81.441,
+          "p99_ms": 81.652
+        },
+        "execution_dispatch_command": {
+          "p50_ms": 70.869,
+          "p95_ms": 102.654,
+          "p99_ms": 178.148
+        },
+        "execution_dispatch_enqueue": {
+          "p50_ms": 44.304,
+          "p95_ms": 66.066,
+          "p99_ms": 72.533
+        },
+        "execution_dispatch_workflow_settle_join": {
+          "p50_ms": 0.001,
+          "p95_ms": 0.002,
+          "p99_ms": 10.667
+        },
+        "execution_dispatch_attach": {
+          "p50_ms": 23.469,
+          "p95_ms": 30.565,
+          "p99_ms": 33.126
+        }
+      },
+      "overlapping_detail": {
+        "target_opening": {
+          "observed_samples": 100,
+          "positive_duration_samples": 79,
+          "p50_ms": 0.001,
+          "p95_ms": 31.919,
+          "p99_ms": 32.104
+        },
+        "target_project_accounts": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 17.223,
+          "p95_ms": 63.934,
+          "p99_ms": 64.114
+        },
+        "target_closing": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 26.294,
+          "p95_ms": 42.33,
+          "p99_ms": 44.58
+        },
+        "target_closing_cql": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 24.149,
+          "p95_ms": 40.136,
+          "p99_ms": 40.136
+        },
+        "target_closing_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 1.355,
+          "p95_ms": 14.555,
+          "p99_ms": 14.709
+        },
+        "command_read": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 0.006,
+          "p95_ms": 0.011,
+          "p99_ms": 0.015
+        },
+        "command_report_index": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 28.204,
+          "p95_ms": 33.525,
+          "p99_ms": 35.471
+        },
+        "command_report_bucket_read": {
+          "observed_samples": 100,
+          "positive_duration_samples": 3,
+          "p50_ms": 0,
+          "p95_ms": 0,
+          "p99_ms": 12.042
+        },
+        "command_report_publish_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 2.259,
+          "p95_ms": 2.836,
+          "p99_ms": 3.219
+        },
+        "command_report_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 25.522,
+          "p95_ms": 30.701,
+          "p99_ms": 31.763
+        },
+        "command_workflow_target": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 22.892,
+          "p95_ms": 55.095,
+          "p99_ms": 56.877
+        },
+        "command_workflow_target_join": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 0.002,
+          "p95_ms": 26.926,
+          "p99_ms": 28.427
+        },
+        "command_workflow_guard": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 21.758,
+          "p95_ms": 44.892,
+          "p99_ms": 121.014
+        },
+        "command_insert_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 18.424,
+          "p95_ms": 25.391,
+          "p99_ms": 29.181
+        },
+        "enqueue_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 15.435,
+          "p95_ms": 38.278,
+          "p99_ms": 40.648
+        },
+        "enqueue_head": {
+          "observed_samples": 100,
+          "positive_duration_samples": 8,
+          "p50_ms": 0,
+          "p95_ms": 0.003,
+          "p99_ms": 18.569
+        },
+        "enqueue_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 18.735,
+          "p95_ms": 49.74,
+          "p99_ms": 49.74
+        }
+      },
+      "http_preparation": {
+        "complete_samples": 100,
+        "missing_samples": 0,
+        "invalid_samples": 0,
+        "measured_foreground_intervals": {
+          "writer": {
+            "p50_ms": 14.99,
+            "p95_ms": 21.058,
+            "p99_ms": 21.707
+          },
+          "replay_lookup": {
+            "p50_ms": 16.217,
+            "p95_ms": 20.524,
+            "p99_ms": 21.305
+          },
+          "project": {
+            "p50_ms": 0.026,
+            "p95_ms": 0.059,
+            "p99_ms": 0.069
+          },
+          "workflow": {
+            "p50_ms": 0.969,
+            "p95_ms": 15.104,
+            "p99_ms": 15.91
+          },
+          "sandbox": {
+            "p50_ms": 12.489,
+            "p95_ms": 22.41,
+            "p99_ms": 22.583
+          }
+        },
+        "other_preparation_time": {
+          "p50_ms": 0.056,
+          "p95_ms": 0.103,
+          "p99_ms": 0.414
+        }
+      },
+      "wait_attribution": {
+        "report_wait_observed_samples": 100,
+        "samples_with_all_three_waits": 100,
+        "samples_with_publisher_and_fifo_waits": 100,
+        "samples_with_invalid_parent_timing": 0,
+        "same_request_service_without_publisher_and_fifo_wait": {
+          "p50_ms": 235.734,
+          "p95_ms": 299.21,
+          "p99_ms": 375.702
+        },
+        "same_request_service_without_recorded_waits": {
+          "p50_ms": 233.667,
+          "p95_ms": 297.918,
+          "p99_ms": 374.326
+        }
+      },
+      "same_request_phase_subtraction": {
+        "target": {
+          "p50_ms": 207.471,
+          "p95_ms": 258.606,
+          "p99_ms": 308.07
+        },
+        "command": {
+          "p50_ms": 180.374,
+          "p95_ms": 247.914,
+          "p99_ms": 252.278
+        },
+        "enqueue": {
+          "p50_ms": 214.569,
+          "p95_ms": 274.89,
+          "p99_ms": 330.866
+        },
+        "target+command": {
+          "p50_ms": 129.6,
+          "p95_ms": 186.131,
+          "p99_ms": 190.408
+        },
+        "target+enqueue": {
+          "p50_ms": 159.772,
+          "p95_ms": 201.464,
+          "p99_ms": 268.995
+        },
+        "command+enqueue": {
+          "p50_ms": 139.411,
+          "p95_ms": 196.407,
+          "p99_ms": 198.717
+        },
+        "target+command+enqueue": {
+          "p50_ms": 84.467,
+          "p95_ms": 132.961,
+          "p99_ms": 134.269
+        }
+      },
+      "same_request_perfect_phase_overlap": {
+        "target+command": {
+          "p50_ms": 207.471,
+          "p95_ms": 258.606,
+          "p99_ms": 308.07
+        },
+        "target+enqueue": {
+          "p50_ms": 215.394,
+          "p95_ms": 276.966,
+          "p99_ms": 330.866
+        },
+        "command+enqueue": {
+          "p50_ms": 214.569,
+          "p95_ms": 274.89,
+          "p99_ms": 330.866
+        },
+        "target+command+enqueue": {
+          "p50_ms": 161.949,
+          "p95_ms": 201.464,
+          "p99_ms": 268.995
+        }
+      }
+    },
+    {
+      "round": 2,
+      "variant": "B",
+      "raw_capacity_sha256": "715430437396626de343ffd016b1437974d15ced79980f63c202f599ba30a63d",
+      "dispatch_create_server": {
+        "p50_ms": 406.105,
+        "p95_ms": 502.53,
+        "p99_ms": 528.194
+      },
+      "client_round_trip_minus_server": {
+        "p50_ms": 19.788,
+        "p95_ms": 32.337,
+        "p99_ms": 35.336
+      },
+      "top_level_server_phases": {
+        "execution_authentication": {
+          "p50_ms": 15.121,
+          "p95_ms": 47.654,
+          "p99_ms": 49.567
+        },
+        "execution_dispatch_prepare": {
+          "p50_ms": 55.965,
+          "p95_ms": 72.24,
+          "p99_ms": 93.467
+        },
+        "execution_dispatch_target": {
+          "p50_ms": 79.934,
+          "p95_ms": 151.64,
+          "p99_ms": 169.803
+        },
+        "execution_dispatch_command": {
+          "p50_ms": 111.702,
+          "p95_ms": 153.522,
+          "p99_ms": 168.525
+        },
+        "execution_dispatch_enqueue": {
+          "p50_ms": 70.918,
+          "p95_ms": 177.782,
+          "p99_ms": 236.559
+        },
+        "execution_dispatch_workflow_settle_join": {
+          "p50_ms": 0.001,
+          "p95_ms": 0.002,
+          "p99_ms": 17.259
+        },
+        "execution_dispatch_attach": {
+          "p50_ms": 29.884,
+          "p95_ms": 42.171,
+          "p99_ms": 42.895
+        }
+      },
+      "overlapping_detail": {
+        "target_opening": {
+          "observed_samples": 100,
+          "positive_duration_samples": 81,
+          "p50_ms": 0.001,
+          "p95_ms": 24.85,
+          "p99_ms": 24.948
+        },
+        "target_project_accounts": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 15.332,
+          "p95_ms": 49.745,
+          "p99_ms": 56.169
+        },
+        "target_closing": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 39.775,
+          "p95_ms": 113.606,
+          "p99_ms": 131.888
+        },
+        "target_closing_cql": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 37.713,
+          "p95_ms": 76.709,
+          "p99_ms": 83.427
+        },
+        "target_closing_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 1.651,
+          "p95_ms": 29.75,
+          "p99_ms": 54.951
+        },
+        "target_retry": {
+          "observed_samples": 20,
+          "positive_duration_samples": 20,
+          "p50_ms": 76.001,
+          "p95_ms": 76.322,
+          "p99_ms": 76.404
+        },
+        "command_read": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 0.007,
+          "p95_ms": 18.489,
+          "p99_ms": 20.544
+        },
+        "command_report_index": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 37.714,
+          "p95_ms": 83.536,
+          "p99_ms": 100.855
+        },
+        "command_report_bucket_read": {
+          "observed_samples": 100,
+          "positive_duration_samples": 5,
+          "p50_ms": 0,
+          "p95_ms": 0,
+          "p99_ms": 42.655
+        },
+        "command_report_publish_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 2.059,
+          "p95_ms": 42.671,
+          "p99_ms": 63.044
+        },
+        "command_report_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 34.996,
+          "p95_ms": 53.885,
+          "p99_ms": 55.917
+        },
+        "command_workflow_target": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 38.995,
+          "p95_ms": 75.508,
+          "p99_ms": 81.641
+        },
+        "command_workflow_target_join": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 1.995,
+          "p95_ms": 38.549,
+          "p99_ms": 41.79
+        },
+        "command_workflow_guard": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 29.919,
+          "p95_ms": 50.719,
+          "p99_ms": 68.148
+        },
+        "command_insert_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 26.064,
+          "p95_ms": 41.495,
+          "p99_ms": 43.16
+        },
+        "enqueue_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 31.918,
+          "p95_ms": 88.408,
+          "p99_ms": 160.47
+        },
+        "enqueue_head": {
+          "observed_samples": 100,
+          "positive_duration_samples": 5,
+          "p50_ms": 0,
+          "p95_ms": 0,
+          "p99_ms": 0.004
+        },
+        "enqueue_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 28.855,
+          "p95_ms": 106.063,
+          "p99_ms": 106.063
+        }
+      },
+      "http_preparation": {
+        "complete_samples": 100,
+        "missing_samples": 0,
+        "invalid_samples": 0,
+        "measured_foreground_intervals": {
+          "writer": {
+            "p50_ms": 15.207,
+            "p95_ms": 38.379,
+            "p99_ms": 38.478
+          },
+          "replay_lookup": {
+            "p50_ms": 18.605,
+            "p95_ms": 22.266,
+            "p99_ms": 22.767
+          },
+          "project": {
+            "p50_ms": 0.036,
+            "p95_ms": 0.106,
+            "p99_ms": 0.227
+          },
+          "workflow": {
+            "p50_ms": 1.35,
+            "p95_ms": 17.2,
+            "p99_ms": 37.314
+          },
+          "sandbox": {
+            "p50_ms": 17.272,
+            "p95_ms": 21.337,
+            "p99_ms": 21.479
+          }
+        },
+        "other_preparation_time": {
+          "p50_ms": 0.067,
+          "p95_ms": 0.132,
+          "p99_ms": 0.192
+        }
+      },
+      "wait_attribution": {
+        "report_wait_observed_samples": 100,
+        "samples_with_all_three_waits": 100,
+        "samples_with_publisher_and_fifo_waits": 100,
+        "samples_with_invalid_parent_timing": 0,
+        "same_request_service_without_publisher_and_fifo_wait": {
+          "p50_ms": 349.92,
+          "p95_ms": 445.618,
+          "p99_ms": 451.016
+        },
+        "same_request_service_without_recorded_waits": {
+          "p50_ms": 346.887,
+          "p95_ms": 435.258,
+          "p99_ms": 442.292
+        }
+      },
+      "same_request_phase_subtraction": {
+        "target": {
+          "p50_ms": 304.588,
+          "p95_ms": 391.982,
+          "p99_ms": 460.547
+        },
+        "command": {
+          "p50_ms": 292.37,
+          "p95_ms": 392.621,
+          "p99_ms": 417.124
+        },
+        "enqueue": {
+          "p50_ms": 316.103,
+          "p95_ms": 380.075,
+          "p99_ms": 407.648
+        },
+        "target+command": {
+          "p50_ms": 188.993,
+          "p95_ms": 297.963,
+          "p99_ms": 349.253
+        },
+        "target+enqueue": {
+          "p50_ms": 223.988,
+          "p95_ms": 270.905,
+          "p99_ms": 284.711
+        },
+        "command+enqueue": {
+          "p50_ms": 175.834,
+          "p95_ms": 293.676,
+          "p99_ms": 297.767
+        },
+        "target+command+enqueue": {
+          "p50_ms": 111.174,
+          "p95_ms": 141.308,
+          "p99_ms": 148.972
+        }
+      },
+      "same_request_perfect_phase_overlap": {
+        "target+command": {
+          "p50_ms": 306.646,
+          "p95_ms": 410.611,
+          "p99_ms": 460.547
+        },
+        "target+enqueue": {
+          "p50_ms": 329.174,
+          "p95_ms": 403.578,
+          "p99_ms": 460.547
+        },
+        "command+enqueue": {
+          "p50_ms": 333.644,
+          "p95_ms": 393.662,
+          "p99_ms": 417.124
+        },
+        "target+command+enqueue": {
+          "p50_ms": 238.266,
+          "p95_ms": 298.041,
+          "p99_ms": 349.253
+        }
+      }
+    },
+    {
+      "round": 3,
+      "variant": "B",
+      "raw_capacity_sha256": "571103d1e71a45954414b6adff9043c322be189cc663a00f650ecd284a128dad",
+      "dispatch_create_server": {
+        "p50_ms": 362.015,
+        "p95_ms": 451.729,
+        "p99_ms": 472.657
+      },
+      "client_round_trip_minus_server": {
+        "p50_ms": 18.44,
+        "p95_ms": 33.551,
+        "p99_ms": 37.864
+      },
+      "top_level_server_phases": {
+        "execution_authentication": {
+          "p50_ms": 13.895,
+          "p95_ms": 50.733,
+          "p99_ms": 82.014
+        },
+        "execution_dispatch_prepare": {
+          "p50_ms": 45.848,
+          "p95_ms": 77.187,
+          "p99_ms": 79.067
+        },
+        "execution_dispatch_target": {
+          "p50_ms": 82.638,
+          "p95_ms": 143.269,
+          "p99_ms": 149.152
+        },
+        "execution_dispatch_command": {
+          "p50_ms": 91.937,
+          "p95_ms": 128.197,
+          "p99_ms": 137.33
+        },
+        "execution_dispatch_enqueue": {
+          "p50_ms": 56.461,
+          "p95_ms": 118.735,
+          "p99_ms": 123.477
+        },
+        "execution_dispatch_workflow_settle_join": {
+          "p50_ms": 0.001,
+          "p95_ms": 0.002,
+          "p99_ms": 0.002
+        },
+        "execution_dispatch_attach": {
+          "p50_ms": 23.598,
+          "p95_ms": 33.87,
+          "p99_ms": 41.838
+        }
+      },
+      "overlapping_detail": {
+        "target_opening": {
+          "observed_samples": 100,
+          "positive_duration_samples": 88,
+          "p50_ms": 0.001,
+          "p95_ms": 31.171,
+          "p99_ms": 60.122
+        },
+        "target_project_accounts": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 18.582,
+          "p95_ms": 61.737,
+          "p99_ms": 65.845
+        },
+        "target_closing": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 34.63,
+          "p95_ms": 94.115,
+          "p99_ms": 119.098
+        },
+        "target_closing_cql": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 32.35,
+          "p95_ms": 59.916,
+          "p99_ms": 75.678
+        },
+        "target_closing_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 1.607,
+          "p95_ms": 41.017,
+          "p99_ms": 42.905
+        },
+        "target_retry": {
+          "observed_samples": 20,
+          "positive_duration_samples": 20,
+          "p50_ms": 41.903,
+          "p95_ms": 75.281,
+          "p99_ms": 75.346
+        },
+        "command_read": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 0.007,
+          "p95_ms": 17.646,
+          "p99_ms": 18.051
+        },
+        "command_report_index": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 37.153,
+          "p95_ms": 68.244,
+          "p99_ms": 78.134
+        },
+        "command_report_bucket_read": {
+          "observed_samples": 100,
+          "positive_duration_samples": 5,
+          "p50_ms": 0,
+          "p95_ms": 0,
+          "p99_ms": 23.026
+        },
+        "command_report_publish_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 2.205,
+          "p95_ms": 27.552,
+          "p99_ms": 34.102
+        },
+        "command_report_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 34.286,
+          "p95_ms": 43.986,
+          "p99_ms": 53.437
+        },
+        "command_workflow_target": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 26.096,
+          "p95_ms": 40.942,
+          "p99_ms": 51.864
+        },
+        "command_workflow_target_join": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 0.002,
+          "p95_ms": 1.362,
+          "p99_ms": 10.83
+        },
+        "command_workflow_guard": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 23.762,
+          "p95_ms": 46.738,
+          "p99_ms": 53.428
+        },
+        "command_insert_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 19.324,
+          "p95_ms": 40.782,
+          "p99_ms": 45.705
+        },
+        "enqueue_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 27.133,
+          "p95_ms": 71.618,
+          "p99_ms": 77.332
+        },
+        "enqueue_head": {
+          "observed_samples": 100,
+          "positive_duration_samples": 6,
+          "p50_ms": 0,
+          "p95_ms": 0.002,
+          "p99_ms": 0.003
+        },
+        "enqueue_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 25.477,
+          "p95_ms": 53.2,
+          "p99_ms": 66.022
+        }
+      },
+      "http_preparation": {
+        "complete_samples": 100,
+        "missing_samples": 0,
+        "invalid_samples": 0,
+        "measured_foreground_intervals": {
+          "writer": {
+            "p50_ms": 15.03,
+            "p95_ms": 30.436,
+            "p99_ms": 39.668
+          },
+          "replay_lookup": {
+            "p50_ms": 16.563,
+            "p95_ms": 22.337,
+            "p99_ms": 25.027
+          },
+          "project": {
+            "p50_ms": 0.034,
+            "p95_ms": 0.084,
+            "p99_ms": 0.097
+          },
+          "workflow": {
+            "p50_ms": 1.441,
+            "p95_ms": 11.464,
+            "p99_ms": 11.851
+          },
+          "sandbox": {
+            "p50_ms": 14.755,
+            "p95_ms": 21.188,
+            "p99_ms": 26.458
+          }
+        },
+        "other_preparation_time": {
+          "p50_ms": 0.061,
+          "p95_ms": 0.134,
+          "p99_ms": 0.146
+        }
+      },
+      "wait_attribution": {
+        "report_wait_observed_samples": 100,
+        "samples_with_all_three_waits": 100,
+        "samples_with_publisher_and_fifo_waits": 100,
+        "samples_with_invalid_parent_timing": 0,
+        "same_request_service_without_publisher_and_fifo_wait": {
+          "p50_ms": 315.909,
+          "p95_ms": 399.799,
+          "p99_ms": 409.067
+        },
+        "same_request_service_without_recorded_waits": {
+          "p50_ms": 308.823,
+          "p95_ms": 363.733,
+          "p99_ms": 371.73
+        }
+      },
+      "same_request_phase_subtraction": {
+        "target": {
+          "p50_ms": 266.667,
+          "p95_ms": 322.085,
+          "p99_ms": 337.19
+        },
+        "command": {
+          "p50_ms": 262.97,
+          "p95_ms": 331.425,
+          "p99_ms": 366.091
+        },
+        "enqueue": {
+          "p50_ms": 272.656,
+          "p95_ms": 395.601,
+          "p99_ms": 403.158
+        },
+        "target+command": {
+          "p50_ms": 171.65,
+          "p95_ms": 209.988,
+          "p99_ms": 216.713
+        },
+        "target+enqueue": {
+          "p50_ms": 198.042,
+          "p95_ms": 248.619,
+          "p99_ms": 254.219
+        },
+        "command+enqueue": {
+          "p50_ms": 177.026,
+          "p95_ms": 270.871,
+          "p99_ms": 298.88
+        },
+        "target+command+enqueue": {
+          "p50_ms": 98.598,
+          "p95_ms": 136.503,
+          "p99_ms": 149.728
+        }
+      },
+      "same_request_perfect_phase_overlap": {
+        "target+command": {
+          "p50_ms": 284.742,
+          "p95_ms": 340.524,
+          "p99_ms": 366.091
+        },
+        "target+enqueue": {
+          "p50_ms": 294.338,
+          "p95_ms": 395.601,
+          "p99_ms": 403.158
+        },
+        "command+enqueue": {
+          "p50_ms": 279.01,
+          "p95_ms": 395.601,
+          "p99_ms": 403.158
+        },
+        "target+command+enqueue": {
+          "p50_ms": 209.044,
+          "p95_ms": 270.871,
+          "p99_ms": 298.88
+        }
+      }
+    },
+    {
+      "round": 4,
+      "variant": "A",
+      "raw_capacity_sha256": "ab7e4d519b73e252a8a498c880a1d480d850a15961fc2fc2c916c45dc18e6109",
+      "dispatch_create_server": {
+        "p50_ms": 278.012,
+        "p95_ms": 353.334,
+        "p99_ms": 355.3
+      },
+      "client_round_trip_minus_server": {
+        "p50_ms": 20.169,
+        "p95_ms": 50.728,
+        "p99_ms": 56.984
+      },
+      "top_level_server_phases": {
+        "execution_authentication": {
+          "p50_ms": 15.288,
+          "p95_ms": 38.248,
+          "p99_ms": 46.406
+        },
+        "execution_dispatch_prepare": {
+          "p50_ms": 41.542,
+          "p95_ms": 44.932,
+          "p99_ms": 73.303
+        },
+        "execution_dispatch_target": {
+          "p50_ms": 39.368,
+          "p95_ms": 87.03,
+          "p99_ms": 107.277
+        },
+        "execution_dispatch_command": {
+          "p50_ms": 87.176,
+          "p95_ms": 108.659,
+          "p99_ms": 118.757
+        },
+        "execution_dispatch_enqueue": {
+          "p50_ms": 49.911,
+          "p95_ms": 82.59,
+          "p99_ms": 91.855
+        },
+        "execution_dispatch_workflow_settle_join": {
+          "p50_ms": 0.001,
+          "p95_ms": 0.002,
+          "p99_ms": 0.002
+        },
+        "execution_dispatch_attach": {
+          "p50_ms": 23.476,
+          "p95_ms": 63.974,
+          "p99_ms": 67.328
+        }
+      },
+      "overlapping_detail": {
+        "target_opening": {
+          "observed_samples": 100,
+          "positive_duration_samples": 88,
+          "p50_ms": 0.001,
+          "p95_ms": 12.936,
+          "p99_ms": 19.616
+        },
+        "target_project_accounts": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 16.067,
+          "p95_ms": 21.85,
+          "p99_ms": 59.61
+        },
+        "target_closing": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 28.752,
+          "p95_ms": 62.134,
+          "p99_ms": 62.299
+        },
+        "target_closing_cql": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 24.237,
+          "p95_ms": 35.449,
+          "p99_ms": 44.318
+        },
+        "target_closing_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 1.437,
+          "p95_ms": 51.299,
+          "p99_ms": 51.366
+        },
+        "command_read": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 0.006,
+          "p95_ms": 0.01,
+          "p99_ms": 0.021
+        },
+        "command_report_index": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 41.893,
+          "p95_ms": 55.318,
+          "p99_ms": 59.009
+        },
+        "command_report_bucket_read": {
+          "observed_samples": 100,
+          "positive_duration_samples": 9,
+          "p50_ms": 0,
+          "p95_ms": 21.944,
+          "p99_ms": 21.944
+        },
+        "command_report_publish_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 2.075,
+          "p95_ms": 5.441,
+          "p99_ms": 17.036
+        },
+        "command_report_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 36.836,
+          "p95_ms": 44.446,
+          "p99_ms": 44.75
+        },
+        "command_workflow_target": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 25.834,
+          "p95_ms": 44.372,
+          "p99_ms": 56.481
+        },
+        "command_workflow_target_join": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 0.002,
+          "p95_ms": 11.233,
+          "p99_ms": 18.165
+        },
+        "command_workflow_guard": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 26.718,
+          "p95_ms": 42.791,
+          "p99_ms": 51.213
+        },
+        "command_insert_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 19.839,
+          "p95_ms": 26.193,
+          "p99_ms": 28.053
+        },
+        "enqueue_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 20.514,
+          "p95_ms": 52.559,
+          "p99_ms": 61.052
+        },
+        "enqueue_head": {
+          "observed_samples": 100,
+          "positive_duration_samples": 7,
+          "p50_ms": 0,
+          "p95_ms": 0.002,
+          "p99_ms": 0.003
+        },
+        "enqueue_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 24.441,
+          "p95_ms": 34.088,
+          "p99_ms": 58.207
+        }
+      },
+      "http_preparation": {
+        "complete_samples": 100,
+        "missing_samples": 0,
+        "invalid_samples": 0,
+        "measured_foreground_intervals": {
+          "writer": {
+            "p50_ms": 11.139,
+            "p95_ms": 17.696,
+            "p99_ms": 17.927
+          },
+          "replay_lookup": {
+            "p50_ms": 15.425,
+            "p95_ms": 21.924,
+            "p99_ms": 22.122
+          },
+          "project": {
+            "p50_ms": 0.03,
+            "p95_ms": 0.064,
+            "p99_ms": 0.091
+          },
+          "workflow": {
+            "p50_ms": 0.652,
+            "p95_ms": 3.543,
+            "p99_ms": 39.824
+          },
+          "sandbox": {
+            "p50_ms": 10.685,
+            "p95_ms": 14.426,
+            "p99_ms": 16.031
+          }
+        },
+        "other_preparation_time": {
+          "p50_ms": 0.061,
+          "p95_ms": 0.117,
+          "p99_ms": 0.158
+        }
+      },
+      "wait_attribution": {
+        "report_wait_observed_samples": 100,
+        "samples_with_all_three_waits": 100,
+        "samples_with_publisher_and_fifo_waits": 100,
+        "samples_with_invalid_parent_timing": 0,
+        "same_request_service_without_publisher_and_fifo_wait": {
+          "p50_ms": 246.77,
+          "p95_ms": 320.355,
+          "p99_ms": 343.864
+        },
+        "same_request_service_without_recorded_waits": {
+          "p50_ms": 243.68,
+          "p95_ms": 306.088,
+          "p99_ms": 323.549
+        }
+      },
+      "same_request_phase_subtraction": {
+        "target": {
+          "p50_ms": 229.54,
+          "p95_ms": 271.365,
+          "p99_ms": 276.58
+        },
+        "command": {
+          "p50_ms": 189.662,
+          "p95_ms": 259.989,
+          "p99_ms": 285.721
+        },
+        "enqueue": {
+          "p50_ms": 221.286,
+          "p95_ms": 302.706,
+          "p99_ms": 303.655
+        },
+        "target+command": {
+          "p50_ms": 141.564,
+          "p95_ms": 171.362,
+          "p99_ms": 198.907
+        },
+        "target+enqueue": {
+          "p50_ms": 176.265,
+          "p95_ms": 202.894,
+          "p99_ms": 220.777
+        },
+        "command+enqueue": {
+          "p50_ms": 126.552,
+          "p95_ms": 208.301,
+          "p99_ms": 222.73
+        },
+        "target+command+enqueue": {
+          "p50_ms": 85.059,
+          "p95_ms": 116.956,
+          "p99_ms": 121.63
+        }
+      },
+      "same_request_perfect_phase_overlap": {
+        "target+command": {
+          "p50_ms": 234.461,
+          "p95_ms": 276.157,
+          "p99_ms": 285.721
+        },
+        "target+enqueue": {
+          "p50_ms": 237.82,
+          "p95_ms": 302.706,
+          "p99_ms": 303.655
+        },
+        "command+enqueue": {
+          "p50_ms": 221.286,
+          "p95_ms": 302.706,
+          "p99_ms": 303.655
+        },
+        "target+command+enqueue": {
+          "p50_ms": 176.659,
+          "p95_ms": 220.243,
+          "p99_ms": 222.73
+        }
+      }
+    }
+  ]
+}

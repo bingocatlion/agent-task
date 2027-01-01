@@ -213,6 +213,12 @@ func (r *RunsRepo) readCommandProjection(ctx context.Context, address, projectio
 }
 
 func (r *RunsRepo) readCommandProjectionWithNative(ctx context.Context, address, projection string, readNative bool) (runCommand, error) {
+	return r.readCommandProjectionWithReplayPolicy(ctx, address, projection, readNative, false)
+}
+
+func (r *RunsRepo) readCommandProjectionWithReplayPolicy(ctx context.Context, address, projection string,
+	readNative, hedgeReplay bool,
+) (runCommand, error) {
 	command := runCommand{address: address}
 	var payload, admission, workerClaim, nativeScript, workspaceCleanup, nativeApproval, nativeCheckpoint, origin []byte
 	var millis, generation, deadline, workerDeadline, checkpointDeadline int64
@@ -265,8 +271,16 @@ func (r *RunsRepo) readCommandProjectionWithNative(ctx context.Context, address,
 		columns += ", mysql_dispatch_origin"
 		bindings = append(bindings, &origin)
 	}
-	query := `SELECT ` + columns + ` FROM ` + r.table + ` WHERE command_id = ?`
-	err := r.query(ctx, query, address).Consistency(gocql.LocalSerial).Scan(bindings...)
+	statement := `SELECT ` + columns + ` FROM ` + r.table + ` WHERE command_id = ?`
+	query := r.query(ctx, statement, address).Consistency(gocql.LocalSerial)
+	if hedgeReplay {
+		// The delayed attempt uses the next local coordinator with the same
+		// consistency. Both branches only read the same dispatch command.
+		query.Idempotent(true).SetSpeculativeExecutionPolicy(&gocql.SimpleSpeculativeExecution{
+			NumAttempts: 1, TimeoutDelay: 50 * time.Millisecond,
+		})
+	}
+	err := query.Scan(bindings...)
 	if errors.Is(err, gocql.ErrNotFound) {
 		return runCommand{}, runstore.ErrRunDispatchNotFound
 	}
@@ -437,11 +451,15 @@ func (r *RunsRepo) RunForDispatch(projectID, key, fingerprint string) (domain.Ru
 }
 
 func (r *RunsRepo) readDispatchCommand(ctx context.Context, projectID, key string) (runCommand, error) {
+	return r.readDispatchCommandWithReplayPolicy(ctx, projectID, key, false)
+}
+
+func (r *RunsRepo) readDispatchCommandWithReplayPolicy(ctx context.Context, projectID, key string, hedgeReplay bool) (runCommand, error) {
 	id, err := runIDForCommand(projectID, key)
 	if err != nil {
 		return runCommand{}, err
 	}
-	command, err := r.readCommand(ctx, id[len(runIDPrefix):])
+	command, err := r.readCommandProjectionWithReplayPolicy(ctx, id[len(runIDPrefix):], "run_payload", true, hedgeReplay)
 	if err != nil {
 		return runCommand{}, err
 	}

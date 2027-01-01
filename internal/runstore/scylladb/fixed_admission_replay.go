@@ -86,7 +86,7 @@ func (c *FixedAdmissionCoordinator) CheckFixedDispatchReplay(ctx context.Context
 func (c *FixedAdmissionCoordinator) checkFixedDispatchReplay(ctx context.Context, dispatch runstore.Dispatch, acceptMiss bool) (domain.Run, *FixedDispatchMiss, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	command, err := c.runs.readDispatchCommand(ctx, dispatch.ProjectID, dispatch.DispatchKey)
+	command, err := c.runs.readDispatchCommandWithReplayPolicy(ctx, dispatch.ProjectID, dispatch.DispatchKey, acceptMiss && c.runs.packedAdmission)
 	if errors.Is(err, ErrRunFamilyOwnsExecution) {
 		run, err := c.runs.replayFamilyDispatch(ctx, dispatch, "")
 		return run, nil, err

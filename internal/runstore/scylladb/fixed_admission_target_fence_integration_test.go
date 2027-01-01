@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,6 +40,7 @@ func (fixedDispatchSettlementObserver) ObserveBatch(ctx context.Context, batch g
 
 type fixedDispatchIndexObserverKey struct{}
 type fixedDispatchAbsenceObserverKey struct{}
+type fixedDispatchReplayObserverKey struct{}
 type fixedDispatchWorkflowShardObserverKey struct{}
 
 type fixedDispatchIndexObserver struct {
@@ -49,6 +51,11 @@ type fixedDispatchIndexObserver struct {
 
 func (o fixedDispatchIndexObserver) ObserveQuery(ctx context.Context, query gocql.ObservedQuery) {
 	o.fixedAttachQueryObserver.ObserveQuery(ctx, query)
+	if observed, ok := ctx.Value(fixedDispatchReplayObserverKey{}).(func(*gocql.HostInfo)); ok &&
+		strings.Contains(query.Statement, "run_payload") &&
+		strings.HasSuffix(query.Statement, " FROM "+o.table+" WHERE command_id = ?") {
+		observed(query.Host)
+	}
 	if observed, ok := ctx.Value(fixedDispatchAbsenceObserverKey{}).(func()); ok &&
 		query.Statement == "SELECT command_id FROM "+o.table+" WHERE command_id = ?" {
 		observed()
@@ -830,6 +837,50 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 		case <-request.Done():
 			t.Fatal(request.Err())
 		}
+		t.Run("slow-packed-replay-retains-authoritative-result", func(t *testing.T) {
+			originalID, err := RunIDForDispatch(dispatch.ProjectID, dispatch.DispatchKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"missing", "existing"} {
+				t.Run(name, func(t *testing.T) {
+					attempt := dispatch
+					if name == "missing" {
+						attempt.DispatchKey = "packed-replay-second-coordinator-miss"
+					}
+					probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+					defer cancel()
+					release := make(chan struct{})
+					defer close(release)
+					var calls atomic.Int32
+					hosts := make(chan *gocql.HostInfo, 2)
+					observed := context.WithValue(probe, fixedDispatchReplayObserverKey{}, func(host *gocql.HostInfo) {
+						number := calls.Add(1)
+						hosts <- host
+						if number == 1 {
+							// Hold only the first response handoff; the
+							// second real coordinator reads the same row.
+							<-release
+						}
+					})
+					got, miss, err := coordinator.CheckFixedDispatchReplay(observed, attempt)
+					if name == "missing" {
+						if !errors.Is(err, runstore.ErrRunDispatchNotFound) || miss == nil || got.ID != "" {
+							t.Fatalf("slow lookup changed the exact miss: %v", err)
+						}
+					} else if err != nil || miss != nil || got.ID != originalID {
+						t.Fatalf("slow lookup did not replay the original run: %v", err)
+					}
+					if calls.Load() != 2 {
+						t.Fatalf("observed %d replay reads, want two", calls.Load())
+					}
+					first, second := <-hosts, <-hosts
+					if first == nil || second == nil || first.ConnectAddress().Equal(second.ConnectAddress()) {
+						t.Fatal("the fallback read did not reach a different local coordinator")
+					}
+				})
+			}
+		})
 		t.Run("overlapped-absence-cannot-overwrite-a-concurrent-dispatch", func(t *testing.T) {
 			// A new coordinator keeps this race on the physical opening path.
 			// The preceding dispatch may have populated its own opening hint.

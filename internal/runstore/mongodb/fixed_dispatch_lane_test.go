@@ -391,7 +391,10 @@ func TestMongoFixedDispatchLaneAdaptiveStartup(t *testing.T) {
 		{"compatible_burst_flushes_after_quiet", "burst", 8500 * time.Microsecond},
 		{"sustained_burst_stops_at_hard_cutoff", "quiet-max", fixedDispatchMaxBurstWindow},
 		{"one_late_arrival_keeps_original_burst_window", "one-late", fixedDispatchBurstWindow},
-		{"small_burst_keeps_original_burst_window", "small", fixedDispatchBurstWindow},
+		{"narrow_prefix_with_one_late_arrival_keeps_original_window", "narrow-one-late", fixedDispatchBurstWindow},
+		{"narrow_prefix_with_coincident_late_arrivals_keeps_original_window", "small", fixedDispatchBurstWindow},
+		{"four_waiters_with_distinct_late_arrivals_wait_for_quiet", "narrow-four", 8900 * time.Microsecond},
+		{"six_waiters_can_gather_the_following_fourteen", "narrow-split", fixedDispatchMaxBurstWindow},
 		{"near_deadline_prevents_extension", "earlier-deadline", fixedDispatchStartupWindow},
 		{"existing_deadline_prevents_quiet_extension", "quiet-existing-deadline", fixedDispatchBurstWindow},
 		{"new_near_deadline_ends_extension", "deadline", 3 * time.Millisecond},
@@ -400,6 +403,7 @@ func TestMongoFixedDispatchLaneAdaptiveStartup(t *testing.T) {
 		{"near_deadline_cuts_short_quiet_window", "quiet-deadline", 6 * time.Millisecond},
 		{"incompatible_arrival_cuts_short_quiet_window", "quiet-project", 6 * time.Millisecond},
 		{"cancellation_below_minimum_cuts_short_quiet_window", "quiet-cancel", 6 * time.Millisecond},
+		{"cancellation_below_narrow_minimum_cuts_short_quiet_window", "narrow-cancel", 6 * time.Millisecond},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -447,7 +451,7 @@ func TestMongoFixedDispatchLaneAdaptiveStartup(t *testing.T) {
 					case "earlier-deadline":
 						ctx, cancel = context.WithTimeout(ctx, 3*time.Millisecond)
 						defer cancel()
-					case "cancel", "quiet-cancel":
+					case "cancel", "quiet-cancel", "narrow-cancel":
 						ctx, cancel = context.WithCancel(ctx)
 					}
 					second := submit(ctx, project, "second")
@@ -458,6 +462,12 @@ func TestMongoFixedDispatchLaneAdaptiveStartup(t *testing.T) {
 					if scenario.kind == "one-late" {
 						add(fixedDispatchBatchLimit - 2)
 					}
+					if scenario.kind == "narrow-one-late" {
+						add(3)
+					}
+					if scenario.kind == "narrow-split" {
+						add(2)
+					}
 					if scenario.kind != "earlier-deadline" {
 						time.Sleep(2 * time.Millisecond)
 					}
@@ -466,8 +476,35 @@ func TestMongoFixedDispatchLaneAdaptiveStartup(t *testing.T) {
 						add(18)
 					case "one-late":
 						add(1)
+					case "narrow-one-late":
+						time.Sleep(2477 * time.Microsecond)
+						add(1)
 					case "small":
 						add(2)
+					case "narrow-four", "narrow-cancel":
+						add(1)
+						time.Sleep(400 * time.Microsecond)
+						add(1)
+						if scenario.kind == "narrow-cancel" {
+							time.Sleep(2600 * time.Microsecond)
+							cancel()
+							if outcome := <-second; !errors.Is(outcome.err, context.Canceled) {
+								t.Fatalf("cancelled waiter reached execution: %v", outcome.err)
+							}
+						}
+					case "narrow-split":
+						// Exercise the observed 6+14 split with both late
+						// front requests visible when the first burst timer
+						// fires. The second is placed just before the timer
+						// to keep that ordering deterministic.
+						time.Sleep(2477 * time.Microsecond)
+						add(1)
+						time.Sleep(10 * time.Microsecond)
+						add(1)
+						time.Sleep(153 * time.Microsecond)
+						add(1)
+						time.Sleep(2050 * time.Microsecond)
+						add(13)
 					case "quiet-existing-deadline":
 						add(fixedDispatchBatchLimit - 3)
 						ctx, release := context.WithTimeout(t.Context(), 3*time.Millisecond)

@@ -18,6 +18,7 @@ const (
 	fixedDispatchStartupWindow  = 2500 * time.Microsecond
 	fixedDispatchBurstWindow    = 5500 * time.Microsecond
 	fixedDispatchMaxBurstWindow = 9500 * time.Microsecond
+	fixedDispatchSustainedMin   = 4
 	fixedDispatchBatchLimit     = 8
 	fixedDispatchBulkLimit      = 24
 )
@@ -170,7 +171,11 @@ func (g *fixedDispatchLanes) waitStartup(lane *fixedDispatchLane, ready <-chan s
 		g.mu.Lock()
 		until, minimum := burstUntil, 2
 		if lane.startupMinimum != 0 {
-			until, minimum = lane.sustainedBurstDeadline(baseUntil, maxUntil), fixedDispatchBatchLimit
+			until = lane.sustainedBurstDeadline(baseUntil, maxUntil)
+			minimum = fixedDispatchSustainedMin
+			if len(lane.waiters) >= fixedDispatchBatchLimit {
+				minimum = fixedDispatchBatchLimit
+			}
 		}
 		extended := lane.extendStartup(until, g.batchLimit(), minimum)
 		g.mu.Unlock()
@@ -181,21 +186,26 @@ func (g *fixedDispatchLanes) waitStartup(lane *fixedDispatchLane, ready <-chan s
 	}
 }
 
-// A pair of arrivals after the base window distinguishes a continuing burst
-// from one late request. Wait for quiet only when enough work is already queued
-// for a legacy batch. The hard cutoff stays anchored to the first arrival.
+// Two requests arriving after the base window can show that a burst is still
+// active. A prefix smaller than a legacy batch also needs their arrival times
+// to differ. The hard cutoff stays anchored to the first request.
 func (l *fixedDispatchLane) sustainedBurstDeadline(baseUntil, maxUntil time.Time) time.Time {
-	var latest time.Time
+	var latest, firstLate time.Time
 	var arrivals int
+	var staggered bool
 	for _, waiter := range l.waiters {
 		if waiter.queuedAt.After(baseUntil) {
+			if arrivals == 0 {
+				firstLate = waiter.queuedAt
+			}
+			staggered = staggered || !waiter.queuedAt.Equal(firstLate)
 			arrivals++
 			if waiter.queuedAt.After(latest) {
 				latest = waiter.queuedAt
 			}
 		}
 	}
-	if arrivals < 2 {
+	if arrivals < 2 || len(l.waiters) < fixedDispatchBatchLimit && !staggered {
 		return time.Time{}
 	}
 	until := latest.Add(fixedDispatchBurstWindow)

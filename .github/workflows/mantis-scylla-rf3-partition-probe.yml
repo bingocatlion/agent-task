@@ -18,11 +18,23 @@ jobs:
       - name: Build authenticated CQL probe
         run: |
           set -euo pipefail
-          CGO_ENABLED=0 go build -mod=readonly -trimpath -o "$RUNNER_TEMP/partition-probe" ./e2e/mantis/scylladb-single-host-control/partition-probe
-          file "$RUNNER_TEMP/partition-probe" | grep -F 'ELF 64-bit LSB executable, x86-64'
+          archive="$RUNNER_TEMP/scylla-partition-binary"
+          mkdir "$archive"
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -o "$archive/partition-probe" ./e2e/mantis/scylladb-single-host-control/partition-probe
+          file "$archive/partition-probe" | grep -F 'ELF 64-bit LSB executable, x86-64'
+          go version -m "$archive/partition-probe" > "$archive/buildinfo.txt"
+          grep -F "vcs.revision=$GITHUB_SHA" "$archive/buildinfo.txt"
+          grep -F 'vcs.modified=false' "$archive/buildinfo.txt"
+          (cd "$archive" && sha256sum partition-probe buildinfo.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mantis-scylla-rf3-partition-binary-linux-amd64
+          path: ${{ runner.temp }}/scylla-partition-binary/
+          if-no-files-found: error
+          retention-days: 14
       - name: Measure ScyllaDB RF3 quorum reads, serial reads, and conditional inserts
         run: |
-          export MANTIS_SCYLLA_PARTITION_PROBE="$RUNNER_TEMP/partition-probe"
+          export MANTIS_SCYLLA_PARTITION_PROBE="$RUNNER_TEMP/scylla-partition-binary/partition-probe"
           bash e2e/mantis/scylladb-single-host-control/run.sh "$RUNNER_TEMP/unused" "$RUNNER_TEMP/scylla-partition-result"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

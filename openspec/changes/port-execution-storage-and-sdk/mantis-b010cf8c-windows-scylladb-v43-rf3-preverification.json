@@ -1,0 +1,245 @@
+{
+  "source_commit": "b010cf8c5fc8bceb2a94c42672d5af4f61a56bae",
+  "verified_package": {
+    "arm": "candidate",
+    "source_commit": "b010cf8c5fc8bceb2a94c42672d5af4f61a56bae",
+    "source_tree": "3f8280146744cbd633515a062100856e185ff99f",
+    "linux_amd64_archive_sha256": "b26e3d53ca5ecd46379ea1eb196776556e1644f9c8938bc1ee9b5d5cd19c60a1",
+    "execution_sha256": "04c69acee1b4e9b0d8d2c47e2b861330f86edd19e01be09b1e1a441be1324bb2",
+    "runner_sha256": "226bdfa7c4f1c856892b17b440219565f6a57c568ccc3824aa11483004c757d3",
+    "job": 164413994327,
+    "artifact": 18382769665,
+    "artifact_digest": "sha256:f98d889e717b5c45e7bad5633acb9df62f2337744c9918231787f4d603a65f3a",
+    "binary_headers_and_build_metadata_verified": true
+  },
+  "verified_control": {
+    "arm": "control",
+    "source_commit": "b1999b640505bb54bd5a6b95eb3b0f3080d7b4fc",
+    "source_tree": "a1c12964a6d644e57280163c68641286a1f13bb9",
+    "linux_amd64_archive_sha256": "8479c841f9a853fc95628f07730b7da35f31aba27b947cebb3e1c7509b91c9d0",
+    "execution_sha256": "99f6ff95c6ad0e1f67d8c40695161a9e57a3010a05ea6e07344d783ce06e367b",
+    "runner_sha256": "55ebedd3bc90b7b1af136f86bcaa78cdc792c8a197216e0387aff85e69bf1344",
+    "job": 164413994151,
+    "artifact": 18382789000,
+    "artifact_digest": "sha256:83cace623856b260628580fa3638c326abedc886dbdf5cbca4c5e247fec7615a",
+    "binary_headers_and_build_metadata_verified": true
+  },
+  "build_run": 53094707657,
+  "scope": "scylladb_windows_rf3_catalog_v43_four_rounds_and_recovery",
+  "catalog": {
+    "initial_version": 25,
+    "packed_version": 43,
+    "catalog_upgrades": {
+      "upgrade-scylladb-business-domains": 26,
+      "upgrade-scylladb-business-domain-assignments": 27,
+      "upgrade-scylladb-business-report-project-catalog": 28,
+      "upgrade-scylladb-business-report-issue-catalog": 29,
+      "upgrade-scylladb-insight-sources": 30,
+      "upgrade-scylladb-insight-execution-write": 31,
+      "upgrade-scylladb-insight-source-history": 32,
+      "upgrade-scylladb-insight-project-history": 33,
+      "upgrade-scylladb-insight-management": 34,
+      "upgrade-scylladb-native-mr-observations": 35,
+      "upgrade-scylladb-native-mr-discovery": 36,
+      "upgrade-scylladb-business-report-run-catalog": 37,
+      "upgrade-scylladb-native-mr-tracker": 38,
+      "upgrade-scylladb-run-family": 42,
+      "upgrade-scylladb-packed-fixed-admission": 43
+    },
+    "same_runner_state": true
+  },
+  "verified_test_controller_sha256": {
+    "benchmark-abba.py": "5693a95f86fb5d3007f48d885450c4f5d321052cf1491d1871d98be01105ba6d",
+    "driver.py": "e7e5c723a8b86c1599218fdb90c25349e8aec486c34c5678904aea6a42aae5b4",
+    "enter-runtime.sh": "5e7f32dbf0ed3f1aa227781bf19aeed9e0aaeb44f0dc12df56b3353a45b931b7",
+    "execution-capacity.mjs": "6b910e0ed40046f28a0a41a9b887869b3e4f8a8fb03c1b27931249393e56648c",
+    "quorum-driver.py": "8a280101134b90f0fe0d4a8d9952f923f2507d707a402702b58f01a2f4108eaa",
+    "run-scylla-v43.py": "851b917da9259b76542d3de4f8deaeee93d51a94950d687e1e47e319a8f93fe8",
+    "run-scylla.sh": "7e394c4b457f821fc90d342df0c5295a4f5df6460c64b1059aa9c7c8a2fa9de1",
+    "switch-writer.sh": "57d765b2280d3928b68d1e0ab50a4bfe75e87b0421d5bae18d31df620fd225c2"
+  },
+  "capacity": {
+    "backend": "scylladb",
+    "capacity_evidence_status": "diagnostic_capacity_gate_failed",
+    "capacity_terminal_sha256": "17ae8479b3551bcc825f55f7828c8447a69d822e84f16924f151c0665c1665f2",
+    "all_candidate_capacity_rounds_passed": false,
+    "p95_strictly_below_ms": 150,
+    "p99_strictly_below_ms": 200,
+    "settled_round_runs": 400,
+    "settled_warmup_runs": 24,
+    "rounds": [
+      {
+        "round": 1,
+        "arm": "control",
+        "passing_service_latency": false,
+        "terminal_original_runs": 100,
+        "capacity_sha256": "3753e9b1ec567309dce8afc046612797f270f235075422059d1b2aa0c783ab8a",
+        "settlement_sha256": "4e9ab35cd04e1757070ccb1d08a633823f77115378cea1a4b626760f0f5b3e5e",
+        "warmup_capacity_sha256": "a09010413a2f061694db6c9c8fca4e64e93e42ab37c5f8012bd5eeae7ef9dabe",
+        "warmup_settlement_sha256": "d0b66e76b833ead612e80f3f9fe6b8affa102eea2e7fef1b80e2776a57a3bb3d",
+        "client_create": {
+          "samples": 100,
+          "p95_ms": 442.24158200000056,
+          "p99_ms": 460.4084810000004
+        },
+        "create_service": {
+          "samples": 100,
+          "p95_ms": 418.317,
+          "p99_ms": 430.572
+        },
+        "replay_service": {
+          "samples": 100,
+          "p95_ms": 100.122,
+          "p99_ms": 112.703
+        }
+      },
+      {
+        "round": 2,
+        "arm": "candidate",
+        "passing_service_latency": false,
+        "terminal_original_runs": 100,
+        "capacity_sha256": "f661053fa2cc645832675ffefae3da0f6fb251de1be501e969203e6234afa965",
+        "settlement_sha256": "1e921998373c7d3e67b93f1fac8ce10ecd58ec19f8c1f7e38c5f2c84d6cc02b9",
+        "warmup_capacity_sha256": "739900727eb9b47e190a45b6d91b0470cd5ac9f68543deb4b2614b6b7f5d53e9",
+        "warmup_settlement_sha256": "71a5bf0952b804506649633305b1ed77ab4c0572673f10ab2737dcb4c3fa0251",
+        "client_create": {
+          "samples": 100,
+          "p95_ms": 334.5276040000001,
+          "p99_ms": 346.2648039999999
+        },
+        "create_service": {
+          "samples": 100,
+          "p95_ms": 317.326,
+          "p99_ms": 334.456
+        },
+        "replay_service": {
+          "samples": 100,
+          "p95_ms": 60.06,
+          "p99_ms": 67.437
+        }
+      },
+      {
+        "round": 3,
+        "arm": "candidate",
+        "passing_service_latency": false,
+        "terminal_original_runs": 100,
+        "capacity_sha256": "722e77b40733ed46dc8aa97b9e6929d51c2e6bd3e823363222850e0445ba88ff",
+        "settlement_sha256": "6c9cd96fd8026f28726df783f4855805decd4fc7a04e30f60f8ba853ae956546",
+        "warmup_capacity_sha256": "288cf8d9f79b8950380bdf9e19e7f1c6d9857cc8e0142c2b22e200e0a43423fd",
+        "warmup_settlement_sha256": "bd00fc89ea6b4c8f9b62944c97136d306f6c8ef7e28e584e73bd2ebfeda5a993",
+        "client_create": {
+          "samples": 100,
+          "p95_ms": 387.050201,
+          "p99_ms": 391.89240199999995
+        },
+        "create_service": {
+          "samples": 100,
+          "p95_ms": 348.203,
+          "p99_ms": 353.193
+        },
+        "replay_service": {
+          "samples": 100,
+          "p95_ms": 108.291,
+          "p99_ms": 109.202
+        }
+      },
+      {
+        "round": 4,
+        "arm": "control",
+        "passing_service_latency": false,
+        "terminal_original_runs": 100,
+        "capacity_sha256": "ccbde00159af72483c7b4288a17d938be3d9e971f11d08a9b44e8e93da17fb2a",
+        "settlement_sha256": "f4f0d0b006013ab68bd7d784ea1443db3283784ed5433711dfc9c994f2b6b086",
+        "warmup_capacity_sha256": "d0aab6114b0470debec02412f4512526896b0cbdb3cb3f0178d905cbc7614190",
+        "warmup_settlement_sha256": "185a92286882d16252f5bfce50efedab7e841f22dcb91d2bbf3d2e905b5e9fdf",
+        "client_create": {
+          "samples": 100,
+          "p95_ms": 399.92139599999973,
+          "p99_ms": 417.070596
+        },
+        "create_service": {
+          "samples": 100,
+          "p95_ms": 379.852,
+          "p99_ms": 404.548
+        },
+        "replay_service": {
+          "samples": 100,
+          "p95_ms": 79.625,
+          "p99_ms": 81.166
+        }
+      }
+    ]
+  },
+  "recovery": {
+    "backend": "scylladb",
+    "recovery_scope": "all_rounds",
+    "recovery": {
+      "degraded": {
+        "receipt_sha256": "d21caa85fe8f087ed2fc346910510a70f545f5602b8ff31f56386b8f46bae303",
+        "verified": {
+          "read_run": 400,
+          "read_dispatch_key": 400,
+          "probe_absence": 1
+        }
+      },
+      "quorum-lost": {
+        "receipt_sha256": "1bf45aa0be39b20001d3355032990db3f7a24364a5518ef1347b3d709074616a",
+        "verified": {
+          "prior_lookup": 1,
+          "probe_lookup": 1,
+          "prior_replay": 1,
+          "probe_dispatch": 1
+        }
+      },
+      "recovered": {
+        "receipt_sha256": "0297bb481fa07993ab4d14e702d9b5ea44a5a18bdb0a7fef7542a6232c13092a",
+        "verified": {
+          "read_run": 400,
+          "read_dispatch_key": 400,
+          "probe_absence": 1,
+          "prior_replay": 1,
+          "probe_dispatch": 1,
+          "probe_replay": 1,
+          "probe_read_run": 1,
+          "probe_read_dispatch_key": 1,
+          "native_settlement": 401
+        }
+      }
+    },
+    "quorum_refusal_timing": {
+      "request_timeout_ms": 8000,
+      "max_service_ms": 0.107,
+      "max_client_round_trip_ms": 88.902
+    },
+    "original_host_phase_sha256": {
+      "before": "9f350df742cdf654161cb80c82794a5b9c9cd8277b59253b2357deada837a02a",
+      "degraded": "2054d1ae05624ebb605e1fc898a303c5f1eaeee9b4ebf28dd31be72f53d145e5",
+      "quorum-lost": "14bd991da0fe7da399ac02e65eaefcbd094b140f3826273629cc428c27fdabe8",
+      "recovered": "9f350df742cdf654161cb80c82794a5b9c9cd8277b59253b2357deada837a02a"
+    }
+  },
+  "closure": {
+    "backend": "scylladb",
+    "closure_evidence_status": "owned_docker_resources_verified_absent",
+    "capacity_evidence_status": "diagnostic_capacity_gate_failed",
+    "topology": {
+      "kind": "windows-docker-rf3-tls-majority",
+      "host_count": 1,
+      "snapshot_sha256": "45b296b5488b73e0d94dd080d65d76f8a604ed1956664469e9c355c5e512a48a"
+    },
+    "cleanup": {
+      "runnerExit": "exited (0)",
+      "credentialRevoked": true
+    }
+  },
+  "same_runner_exited_with_credentials_revoked": true,
+  "recovered_settlements": 401,
+  "docker_removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "evidence_archive": "mantis-b010cf8c-windows-scylladb-v43-rf3-preverification-evidence.zip",
+  "evidence_archive_sha256": "ad6fcb657418a569a6ef74e11165de0f483d55e87d77593da2737392999fe082",
+  "release_eligible": false
+}

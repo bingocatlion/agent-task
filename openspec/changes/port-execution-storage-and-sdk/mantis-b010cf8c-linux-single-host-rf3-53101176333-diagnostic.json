@@ -1,0 +1,82 @@
+{
+  "workflow_run": 53101176333,
+  "workflow_conclusion": "failure",
+  "workflow_commit": "c105b6e79cd2e437a71ce385ba3d1ce3afaad18d",
+  "job": 164434298872,
+  "artifact": 18387000860,
+  "artifact_digest": "sha256:30c586e3ad147709fa0ed994e7684682a079043a73c39fc533b9515ce2f4f226",
+  "complete_linux_diagnostic": false,
+  "formal_release_evidence": false,
+  "capacity": {
+    "scope": "same_artifacts_linux_single_host_scylladb_diagnostic",
+    "formal_release_evidence": false,
+    "runtime_exit": 1,
+    "catalog_version": null,
+    "builds": {
+      "control": {
+        "source_commit": "b1999b640505bb54bd5a6b95eb3b0f3080d7b4fc",
+        "source_tree": "a1c12964a6d644e57280163c68641286a1f13bb9",
+        "linux_amd64_archive_sha256": "8479c841f9a853fc95628f07730b7da35f31aba27b947cebb3e1c7509b91c9d0",
+        "execution_sha256": "99f6ff95c6ad0e1f67d8c40695161a9e57a3010a05ea6e07344d783ce06e367b",
+        "runner_sha256": "55ebedd3bc90b7b1af136f86bcaa78cdc792c8a197216e0387aff85e69bf1344",
+        "artifact": 18382789000
+      },
+      "candidate": {
+        "source_commit": "b010cf8c5fc8bceb2a94c42672d5af4f61a56bae",
+        "source_tree": "3f8280146744cbd633515a062100856e185ff99f",
+        "linux_amd64_archive_sha256": "b26e3d53ca5ecd46379ea1eb196776556e1644f9c8938bc1ee9b5d5cd19c60a1",
+        "execution_sha256": "04c69acee1b4e9b0d8d2c47e2b861330f86edd19e01be09b1e1a441be1324bb2",
+        "runner_sha256": "226bdfa7c4f1c856892b17b440219565f6a57c568ccc3824aa11483004c757d3",
+        "artifact": 18382769665
+      }
+    },
+    "terminal_reason": null,
+    "rounds": [],
+    "settled_warmup_runs": 0,
+    "comparison_complete": false,
+    "runner_credential_revoked": false
+  },
+  "runtime-failure": {
+    "allowlisted_failures_by_process": {
+      "runtime.log": [
+        "legacy_native_runner_exited"
+      ],
+      "legacy-writer.log": [],
+      "native-runner-fixture.log": [
+        "runner_fixture_native_start_failed"
+      ],
+      "legacy-observer.log": [],
+      "native-runner-child.log": [
+        "runner_child_connection_failed"
+      ],
+      "legacy-worker.log": []
+    }
+  },
+  "environment": {
+    "arch": "x86_64",
+    "logical_cpus": 4,
+    "memory_kib": 16367500,
+    "scylla_image": "scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682",
+    "shards_per_member": 1,
+    "member_memory_mib": 1024
+  },
+  "status": {
+    "phase": "collect",
+    "fixture_exit": 1,
+    "cleanup_exit": 0,
+    "formal_release_evidence": false
+  },
+  "topology": {
+    "authenticated_tls": true,
+    "durable_writes": true,
+    "replication": {
+      "class": "org.apache.cassandra.locator.NetworkTopologyStrategy",
+      "mantis_dc": "3"
+    },
+    "racks": [
+      "rack-1",
+      "rack-2",
+      "rack-3"
+    ]
+  }
+}

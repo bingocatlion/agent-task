@@ -8,7 +8,11 @@
 
 **MongoDB Linux 对照。** 同一候选在认证 TLS RF3 上完成四轮、400 项正式派发、24 项预热、撤权与归属清理。候选两轮的新派发服务端 p95/p99 为 **77.265/83.449、76.887/77.571 ms**，同键重放 p95 为 **38.469、35.253 ms**。四轮三成员计数和 40 个压力窗口已核验。这些结果用于比较运行环境，正式发布归档仍需 Windows 证据。 [Linux 对照回执](mantis-linux-mongodb-pressure-53185082858-diagnostic.json)
 
-**ScyllaDB Windows。** 最近完成的共享配置对照中，`014a35ca` 两个候选轮 p95/p99 为 **297.426/299.957、378.453/396.196 ms**，均超过门槛；同一夹具的恢复、撤权与清理通过。最新的 `95e5272b` 诊断沿用原始制品，Windows 主机原生 CPU 采集预检通过，新三成员夹具已启动。CPU 数据只用于归因，H 盘主机性能计数当前仍不可用。 [已完成的容量与恢复回执](mantis-014a35ca-windows-scylladb-linux-profile-v43-rf3-preverification.json) [原生 CPU 预检](mantis-windows-native-cpu-collector-smoke.json) [新诊断启动回执](mantis-95e5272b-windows-scylladb-native-cpu-start.json)
+**ScyllaDB Windows。** `95e5272b` 两个候选的新派发服务端 p95/p99 为 **245.213/264.414、268.723/280.666 ms**，均高于 **150/200 ms**。四轮原 Runner 结算 400 项正式派发和 24 项预热。三成员恢复后核对 401 项原任务及探针，撤权和归属清理通过。主机 H 盘物理时延待采证。 [四轮、恢复与清理回执](mantis-95e5272b-windows-scylladb-native-cpu.json) [四轮匹配计数](mantis-95e5272b-windows-scylladb-native-cpu-matched-pressure.json)
+
+逐请求复算，两轮候选即使去除全部实际入队等待，服务端 p95 仍为 **221.593、227.445 ms**。假设目标校验、写入命令和入队三段完全重叠，且各段耗时维持实测值，复算 p95 仍为 **160.162、159.801 ms**。同一个协调节点在两轮分别承担 **77.29%、80.67%** 的条件读，其 p95 桶均为 **98.304–114.688 ms**。当前 packed 队列每批最多 8 项，共用一个 Runner 分区。分位数复算用于定位耗时，容量门槛使用实际服务端样本。 [逐请求复算回执](mantis-95e5272b-windows-scylladb-native-cpu-same-request-latency-audit.json)
+
+**ScyllaDB Linux 对照。** 相同两份 Linux amd64 归档的托管 Linux 四轮诊断正在运行。该诊断保持 RF3、认证 TLS、每轮 100 项和并发 20，正式门槛继续使用 Windows 实测。 [同制品 Linux 对照](https://github.com/bingocatlion/agent-task/actions/runs/53192521854)
 
 **较早候选。** `5499a976` 已通过 14 项 MongoDB 副本集回归及 11 项子场景。Windows 两轮新派发 p95 为 **126.136、100.088 ms**，四轮恢复和401 项原任务和探针结算复核通过。Linux 同制品的两轮新派发 p95 为 **43.372、41.250 ms**。 [Windows 恢复回执](mantis-5499a976-windows-mongodb-rf3-preverification.json) [Linux 对照回执](mantis-5499a976-linux-mongodb-single-host-rf3-53167398546-diagnostic.json) [真库回执](mantis-5499a976-mongodb-bulk-expiry-replica-regression.json)
 

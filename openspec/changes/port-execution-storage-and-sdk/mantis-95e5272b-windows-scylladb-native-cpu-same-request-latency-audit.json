@@ -1,0 +1,213 @@
+{
+  "scope": "windows_scylladb_same_request_latency_recalculation",
+  "formal_release_evidence": false,
+  "recomputed_timings_are_measured_capacity": false,
+  "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "sealed_receipt_sha256": "ec014287864fe84b723c60f2d4836cfd112b093ed9cd9e2ce84347e160539734",
+  "matched_pressure_sha256": "5dbde68324d11b38c5cda53e526dc2522d71c0f774257578a11e1ba7d8fb81a8",
+  "capacity_service_metric": "execution_system",
+  "samples_per_round": 100,
+  "concurrency": 20,
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "capacity_sha256": "fabf20e32c98dda4b96a7c8a7427d4b594f448edba8132c7c9699131c0ee7afd",
+      "measured": {
+        "p50_ms": 212,
+        "p95_ms": 258.525,
+        "p99_ms": 268.32
+      },
+      "recomputed_without_enqueue_wait": {
+        "p50_ms": 190.345,
+        "p95_ms": 248.341,
+        "p99_ms": 256.439
+      },
+      "recomputed_without_whole_enqueue": {
+        "p50_ms": 172.657,
+        "p95_ms": 221.168,
+        "p99_ms": 233.451
+      },
+      "recomputed_perfect_overlap_of_target_command_enqueue": {
+        "p50_ms": 140.907,
+        "p95_ms": 169.512,
+        "p99_ms": 192.582
+      },
+      "round_coordinator_conditional_read_count": 1334,
+      "busiest_coordinator_conditional_read_share_pct": 81.56,
+      "coordinator_conditional_reads": {
+        "scylla1": {
+          "operations": 0,
+          "sum_microseconds": 0.0,
+          "p95_bucket_ms": null
+        },
+        "scylla2": {
+          "operations": 246,
+          "sum_microseconds": 2726916.0,
+          "p95_bucket_ms": [
+            24.576,
+            28.672
+          ]
+        },
+        "scylla3": {
+          "operations": 1088,
+          "sum_microseconds": 21115900.0,
+          "p95_bucket_ms": [
+            81.92,
+            98.304
+          ]
+        }
+      }
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "capacity_sha256": "56716c4520cad5bc056003af841c9960918ae2a14c54af723d808f2e4021d335",
+      "measured": {
+        "p50_ms": 213.324,
+        "p95_ms": 245.213,
+        "p99_ms": 264.414
+      },
+      "recomputed_without_enqueue_wait": {
+        "p50_ms": 187.213,
+        "p95_ms": 221.593,
+        "p99_ms": 232.921
+      },
+      "recomputed_without_whole_enqueue": {
+        "p50_ms": 164.65,
+        "p95_ms": 203.608,
+        "p99_ms": 208.352
+      },
+      "recomputed_perfect_overlap_of_target_command_enqueue": {
+        "p50_ms": 138.733,
+        "p95_ms": 160.162,
+        "p99_ms": 163.744
+      },
+      "round_coordinator_conditional_read_count": 1299,
+      "busiest_coordinator_conditional_read_share_pct": 77.29,
+      "coordinator_conditional_reads": {
+        "scylla1": {
+          "operations": 0,
+          "sum_microseconds": 0.0,
+          "p95_bucket_ms": null
+        },
+        "scylla2": {
+          "operations": 295,
+          "sum_microseconds": 2605000.0,
+          "p95_bucket_ms": [
+            14.336,
+            16.384
+          ]
+        },
+        "scylla3": {
+          "operations": 1004,
+          "sum_microseconds": 20857000.0,
+          "p95_bucket_ms": [
+            98.304,
+            114.688
+          ]
+        }
+      }
+    },
+    {
+      "round": 3,
+      "arm": "candidate",
+      "capacity_sha256": "3ea68ed66d6f3c4016c9acd442de8d615ff0465e131502e5b73352f77156cfb9",
+      "measured": {
+        "p50_ms": 218.393,
+        "p95_ms": 268.723,
+        "p99_ms": 280.666
+      },
+      "recomputed_without_enqueue_wait": {
+        "p50_ms": 194.999,
+        "p95_ms": 227.445,
+        "p99_ms": 232.331
+      },
+      "recomputed_without_whole_enqueue": {
+        "p50_ms": 170.542,
+        "p95_ms": 205.032,
+        "p99_ms": 206.326
+      },
+      "recomputed_perfect_overlap_of_target_command_enqueue": {
+        "p50_ms": 143.694,
+        "p95_ms": 159.801,
+        "p99_ms": 169.126
+      },
+      "round_coordinator_conditional_read_count": 1443,
+      "busiest_coordinator_conditional_read_share_pct": 80.67,
+      "coordinator_conditional_reads": {
+        "scylla1": {
+          "operations": 0,
+          "sum_microseconds": 0.0,
+          "p95_bucket_ms": null
+        },
+        "scylla2": {
+          "operations": 279,
+          "sum_microseconds": 3606000.0,
+          "p95_bucket_ms": [
+            28.672,
+            32.768
+          ]
+        },
+        "scylla3": {
+          "operations": 1164,
+          "sum_microseconds": 24784000.0,
+          "p95_bucket_ms": [
+            98.304,
+            114.688
+          ]
+        }
+      }
+    },
+    {
+      "round": 4,
+      "arm": "control",
+      "capacity_sha256": "d993c75b495ffca036797223e5a1f285e9f520ff904366ad44a2945075921e2c",
+      "measured": {
+        "p50_ms": 221.096,
+        "p95_ms": 245.784,
+        "p99_ms": 261.776
+      },
+      "recomputed_without_enqueue_wait": {
+        "p50_ms": 197.385,
+        "p95_ms": 238.259,
+        "p99_ms": 253.61
+      },
+      "recomputed_without_whole_enqueue": {
+        "p50_ms": 172.234,
+        "p95_ms": 215.935,
+        "p99_ms": 228.936
+      },
+      "recomputed_perfect_overlap_of_target_command_enqueue": {
+        "p50_ms": 137.856,
+        "p95_ms": 168.572,
+        "p99_ms": 171.572
+      },
+      "round_coordinator_conditional_read_count": 1302,
+      "busiest_coordinator_conditional_read_share_pct": 76.19,
+      "coordinator_conditional_reads": {
+        "scylla1": {
+          "operations": 0,
+          "sum_microseconds": 0.0,
+          "p95_bucket_ms": null
+        },
+        "scylla2": {
+          "operations": 310,
+          "sum_microseconds": 3202000.0,
+          "p95_bucket_ms": [
+            20.48,
+            24.576
+          ]
+        },
+        "scylla3": {
+          "operations": 992,
+          "sum_microseconds": 24969000.0,
+          "p95_bucket_ms": [
+            131.072,
+            163.84
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+name: Mantis Windows RF3 host counter QA
+
+on:
+  push:
+    branches: [codex/mantis-windows-single-host-rf3]
+    paths:
+      - '.github/workflows/mantis-windows-host-counter-qa.yml'
+      - 'e2e/mantis/windows-scylla-host-counters/**'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-host-counters:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: e2e/mantis/windows-scylla-host-counters
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Parse and exercise the collector with Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
+            throw 'This fixture requires Windows PowerShell 5.1.'
+          }
+          & .\test-snapshot.ps1
+      - uses: actions/setup-python@v5.6.0
+        with:
+          python-version: '3.11'
+      - name: Verify synthetic raw counters and diagnostic calculations
+        run: python -B -m unittest -v test_summarize.py

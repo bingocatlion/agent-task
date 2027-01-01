@@ -1,0 +1,43 @@
+{
+  "scope": "windows_scylladb_linux_profile_tls_rf3_runtime_startup",
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "authenticated_tls": true,
+  "durable_writes": true,
+  "replication_factor": 3,
+  "independent_data_volumes": 3,
+  "engine_os": "linux",
+  "storage_medium": "ssd",
+  "storage_drive": "H:",
+  "internal_network": true,
+  "database_shards_per_member": 1,
+  "database_memory_mib_per_member": 1024,
+  "database_overprovisioned": 1,
+  "members": [
+    {
+      "name": "scylla1",
+      "id": "c232b6b856ae13562cbbc56f64f9c6cddcb46959e59cfc29a880ce7fd8188ddd",
+      "cpus": "4,6,8,10",
+      "volume": "mantis-rf3-014a35ca-1798804666815105000-scylla_scylla1-data"
+    },
+    {
+      "name": "scylla2",
+      "id": "3d9b2fd541425c5720c4cb3603ad03bf88f9749afba9e554665c5d3becc0177a",
+      "cpus": "12,14,16,18",
+      "volume": "mantis-rf3-014a35ca-1798804666815105000-scylla_scylla2-data"
+    },
+    {
+      "name": "scylla3",
+      "id": "c081fac17eab4395cfe3ebbf0e7c0871f272d0ba3edaaa3b08f601aec6a0507d",
+      "cpus": "20,22,24,26",
+      "volume": "mantis-rf3-014a35ca-1798804666815105000-scylla_scylla3-data"
+    }
+  ],
+  "runtime_cpus": "28,30,32,34,36,38,40,42,44,46,48,50,52,54,56,58",
+  "collector_sha256": "4cfc9315b9fce38c626f26acae250931e57858e5570b9a021e1d6da7587abac9",
+  "startup_source_sha256": {
+    "scylladb-topology-before.json": "8b64e4f4843382fc58e061d3914fe6a2d6a0914e395961d6235e1d3bd675b870",
+    "scylladb-host-network.json": "2848ae2e964b05cd20c4616f704ce69482a91f7a255f9874171a8ebd9ff41724",
+    "scylladb-ring-before.txt": "dfa7178c62c7daaf283fded2fa55bd5c0ed35db08ed3d99fc887eb2365c53904",
+    "windows-launch.log": "0183304d3b96ab004fa87ccdf69e42a38df6ede144f6d1e456ddcda271221595"
+  }
+}

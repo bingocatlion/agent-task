@@ -27,14 +27,14 @@ docker pull --platform linux/amd64 "$image"
 container=$(docker run -d --platform linux/amd64 --name "$owner" --label "mantis.io.shape=$owner" \
     -p 127.0.0.1::9180 "$image" --smp 1 --memory 1024M --overprovisioned 1 --developer-mode 1)
 port=$(docker port "$container" 9180/tcp | cut -d: -f2)
-curl --silent --show-error --fail --retry 30 --retry-connrefused --retry-delay 2 \
-    --max-time 5 "http://127.0.0.1:$port/metrics" -o /dev/null
 for ((attempt=1; attempt<=20; attempt++)); do
     if docker exec "$container" cqlsh --connect-timeout 4 --request-timeout 5 \
         -e 'SELECT release_version FROM system.local;' >/dev/null 2>&1; then break; fi
     if ((attempt == 20)); then printf '%s\n' 'Owned ScyllaDB CQL endpoint did not become ready.' >&2; exit 1; fi
     sleep 3
 done
+curl --silent --show-error --fail --retry 8 --retry-all-errors --retry-delay 2 \
+    --max-time 5 "http://127.0.0.1:$port/metrics" -o /dev/null
 node "$source_dir/capture.mjs" "$port" "$output/before.json"
 docker exec -i "$container" cqlsh --connect-timeout 15 --request-timeout 30 > /dev/null <<'CQL'
 CREATE KEYSPACE IF NOT EXISTS metric_shape WITH replication = {'class':'SimpleStrategy','replication_factor':1};

@@ -561,6 +561,10 @@ Windows 实测 `9da3226b` 两个候选轮各采样 100 次，派发创建服务�
 
 `b74e9ee7` 已通过真实 ScyllaDB RF3 的两项顶层回归和八个指定场景。复用读取时旧会话在同批授权校验中被拒绝，会话轮换后须读取新版本，账号已移除也会被拒绝。候选和 `9da3226b` 的 Linux amd64 原生制品已核验。 [授权回归回执](mantis-b74e9ee7-scylladb-shared-session-reads-rf3-regression.json) [对照制品回执](mantis-b74e9ee7-linux-amd64-comparison-build-receipt.json) 前一轮完成清理后，Windows 已校验本轮制品并启动 `b74e9ee7` 对照 `9da3226b` 的第一节点。正式四轮和故障恢复待运行回执。
 
+Windows Server 报告重启后，使用既有 SSH 控制连接核对同一验收作业。三个 ScyllaDB 数据容器和执行容器处于运行状态，原 Runner 已结算首轮 6 项预热，正式四轮和故障恢复继续由现有作业收集。
+
+队首读取候选 `7cc22d02` 每次仍以当前 Runner 分区的 `LOCAL_SERIAL` 读取确认版本。版本相同时复用已校验的 FIFO 队首，版本变化后重新读取。真实 ScyllaDB RF3 已通过 2 项顶层用例、9 个指定子场景，覆盖独立会话推进版本后的队首失效、FIFO、授权撤销和历史票据游标。已核对候选及对照 `b74e9ee7` 的同作业未插桩 Linux amd64 Execution、Runner 制品。容量结论等待 Windows 单机三容器的正式对照。 [源码提交](https://github.com/bingocatlion/agent-task/commit/7cc22d02e511a7e4db55e16e79d0e90b3fc57bcb) [真实 RF3 作业](https://github.com/bingocatlion/agent-task/actions/runs/53070408904) [回归回执](mantis-7cc22d02-scylladb-packed-fifo-head-reuse-rf3-regression.json) [对照制品回执](mantis-7cc22d02-linux-amd64-comparison-build-receipt.json)
+
 后续候选 `7cc22d02` 复用进程内已经核对过的 packed FIFO 队首。每次复用前都重新以 LOCAL_SERIAL 读取 Runner 队列头，跨实例的预留或拒绝使队列版本变更时会重新读取页面和票据。预留仍以实际版本进行条件写。真实 RF3 回归会核查稳定队首从 3 次串行查询降为 1 次，并验证另一客户端推进队列后按新版本读取。 [候选代码](https://github.com/bingocatlion/agent-task/commit/7cc22d02e511a7e4db55e16e79d0e90b3fc57bcb) [队首版本回归](https://github.com/bingocatlion/agent-task/actions/runs/53070408904)
 
 使用 `python3 scripts/analyze-mantis-scylla-rf3-dispatch.py --capacity-dir <capacity> --output <diagnostics.json>` 复算完整四轮正式请求的服务端 p95、p99 和分阶段时间。脚本核验每轮原始文件的 SHA-256、请求数与原 Runner 结算数，再逐请求区分串行阶段与重叠细项。客户端往返扣除服务端计时后的余额单独输出，阶段扣减只供定位性能瓶颈。

@@ -1,0 +1,12 @@
+{
+  "scope": "active_windows_scylladb_v43_candidate_startup_observation",
+  "fixture_owner": "rf3-e9dffd53-1798760653231119000",
+  "comparison_complete": false,
+  "candidate_source_commit": "e9dffd535c0def70d9dd739a146e4b040b89eb2b",
+  "control_source_commit": "7fb703be54e7ca5b95683146ae121175fba10d0b",
+  "control_warmup_settled": 6,
+  "private_metrics_preflight_members": 3,
+  "windows_launch_sha256": "07faf3ce933f4ca9a416a03d4b31ee235565a40e8b477b2e756aa6a7548f1922",
+  "observer_output_sha256": "d299321adb053acbc08e821cd3f3ed889e653e96a5f4d91985b3660bfd287d79",
+  "startup_controller_sha256": "7e394c4b457f821fc90d342df0c5295a4f5df6460c64b1059aa9c7c8a2fa9de1"
+}

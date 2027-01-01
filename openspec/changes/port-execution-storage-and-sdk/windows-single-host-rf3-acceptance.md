@@ -529,3 +529,12 @@ ScyllaDB `e4b43fff` 在 Windows v43 四轮对照的两组候选阶段各完成 1
 候选 `e9dffd53` 在 ScyllaDB 固定 Runner 领单时复用本次已读取的队列头、票据和页位置。正常领单省去三次串行读取，释放和拒绝省去两次。条件写入仍校验队列头、票据和 FIFO 页版本。三成员真库回归通过两项顶层用例，并逐项核对跨页 FIFO、陈旧队列头拒写、原回执和项目自动派发兼容。同一作业的 `7fb703be` 对照和 `e9dffd53` 候选未插桩 Linux amd64 制品已通过摘要核验。`e4b43fff` 完成恢复与清理后，同一 Windows 主机已开始启动这对制品的三容器复验。 [真库回执](mantis-e9dffd53-scylladb-packed-transition-reads-rf3-regression.json) [成对制品](mantis-e9dffd53-linux-amd64-comparison-build-receipt.json) [真库验证与成对构建](https://github.com/bingocatlion/agent-task/actions/runs/53054008973)
 
 ScyllaDB `e4b43fff` 在 Windows 认证 TLS 三容器 RF3 的 v43 目录上完成 A/B/B/A，各轮 100 项并发 20。两轮候选新派发服务端 p95/p99 为 349.544/379.944 和 354.383/388.146 ms，重放 p95/p99 为 87.957/89.354 和 73.821/77.285 ms。原 Runner 结算了 400 项及 24 项预热。单节点下线、失去多数派拒写、恢复后核对 400 项原任务及 1 项恢复探针均通过。已核验原 Runner 退出撤权，以及本轮 4 个容器、4 个卷和 1 个网络的归属清理。两份暂存制品按摘要核验后移除，共 116,280,486 字节。ScyllaDB 新派发容量门槛仍开放。 [四轮与故障恢复回执](mantis-e4b43fff-windows-scylladb-v43-rf3-preverification.json)
+
+从 `e4b43fff` 四轮原始数据复算，两轮候选的新派发中，Runner 权限核验 p95 为 110.975 和 96.129 ms，Run 命令为 105.900 和 105.670 ms，入队为 80.116 和 94.065 ms。客户端往返扣除同一请求的服务端时间后，差值 p95 为 38.574 和 42.079 ms，发布门槛以服务端处理时间为准。逐条扣除上述任意一段或两段后复算，两个候选轮次各自最低仍为 172.840 和 172.194 ms。逐条扣除三段后的 p95 为 109.047 和 95.506 ms。该计算用于选定联合优化范围。两轮候选分别覆盖了全部 8 个报表桶。按每波 20 项请求回算，各波落入同一桶的最大请求数为 4 至 6；固定 Runner 的入队仍在该 Runner 的同一分区内维持 FIFO。 [逐请求归因与复算](mantis-e4b43fff-scylladb-v43-capacity-attribution.json)
+
+| 候选轮次 | Runner 权限核验 p95 | Run 命令 p95 | 入队 p95 | 服务端新派发 p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 2 | 110.975 ms | 105.900 ms | 80.116 ms | 349.544 ms |
+| 3 | 96.129 ms | 105.670 ms | 94.065 ms | 354.383 ms |
+
+Windows 上 `7fb703be` 与 `e9dffd53` 的新一组已通过三节点协调指标端点预检，完成首轮对照制品的 6 项原生 Runner 预热。随后进入四轮容量测量，协调直方图按各轮 HTTP 测量窗口留存。 [新组启动回执](mantis-e9dffd53-windows-scylladb-v43-startup-observation.json)

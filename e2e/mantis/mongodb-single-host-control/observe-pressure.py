@@ -109,16 +109,45 @@ def snapshot(container):
     ]
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=6, check=True)
-        row = json.loads(result.stdout)
-        counters = {key: int(value) for key, value in row["counters"].items()
-                    if key.startswith(DB_PREFIXES) and type(value) is str and value.isdecimal()}
-        return {"available": True, "start_unix_ns": started, "finish_unix_ns": time.time_ns(),
-                "primary": row["primary"] is True, "secondary": row["secondary"] is True,
-                "uptime_ms": int(row["uptime_ms"]), "server_unix_ms": int(row["server_unix_ms"]),
-                "dates": {key: row["dates"][key] for key in ("lastWriteDate", "majorityWriteDate")
-                          if type(row["dates"].get(key)) is int}, "counters": counters}
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, OverflowError):
-        return {"available": False, "start_unix_ns": started, "finish_unix_ns": time.time_ns()}
+    except subprocess.TimeoutExpired:
+        reason = "child_timeout"
+    except subprocess.CalledProcessError as error:
+        reason = {21: "auth_failed", 22: "server_status_rejected", 124: "child_timeout"}.get(error.returncode, "child_failed")
+    except OSError:
+        reason = "child_start_failed"
+    else:
+        try:
+            row = json.loads(result.stdout)
+            counters = {key: int(value) for key, value in row["counters"].items()
+                        if key.startswith(DB_PREFIXES) and type(value) is str and value.isascii() and value.isdecimal()}
+            uptime = row["uptime_ms"]
+            server_time = row["server_unix_ms"]
+            if "transactions_committed" not in counters or type(uptime) is not int or uptime < 0:
+                raise ValueError("missing transaction counter or uptime")
+            if type(server_time) is not int or server_time <= 0:
+                raise ValueError("invalid server clock")
+            return {"available": True, "start_unix_ns": started, "finish_unix_ns": time.time_ns(),
+                    "primary": row["primary"] is True, "secondary": row["secondary"] is True,
+                    "uptime_ms": uptime, "server_unix_ms": server_time,
+                    "dates": {key: row["dates"][key] for key in ("lastWriteDate", "majorityWriteDate")
+                              if type(row["dates"].get(key)) is int}, "counters": counters}
+        except (AttributeError, ValueError, TypeError, KeyError):
+            reason = "snapshot_invalid"
+    return {"available": False, "reason": reason, "start_unix_ns": started, "finish_unix_ns": time.time_ns()}
+
+
+def preflight(destination, containers):
+    with ThreadPoolExecutor(max_workers=len(MEMBERS)) as queries:
+        snapshots = dict(zip(MEMBERS, queries.map(snapshot, containers)))
+    report = {"scope": "linux_mongodb_pressure_preflight", "formal_release_evidence": False,
+              "members": {member: {key: value for key, value in row.items()
+                                   if key in ("available", "reason", "primary", "secondary")}
+                          for member, row in snapshots.items()}}
+    report["passed"] = (all(row["available"] for row in snapshots.values())
+                        and sum(row.get("primary", False) for row in snapshots.values()) == 1
+                        and sum(row.get("secondary", False) for row in snapshots.values()) == 2)
+    destination.write_text(json.dumps(report, indent=2) + "\n")
+    return report["passed"]
 
 
 def observe(work, owner, identifiers):
@@ -240,5 +269,7 @@ if __name__ == "__main__":
         observe(work, args[0], dict(zip(CONTAINERS, args[1:])))
     elif mode == "collect" and len(args) == 1:
         collect(work, Path(args[0]))
+    elif mode == "preflight" and len(args) == len(MEMBERS):
+        sys.exit(0 if preflight(work, args) else 1)
     else:
         sys.exit("invalid pressure diagnostics command")

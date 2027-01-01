@@ -159,6 +159,11 @@ docker exec "${containers[0]}" mongosh "mongodb://mongo1:27017,mongo2:27017,mong
     --quiet --tlsCAFile /run/mantis-tls/ca.crt --file /fixture-seeds/verify-owned-bootstrap.js > "$evidence/bootstrap.json"
 jq -e --arg owner "$owner" '.fixture_owner==$owner and .healthy_data_members==3 and .majority_vote_count==2 and .majority_journal and .tls_mode=="requireTLS" and .unauthenticated_read_code==13' "$evidence/bootstrap.json" >/dev/null
 
+if [[ ${MANTIS_MONGO_PRESSURE_DIAGNOSTIC:-} == 1 ]]; then
+    phase=pressure_preflight
+    python3 -B "$root/observe-pressure.py" preflight "$evidence/pressure-preflight.json" "${containers[@]}"
+fi
+
 phase=capacity_and_native_runner
 volume="$owner-runtime-work"
 docker volume create --label "mantis.acceptance.owner=$owner" "$volume" >/dev/null

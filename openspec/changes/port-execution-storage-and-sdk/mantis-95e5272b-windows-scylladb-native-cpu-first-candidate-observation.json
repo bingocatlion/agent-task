@@ -1,0 +1,13 @@
+{
+  "scope": "windows_scylladb_native_cpu_observation",
+  "formal_release_evidence": false,
+  "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "round": 2,
+  "arm": "candidate",
+  "samples": 100,
+  "create_service_p95_ms": 245.213,
+  "replay_service_p95_ms": 49.476,
+  "observed_gate": "failed",
+  "original_runner_settlement_observed": false,
+  "observation_sha256": "84a7dc5006929125e6f043c6df7512c4ef61c623c89726399082bbeda49646e2"
+}

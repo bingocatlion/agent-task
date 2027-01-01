@@ -1,0 +1,36 @@
+{
+  "scope": "windows_scylladb_native_cpu_control_checkpoint",
+  "formal_release_evidence": false,
+  "owner": "rf3-95e5272b-1798832050640234000",
+  "arm": "control",
+  "round": 1,
+  "settled_original_runs": 100,
+  "checkpoint_source_sha256": "e47285d7322a98980590d4f1085a37f9a077893d76af60c12b7eee5cd8b862b4",
+  "before_acknowledgement_sha256": "4e878704e11e3e81f4fd1cc7a736bd84d13eff94c09b345110c3113f1f183716",
+  "after_acknowledgement_sha256": "3fc368a1102a068a5ee378aa21d5c0ab06cb82a8639d47dfabc84328cc664e80",
+  "native_processor_total": {
+    "status": "ok",
+    "source": "get_system_times",
+    "processor_groups": 1,
+    "first_observed_utc": "2027-01-01T19:45:14.1242110Z",
+    "last_observed_utc": "2027-01-01T19:45:18.9708466Z",
+    "metrics": {
+      "busy_percent": {
+        "status": "ok",
+        "value": 8.099406
+      },
+      "privileged_percent": {
+        "status": "ok",
+        "value": 7.601368
+      },
+      "user_percent": {
+        "status": "ok",
+        "value": 0.498038
+      }
+    }
+  },
+  "physical_disk": {
+    "status": "unavailable",
+    "reason": "disk_mapping_missing_or_changed"
+  }
+}

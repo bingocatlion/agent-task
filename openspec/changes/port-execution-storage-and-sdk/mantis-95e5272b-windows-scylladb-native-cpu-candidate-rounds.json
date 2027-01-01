@@ -1,0 +1,29 @@
+{
+  "scope": "windows_scylladb_native_cpu_observation",
+  "formal_release_evidence": false,
+  "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "concurrency": 20,
+  "new_dispatch_service_p95_limit_ms": 150,
+  "observation_sha256": {
+    "observe-6.log": "84a7dc5006929125e6f043c6df7512c4ef61c623c89726399082bbeda49646e2",
+    "observe-9.log": "b142d33bde1740c3167846e86dc8fd3ec35325652fb253393b1eec48a750825b"
+  },
+  "candidate_rounds": [
+    {
+      "round": 2,
+      "samples": 100,
+      "create_service_p95_ms": 245.213,
+      "replay_service_p95_ms": 49.476,
+      "observed_gate": "failed",
+      "original_runner_settled_observed": 100
+    },
+    {
+      "round": 3,
+      "samples": 100,
+      "create_service_p95_ms": 268.723,
+      "replay_service_p95_ms": 45.076,
+      "observed_gate": "failed",
+      "original_runner_settled_observed": null
+    }
+  ]
+}

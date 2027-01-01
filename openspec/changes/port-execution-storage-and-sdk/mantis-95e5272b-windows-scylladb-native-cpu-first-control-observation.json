@@ -1,0 +1,15 @@
+{
+  "scope": "windows_scylladb_native_cpu_observation",
+  "formal_release_evidence": false,
+  "candidate_source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "control_source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "round": "round-1",
+  "arm": "control",
+  "samples": 100,
+  "create_service_p95_ms": 258.525,
+  "replay_service_p95_ms": 49.516,
+  "recorded_gate": "failed",
+  "control_settlement_observed": false,
+  "coordinator_terminal_observed": false,
+  "observation_sha256": "ebff112e0a7a2e2c5a9b97df135502c142905d7f34c89e95feea9170188bf4ae"
+}

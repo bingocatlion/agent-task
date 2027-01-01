@@ -721,7 +721,7 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 				})
 			}
 			pending := slices.Clone(lane.pending)
-			lane.publish()
+			lane.publish(runs.reportRuns.coalesceWindow)
 			for _, request := range pending {
 				select {
 				case result := <-request.done:

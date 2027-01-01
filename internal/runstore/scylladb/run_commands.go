@@ -89,6 +89,9 @@ func OpenRunsRepo(ctx context.Context, session *gocql.Session, keyspace string) 
 		repo.nativeMRTracker = hasNativeMRTrackerCatalogRelease(audit.History[audit.Version-1])
 	}
 	repo.packedAdmission = isPackedFixedAdmissionCatalogRelease(audit.History[audit.Version-1])
+	if repo.packedAdmission && repo.reportRuns != nil {
+		repo.reportRuns.coalesceWindow = packedBusinessReportRunCoalesceWindow
+	}
 	if hasWorkflowReferenceCatalogRelease(audit.History[audit.Version-1]) {
 		repo.workflowReferences = &WorkflowsRepo{session: session, authority: qualifiedTable(keyspace, workflowTable),
 			references: workflowReferenceFence{

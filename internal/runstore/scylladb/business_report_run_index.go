@@ -17,17 +17,19 @@ import (
 )
 
 const (
-	businessReportRunBuckets    = 8
-	businessReportRunBatchLimit = 8
+	businessReportRunBuckets              = 8
+	businessReportRunBatchLimit           = 8
+	packedBusinessReportRunCoalesceWindow = 2 * time.Millisecond
 )
 
 var errBusinessReportRunCatalog = apperr.New(apperr.Unavailable, "项目运行目录完整性不可验证").
 	With("code", "business_report_run_catalog_unavailable")
 
 type businessReportRunIndex struct {
-	session      *gocql.Session
-	table        string
-	publishLanes [256]businessReportRunPublishLane
+	session        *gocql.Session
+	table          string
+	coalesceWindow time.Duration
+	publishLanes   [256]businessReportRunPublishLane
 }
 
 func newBusinessReportRunIndex(session *gocql.Session, keyspace string) *businessReportRunIndex {
@@ -83,7 +85,7 @@ func (r *businessReportRunIndex) prepareCandidate(ctx context.Context, project, 
 	lane.pending = append(lane.pending, request)
 	if !lane.active {
 		lane.active = true
-		go lane.publish()
+		go lane.publish(r.coalesceWindow)
 	}
 	lane.mu.Unlock()
 	select {
@@ -126,7 +128,7 @@ type businessReportRunPublishResult struct {
 	timings map[string]time.Duration
 }
 
-func (lane *businessReportRunPublishLane) nextBatch() []businessReportRunPublishRequest {
+func (lane *businessReportRunPublishLane) nextBatch(coalesceWindow time.Duration) []businessReportRunPublishRequest {
 	lane.mu.Lock()
 	defer lane.mu.Unlock()
 	if len(lane.pending) == 0 {
@@ -135,10 +137,23 @@ func (lane *businessReportRunPublishLane) nextBatch() []businessReportRunPublish
 	}
 	// Keep each LWT within one CQL partition. A stripe may also hold
 	// an unrelated project bucket, whose work stays in arrival order.
-	key := lane.pending[0].bucket.key
+	first := lane.pending[0]
+	key := first.bucket.key
 	count := 1
 	for count < min(businessReportRunBatchLimit, len(lane.pending)) && lane.pending[count].bucket.key == key {
 		count++
+	}
+	if coalesceWindow > 0 && count == len(lane.pending) && count < businessReportRunBatchLimit {
+		delay := time.Until(first.queuedAt.Add(coalesceWindow))
+		if delay > 0 {
+			// This is the only publisher. Other goroutines can append while it waits.
+			lane.mu.Unlock()
+			time.Sleep(delay)
+			lane.mu.Lock()
+			for count < min(businessReportRunBatchLimit, len(lane.pending)) && lane.pending[count].bucket.key == key {
+				count++
+			}
+		}
 	}
 	batch := lane.pending[:count:count]
 	lane.pending = lane.pending[count:]
@@ -148,8 +163,8 @@ func (lane *businessReportRunPublishLane) nextBatch() []businessReportRunPublish
 	return batch
 }
 
-func (lane *businessReportRunPublishLane) publish() {
-	for batch := lane.nextBatch(); len(batch) > 0; batch = lane.nextBatch() {
+func (lane *businessReportRunPublishLane) publish(coalesceWindow time.Duration) {
+	for batch := lane.nextBatch(coalesceWindow); len(batch) > 0; batch = lane.nextBatch(coalesceWindow) {
 		live := batch[:0]
 		ids := make([]string, 0, len(batch))
 		timed := false

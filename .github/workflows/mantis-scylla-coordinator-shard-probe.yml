@@ -1,0 +1,60 @@
+name: Mantis ScyllaDB coordinator shard telemetry probe
+on:
+  push:
+    branches: [codex/mantis-scylla-coordinator-shard-probe]
+permissions:
+  contents: read
+
+jobs:
+  verify-coordinator-shards:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify unaggregated CAS read histograms on pinned ScyllaDB
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          image=scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
+          owner="mantis-coordinator-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          evidence="$RUNNER_TEMP/mantis-coordinator-shards"
+          mkdir -p "$evidence"
+          docker pull --platform linux/amd64 "$image"
+          container=$(docker run --detach --pull never --platform linux/amd64 \
+            --name "$owner" --label "mantis.acceptance.owner=$owner" "$image" \
+            --smp 2 --memory 2048M --overprovisioned 1 --developer-mode 1 --prometheus-address 127.0.0.1)
+          close_fixture() {
+            if [[ $(docker inspect --format '{{index .Config.Labels "mantis.acceptance.owner"}}' "$container") != "$owner" ]]; then return 1; fi
+            docker rm --force --volumes "$container" >/dev/null
+          }
+          trap close_fixture EXIT
+          setup="CREATE KEYSPACE mantis_shard_probe WITH replication = {'class':'SimpleStrategy','replication_factor':1}; CREATE TABLE mantis_shard_probe.items (id int PRIMARY KEY, value int); INSERT INTO mantis_shard_probe.items (id,value) VALUES (1,7);"
+          for attempt in {1..30}; do
+            if docker exec "$container" cqlsh -e 'SELECT release_version FROM system.local' > "$RUNNER_TEMP/scylla-readiness.txt" 2>&1; then break; fi
+            sleep 2
+          done
+          docker exec "$container" cqlsh -e "$setup" > "$RUNNER_TEMP/scylla-setup.txt"
+          snapshot() {
+            docker exec "$container" python3 -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:9180/metrics?__aggregate__=false&__help__=false&__name__=scylla_storage_proxy_coordinator_cas_read_latency*", timeout=3).read().decode(), end="")'
+          }
+          snapshot > "$RUNNER_TEMP/scylla-before.prom"
+          probe='CONSISTENCY LOCAL_SERIAL;'
+          for index in {1..8}; do probe+=" SELECT value FROM mantis_shard_probe.items WHERE id=1;"; done
+          docker exec "$container" cqlsh -e "$probe" > "$RUNNER_TEMP/scylla-probe.txt"
+          test "$(grep -cE '^ +7 *$' "$RUNNER_TEMP/scylla-probe.txt")" -eq 8
+          snapshot > "$RUNNER_TEMP/scylla-after.prom"
+          python3 -B e2e/mantis/scylladb-single-host-control/coordinator_shards.py \
+            "$RUNNER_TEMP/scylla-before.prom" "$RUNNER_TEMP/scylla-after.prom" > "$RUNNER_TEMP/shards.json"
+          jq -e 'map(.shard)==[0,1] and ([.[].operations]|add)==8' "$RUNNER_TEMP/shards.json" >/dev/null
+          close_fixture
+          trap - EXIT
+          ! docker inspect "$container" >/dev/null 2>&1
+          jq -n --arg commit "$GITHUB_SHA" --arg image "$image" --slurpfile shards "$RUNNER_TEMP/shards.json" \
+            '{source_commit:$commit, image:$image, per_shard_cas_reads_verified:true, shard_summaries:$shards[0], fixture_removed:true, formal_capacity_evidence:false}' > "$evidence/result.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mantis-scylla-coordinator-shard-probe
+          path: ${{ runner.temp }}/mantis-coordinator-shards/result.json

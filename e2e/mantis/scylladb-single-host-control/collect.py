@@ -5,6 +5,8 @@ from math import ceil
 from pathlib import Path
 import sys
 
+from coordinator_shards import read_histograms, summarize
+
 ledger, fixture, evidence = map(Path, sys.argv[1:4])
 runtime_exit = int(sys.argv[4])
 builds = json.loads(ledger.read_text())['builds']
@@ -30,6 +32,20 @@ def preparation_timing(samples):
         if values:
             stages[stage] = {'samples': len(values), 'p95_ms': p95(values)}
     return {'samples': len(samples), 'foreground_stage_p95_ms': stages}
+
+
+def coordinator_shard_timing(window):
+    if not window.get('before') or not window.get('after'):
+        return None
+    before, after = ({sample['name']: sample for sample in window[boundary]}
+                     for boundary in ('before', 'after'))
+    assert set(before) == set(after) == {'scylla1', 'scylla2', 'scylla3'}
+    result = {}
+    for member in sorted(before):
+        earlier, later = before[member], after[member]
+        assert earlier['collected_at'] <= window['measured_from_utc'] <= window['measured_to_utc'] <= later['collected_at']
+        result[member] = summarize(read_histograms(earlier['metrics']), read_histograms(later['metrics']))
+    return result
 
 
 manifest = fixture / 'verified-builds.txt'
@@ -111,6 +127,7 @@ for index, arm in enumerate(('control', 'candidate', 'candidate', 'control'), st
         rounds.append({
             'round': index, 'arm': arm, 'service_create': metrics, 'service_replay': replay['service'],
             'server_stage_p95_ms': stages, 'linux_host_some_stall_delta_microseconds': partial_stalls,
+            'coordinator_cas_read_shards': coordinator_shard_timing(window),
             'http_preparation_by_operation': {'create': preparation_timing(op['samples']), 'replay': preparation_timing(replay['samples'])},
             'client_minus_service_p95_ms': round(p95([s['client_round_trip_ms'] - s['service_ms'] for s in op['samples']]), 3),
             'runner_authority_retry_count': sum(elapsed > 0 for elapsed in retry),

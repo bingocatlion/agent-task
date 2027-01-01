@@ -229,7 +229,7 @@ phase=collect
 if [[ "$status" != 0 ]]; then
     mkdir "$work/runtime-failure"
     docker logs --tail 160 "$container" > "$work/runtime-failure/runtime.log" 2>&1 || true
-    for name in legacy-observer legacy-writer legacy-worker native-runner-fixture packed-observer packed-worker; do
+    for name in legacy-observer legacy-writer legacy-worker native-runner-fixture native-runner-child packed-observer packed-worker; do
         docker cp "$container:/fixture/log/$name.log" "$work/runtime-failure/$name.log" 2>/dev/null || true
     done
     python3 -B - "$work/runtime-failure" "$evidence/runtime-failure.json" <<'PY'
@@ -246,6 +246,16 @@ checks = {
     'scylla_certificate_failed': r'certificate signed by unknown authority|certificate is valid for|certificate verify failed',
     'legacy_api_unavailable': r'legacy_api_unavailable',
     'legacy_native_runner_exited': r'native_runner_stopped_before_upgrade',
+    'runner_fixture_state_invalid': r'Put fixture state outside the repository|Fixture state must use a new or empty owner-only directory',
+    'runner_fixture_executable_missing': r'ENOENT|EACCES',
+    'runner_fixture_registration_failed': r'Registration did not issue a regular project owner session',
+    'runner_fixture_native_start_failed': r'Native Runner (?:exited|failed to start|did not become ready)',
+    'runner_child_bind_failed': r'bootstrap.*(?:failed|invalid|unauthorized)|failed to bind',
+    'runner_child_state_failed': r'failed to (?:load|save|read|write).*state|state.*permission denied',
+    'runner_child_connection_failed': r'connection refused|context deadline exceeded|network is unreachable',
+    'runner_fixture_binding_missing': r'API did not issue a Runner binding code',
+    'runner_fixture_token_missing': r'API did not issue a fixture bearer token',
+    'runner_fixture_observer_grant_missing': r'observer did not read the original Runner project grant',
     'catalog_action_failed': r'CalledProcessError|wrong_packed_catalog_version',
     'packed_engine_unavailable': r'packed_engine_unavailable|formal_fixture_process_stopped',
     'measurement_or_proof_failed': r'linux_control_comparison_incomplete|linux_control_runner_revocation_missing',
@@ -253,7 +263,15 @@ checks = {
 files = {}
 for path in source.glob('*.log'):
     text = path.read_text(errors='replace')
-    files[path.name] = [name for name, pattern in checks.items() if re.search(pattern, text, re.IGNORECASE)]
+    failures = [name for name, pattern in checks.items() if re.search(pattern, text, re.IGNORECASE)]
+    if path.name == 'native-runner-fixture.log':
+        responses = re.findall(
+            r'\b(GET|PUT|POST|DELETE) /api/(auth/register|auth/tokens|projects|sandboxes|workflows|runners|runs)'
+            r'[^\s]* returned HTTP (\d{3}), expected (\d{3})', text,
+        )
+        failures.extend(f'{method} /api/{scope}: http_{actual}_expected_{expected}'
+                        for method, scope, actual, expected in responses)
+    files[path.name] = failures
 out.write_text(json.dumps({'allowlisted_failures_by_process': files}, indent=2) + '\n')
 print(json.dumps(files))
 PY

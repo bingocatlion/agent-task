@@ -13,6 +13,11 @@ for attempt in 1 2 3; do
 done
 [[ $ready == 1 ]]
 # The fixture's source lives below scripts/e2e/mantis; its private state is a separate sibling.
+cat > "$root/native-runner-entry" <<'WRAPPER'
+#!/bin/sh
+exec /fixture/project-snapshot/bin/agentflow-runner "$@" 2>/fixture/log/native-runner-child.log
+WRAPPER
+chmod 700 "$root/native-runner-entry"
 exec "$root/node-v22.17.0-linux-x64/bin/node" "$root/scripts/e2e/mantis/execution-scylladb-capacity-fixture.mjs" \
   --api http://127.0.0.1:39961 --observer http://127.0.0.1:39962 \
-  --runner "$root/project-snapshot/bin/agentflow-runner" --state-dir "$root/fixture" --profile scylladb-linux
+  --runner "$root/native-runner-entry" --state-dir "$root/fixture" --profile scylladb-linux

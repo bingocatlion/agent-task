@@ -23,6 +23,40 @@ cleanup() {
     trap - EXIT
     set +e
     local id volume failed=0
+    if [[ "$phase" == database_start && $result != 0 ]]; then
+        for id in "${containers[@]}"; do
+            docker logs --tail 100 "$id" > "$work/bootstrap-$id.log" 2>&1 || true
+        done
+        python3 -B - "$work" "$evidence/bootstrap-failure.json" <<'PY'
+from pathlib import Path
+import json
+import re
+import sys
+
+source, out = map(Path, sys.argv[1:])
+secrets = json.loads((source / 'seeds/users.json').read_text())
+secrets['replica_key'] = (source / 'seeds/replica.key').read_text().strip()
+attempts = []
+for name in sorted(source.glob('bootstrap-*.log')):
+    observations = []
+    for line in name.read_text(errors='replace').splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            if re.search(r'install|permission|denied|not found|fatal|error', line, re.I):
+                observations.append(line)
+            continue
+        if row.get('s') in ('E', 'F'):
+            attr = row.get('attr') or {}
+            observations.append(f"{row.get('msg', '')} {attr.get('error', '')}")
+    for i, text in enumerate(observations):
+        for value in secrets.values():
+            text = text.replace(value, '[redacted]')
+        observations[i] = text[:260]
+    attempts.append(observations[-12:])
+out.write_text(json.dumps({'stopped_member_observations':attempts}, indent=2)+'\n')
+PY
+    fi
     for id in "${containers[@]}"; do
         if [[ $(docker inspect --format '{{index .Config.Labels "mantis.acceptance.owner"}}' "$id") == "$owner" ]]; then
             docker rm -f "$id" >/dev/null || failed=1
@@ -63,7 +97,7 @@ import sys
 
 Path(sys.argv[1]).write_text(json.dumps({role: token_urlsafe(24) for role in ('admin', 'migration', 'app', 'session')}))
 PY
-openssl rand -base64 96 > "$seed/replica.key"
+openssl rand -hex 64 > "$seed/replica.key"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$work/ca.key" -out "$seed/ca.crt" \
     -subj '/CN=Mantis isolated Linux MongoDB diagnostic CA' >/dev/null 2>&1
 for member in mongo1 mongo2 mongo3; do
@@ -94,6 +128,13 @@ for member in mongo1 mongo2 mongo3; do
         --mount "type=bind,src=$seed,dst=/fixture-seeds,readonly" --env "MANTIS_RF3_REPLICA=$owner" \
         --entrypoint /bin/bash "$image" /fixture-seeds/start-mongo.sh "$member")
     containers+=("$container")
+done
+sleep 5
+for container in "${containers[@]}"; do
+    if [[ $(docker inspect --format '{{.State.Running}}' "$container") != true ]]; then
+        printf '%s\n' 'MongoDB exited before replica initialization.' >&2
+        exit 1
+    fi
 done
 sleep 120
 cli=(docker exec "${containers[0]}" mongosh --quiet --host localhost --port 27017 --tls --tlsCAFile /run/mantis-tls/ca.crt)

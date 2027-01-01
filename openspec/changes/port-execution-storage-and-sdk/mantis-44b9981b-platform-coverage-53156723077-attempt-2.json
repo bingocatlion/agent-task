@@ -1,0 +1,14 @@
+{
+  "source_commit": "44b9981bf15cee04963cb7a8eb6ea8760178b806",
+  "workflow_run": 53156723077,
+  "workflow_attempt": 2,
+  "jobs_passed": 105,
+  "coverage_job": 164635334425,
+  "required_job": 164636873163,
+  "artifact": 18412252741,
+  "artifact_digest": "sha256:24ac718a017dc4c672246ab43a91a84f8f5c6b13cb9ed631a98440a982e94a3d",
+  "coverage_percent": 84.8657,
+  "covered_statements": 147691,
+  "total_statements": 174029,
+  "coverage_files_cross_checked": 1404
+}

@@ -1,0 +1,52 @@
+{
+  "scope": "platform_first_attempt_sql067_approval_failure",
+  "workflow_run": 53156723077,
+  "workflow_attempt": 1,
+  "source_commit": "44b9981bf15cee04963cb7a8eb6ea8760178b806",
+  "jobs_total": 105,
+  "jobs_passed": 102,
+  "failed_jobs": [
+    {
+      "id": 164607878884,
+      "name": "execution-scylla-native-return-coverage / authenticated-return (live-processes)",
+      "conclusion": "failure"
+    },
+    {
+      "id": 164625498335,
+      "name": "Go statement coverage",
+      "conclusion": "failure"
+    },
+    {
+      "id": 164625577903,
+      "name": "platform-required",
+      "conclusion": "failure"
+    }
+  ],
+  "fixture_artifact": 18409413011,
+  "fixture_artifact_digest": "sha256:e9757ab5a30116ac0400bf65215b732dd6d0a143e60ab49353008a82b64b59b4",
+  "runtime_phases": [
+    "wrong-role-refused",
+    "api-start",
+    "api-listening",
+    "worker-start",
+    "worker-listening",
+    "historical-parent-readable",
+    "historical-family-readable",
+    "runner-code-issued",
+    "runner-enrolled",
+    "dispatch-created"
+  ],
+  "failure_categories": [
+    "SQL067_FAILURE run-approve status-409-expected-200"
+  ],
+  "fixture_cleanup_receipts": [
+    "owned_mysql_containers_remaining=0",
+    "owned_mysql_networks_remaining=0",
+    "scylla_cleanup=0"
+  ],
+  "go_statement_coverage_evaluated": false,
+  "diagnostic_run": 53160912837,
+  "diagnostic_commit": "08c2b2ac01115d39b82d54a293f5ce76b316951c",
+  "same_commit_failed_jobs_rerun_requested": true,
+  "formal_release_evidence": false
+}

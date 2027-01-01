@@ -112,6 +112,11 @@ func TestMongoFixedDispatchRetryTimingAttributesRunnerWriteConflict(t *testing.T
 			!detailed && (body != 0 || commit != 0) {
 			t.Fatalf("unexpected phase spans for detailed=%t: txn=%s spans=%v", detailed, outcome.txn, spans)
 		}
+		reserve, prepare, persist := spans["mongo_group_reservation"], spans["mongo_group_prepare"], spans["mongo_group_persist"]
+		if detailed && (reserve <= 0 || prepare <= 0 || persist <= 0 || reserve+prepare+persist > body) ||
+			!detailed && (reserve != 0 || prepare != 0 || persist != 0) {
+			t.Fatalf("unexpected fixed group phases for detailed=%t: body=%s spans=%v", detailed, body, spans)
+		}
 		if spans["mongo_write_conflict_bucket"] > 0 || spans["mongo_retry_runner"] > 0 {
 			t.Fatalf("Runner write conflict was misattributed: %v", spans)
 		}

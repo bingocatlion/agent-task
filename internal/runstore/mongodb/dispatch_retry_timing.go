@@ -39,13 +39,16 @@ var dispatchRetryNames = [...]string{
 type dispatchRetryTimingsKey struct{}
 
 type dispatchRetryTimings struct {
-	failedOp    dispatchRetryOperation
-	conflict    bool
-	retries     [len(dispatchRetryNames)]time.Duration
-	conflicts   [len(dispatchRetryNames)]time.Duration
-	body        time.Duration
-	commit      time.Duration
-	commitRetry time.Duration
+	failedOp     dispatchRetryOperation
+	conflict     bool
+	retries      [len(dispatchRetryNames)]time.Duration
+	conflicts    [len(dispatchRetryNames)]time.Duration
+	body         time.Duration
+	commit       time.Duration
+	commitRetry  time.Duration
+	groupReserve time.Duration
+	groupPrepare time.Duration
+	groupPersist time.Duration
 }
 
 func dispatchRetryTiming(ctx context.Context) *dispatchRetryTimings {
@@ -90,6 +93,15 @@ func (t *dispatchRetryTimings) publish(observe func(string, time.Duration)) {
 	}
 	if t.commit > 0 {
 		observe("mongo_transaction_commit", t.commit)
+	}
+	if t.groupReserve > 0 {
+		observe("mongo_group_reservation", t.groupReserve)
+	}
+	if t.groupPrepare > 0 {
+		observe("mongo_group_prepare", t.groupPrepare)
+	}
+	if t.groupPersist > 0 {
+		observe("mongo_group_persist", t.groupPersist)
 	}
 	if t.commitRetry > 0 {
 		observe("mongo_commit_result_retry", t.commitRetry)

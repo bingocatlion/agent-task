@@ -195,7 +195,15 @@ func (r *RunsRepo) applyFixedDispatchGroup(tx context.Context, group []*fixedDis
 		return nil, errFixedDispatchNeedsNarrowBatch
 	}
 	commands := r.db.Collection(dispatchCommands)
+	timing := dispatchRetryTiming(tx)
+	var reserveStarted time.Time
+	if timing != nil {
+		reserveStarted = time.Now()
+	}
 	reservations, err := readFixedDispatchReservations(tx, commands, group)
+	if timing != nil {
+		timing.groupReserve += time.Since(reserveStarted)
+	}
 	if err != nil {
 		return nil, dispatchOperationError(tx, dispatchRetryReservation, err)
 	}
@@ -243,6 +251,16 @@ func (r *RunsRepo) applyFixedDispatchGroupWithReservations(tx context.Context, c
 // Runner is fenced, with expiry checked again before insertion. A queued
 // member still samples the primary clock in lane order.
 func (r *RunsRepo) applyNewFixedDispatchGroup(tx context.Context, commands *mongo.Collection, group []*fixedDispatchRequest) ([]dispatchResult, error) {
+	timing := dispatchRetryTiming(tx)
+	var prepareStarted time.Time
+	if timing != nil {
+		prepareStarted = time.Now()
+		defer func() {
+			if !prepareStarted.IsZero() {
+				timing.groupPrepare += time.Since(prepareStarted)
+			}
+		}()
+	}
 	results := make([]dispatchResult, len(group))
 	entries := make([]dispatchCommand, 0, len(group))
 	snapshots := make([]runSnapshot, 0, len(group))
@@ -281,6 +299,12 @@ func (r *RunsRepo) applyNewFixedDispatchGroup(tx context.Context, commands *mong
 		history = append(history, runHistory...)
 		admission.recordInsert(run.AdmissionState)
 		results[i] = dispatchResult{command: request.entry, run: run, created: true}
+	}
+	if timing != nil {
+		persistStarted := time.Now()
+		timing.groupPrepare += persistStarted.Sub(prepareStarted)
+		prepareStarted = time.Time{}
+		defer func() { timing.groupPersist += time.Since(persistStarted) }()
 	}
 	if bulk := r.fixedDispatchBulk; bulk != nil && bulk.enabled.Load() {
 		var runnerCheck *fixedDispatchRunnerFence

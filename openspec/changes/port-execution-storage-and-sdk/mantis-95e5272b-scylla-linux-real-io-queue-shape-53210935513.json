@@ -1,0 +1,60 @@
+{
+  "scope": "linux_single_scylladb_member_metric_shape_with_staged_windows_collector",
+  "formal_release_evidence": false,
+  "runs": [
+    {
+      "run": 53210335387,
+      "commit": "4806afcc5bbdb268e798b9ad9b2a199d28f4bfc0",
+      "artifact_id": 18428894233,
+      "artifact_digest": "sha256:b2fad519e591918daeb98eea20cdd932c0febad83a21e484c7cac8f6a2adcaa1",
+      "status": {
+        "scope": "scylla_linux_one_member_metric_shape",
+        "image": "scylladb/scylla:2025.1.17@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682",
+        "fixture_exit": 56,
+        "cleanup_verified": true,
+        "formal_release_evidence": false
+      }
+    },
+    {
+      "run": 53210935513,
+      "commit": "dc3bd31805e2efdc7bc6a6a847db2b2f01684531",
+      "artifact_id": 18430660648,
+      "artifact_digest": "sha256:4693ee3b971ea5cbd3a83da4f916c7ed2978c86a797ac6feb7e8302fe8ead98f",
+      "status": {
+        "scope": "scylla_linux_one_member_metric_shape",
+        "image": "scylladb/scylla:2025.1.17@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682",
+        "fixture_exit": 0,
+        "cleanup_verified": true,
+        "formal_release_evidence": false
+      },
+      "metrics": {
+        "scope": "scylla_linux_one_member_real_metric_shape",
+        "formal_release_evidence": false,
+        "real_members": 1,
+        "controller_sha256": "4c50bb7c8045e4f11930579cbbd31b6d9bda3a9b119e0dcc8c5317980ea82690",
+        "observed_series_by_counter": {
+          "dispatch_queue_delay_seconds": 8,
+          "completion_execution_seconds": 8,
+          "dispatched_operations": 8,
+          "dispatched_read_operations": 8,
+          "dispatched_write_operations": 8
+        },
+        "positive_write_series": 3,
+        "public_label_names": [
+          "class",
+          "iogroup",
+          "mountpoint",
+          "shard"
+        ],
+        "omitted_label_count": [
+          0,
+          0
+        ],
+        "excluded_rows": [
+          0,
+          0
+        ]
+      }
+    }
+  ]
+}

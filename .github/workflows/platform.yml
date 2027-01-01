@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22'
       - run: python3 scripts/test-install.py -v
@@ -117,7 +117,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22'
       - name: Browser-free UI tests for the platform console
@@ -136,7 +136,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22'
       - run: npm ci
@@ -263,7 +263,7 @@ jobs:
       LOOPFORGE_UNCONFIGURED_PASSWORD_FILE: ${{ github.workspace }}/.local/no-key-password
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22'
       - run: npm ci
@@ -332,7 +332,7 @@ jobs:
         with:
           go-version-file: mantis/go.mod
           cache-dependency-path: mantis/go.sum
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22'
       - name: Set storage contract report path
@@ -460,7 +460,7 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22'
       - name: Check storage evidence rejection cases
@@ -512,7 +512,7 @@ jobs:
           cache-dependency-path: |
             go.sum
             mantis/go.sum
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22'
       - name: Install the execution SDK WASM toolchain
@@ -577,7 +577,7 @@ jobs:
         with:
           go-version-file: mantis/go.mod
           cache-dependency-path: mantis/go.sum
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22'
       - name: Install PostgreSQL 16 server and client tools

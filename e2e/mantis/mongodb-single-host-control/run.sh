@@ -77,6 +77,14 @@ PY
     exit "$failed"
 }
 trap cleanup EXIT
+kernel=$(uname -r)
+IFS=. read -r kernel_major kernel_minor _ <<< "$kernel"
+jq -n --arg kernel "$kernel" --argjson logical_cpus "$(nproc)" --arg image "$image" \
+    '{kernel:$kernel,logical_cpus:$logical_cpus,mongodb_image:$image,named_database_volumes:3,wired_tiger_cache_gib_per_member:1}' > "$evidence/environment.json"
+if (( kernel_major > 6 || (kernel_major == 6 && kernel_minor >= 19) )); then
+    printf 'Frozen MongoDB image cannot start on Linux kernel %s\n' "$kernel" >&2
+    exit 1
+fi
 
 for arm in candidate control; do
     expected=$(jq -er --arg arm "$arm" '.builds[$arm].linux_amd64_archive_sha256' "$builds")
@@ -163,8 +171,6 @@ container=$(docker run -d --pull=never --label "mantis.acceptance.owner=$owner" 
     --env "MANTIS_RF3_CANDIDATE_COMMIT=$(jq -er '.builds.candidate.source_commit' "$builds")" \
     "$runtime_image" bash /controller/enter-runtime.sh)
 containers+=("$container")
-jq -n --argjson logical_cpus "$(nproc)" --arg image "$image" \
-    '{logical_cpus:$logical_cpus,mongodb_image:$image,named_database_volumes:3,memory_limit_per_member_gib:1,memory_limit_kind:"wired_tiger_cache"}' > "$evidence/environment.json"
 status=$(timeout 48m docker wait "$container")
 phase=collect
 if [[ "$status" != 0 ]]; then

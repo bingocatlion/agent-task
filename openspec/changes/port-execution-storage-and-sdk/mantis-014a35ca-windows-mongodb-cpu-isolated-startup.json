@@ -1,0 +1,17 @@
+{
+  "scope": "windows_owned_mongodb_cpu_isolation_tls_rf3_bootstrap",
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "cpu_sets_read_back": {
+    "mongo1": "4-11",
+    "mongo2": "12-19",
+    "mongo3": "20-27",
+    "runtime": "28-51"
+  },
+  "launch_sha256": "d8c73fb316120a65928e1fbe2a58eb6d98f1084cb330a086d2257bc4ae56b7c5",
+  "fixture_bootstrap_sha256": "e3142e42533c810ae4345406482452688064c51a6e4e7d5063b5861f3b6fa772",
+  "healthy_data_members": 3,
+  "majority_vote_count": 2,
+  "majority_journal": true,
+  "tls_mode": "requireTLS",
+  "unauthenticated_read_code": 13
+}

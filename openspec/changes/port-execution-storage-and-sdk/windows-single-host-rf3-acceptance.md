@@ -593,6 +593,16 @@ Windows 四轮均完成 100 次正式派发测量。末轮对照服务端 p95 �
 
 Windows 首轮对照 `606880ac` 与首轮候选 `7025b42f` 均完成 100 次正式派发。新建派发的服务端 p95 分别为 284.781 ms 和 250.975 ms，候选首轮仍超过 150 ms。首轮对照 100 项已由原 Runner 结算。剩余轮次、完整 p99 和故障恢复继续由同一作业采集。 [首两轮观察回执](mantis-7025b42f-windows-scylladb-v43-first-two-rounds-observation.json)
 
+Windows 四轮均已完成。同一原 Runner 结算 400 项测量派发和 24 项预热派发。新建派发服务端 p95/p99 按 A/B/B/A 的顺序分别为 **284.781/294.024、250.975/261.949、4,186.666/4,635.795、328.062/371.984 ms**。两轮候选均超过 **p95 < 150 ms、p99 < 200 ms**。 [四轮、恢复与清理回执](mantis-7025b42f-windows-scylladb-v43-rf3-preverification.json)
+
+第二候选轮的尖峰集中在前两组并发派发。该轮客户端往返扣除服务端处理后的 p95 为 **37.490 ms**。三个 ScyllaDB 协调节点的普通写入 p95 同时进入 **131.072–163.840 ms** 的直方图区间，首轮候选为 **6.144–7.168 ms**。该时间窗可读的 Windows System 事件中未发现匹配的资源告警。磁盘、WSL 调度和其他宿主机因素仍待采证。下轮控制器已补充两组共用的 ScyllaDB commitlog、reactor stall 和 Linux PSI 采样。 [容量与延迟诊断摘要](mantis-7025b42f-windows-scylladb-v43-result-summary.json)
+
+同一作业通过 **3→2→1→3**。失去多数派后服务拒绝读写，恢复后校验原任务及探针共 **401 项** 的原生 Runner 结算。原 Runner 正常退出，凭证已撤销。回执核对确认本轮 4 个容器、4 个卷和 1 个网络已清理，随后清理两份本轮暂存制品。 [原生 Runner 与清理回执](mantis-7025b42f-windows-scylladb-v43-rf3-preverification.json)
+
+`7025b42f` 对应 Platform **105/105**，以原始 Go 覆盖率重新计算为 **84.8459%**，达到 **84.8%**。该版本的 ScyllaDB 容量仍失败，本轮同提交 MongoDB 作业未启动，4.3 和集成发布继续开放。 [Platform 回执](mantis-7025b42f-platform-coverage-53079644959.json) [整仓作业](https://github.com/bingocatlion/agent-task/actions/runs/53079644959)
+
+`3aa3ba6c` 的真库回归发现冷启动夹具复用了上一场景的热快照，因此等待不会发生的首次读取。候选 `b1999b64` 为该竞态用例创建独立协调器，生产代码及权限条件保持相同。精确提交的双制品和真库 RF3 已重跑，Windows 下一轮只有在回归和上一轮清理均通过后才启动。 [失败作业](https://github.com/bingocatlion/agent-task/actions/runs/53082386453) [新版真库作业](https://github.com/bingocatlion/agent-task/actions/runs/53085333111)
+
 候选 `3aa3ba6c` 用短期打开快照选择本次的项目和账户读取。关闭读取仍使用实时 `LOCAL_SERIAL`，只有版本和操作 ID 完全相符才可复用快照。一旦 Runner 变更或旧权限结论可能过时，会重新走当前授权检查。已启动成对制品构建和真实 RF3 回归，重点验证跨会话撤权及被拒派发没有产生原任务。 [源码提交](https://github.com/bingocatlion/agent-task/commit/3aa3ba6cb08b1d6f9b4800cd52d7912483889295) [真实 RF3 专项](https://github.com/bingocatlion/agent-task/actions/runs/53082386453)
 
 单次读取候选 `05395754` 已通过 2 项顶层真实 ScyllaDB RF3 用例和 12 个指定子场景。查询观察器确认正常固定票据变更使用一次状态读取，原 FIFO 页读取按需执行，旧操作重放和跨任务冲突均通过。候选及 `7cc22d02` 的未插桩 Linux amd64 原生制品均已按摘要和构建信息核对。若前一候选在 Windows 四轮里未过门槛，待故障恢复、原 Runner 撤权及资源清理凭证齐备后进入同环境对照。 [回归回执](mantis-05395754-scylladb-fixed-transition-snapshot-rf3-regression.json) [成对制品回执](mantis-05395754-linux-amd64-comparison-build-receipt.json)

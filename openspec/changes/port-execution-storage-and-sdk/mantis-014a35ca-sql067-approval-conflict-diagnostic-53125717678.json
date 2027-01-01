@@ -1,0 +1,19 @@
+{
+  "scope": "isolated_approval_error_diagnostic",
+  "source_commit": "1e3527670f0966075f34c608b362db42ad205ffc",
+  "production_candidate_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "workflow_run": 53125717678,
+  "job": 164510801850,
+  "artifact": 18396552895,
+  "archive_digest": "sha256:a04d929ceae95f3245837c65d7f65c09ef725af2f21cd88bbe2420e825339b0d",
+  "check_passed": true,
+  "workflow_conclusion": "success",
+  "conflict_categories": [],
+  "approval_conflict_reproduced": false,
+  "verified_cleanup_markers": [
+    "owned_mysql_containers_remaining=0",
+    "owned_mysql_networks_remaining=0",
+    "scylla_cleanup=0",
+    "test_exit=0 harness_exit=0 cleanup_exit=0"
+  ]
+}

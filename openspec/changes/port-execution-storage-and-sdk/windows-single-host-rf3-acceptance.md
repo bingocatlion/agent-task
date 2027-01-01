@@ -663,6 +663,8 @@ Windows 单分片对照的两个候选轮各完成 100 项新建派发，并由�
 
 冻结提交 `014a35ca` 的 Platform 首轮在 ScyllaDB 回切 MySQL 的真实 API、Worker 与 Runner 联验中失败。真实 Runner 已注册并创建派发，审批请求收到 HTTP 409。原回执只有状态码，冲突类型待复核。两库测试资源的独立清理标记已检查。已发起相同工作流中失败及受依赖阻塞的作业复跑。整仓仍须通过 **105/105 项**且同提交 Go 语句覆盖率至少 **84.8%**。4.3 与最终发布继续开放。 [Platform 作业](https://github.com/bingocatlion/agent-task/actions/runs/53120300101) [首轮审批失败](https://github.com/bingocatlion/agent-task/actions/runs/53120300101/job/164493796777)
 
+冻结提交 `014a35ca` 的 Platform 第二次运行通过 **105/105 项**。原始覆盖率归档已按摘要和覆盖率作业核对，逐语句块与逐文件统计独立复算为 **147,664 / 174,012（84.8585%）**。同提交回切 MySQL 的真实 API、Worker 和 Runner 联验通过，审批已提交，检查点与清理已验证。独立审批诊断也通过，首轮 HTTP 409 未复现，首轮冲突类型仍未知。当前发布还需 Windows 双库容量与恢复回执。 [覆盖率回执](mantis-014a35ca-platform-coverage-53120300101.json) [真实审批复跑回执](mantis-014a35ca-platform-53120300101-attempt-2-live-processes.json) [独立诊断回执](mantis-014a35ca-sql067-approval-conflict-diagnostic-53125717678.json)
+
 单分片原始样本已按摘要复算，原 Runner 共结算 **400 项正式派发和 24 项预热**。两轮候选服务端 p95/p99 为 **502.530/528.194、451.729/472.657 ms**。同制品四分片的入队 p95 为 **96.096、80.933 ms**，单分片为 **177.782、118.735 ms**。目标校验和命令阶段同样变慢，客户端额外往返 p95 则较低。审批冲突的独立诊断仅报告预先定义的错误分类，已启动同一真实联验。 [单分片容量回执](mantis-014a35ca-windows-scylladb-one-shard-v43-capacity-receipt.json) [四分片和单分片阶段对照](mantis-014a35ca-windows-scylladb-one-vs-four-shard-stage-comparison.json) [单分片阶段回执](mantis-014a35ca-windows-scylladb-one-shard-v43-server-attribution.json) [审批冲突诊断](https://github.com/bingocatlion/agent-task/actions/runs/53125717678)
 
 单分片夹具的 **3→2→1→3** 恢复、失去多数派后的四项拒绝、以及恢复后原任务和探针的 **401 项**结算均已验证。原 Runner 正常退出且凭证已撤销。本轮归属清理核对了 4 个容器、4 个卷、1 个网络和 2 份制品归档。容量门槛仍开放。四分片轮询对照已启动，Docker 正创建本轮拥有的数据库成员和数据卷。 [恢复与清理回执](mantis-014a35ca-windows-scylladb-one-shard-v43-rf3-preverification.json)

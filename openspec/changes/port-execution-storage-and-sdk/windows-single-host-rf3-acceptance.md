@@ -2,7 +2,7 @@
 
 本轮以一台 Windows 主机上的 Docker Desktop Linux 引擎作为正式验收环境。MongoDB 和 ScyllaDB 各运行三个独立数据库容器，共用同一台宿主机。报告记录 Docker 主机身份、容器 ID、数据库成员身份和副本集或机架。三个容器的独立故障验证范围包括进程退出、选主和多数派失效。此前物理三机回执继续作为对应提交及环境的历史记录。
 
-**当前验收进度。** OpenSpec 4.3 仍开放。MongoDB `44b9981b` 在 Linux 同制品 RF3 对照中，两轮新派发服务端 p95 为 **55.876、72.345 ms**，Windows 正式复验已启动。Windows 上已完成的 ScyllaDB `014a35ca` 两轮候选 p95/p99 为 **297.426/299.957、378.453/396.196 ms**。同一夹具的故障恢复、撤权和清理均通过。 [Linux MongoDB 回执](mantis-44b9981b-linux-mongodb-single-host-rf3-53153665070-diagnostic.json) [Windows ScyllaDB 回执](mantis-014a35ca-windows-scylladb-linux-profile-v43-rf3-preverification.json) [44b9981b Platform](https://github.com/bingocatlion/agent-task/actions/runs/53156723077)
+**当前验收进度。** OpenSpec 4.3 仍开放。MongoDB `44b9981b` 在 Linux 同制品 RF3 对照中，两轮新派发服务端 p95 为 **55.876、72.345 ms**，Windows 的两轮新派发 p95 为 **99.198、106.242 ms**，容量门槛仍开放。Windows 上已完成的 ScyllaDB `014a35ca` 两轮候选 p95/p99 为 **297.426/299.957、378.453/396.196 ms**。同一夹具的故障恢复、撤权和清理均通过。 [Linux MongoDB 回执](mantis-44b9981b-linux-mongodb-single-host-rf3-53153665070-diagnostic.json) [Windows ScyllaDB 回执](mantis-014a35ca-windows-scylladb-linux-profile-v43-rf3-preverification.json) [44b9981b Platform](https://github.com/bingocatlion/agent-task/actions/runs/53156723077)
 
 **历史同提交对照。**MongoDB `e4b43fff` 已完成四轮及故障恢复，两轮候选的新派发服务端 p95 为 98.632 和 81.774 ms，达到 100 ms 容量门槛。同提交 Platform 105 项通过，Go 语句覆盖率为 84.8335%。ScyllaDB 同提交已完成四轮和故障恢复，两轮候选新派发的 p95/p99 为 349.544/379.944 和 354.383/388.146 ms，超过 150/200 ms 门槛。 [MongoDB 回执](mantis-e4b43fff-windows-mongodb-rf3-preverification.json) [整仓回执](mantis-e4b43fff-platform-coverage-53044960050.json) [ScyllaDB 四轮回执](mantis-e4b43fff-windows-scylladb-v43-rf3-preverification.json)
 
@@ -734,6 +734,10 @@ MongoDB 候选 `44b9981b` 将常规首次领单的两次 Run 写入合为一次�
 在同次 Ubuntu 22.04 三容器认证 TLS RF3 对照中，每轮 100 项，并发 20。候选两轮的新派发 p95 为 **55.876、72.345 ms**。同键重放 p95 为 **28.700、29.518 ms**，两轮均低于 100 ms。旧制品两轮的新派发 p95 为 **144.364、58.856 ms**。重放 p95 为 **75.091、226.818 ms**。原生 Runner 结算 **400 项正式派发和 24 项预热**，退出后凭证已撤销，夹具清理通过。Windows 正式夹具已启动。同一提交的 Platform CI 已启动，4.3 仍开放。 [Linux 四轮回执](mantis-44b9981b-linux-mongodb-single-host-rf3-53153665070-diagnostic.json) [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/53156723077)
 
 `44b9981b` 的同提交 Platform 首轮通过 **102/105 项**。SQL 067 真库已核对真实 Runner 注册与新派发。审批端点返回 **HTTP 409**，覆盖率门禁和总门禁因此未通过。夹具已核对 MySQL 容器、网络与 ScyllaDB 清理回执。已启动同提交失败项复跑，并用三个独立夹具捕获审批冲突类别。 [首轮回执](mantis-44b9981b-platform-53156723077-attempt-1.json) [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/53156723077) [冲突诊断](https://github.com/bingocatlion/agent-task/actions/runs/53160912837)
+
+SQL 067 的三个独立专项均通过。每个夹具核对两次真实审批、检查点和清理。三组均未复现 HTTP 409。正式 Platform 第二次运行已启动，继续核对同一发布候选。 [专项回执](mantis-08c2b2ac-sql067-approval-diagnostic-53160912837.json) [三组复跑](https://github.com/bingocatlion/agent-task/actions/runs/53160912837)
+
+`44b9981b` 的 Windows 单机三容器 MongoDB 认证 TLS RF3 已完成容量测量。真实 Runner 结算 **400 项正式派发和 24 项预热**。两轮候选新派发服务端 p95 为 **99.198、106.242 ms**，重放 p95 为 **30.705、25.318 ms**。第二轮新派发超过 100 ms。按准入与事务共享计时核对，第二轮超标的 20 项集中在同一计时组。该组等待 **5.866–9.944 ms**，事务体 **48.891 ms**，提交 **9.875 ms**。第二轮的请求准备 p95 为 **21.131 ms**，第一轮为 **16.863 ms**。原 Writer 和原 Runner 已进入故障恢复，恢复阶段仍待最终回执。 [四轮容量回执](mantis-44b9981b-windows-mongodb-rf3-capacity-receipt.json) [请求阶段回执](mantis-44b9981b-windows-mongodb-rf3-phase-attribution.json)
 
 ScyllaDB `af825167` 在 Linux 单机三容器认证 TLS RF3 中，使用与执行服务相同的 GoCQL 连接配置，在独立表测量 **2,400 次** CQL 操作。每组 100 项，覆盖并发 1 和 20。并发 20 时，1、8、64 和最多 256 桶的条件写 p95 分别为 **34.476、19.133、11.411、11.834 ms**，串行读 p95 分别为 **27.141、14.649、14.726、6.204 ms**。256 桶组在 100 项负载中实际访问 100 个分区。测试使用独立表和持久化 RF3，未执行 Mantis HTTP 派发或 Runner。三个数据库容器、卷及网络已按归属清理。 [CQL 原始回执](mantis-af825167-linux-scylladb-rf3-partition-cql-diagnostic.json) [Linux 真库作业](https://github.com/bingocatlion/agent-task/actions/runs/53158517699)
 

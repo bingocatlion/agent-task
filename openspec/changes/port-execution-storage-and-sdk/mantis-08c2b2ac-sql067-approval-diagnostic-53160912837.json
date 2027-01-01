@@ -1,0 +1,117 @@
+{
+  "scope": "sql067_approval_conflict_diagnostic_three_isolated_runs",
+  "formal_release_evidence": false,
+  "workflow_run": 53160912837,
+  "diagnostic_commit": "08c2b2ac01115d39b82d54a293f5ce76b316951c",
+  "product_base_commit": "44b9981bf15cee04963cb7a8eb6ea8760178b806",
+  "passed_samples": 3,
+  "reproduced_http_409": false,
+  "source_difference": "instrumented test and diagnostic workflow",
+  "samples": [
+    {
+      "sample": 1,
+      "artifact": 18412045532,
+      "artifact_digest": "sha256:0f485a0aecc7b02e1556169f12b186b3ab3cd3b1a198f1094919942ad32e25df",
+      "runtime_phases": [
+        "wrong-role-refused",
+        "api-start",
+        "api-listening",
+        "worker-start",
+        "worker-listening",
+        "historical-parent-readable",
+        "historical-family-readable",
+        "runner-code-issued",
+        "runner-enrolled",
+        "dispatch-created",
+        "approval-committed",
+        "checkpoint-and-cleanup-verified",
+        "api-start",
+        "api-listening",
+        "worker-start",
+        "worker-listening",
+        "historical-parent-readable",
+        "dispatch-created",
+        "approval-committed",
+        "checkpoint-and-cleanup-verified",
+        "historical-parent-readable"
+      ],
+      "cleanup_receipts": [
+        "owned_mysql_containers_remaining=0",
+        "owned_mysql_networks_remaining=0",
+        "scylla_cleanup=0",
+        "test_exit=0 harness_exit=0 cleanup_exit=0"
+      ],
+      "test_passes": 1
+    },
+    {
+      "sample": 2,
+      "artifact": 18410444243,
+      "artifact_digest": "sha256:16e739ada3ea33a103d86acebb9086d5c3b1dead1a604232ca5fd8fe94a761ca",
+      "runtime_phases": [
+        "wrong-role-refused",
+        "api-start",
+        "api-listening",
+        "worker-start",
+        "worker-listening",
+        "historical-parent-readable",
+        "historical-family-readable",
+        "runner-code-issued",
+        "runner-enrolled",
+        "dispatch-created",
+        "approval-committed",
+        "checkpoint-and-cleanup-verified",
+        "api-start",
+        "api-listening",
+        "worker-start",
+        "worker-listening",
+        "historical-parent-readable",
+        "dispatch-created",
+        "approval-committed",
+        "checkpoint-and-cleanup-verified",
+        "historical-parent-readable"
+      ],
+      "cleanup_receipts": [
+        "owned_mysql_containers_remaining=0",
+        "owned_mysql_networks_remaining=0",
+        "scylla_cleanup=0",
+        "test_exit=0 harness_exit=0 cleanup_exit=0"
+      ],
+      "test_passes": 1
+    },
+    {
+      "sample": 3,
+      "artifact": 18411550351,
+      "artifact_digest": "sha256:35dd2f9a0716c57be5fdf9c8a15ed16ae18af1ef14a7dd75aaf42dfce5abc07f",
+      "runtime_phases": [
+        "wrong-role-refused",
+        "api-start",
+        "api-listening",
+        "worker-start",
+        "worker-listening",
+        "historical-parent-readable",
+        "historical-family-readable",
+        "runner-code-issued",
+        "runner-enrolled",
+        "dispatch-created",
+        "approval-committed",
+        "checkpoint-and-cleanup-verified",
+        "api-start",
+        "api-listening",
+        "worker-start",
+        "worker-listening",
+        "historical-parent-readable",
+        "dispatch-created",
+        "approval-committed",
+        "checkpoint-and-cleanup-verified",
+        "historical-parent-readable"
+      ],
+      "cleanup_receipts": [
+        "owned_mysql_containers_remaining=0",
+        "owned_mysql_networks_remaining=0",
+        "scylla_cleanup=0",
+        "test_exit=0 harness_exit=0 cleanup_exit=0"
+      ],
+      "test_passes": 1
+    }
+  ]
+}

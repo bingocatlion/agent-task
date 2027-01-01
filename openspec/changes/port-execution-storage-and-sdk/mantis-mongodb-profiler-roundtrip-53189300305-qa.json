@@ -1,0 +1,37 @@
+{
+  "scope": "mongo_profiler_roundtrip_qa",
+  "formal_release_evidence": false,
+  "workflow_run": 53189300305,
+  "source_sha": "ef95b0527cc828f01eb3ca4c22a0ae62867e0117",
+  "conclusion": "success",
+  "artifact_id": 18421741258,
+  "artifact_digest": "sha256:f31da706706e203a889e629f8838dd5a068b37c82319fe716576a4603cb8c6e8",
+  "fixture_status": {
+    "phase": "complete_profiler_roundtrip_qa",
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "formal_release_evidence": false
+  },
+  "fixture_rf3": {
+    "healthy_data_members": 3,
+    "majority_vote_count": 2,
+    "majority_journal": true,
+    "tls_mode": "requireTLS"
+  },
+  "profiler_roundtrip": {
+    "scope": "mongodb_owned_profiler_roundtrip_qa",
+    "formal_release_evidence": false,
+    "mongo_version": "8.0.32",
+    "passed": true,
+    "checks": {
+      "baseline_checked": true,
+      "filter_roundtrip": true,
+      "trace_armed": true,
+      "anchor_observed": true,
+      "profile_restored": true
+    },
+    "failed_stage": null,
+    "error_category": null,
+    "shell_exit": 0
+  }
+}

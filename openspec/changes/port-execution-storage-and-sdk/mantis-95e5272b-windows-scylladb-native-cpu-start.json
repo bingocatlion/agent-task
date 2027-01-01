@@ -1,0 +1,13 @@
+{
+  "scope": "windows_scylladb_native_cpu_diagnostic_start",
+  "formal_release_evidence": false,
+  "candidate_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "control_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "owner": "rf3-95e5272b-1798832050640234000",
+  "native_cpu_sampler_preflight_sha256": "b7165475b1b466b88c48b26864db73c529480faf405fec9f4908dd01cf2d7821",
+  "native_cpu_status": "ok",
+  "host_disk_counters": "unavailable",
+  "host_watcher": "ready",
+  "first_database_container_started": true,
+  "measured_host_windows_completed": 0
+}

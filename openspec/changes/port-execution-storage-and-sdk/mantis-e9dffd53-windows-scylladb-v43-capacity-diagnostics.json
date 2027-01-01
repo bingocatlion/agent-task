@@ -1,0 +1,1312 @@
+{
+  "scope": "windows_scylladb_v43_exact_abba_capacity_diagnostics",
+  "terminal_sha256": "114f0702edceea0520daff94e3a0ab714080a89df0ae34a8a341dc0ebc76ff67",
+  "samples_per_round": 100,
+  "concurrency": 20,
+  "phase_subtraction_is_measured_capacity": false,
+  "rounds": [
+    {
+      "round": 1,
+      "variant": "A",
+      "raw_capacity_sha256": "ca4014039d6708544cdf04a31b97a0471a5cf5c090948d4ac2abd071ab3e30ee",
+      "dispatch_create_server": {
+        "p50_ms": 371.441,
+        "p95_ms": 454.829,
+        "p99_ms": 482.346
+      },
+      "client_round_trip_minus_server": {
+        "p50_ms": 23.577,
+        "p95_ms": 66.764,
+        "p99_ms": 73.031
+      },
+      "top_level_server_phases": {
+        "execution_authentication": {
+          "p50_ms": 22.713,
+          "p95_ms": 64.557,
+          "p99_ms": 72.514
+        },
+        "execution_dispatch_prepare": {
+          "p50_ms": 46.296,
+          "p95_ms": 76.418,
+          "p99_ms": 110.599
+        },
+        "execution_dispatch_target": {
+          "p50_ms": 80.946,
+          "p95_ms": 170.086,
+          "p99_ms": 170.375
+        },
+        "execution_dispatch_command": {
+          "p50_ms": 100.316,
+          "p95_ms": 132.6,
+          "p99_ms": 150.34
+        },
+        "execution_dispatch_enqueue": {
+          "p50_ms": 73.145,
+          "p95_ms": 94.386,
+          "p99_ms": 101.259
+        },
+        "execution_dispatch_workflow_settle_join": {
+          "p50_ms": 0.001,
+          "p95_ms": 0.002,
+          "p99_ms": 0.003
+        },
+        "execution_dispatch_attach": {
+          "p50_ms": 20.32,
+          "p95_ms": 38.331,
+          "p99_ms": 41.347
+        }
+      },
+      "overlapping_detail": {
+        "target_opening": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 31.44,
+          "p95_ms": 95.581,
+          "p99_ms": 95.696
+        },
+        "target_project_accounts": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 19.012,
+          "p95_ms": 32.434,
+          "p99_ms": 32.468
+        },
+        "target_closing": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 35.118,
+          "p95_ms": 58.817,
+          "p99_ms": 58.87
+        },
+        "target_closing_cql": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 26.524,
+          "p95_ms": 45.329,
+          "p99_ms": 45.329
+        },
+        "target_closing_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 9.312,
+          "p95_ms": 12.81,
+          "p99_ms": 23.868
+        },
+        "command_read": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 16.411,
+          "p95_ms": 25.031,
+          "p99_ms": 28.071
+        },
+        "command_report_index": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 32.461,
+          "p95_ms": 56.185,
+          "p99_ms": 58.336
+        },
+        "command_report_bucket_read": {
+          "observed_samples": 100,
+          "positive_duration_samples": 3,
+          "p50_ms": 0,
+          "p95_ms": 0,
+          "p99_ms": 12.664
+        },
+        "command_report_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 19.671,
+          "p95_ms": 35.241,
+          "p99_ms": 45.583
+        },
+        "command_workflow_target": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 28.205,
+          "p95_ms": 46.631,
+          "p99_ms": 47.834
+        },
+        "command_workflow_guard": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 23.715,
+          "p95_ms": 44.165,
+          "p99_ms": 80.384
+        },
+        "command_insert_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 19.562,
+          "p95_ms": 34.215,
+          "p99_ms": 38.06
+        },
+        "enqueue_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 40.057,
+          "p95_ms": 67.487,
+          "p99_ms": 71.774
+        },
+        "enqueue_head": {
+          "observed_samples": 100,
+          "positive_duration_samples": 7,
+          "p50_ms": 0,
+          "p95_ms": 0.003,
+          "p99_ms": 17.607
+        },
+        "enqueue_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 24.472,
+          "p95_ms": 35.564,
+          "p99_ms": 41.5
+        }
+      },
+      "same_request_phase_subtraction": {
+        "target": {
+          "p50_ms": 270.814,
+          "p95_ms": 353.419,
+          "p99_ms": 371.857
+        },
+        "command": {
+          "p50_ms": 272.62,
+          "p95_ms": 346.103,
+          "p99_ms": 354.063
+        },
+        "enqueue": {
+          "p50_ms": 299.558,
+          "p95_ms": 372.64,
+          "p99_ms": 386.08
+        },
+        "target+command": {
+          "p50_ms": 176.52,
+          "p95_ms": 226.634,
+          "p99_ms": 276.091
+        },
+        "target+enqueue": {
+          "p50_ms": 193.509,
+          "p95_ms": 272.866,
+          "p99_ms": 314.737
+        },
+        "command+enqueue": {
+          "p50_ms": 207.204,
+          "p95_ms": 254.261,
+          "p99_ms": 278.039
+        },
+        "target+command+enqueue": {
+          "p50_ms": 94.589,
+          "p95_ms": 143.369,
+          "p99_ms": 214.671
+        }
+      },
+      "node_coordinator_window": {
+        "status": "complete",
+        "measured_from_utc": "2026-12-31T23:55:38.337000+00:00",
+        "measured_to_utc": "2026-12-31T23:55:45.170000+00:00",
+        "members": [
+          {
+            "member": "scylla1",
+            "before_utc": "2026-12-31T23:55:38.317000+00:00",
+            "after_utc": "2026-12-31T23:55:45.206000+00:00",
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 322,
+                "sum_microseconds": 5780470.0,
+                "p95_bucket_ms": [
+                  28.672,
+                  32.768
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 1034,
+                "sum_microseconds": 43383300.0,
+                "p95_bucket_ms": [
+                  229.376,
+                  262.144
+                ]
+              },
+              "write_latency": {
+                "operations": 10781,
+                "sum_microseconds": 42859000.0,
+                "p95_bucket_ms": [
+                  8.192,
+                  10.24
+                ]
+              },
+              "read_latency": {
+                "operations": 21792,
+                "sum_microseconds": 16096700.0,
+                "p95_bucket_ms": [
+                  1.024,
+                  1.28
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla2",
+            "before_utc": "2026-12-31T23:55:38.328000+00:00",
+            "after_utc": "2026-12-31T23:55:45.221000+00:00",
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 201,
+                "sum_microseconds": 3348480.0,
+                "p95_bucket_ms": [
+                  24.576,
+                  28.672
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 403,
+                "sum_microseconds": 7950300.0,
+                "p95_bucket_ms": [
+                  40.96,
+                  49.152
+                ]
+              },
+              "write_latency": {
+                "operations": 9875,
+                "sum_microseconds": 34272600.0,
+                "p95_bucket_ms": [
+                  8.192,
+                  10.24
+                ]
+              },
+              "read_latency": {
+                "operations": 15281,
+                "sum_microseconds": 10238200.0,
+                "p95_bucket_ms": [
+                  0.768,
+                  0.896
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla3",
+            "before_utc": "2026-12-31T23:55:38.337000+00:00",
+            "after_utc": "2026-12-31T23:55:45.217000+00:00",
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 41,
+                "sum_microseconds": 689152.0,
+                "p95_bucket_ms": [
+                  28.672,
+                  32.768
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 91,
+                "sum_microseconds": 1496070.0,
+                "p95_bucket_ms": [
+                  32.768,
+                  40.96
+                ]
+              },
+              "write_latency": {
+                "operations": 9314,
+                "sum_microseconds": 30766500.0,
+                "p95_bucket_ms": [
+                  8.192,
+                  10.24
+                ]
+              },
+              "read_latency": {
+                "operations": 9527,
+                "sum_microseconds": 6300600.0,
+                "p95_bucket_ms": [
+                  0.64,
+                  0.768
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "round": 2,
+      "variant": "B",
+      "raw_capacity_sha256": "828cc80e4f6915e4bdbb16d133a424a65b26941c3f31ba04f3553f93c88b841d",
+      "dispatch_create_server": {
+        "p50_ms": 276.447,
+        "p95_ms": 414.118,
+        "p99_ms": 417.937
+      },
+      "client_round_trip_minus_server": {
+        "p50_ms": 19.112,
+        "p95_ms": 39.721,
+        "p99_ms": 44.344
+      },
+      "top_level_server_phases": {
+        "execution_authentication": {
+          "p50_ms": 9.739,
+          "p95_ms": 20.627,
+          "p99_ms": 30.163
+        },
+        "execution_dispatch_prepare": {
+          "p50_ms": 39.852,
+          "p95_ms": 44.835,
+          "p99_ms": 54.454
+        },
+        "execution_dispatch_target": {
+          "p50_ms": 63.102,
+          "p95_ms": 142.734,
+          "p99_ms": 142.825
+        },
+        "execution_dispatch_command": {
+          "p50_ms": 97.877,
+          "p95_ms": 123.508,
+          "p99_ms": 131.494
+        },
+        "execution_dispatch_enqueue": {
+          "p50_ms": 44.62,
+          "p95_ms": 76.944,
+          "p99_ms": 83.46
+        },
+        "execution_dispatch_workflow_settle_join": {
+          "p50_ms": 0.001,
+          "p95_ms": 0.002,
+          "p99_ms": 16.894
+        },
+        "execution_dispatch_attach": {
+          "p50_ms": 20.769,
+          "p95_ms": 40.55,
+          "p99_ms": 55.434
+        }
+      },
+      "overlapping_detail": {
+        "target_opening": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 12.047,
+          "p95_ms": 29.089,
+          "p99_ms": 39.192
+        },
+        "target_project_accounts": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 16.965,
+          "p95_ms": 78.312,
+          "p99_ms": 78.401
+        },
+        "target_closing": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 25.805,
+          "p95_ms": 60.84,
+          "p99_ms": 81.51
+        },
+        "target_closing_cql": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 24.259,
+          "p95_ms": 59.223,
+          "p99_ms": 63.066
+        },
+        "target_closing_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 1.329,
+          "p95_ms": 12.765,
+          "p99_ms": 18.233
+        },
+        "command_read": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 16.027,
+          "p95_ms": 24.549,
+          "p99_ms": 25.501
+        },
+        "command_report_index": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 31.817,
+          "p95_ms": 56.111,
+          "p99_ms": 60.896
+        },
+        "command_report_bucket_read": {
+          "observed_samples": 100,
+          "positive_duration_samples": 3,
+          "p50_ms": 0,
+          "p95_ms": 0,
+          "p99_ms": 18.956
+        },
+        "command_report_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 20.909,
+          "p95_ms": 36.909,
+          "p99_ms": 41.963
+        },
+        "command_workflow_target": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 28.366,
+          "p95_ms": 38.429,
+          "p99_ms": 39.517
+        },
+        "command_workflow_guard": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 21.658,
+          "p95_ms": 44.864,
+          "p99_ms": 61.731
+        },
+        "command_insert_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 17.689,
+          "p95_ms": 29.709,
+          "p99_ms": 32.207
+        },
+        "enqueue_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 19.269,
+          "p95_ms": 43.19,
+          "p99_ms": 47.926
+        },
+        "enqueue_head": {
+          "observed_samples": 100,
+          "positive_duration_samples": 7,
+          "p50_ms": 0,
+          "p95_ms": 0.002,
+          "p99_ms": 1.212
+        },
+        "enqueue_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 18.651,
+          "p95_ms": 37.441,
+          "p99_ms": 45.527
+        }
+      },
+      "same_request_phase_subtraction": {
+        "target": {
+          "p50_ms": 211.524,
+          "p95_ms": 271.546,
+          "p99_ms": 275.32
+        },
+        "command": {
+          "p50_ms": 174.332,
+          "p95_ms": 306.562,
+          "p99_ms": 319.586
+        },
+        "enqueue": {
+          "p50_ms": 233.141,
+          "p95_ms": 338.107,
+          "p99_ms": 351.638
+        },
+        "target+command": {
+          "p50_ms": 119.717,
+          "p95_ms": 163.945,
+          "p99_ms": 176.987
+        },
+        "target+enqueue": {
+          "p50_ms": 174.048,
+          "p95_ms": 204.345,
+          "p99_ms": 215.058
+        },
+        "command+enqueue": {
+          "p50_ms": 137.25,
+          "p95_ms": 235.054,
+          "p99_ms": 255.574
+        },
+        "target+command+enqueue": {
+          "p50_ms": 74.384,
+          "p95_ms": 96.131,
+          "p99_ms": 112.975
+        }
+      },
+      "node_coordinator_window": {
+        "status": "complete",
+        "measured_from_utc": "2027-01-01T00:02:25.662000+00:00",
+        "measured_to_utc": "2027-01-01T00:02:32.129000+00:00",
+        "members": [
+          {
+            "member": "scylla1",
+            "before_utc": "2027-01-01T00:02:25.662000+00:00",
+            "after_utc": "2027-01-01T00:02:32.189000+00:00",
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 284,
+                "sum_microseconds": 5134000.0,
+                "p95_bucket_ms": [
+                  32.768,
+                  40.96
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 854,
+                "sum_microseconds": 36072000.0,
+                "p95_bucket_ms": [
+                  229.376,
+                  262.144
+                ]
+              },
+              "write_latency": {
+                "operations": 10387,
+                "sum_microseconds": 39291000.0,
+                "p95_bucket_ms": [
+                  8.192,
+                  10.24
+                ]
+              },
+              "read_latency": {
+                "operations": 19772,
+                "sum_microseconds": 13578640.0,
+                "p95_bucket_ms": [
+                  0.768,
+                  0.896
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla2",
+            "before_utc": "2027-01-01T00:02:25.636000+00:00",
+            "after_utc": "2027-01-01T00:02:32.177000+00:00",
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 234,
+                "sum_microseconds": 6391800.0,
+                "p95_bucket_ms": [
+                  98.304,
+                  114.688
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 491,
+                "sum_microseconds": 13341000.0,
+                "p95_bucket_ms": [
+                  65.536,
+                  81.92
+                ]
+              },
+              "write_latency": {
+                "operations": 9864,
+                "sum_microseconds": 32383000.0,
+                "p95_bucket_ms": [
+                  8.192,
+                  10.24
+                ]
+              },
+              "read_latency": {
+                "operations": 16083,
+                "sum_microseconds": 10719000.0,
+                "p95_bucket_ms": [
+                  0.64,
+                  0.768
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla3",
+            "before_utc": "2027-01-01T00:02:25.656000+00:00",
+            "after_utc": "2027-01-01T00:02:32.183000+00:00",
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 47,
+                "sum_microseconds": 722950.0,
+                "p95_bucket_ms": [
+                  24.576,
+                  28.672
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 144,
+                "sum_microseconds": 1814100.0,
+                "p95_bucket_ms": [
+                  24.576,
+                  28.672
+                ]
+              },
+              "write_latency": {
+                "operations": 9246,
+                "sum_microseconds": 29036000.0,
+                "p95_bucket_ms": [
+                  8.192,
+                  10.24
+                ]
+              },
+              "read_latency": {
+                "operations": 9996,
+                "sum_microseconds": 6686000.0,
+                "p95_bucket_ms": [
+                  0.768,
+                  0.896
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "round": 3,
+      "variant": "B",
+      "raw_capacity_sha256": "4b1b08d4350632165a395195a540246d4ffa86da77ed4fb67114c462887e9b6b",
+      "dispatch_create_server": {
+        "p50_ms": 289.769,
+        "p95_ms": 354.913,
+        "p99_ms": 372.708
+      },
+      "client_round_trip_minus_server": {
+        "p50_ms": 22.69,
+        "p95_ms": 48.592,
+        "p99_ms": 52.639
+      },
+      "top_level_server_phases": {
+        "execution_authentication": {
+          "p50_ms": 14.604,
+          "p95_ms": 29.649,
+          "p99_ms": 43.076
+        },
+        "execution_dispatch_prepare": {
+          "p50_ms": 36.812,
+          "p95_ms": 62.051,
+          "p99_ms": 62.294
+        },
+        "execution_dispatch_target": {
+          "p50_ms": 62.99,
+          "p95_ms": 109.118,
+          "p99_ms": 119.761
+        },
+        "execution_dispatch_command": {
+          "p50_ms": 86.54,
+          "p95_ms": 123.041,
+          "p99_ms": 127.95
+        },
+        "execution_dispatch_enqueue": {
+          "p50_ms": 50.786,
+          "p95_ms": 84.002,
+          "p99_ms": 92.557
+        },
+        "execution_dispatch_workflow_settle_join": {
+          "p50_ms": 0.001,
+          "p95_ms": 0.002,
+          "p99_ms": 0.002
+        },
+        "execution_dispatch_attach": {
+          "p50_ms": 19.293,
+          "p95_ms": 29.271,
+          "p99_ms": 32.593
+        }
+      },
+      "overlapping_detail": {
+        "target_opening": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 13.825,
+          "p95_ms": 24.056,
+          "p99_ms": 26.746
+        },
+        "target_project_accounts": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 13.537,
+          "p95_ms": 42.722,
+          "p99_ms": 42.776
+        },
+        "target_closing": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 39.397,
+          "p95_ms": 83.533,
+          "p99_ms": 83.687
+        },
+        "target_closing_cql": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 34.463,
+          "p95_ms": 51.467,
+          "p99_ms": 58.599
+        },
+        "target_closing_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 4.571,
+          "p95_ms": 31.45,
+          "p99_ms": 31.525
+        },
+        "command_read": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 14.812,
+          "p95_ms": 35.663,
+          "p99_ms": 38.345
+        },
+        "command_report_index": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 31.354,
+          "p95_ms": 55.401,
+          "p99_ms": 56.637
+        },
+        "command_report_bucket_read": {
+          "observed_samples": 100,
+          "positive_duration_samples": 5,
+          "p50_ms": 0,
+          "p95_ms": 0,
+          "p99_ms": 16.837
+        },
+        "command_report_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 19.684,
+          "p95_ms": 32.704,
+          "p99_ms": 36.449
+        },
+        "command_workflow_target": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 26.515,
+          "p95_ms": 53.855,
+          "p99_ms": 54.817
+        },
+        "command_workflow_guard": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 17.979,
+          "p95_ms": 30.478,
+          "p99_ms": 38.653
+        },
+        "command_insert_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 14.566,
+          "p95_ms": 20.801,
+          "p99_ms": 24.242
+        },
+        "enqueue_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 23.558,
+          "p95_ms": 51.774,
+          "p99_ms": 59.029
+        },
+        "enqueue_head": {
+          "observed_samples": 100,
+          "positive_duration_samples": 6,
+          "p50_ms": 0,
+          "p95_ms": 0.002,
+          "p99_ms": 0.004
+        },
+        "enqueue_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 20.479,
+          "p95_ms": 40.088,
+          "p99_ms": 59.338
+        }
+      },
+      "same_request_phase_subtraction": {
+        "target": {
+          "p50_ms": 218.653,
+          "p95_ms": 251.962,
+          "p99_ms": 265.949
+        },
+        "command": {
+          "p50_ms": 204.538,
+          "p95_ms": 239.492,
+          "p99_ms": 247.54
+        },
+        "enqueue": {
+          "p50_ms": 225.795,
+          "p95_ms": 299.166,
+          "p99_ms": 306.697
+        },
+        "target+command": {
+          "p50_ms": 131.476,
+          "p95_ms": 158.989,
+          "p99_ms": 166.061
+        },
+        "target+enqueue": {
+          "p50_ms": 169.824,
+          "p95_ms": 192.86,
+          "p99_ms": 199.895
+        },
+        "command+enqueue": {
+          "p50_ms": 139.255,
+          "p95_ms": 195.659,
+          "p99_ms": 198.623
+        },
+        "target+command+enqueue": {
+          "p50_ms": 78.176,
+          "p95_ms": 101.11,
+          "p99_ms": 103.683
+        }
+      },
+      "node_coordinator_window": {
+        "status": "complete",
+        "measured_from_utc": "2027-01-01T00:09:14.678000+00:00",
+        "measured_to_utc": "2027-01-01T00:09:21.143000+00:00",
+        "members": [
+          {
+            "member": "scylla1",
+            "before_utc": "2027-01-01T00:09:14.652000+00:00",
+            "after_utc": "2027-01-01T00:09:21.180000+00:00",
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 284,
+                "sum_microseconds": 4375000.0,
+                "p95_bucket_ms": [
+                  24.576,
+                  28.672
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 759,
+                "sum_microseconds": 33750000.0,
+                "p95_bucket_ms": [
+                  229.376,
+                  262.144
+                ]
+              },
+              "write_latency": {
+                "operations": 9957,
+                "sum_microseconds": 34600000.0,
+                "p95_bucket_ms": [
+                  7.168,
+                  8.192
+                ]
+              },
+              "read_latency": {
+                "operations": 19350,
+                "sum_microseconds": 13003640.0,
+                "p95_bucket_ms": [
+                  0.768,
+                  0.896
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla2",
+            "before_utc": "2027-01-01T00:09:14.665000+00:00",
+            "after_utc": "2027-01-01T00:09:21.187000+00:00",
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 205,
+                "sum_microseconds": 5891000.0,
+                "p95_bucket_ms": [
+                  131.072,
+                  163.84
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 504,
+                "sum_microseconds": 15205000.0,
+                "p95_bucket_ms": [
+                  65.536,
+                  81.92
+                ]
+              },
+              "write_latency": {
+                "operations": 9529,
+                "sum_microseconds": 29030000.0,
+                "p95_bucket_ms": [
+                  7.168,
+                  8.192
+                ]
+              },
+              "read_latency": {
+                "operations": 15022,
+                "sum_microseconds": 10367000.0,
+                "p95_bucket_ms": [
+                  0.768,
+                  0.896
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla3",
+            "before_utc": "2027-01-01T00:09:14.678000+00:00",
+            "after_utc": "2027-01-01T00:09:21.193000+00:00",
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 61,
+                "sum_microseconds": 818200.0,
+                "p95_bucket_ms": [
+                  20.48,
+                  24.576
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 154,
+                "sum_microseconds": 1769500.0,
+                "p95_bucket_ms": [
+                  20.48,
+                  24.576
+                ]
+              },
+              "write_latency": {
+                "operations": 8866,
+                "sum_microseconds": 26110000.0,
+                "p95_bucket_ms": [
+                  7.168,
+                  8.192
+                ]
+              },
+              "read_latency": {
+                "operations": 9844,
+                "sum_microseconds": 6426000.0,
+                "p95_bucket_ms": [
+                  0.0,
+                  0.64
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "round": 4,
+      "variant": "A",
+      "raw_capacity_sha256": "30ef0488ac29119aefa62942baf0d539e6e6ceaa784214cb1cc4e8410fbe291d",
+      "dispatch_create_server": {
+        "p50_ms": 274.292,
+        "p95_ms": 402.679,
+        "p99_ms": 409.779
+      },
+      "client_round_trip_minus_server": {
+        "p50_ms": 23.882,
+        "p95_ms": 41.024,
+        "p99_ms": 45.506
+      },
+      "top_level_server_phases": {
+        "execution_authentication": {
+          "p50_ms": 10.03,
+          "p95_ms": 66.026,
+          "p99_ms": 68.026
+        },
+        "execution_dispatch_prepare": {
+          "p50_ms": 41.72,
+          "p95_ms": 67.996,
+          "p99_ms": 68.339
+        },
+        "execution_dispatch_target": {
+          "p50_ms": 74.682,
+          "p95_ms": 140.055,
+          "p99_ms": 140.24
+        },
+        "execution_dispatch_command": {
+          "p50_ms": 80.526,
+          "p95_ms": 103.078,
+          "p99_ms": 111.011
+        },
+        "execution_dispatch_enqueue": {
+          "p50_ms": 43.182,
+          "p95_ms": 65.897,
+          "p99_ms": 73.938
+        },
+        "execution_dispatch_workflow_settle_join": {
+          "p50_ms": 0.001,
+          "p95_ms": 0.002,
+          "p99_ms": 0.042
+        },
+        "execution_dispatch_attach": {
+          "p50_ms": 18.82,
+          "p95_ms": 31.394,
+          "p99_ms": 35.25
+        }
+      },
+      "overlapping_detail": {
+        "target_opening": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 22.007,
+          "p95_ms": 36.144,
+          "p99_ms": 36.381
+        },
+        "target_project_accounts": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 14.654,
+          "p95_ms": 20.787,
+          "p99_ms": 20.849
+        },
+        "target_closing": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 38.742,
+          "p95_ms": 85.839,
+          "p99_ms": 85.96
+        },
+        "target_closing_cql": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 24.606,
+          "p95_ms": 69.931,
+          "p99_ms": 69.931
+        },
+        "target_closing_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 6.651,
+          "p95_ms": 20.847,
+          "p99_ms": 24.997
+        },
+        "command_read": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 13.055,
+          "p95_ms": 23.129,
+          "p99_ms": 23.939
+        },
+        "command_report_index": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 27.126,
+          "p95_ms": 48.305,
+          "p99_ms": 50.248
+        },
+        "command_report_bucket_read": {
+          "observed_samples": 100,
+          "positive_duration_samples": 4,
+          "p50_ms": 0,
+          "p95_ms": 0,
+          "p99_ms": 17.609
+        },
+        "command_report_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 19.635,
+          "p95_ms": 27.334,
+          "p99_ms": 28.627
+        },
+        "command_workflow_target": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 24.647,
+          "p95_ms": 35.554,
+          "p99_ms": 38.418
+        },
+        "command_workflow_guard": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 17.949,
+          "p95_ms": 26.269,
+          "p99_ms": 44.115
+        },
+        "command_insert_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 14.466,
+          "p95_ms": 21.711,
+          "p99_ms": 29.636
+        },
+        "enqueue_wait": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 16.537,
+          "p95_ms": 37.462,
+          "p99_ms": 43.694
+        },
+        "enqueue_head": {
+          "observed_samples": 100,
+          "positive_duration_samples": 7,
+          "p50_ms": 0,
+          "p95_ms": 0.003,
+          "p99_ms": 15.721
+        },
+        "enqueue_cas": {
+          "observed_samples": 100,
+          "positive_duration_samples": 100,
+          "p50_ms": 21.583,
+          "p95_ms": 32.334,
+          "p99_ms": 49.482
+        }
+      },
+      "same_request_phase_subtraction": {
+        "target": {
+          "p50_ms": 206.481,
+          "p95_ms": 262.838,
+          "p99_ms": 269.437
+        },
+        "command": {
+          "p50_ms": 187.385,
+          "p95_ms": 314.697,
+          "p99_ms": 323.547
+        },
+        "enqueue": {
+          "p50_ms": 228.87,
+          "p95_ms": 361.071,
+          "p99_ms": 369.518
+        },
+        "target+command": {
+          "p50_ms": 121.386,
+          "p95_ms": 181.46,
+          "p99_ms": 184.231
+        },
+        "target+enqueue": {
+          "p50_ms": 160.63,
+          "p95_ms": 221.065,
+          "p99_ms": 229.337
+        },
+        "command+enqueue": {
+          "p50_ms": 148.733,
+          "p95_ms": 274.589,
+          "p99_ms": 276.53
+        },
+        "target+command+enqueue": {
+          "p50_ms": 73.325,
+          "p95_ms": 136.103,
+          "p99_ms": 136.686
+        }
+      },
+      "node_coordinator_window": {
+        "status": "complete",
+        "measured_from_utc": "2027-01-01T00:16:03.899000+00:00",
+        "measured_to_utc": "2027-01-01T00:16:09.933000+00:00",
+        "members": [
+          {
+            "member": "scylla1",
+            "before_utc": "2027-01-01T00:16:03.899000+00:00",
+            "after_utc": "2027-01-01T00:16:09.976000+00:00",
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 293,
+                "sum_microseconds": 4236000.0,
+                "p95_bucket_ms": [
+                  24.576,
+                  28.672
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 871,
+                "sum_microseconds": 32180000.0,
+                "p95_bucket_ms": [
+                  196.608,
+                  229.376
+                ]
+              },
+              "write_latency": {
+                "operations": 10534,
+                "sum_microseconds": 33940000.0,
+                "p95_bucket_ms": [
+                  7.168,
+                  8.192
+                ]
+              },
+              "read_latency": {
+                "operations": 20057,
+                "sum_microseconds": 13678640.0,
+                "p95_bucket_ms": [
+                  0.768,
+                  0.896
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla2",
+            "before_utc": "2027-01-01T00:16:03.878000+00:00",
+            "after_utc": "2027-01-01T00:16:09.982000+00:00",
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 240,
+                "sum_microseconds": 5592100.0,
+                "p95_bucket_ms": [
+                  81.92,
+                  98.304
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 563,
+                "sum_microseconds": 14534000.0,
+                "p95_bucket_ms": [
+                  65.536,
+                  81.92
+                ]
+              },
+              "write_latency": {
+                "operations": 10130,
+                "sum_microseconds": 28010000.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 16572,
+                "sum_microseconds": 11176000.0,
+                "p95_bucket_ms": [
+                  0.768,
+                  0.896
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla3",
+            "before_utc": "2027-01-01T00:16:03.892000+00:00",
+            "after_utc": "2027-01-01T00:16:09.970000+00:00",
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 44,
+                "sum_microseconds": 524300.0,
+                "p95_bucket_ms": [
+                  16.384,
+                  20.48
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 63,
+                "sum_microseconds": 746000.0,
+                "p95_bucket_ms": [
+                  16.384,
+                  20.48
+                ]
+              },
+              "write_latency": {
+                "operations": 9229,
+                "sum_microseconds": 24840000.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 9598,
+                "sum_microseconds": 6354000.0,
+                "p95_bucket_ms": [
+                  0.64,
+                  0.768
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "builds": {
+    "control": {
+      "source_commit": "7fb703be54e7ca5b95683146ae121175fba10d0b",
+      "source_tree": "599a3ad321dbc51406c56c83a7eec0e32dac9248",
+      "execution_sha256": "573a74faa8879540b24bb1014cd302b14bb6e844a0275224388f5f39fafa3e0c",
+      "runner_sha256": "0db4a3dcee50ef24b53d78ae0933b11461fda7c0488b34421cb23575b351306e"
+    },
+    "candidate": {
+      "source_commit": "e9dffd535c0def70d9dd739a146e4b040b89eb2b",
+      "source_tree": "1ed99f31811d49577694096dd2f339c30babd292",
+      "execution_sha256": "872f11c36a41e8ea392ced52aa1ba388dde82f596cce434582a5f243377bf152",
+      "runner_sha256": "43bcbf67d796f09d2a7360d647a1be921ebe2068160c0ce2c2202a7ba4134eb6"
+    }
+  },
+  "verified_builds_sha256": "97dcabcc95f00b9d8f473fcad933e47612950796fa4891879456a30f7e6383ea",
+  "measured_original_runs_settled": 400,
+  "warmup_original_runs_settled": 24,
+  "candidate_capacity_passed": false,
+  "coordinator_scope": "windows_scylladb_rf3_http_measurement_and_preflight",
+  "recovery_observed_at_checkpoint": [
+    "degraded",
+    "quorum-lost"
+  ]
+}

@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
+
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/event"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -33,7 +36,11 @@ func TestMongoFixedDispatchBulkCommand(t *testing.T) {
 	entries := []dispatchCommand{{RunID: "one"}, {RunID: "two"}}
 	snapshots := []runSnapshot{{ID: "one"}, {ID: "two"}}
 	history := []runEntry{{RunID: "one", Kind: nodeEntry, Payload: []byte("history")}}
-	command := capability.command("execution", entries, snapshots, history)
+	expiresAt := time.Unix(1_800_000_000, 1).UTC()
+	fence := fixedDispatchRunnerFence{
+		runner: domain.Runner{ID: "runner", SessionExpiresAt: &expiresAt}, admissionFence: bson.NewObjectID(),
+	}
+	command := capability.command("execution", entries, snapshots, history, &fence)
 	if command == nil {
 		t.Fatal("small fixed dispatch group must fit")
 	}
@@ -51,70 +58,127 @@ func TestMongoFixedDispatchBulkCommand(t *testing.T) {
 		namespaces = append(namespaces, value.Document().Lookup("ns").StringValue())
 	}
 	if !slices.Equal(namespaces, []string{"execution." + dispatchCommands, "execution." + runSnapshots,
-		"execution." + runEntries, "execution." + dispatchKeys}) {
+		"execution." + runEntries, "execution." + dispatchKeys, "execution." + runnerRegistryEntries}) {
 		t.Fatalf("unexpected bulk namespaces: %v", namespaces)
 	}
 	operations, err := command.Lookup("ops").Array().Values()
 	if err != nil {
 		t.Fatal(err)
 	}
+	check := operations[0].Document()
+	filter := check.Lookup("filter").Document()
+	if check.Lookup("update").Int32() != 4 || filter.Lookup("_id").StringValue() != fence.runner.ID ||
+		filter.Lookup("admission_fence").ObjectID() != fence.admissionFence ||
+		filter.Lookup("revoked_at_ns").Document().Lookup("$exists").Boolean() ||
+		filter.Lookup("session_expires_at_ns").Int64() != expiresAt.UnixNano() ||
+		check.Lookup("updateMods").Document().Lookup("$set").Document().Lookup("admission_fence").ObjectID() != fence.admissionFence {
+		t.Fatalf("first bulk operation did not check the existing Runner fence without changing it: %v", check)
+	}
+	bound, err := filter.Lookup("$expr").Document().Lookup("$lt").Array().Values()
+	if err != nil || len(bound) != 2 || bound[0].StringValue() != "$$NOW" ||
+		bound[1].DateTime() != expiresAt.UnixMilli()+1 {
+		t.Fatalf("sub-millisecond expiry did not use a strict server clock cutoff: %v (%v)", bound, err)
+	}
 	var order []int32
-	for _, operation := range operations {
+	for _, operation := range operations[1:] {
 		order = append(order, operation.Document().Lookup("insert").Int32())
 	}
 	if !slices.Equal(order, []int32{0, 0, 1, 1, 2, 3, 3}) {
 		t.Fatalf("unexpected bulk insert order: %v", order)
 	}
-	historyDoc := operations[4].Document().Lookup("document").Document()
+	historyDoc := operations[5].Document().Lookup("document").Document()
 	if _, ok := historyDoc.Lookup("_id").ObjectIDOK(); !ok || historyDoc.Lookup("run_id").StringValue() != "one" {
 		t.Fatal("bulk history document lost its generated ObjectID or its run identity")
 	}
 	capability.maxCommandBytes = len(command) - 1
-	if capability.command("execution", entries, snapshots, history) != nil {
+	if capability.command("execution", entries, snapshots, history, &fence) != nil {
 		t.Fatal("oversized BSON command did not fall back before sending a write")
 	}
 	capability.maxCommandBytes++
-	capability.maxOperations = len(order)
-	if capability.command("execution", entries, snapshots, history) == nil {
+	capability.maxOperations = len(operations)
+	if capability.command("execution", entries, snapshots, history, &fence) == nil {
 		t.Fatal("an exactly bounded command was not accepted")
 	}
 	capability.maxOperations--
-	if capability.command("execution", entries, snapshots, history) != nil {
-		t.Fatal("oversized operation count did not fall back before sending a write")
+	if capability.command("execution", entries, snapshots, history, &fence) != nil ||
+		capability.command("execution", entries, snapshots, history, nil) == nil {
+		t.Fatal("operation size limit did not account for the Runner check")
 	}
 }
 
 func TestMongoFixedDispatchBulkErrorSemantics(t *testing.T) {
 	const commandCount, historyCount = 2, 5
-	if err := (dispatchBulkWriteResult{Inserted: 3*commandCount + historyCount}).check(commandCount, historyCount); err != nil {
+	closed, open := int64(0), int64(1)
+	matched, noMatch, extraMatch := 1, 0, 2
+	success := dispatchBulkWriteResult{Inserted: 3*commandCount + historyCount}
+	success.Cursor.ID = &closed
+	if err := success.check(commandCount, historyCount, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		index int
-		race  bool
-	}{
-		{1, true},  // immutable command key or run-ID reservation
-		{2, false}, // first run snapshot
-		{4, false}, // first run history entry
-		{9, false}, // first derived dispatch key
-	} {
-		result := dispatchBulkWriteResult{Inserted: tc.index, Errors: 1}
-		result.Cursor.Batch = []dispatchBulkWriteError{{Index: &tc.index, Code: 11000, Message: "duplicate key"}}
-		err := result.check(commandCount, historyCount)
-		if !mongo.IsDuplicateKeyError(err) || errors.Is(err, errWriteRace) != tc.race {
-			t.Fatalf("duplicate at operation %d returned %v, retry=%t", tc.index, err, errors.Is(err, errWriteRace))
-		}
-		if tc.index == 2 && !strings.Contains(err.Error(), "insert initial MongoDB runs") {
-			t.Fatalf("snapshot error lost its operation: %v", err)
+	for _, result := range []dispatchBulkWriteResult{success, {Inserted: success.Inserted, Matched: &matched}} {
+		if err := result.check(commandCount, historyCount, true); err == nil {
+			t.Fatal("a guarded bulk without its match or cursor result could commit")
 		}
 	}
-	missingIndex := dispatchBulkWriteResult{Errors: 1}
-	missingIndex.Cursor.Batch = []dispatchBulkWriteError{{Code: 11000}}
-	if err := missingIndex.check(commandCount, historyCount); !mongo.IsDuplicateKeyError(err) || errors.Is(err, errWriteRace) {
-		t.Fatalf("an unindexed duplicate must not be treated as a command reservation race: %v", err)
+	success.Matched = &matched
+	if err := success.check(commandCount, historyCount, true); err != nil {
+		t.Fatal(err)
 	}
-	missingIndex.Cursor.Batch[0] = dispatchBulkWriteError{Code: 112, Labels: []string{"TransientTransactionError"}}
-	if err := missingIndex.check(commandCount, historyCount); !mongoErrorLabel(err, "TransientTransactionError") {
+	success.Matched = &noMatch
+	if err := success.check(commandCount, historyCount, true); !errors.Is(err, runstore.ErrRunTargetUnavailable) {
+		t.Fatalf("zero matches must abort the group as unavailable: %v", err)
+	}
+	success.Matched = &extraMatch
+	if err := success.check(commandCount, historyCount, true); err == nil || errors.Is(err, runstore.ErrRunTargetUnavailable) {
+		t.Fatalf("invalid match count did not fail closed: %v", err)
+	}
+	success.Matched, success.Cursor.ID = &matched, &open
+	if err := success.check(commandCount, historyCount, true); err == nil {
+		t.Fatal("an open cursor must prevent commit")
+	}
+	for _, guarded := range []bool{false, true} {
+		for _, tc := range []struct {
+			insertIndex int
+			race        bool
+		}{
+			{1, true},  // immutable command key or run-ID reservation
+			{2, false}, // first run snapshot
+			{4, false}, // first run history entry
+			{9, false}, // first derived dispatch key
+		} {
+			index := tc.insertIndex
+			result := dispatchBulkWriteResult{Inserted: tc.insertIndex, Errors: 1}
+			result.Cursor.ID = &closed
+			if guarded {
+				index++
+				result.Matched = &matched
+			}
+			result.Cursor.Batch = []dispatchBulkWriteError{{Index: &index, Code: 11000, Message: "duplicate key"}}
+			err := result.check(commandCount, historyCount, guarded)
+			if !mongo.IsDuplicateKeyError(err) || errors.Is(err, errWriteRace) != tc.race {
+				t.Fatalf("guarded=%t duplicate at operation %d returned %v, retry=%t", guarded, index, err, errors.Is(err, errWriteRace))
+			}
+			if tc.insertIndex == 2 && !strings.Contains(err.Error(), "insert initial MongoDB runs") {
+				t.Fatalf("snapshot error lost its operation: %v", err)
+			}
+		}
+	}
+	rejected := dispatchBulkWriteResult{Errors: 1, Matched: &noMatch}
+	rejected.Cursor.ID = &closed
+	guardIndex, firstInsert := 0, 1
+	for _, index := range []*int{nil, &guardIndex} {
+		rejected.Cursor.Batch = []dispatchBulkWriteError{{Index: index, Code: 11000}}
+		err := rejected.check(commandCount, historyCount, true)
+		if !mongo.IsDuplicateKeyError(err) || errors.Is(err, errWriteRace) {
+			t.Fatalf("an unindexed or guard-update error cannot be a command reservation race: %v", err)
+		}
+	}
+	rejected.Cursor.Batch[0].Index = &firstInsert
+	if err := rejected.check(commandCount, historyCount, true); !errors.Is(err, runstore.ErrRunTargetUnavailable) {
+		t.Fatalf("expiry must still reject when an insert follows the guard miss with a duplicate: %v", err)
+	}
+	rejected.Cursor.Batch[0] = dispatchBulkWriteError{Code: 112, Labels: []string{"TransientTransactionError"}}
+	if err := rejected.check(commandCount, historyCount, true); !mongoErrorLabel(err, "TransientTransactionError") {
 		t.Fatalf("write conflict lost its transaction label: %v", err)
 	}
 	for _, tc := range []struct {
@@ -140,7 +204,7 @@ func TestMongoFixedDispatchBulkTransactionFailures(t *testing.T) {
 		t.Skip("enable only for the isolated replica-set fixture with enableTestCommands")
 	}
 	var armed atomic.Bool
-	var bulks, inserts, commits, aborts atomic.Int32
+	var bulks, inserts, commits, aborts, runnerClockReads atomic.Int32
 	monitor := &event.CommandMonitor{Started: func(_ context.Context, cmd *event.CommandStartedEvent) {
 		if !armed.Load() {
 			return
@@ -154,6 +218,13 @@ func TestMongoFixedDispatchBulkTransactionFailures(t *testing.T) {
 			commits.Add(1)
 		case "abortTransaction":
 			aborts.Add(1)
+		case "find":
+			if cmd.Command.Lookup("find").StringValue() == runnerRegistryEntries {
+				projection, _ := cmd.Command.Lookup("projection").DocumentOK()
+				if clock, _ := projection.Lookup("clock").StringValueOK(); clock == "$$NOW" {
+					runnerClockReads.Add(1)
+				}
+			}
 		}
 	}}
 	f := newMongoFixedTargetFixture(t, monitor)
@@ -177,11 +248,12 @@ func TestMongoFixedDispatchBulkTransactionFailures(t *testing.T) {
 		wantInserts   int32
 		wantCommits   int32
 		wantCallbacks int
+		wantClocks    int32
 		wantEnabled   bool
 		wantDenied    bool
 	}{
 		{name: "unsupported_primary", command: "bulkWrite", fault: bson.E{Key: "errorCode", Value: 59},
-			wantBulks: 1, wantInserts: 4, wantCommits: 1, wantCallbacks: 2},
+			wantBulks: 1, wantInserts: 4, wantCommits: 1, wantCallbacks: 2, wantClocks: 1},
 		{name: "permission_denied", command: "bulkWrite", fault: bson.E{Key: "errorCode", Value: 13},
 			wantBulks: 1, wantCallbacks: 1, wantEnabled: true, wantDenied: true},
 		{name: "transient_insert", command: "bulkWrite", fault: bson.E{Key: "errorCode", Value: 112},
@@ -195,6 +267,7 @@ func TestMongoFixedDispatchBulkTransactionFailures(t *testing.T) {
 			inserts.Store(0)
 			commits.Store(0)
 			aborts.Store(0)
+			runnerClockReads.Store(0)
 			data := bson.D{{Key: "failCommands", Value: bson.A{tc.command}}, tc.fault}
 			if len(tc.labels) != 0 {
 				data = append(data, bson.E{Key: "errorLabels", Value: tc.labels})
@@ -240,9 +313,9 @@ func TestMongoFixedDispatchBulkTransactionFailures(t *testing.T) {
 				committed += int64(len(results))
 			}
 			if bulks.Load() != tc.wantBulks || inserts.Load() != tc.wantInserts || commits.Load() < tc.wantCommits ||
-				callbacks != tc.wantCallbacks || f.runs.fixedDispatchBulk.enabled.Load() != tc.wantEnabled {
-				t.Fatalf("bulk=%d inserts=%d commits=%d callbacks=%d enabled=%t",
-					bulks.Load(), inserts.Load(), commits.Load(), callbacks, f.runs.fixedDispatchBulk.enabled.Load())
+				callbacks != tc.wantCallbacks || runnerClockReads.Load() != tc.wantClocks || f.runs.fixedDispatchBulk.enabled.Load() != tc.wantEnabled {
+				t.Fatalf("bulk=%d inserts=%d commits=%d callbacks=%d Runner clocks=%d enabled=%t",
+					bulks.Load(), inserts.Load(), commits.Load(), callbacks, runnerClockReads.Load(), f.runs.fixedDispatchBulk.enabled.Load())
 			}
 			if tc.command == "bulkWrite" && aborts.Load() == 0 {
 				t.Fatal("failed bulk transaction did not abort")

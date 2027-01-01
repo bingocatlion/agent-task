@@ -162,14 +162,7 @@ func (r *FixedTargetLifecycle) tryFixedFirstClaim(ctx context.Context, observed 
 		bson.E{Key: "control.pause", Value: false},
 	)
 	if sessionExpiresAt != nil {
-		// The Runner registry stores nanoseconds and MongoDB samples the
-		// clock in milliseconds. Round the cutoff up to preserve a strict
-		// comparison even when expiry falls between BSON timestamps.
-		cutoff := sessionExpiresAt.Truncate(time.Millisecond)
-		if cutoff.Before(*sessionExpiresAt) {
-			cutoff = cutoff.Add(time.Millisecond)
-		}
-		filter = append(filter, bson.E{Key: "$expr", Value: bson.D{{Key: "$lt", Value: bson.A{"$$NOW", cutoff}}}})
+		filter = append(filter, runnerSessionLiveFilter(*sessionExpiresAt))
 	}
 	// Lease.Acquire advances an unowned generation-0 run to generation 1.
 	// Truncate TTL to BSON precision, as when encoding its computed expiry.

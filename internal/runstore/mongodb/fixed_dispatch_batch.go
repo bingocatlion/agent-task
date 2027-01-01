@@ -282,6 +282,18 @@ func (r *RunsRepo) applyNewFixedDispatchGroup(tx context.Context, commands *mong
 		admission.recordInsert(run.AdmissionState)
 		results[i] = dispatchResult{command: request.entry, run: run, created: true}
 	}
+	if bulk := r.fixedDispatchBulk; bulk != nil && bulk.enabled.Load() {
+		var runnerCheck *fixedDispatchRunnerFence
+		if lockedRunner.reuseClock {
+			runnerCheck = &lockedRunner
+		}
+		if command := bulk.command(r.db.Name(), entries, snapshots, history, runnerCheck); command != nil {
+			if err := r.insertFixedDispatchBulk(tx, command, len(entries), len(history), runnerCheck != nil); err != nil {
+				return nil, dispatchOperationError(tx, dispatchRetryInsert, err)
+			}
+			return results, nil
+		}
+	}
 	if lockedRunner.reuseClock {
 		lockedRunner.reuseClock = false
 		runner, now, err := r.readFixedDispatchRunner(tx, lockedRunner.runner.ID, &lockedRunner)
@@ -290,14 +302,6 @@ func (r *RunsRepo) applyNewFixedDispatchGroup(tx context.Context, commands *mong
 		}
 		if runner.SessionExpiresAt != nil && !runner.SessionExpiresAt.After(now) {
 			return nil, runstore.ErrRunTargetUnavailable
-		}
-	}
-	if bulk := r.fixedDispatchBulk; bulk != nil && bulk.enabled.Load() {
-		if command := bulk.command(r.db.Name(), entries, snapshots, history); command != nil {
-			if err := r.insertFixedDispatchBulk(tx, command, len(entries), len(history)); err != nil {
-				return nil, dispatchOperationError(tx, dispatchRetryInsert, err)
-			}
-			return results, nil
 		}
 	}
 	if len(group) > fixedDispatchBatchLimit {

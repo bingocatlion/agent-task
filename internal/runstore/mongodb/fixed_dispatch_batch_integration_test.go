@@ -373,8 +373,21 @@ func testMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T, batchSi
 }
 
 func TestMongoFixedDispatchBatchSharesHeldClock(t *testing.T) {
-	var clockReads atomic.Int32
+	var clockReads, runnerChecks atomic.Int32
 	monitor := &event.CommandMonitor{Started: func(_ context.Context, cmd *event.CommandStartedEvent) {
+		if cmd.CommandName == "bulkWrite" {
+			ops, err := cmd.Command.Lookup("ops").Array().Values()
+			if err != nil || len(ops) != 1+7*fixedDispatchBatchLimit {
+				t.Errorf("guarded bulk operations: got %d, err=%v", len(ops), err)
+				return
+			}
+			if _, ok := ops[0].Document().Lookup("update").Int32OK(); !ok {
+				t.Error("the Runner check did not precede all bulk inserts")
+				return
+			}
+			runnerChecks.Add(1)
+			return
+		}
 		if cmd.CommandName != "find" || cmd.Command.Lookup("find").StringValue() != runnerRegistryEntries {
 			return
 		}
@@ -389,6 +402,11 @@ func TestMongoFixedDispatchBatchSharesHeldClock(t *testing.T) {
 	f.project(t, project, owner)
 	f.runner(t, runner, owner, fixedDispatchBatchLimit)
 	f.share(t, runner, owner, project)
+	expires := time.Now().Truncate(time.Millisecond).Add(time.Minute + time.Nanosecond)
+	if _, err := f.runs.db.Collection(runnerRegistryEntries).UpdateOne(f.ctx, idFilter(runner),
+		setFields(bson.D{{Key: "session_expires_at_ns", Value: expires.UnixNano()}})); err != nil {
+		t.Fatal(err)
+	}
 	group := make([]*fixedDispatchRequest, 0, fixedDispatchBatchLimit)
 	for i := range fixedDispatchBatchLimit {
 		key := fmt.Sprintf("held-clock-%d", i)
@@ -400,8 +418,13 @@ func TestMongoFixedDispatchBatchSharesHeldClock(t *testing.T) {
 	if err != nil || len(results) != len(group) {
 		t.Fatalf("held batch: got %d outcomes, err=%v", len(results), err)
 	}
-	if got := clockReads.Load(); got != 1 {
-		t.Fatalf("expected one final primary clock read after the initial Runner fence, got %d", got)
+	wantClocks, wantBulkChecks := int32(1), int32(0)
+	if f.runs.fixedDispatchBulk != nil && f.runs.fixedDispatchBulk.enabled.Load() {
+		wantClocks, wantBulkChecks = 0, 1
+	}
+	if clockReads.Load() != wantClocks || runnerChecks.Load() != wantBulkChecks {
+		t.Fatalf("held group final Runner check: find=%d, bulk=%d; want find=%d, bulk=%d",
+			clockReads.Load(), runnerChecks.Load(), wantClocks, wantBulkChecks)
 	}
 	for i, outcome := range results {
 		if !outcome.created || outcome.run.ID != group[i].run.ID || outcome.run.AdmissionState != "held" {
@@ -413,23 +436,49 @@ func TestMongoFixedDispatchBatchSharesHeldClock(t *testing.T) {
 }
 
 func TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence(t *testing.T) {
-	t.Run("queued_member", func(t *testing.T) { testMongoFixedDispatchBatchRejectsRunnerExpiry(t, 1) })
-	t.Run("held_batch_final_check", func(t *testing.T) { testMongoFixedDispatchBatchRejectsRunnerExpiry(t, 2) })
+	t.Run("queued_member", func(t *testing.T) { testMongoFixedDispatchBatchRejectsRunnerExpiry(t, 1, false) })
+	t.Run("held_batch_final_check", func(t *testing.T) { testMongoFixedDispatchBatchRejectsRunnerExpiry(t, 2, false) })
+	t.Run("oversized_held_batch_final_check", func(t *testing.T) { testMongoFixedDispatchBatchRejectsRunnerExpiry(t, 2, true) })
 }
 
-func testMongoFixedDispatchBatchRejectsRunnerExpiry(t *testing.T, runLimit int) {
+func testMongoFixedDispatchBatchRejectsRunnerExpiry(t *testing.T, runLimit int, oversized bool) {
 	t.Helper()
 	var armed atomic.Bool
-	secondMember, proceed := make(chan struct{}), make(chan struct{})
+	var collectionInserts, bulkWrites, commits atomic.Int32
+	var useBulkCheck bool
+	finalCheck, proceed := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(proceed) })
 	defer release()
 	monitor := &event.CommandMonitor{Started: func(ctx context.Context, cmd *event.CommandStartedEvent) {
-		if !armed.Load() || cmd.CommandName != "find" || cmd.Command.Lookup("find").StringValue() != runnerRegistryEntries {
+		switch cmd.CommandName {
+		case "insert":
+			switch cmd.Command.Lookup("insert").StringValue() {
+			case dispatchCommands, runSnapshots, runEntries, dispatchKeys:
+				collectionInserts.Add(1)
+			}
+		case "bulkWrite":
+			bulkWrites.Add(1)
+		case "commitTransaction":
+			commits.Add(1)
+		}
+		if !armed.Load() {
 			return
 		}
-		projection, _ := cmd.Command.Lookup("projection").DocumentOK()
-		if clock, _ := projection.Lookup("clock").StringValueOK(); clock == "$$NOW" && armed.CompareAndSwap(true, false) {
-			close(secondMember)
+		if useBulkCheck {
+			if cmd.CommandName != "bulkWrite" {
+				return
+			}
+		} else {
+			if cmd.CommandName != "find" || cmd.Command.Lookup("find").StringValue() != runnerRegistryEntries {
+				return
+			}
+			projection, _ := cmd.Command.Lookup("projection").DocumentOK()
+			if clock, _ := projection.Lookup("clock").StringValueOK(); clock != "$$NOW" {
+				return
+			}
+		}
+		if armed.CompareAndSwap(true, false) {
+			close(finalCheck)
 			select {
 			case <-proceed:
 			case <-ctx.Done():
@@ -437,6 +486,10 @@ func testMongoFixedDispatchBatchRejectsRunnerExpiry(t *testing.T, runLimit int) 
 		}
 	}}
 	f := newMongoFixedTargetFixture(t, monitor)
+	if oversized && f.runs.fixedDispatchBulk != nil {
+		f.runs.fixedDispatchBulk.maxOperations = 1
+	}
+	useBulkCheck = runLimit > 1 && !oversized && f.runs.fixedDispatchBulk != nil && f.runs.fixedDispatchBulk.enabled.Load()
 	const project, runner = "batch-expiry-project", "batch-expiry-runner"
 	const owner int64 = 30
 	f.project(t, project, owner)
@@ -467,6 +520,7 @@ func testMongoFixedDispatchBatchRejectsRunnerExpiry(t *testing.T, runLimit int) 
 	}
 
 	result := make(chan error, 1)
+	commits.Store(0)
 	armed.Store(true)
 	go func() {
 		_, err := dispatchTransaction(f.ctx, f.runs.db.Client(), func(ctx context.Context) ([]dispatchResult, error) {
@@ -474,7 +528,7 @@ func testMongoFixedDispatchBatchRejectsRunnerExpiry(t *testing.T, runLimit int) 
 		})
 		result <- err
 	}()
-	waitForFixedDispatchResult(t, secondMember)
+	waitForFixedDispatchResult(t, finalCheck)
 	deadline := time.Now().Add(5 * time.Second)
 	for readClock().Before(expires) {
 		if time.Now().After(deadline) {
@@ -488,7 +542,15 @@ func testMongoFixedDispatchBatchRejectsRunnerExpiry(t *testing.T, runLimit int) 
 	if !errors.As(err, &rejected) || !errors.Is(rejected.error, runstore.ErrRunTargetUnavailable) {
 		t.Fatalf("expected Runner expiry to abort the group before commit: %v", err)
 	}
-	for _, collection := range []string{dispatchCommands, runSnapshots, runEntries, dispatchKeys} {
+	wantBulks := int32(0)
+	if useBulkCheck {
+		wantBulks = 1
+	}
+	if bulkWrites.Load() != wantBulks || collectionInserts.Load() != 0 || commits.Load() != 0 {
+		t.Fatalf("expiry used the wrong write path: bulk=%d (want %d), collection inserts=%d, commits=%d",
+			bulkWrites.Load(), wantBulks, collectionInserts.Load(), commits.Load())
+	}
+	for _, collection := range []string{dispatchCommands, runSnapshots, runEntries, dispatchKeys, admissionGates} {
 		requireCount(t, f.ctx, f.runs.db.Collection(collection), bson.D{}, 0)
 	}
 }

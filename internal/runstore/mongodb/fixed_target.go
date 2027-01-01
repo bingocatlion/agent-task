@@ -74,9 +74,10 @@ func (r *RunsRepo) fixedTargetAdmission(ctx context.Context, run domain.Run, set
 }
 
 type fixedDispatchRunnerFence struct {
-	runner     domain.Runner
-	checkedAt  time.Time
-	reuseClock bool
+	runner         domain.Runner
+	checkedAt      time.Time
+	admissionFence bson.ObjectID
+	reuseClock     bool
 }
 
 func (r *RunsRepo) fixedTargetAdmissionWithRunnerFence(ctx context.Context, run domain.Run, settings FixedTargetSettings,
@@ -148,14 +149,29 @@ func (r *RunsRepo) readFixedDispatchRunner(ctx context.Context, id string, locke
 		Runner    runnerRegistryDoc `bson:",inline"`
 		CheckedAt time.Time         `bson:"admission_checked_at"`
 	}
-	fields := bson.D{{Key: "admission_checked_at", Value: "$$NOW"}, {Key: "admission_fence", Value: bson.NewObjectID()}}
+	fence := bson.NewObjectID()
+	fields := bson.D{{Key: "admission_checked_at", Value: "$$NOW"}, {Key: "admission_fence", Value: fence}}
 	opts := options.FindOneAndUpdate().SetReturnDocument(options.After)
 	if err := collection.FindOneAndUpdate(ctx, filter, mongo.Pipeline{setFields(fields)}, opts).Decode(&doc); err != nil {
 		return domain.Runner{}, time.Time{}, err
+	}
+	if lockedRunner != nil {
+		lockedRunner.admissionFence = fence
 	}
 	return doc.Runner.runner(), doc.CheckedAt.UTC(), nil
 }
 
 func (policy dispatchAdmission) runnerSessionLiveAt(now time.Time) bool {
 	return policy.RunnerSessionExpiresAt == nil || policy.RunnerSessionExpiresAt.After(now)
+}
+
+func runnerSessionLiveFilter(expiresAt time.Time) bson.E {
+	// The Runner registry stores nanoseconds and MongoDB samples the clock
+	// in milliseconds. Round up so a strict BSON date comparison still
+	// includes the last clock sample when expiry is between milliseconds.
+	cutoff := expiresAt.Truncate(time.Millisecond)
+	if cutoff.Before(expiresAt) {
+		cutoff = cutoff.Add(time.Millisecond)
+	}
+	return bson.E{Key: "$expr", Value: bson.D{{Key: "$lt", Value: bson.A{"$$NOW", cutoff}}}}
 }

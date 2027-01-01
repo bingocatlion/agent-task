@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"agentflow/internal/runstore"
+
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -35,8 +37,13 @@ func dispatchBulkSupport(primary executionReplicaPrimary) *fixedDispatchBulkSupp
 	return support
 }
 
-func (s *fixedDispatchBulkSupport) command(database string, entries []dispatchCommand, snapshots []runSnapshot, history []runEntry) bson.Raw {
+func (s *fixedDispatchBulkSupport) command(database string, entries []dispatchCommand, snapshots []runSnapshot, history []runEntry,
+	runnerCheck *fixedDispatchRunnerFence,
+) bson.Raw {
 	operationCount := 2*len(entries) + len(snapshots) + len(history)
+	if runnerCheck != nil {
+		operationCount++
+	}
 	if operationCount > s.maxOperations {
 		return nil
 	}
@@ -60,6 +67,10 @@ func (s *fixedDispatchBulkSupport) command(database string, entries []dispatchCo
 	}
 	// Preserve collection order and the original order within each collection.
 	operations := make(bson.A, 0, operationCount)
+	if runnerCheck != nil {
+		operations = append(operations, runnerCheck.bulkCheck(len(namespaces)))
+		namespaces = append(namespaces, bson.D{{Key: "ns", Value: database + "." + runnerRegistryEntries}})
+	}
 	operations = appendDispatchBulkInserts(operations, 0, entries)
 	operations = appendDispatchBulkInserts(operations, 1, snapshots)
 	// InsertMany supplies an ObjectID for each history document. Match that
@@ -82,6 +93,21 @@ func (s *fixedDispatchBulkSupport) command(database string, entries []dispatchCo
 	return bson.Raw(command)
 }
 
+func (fence *fixedDispatchRunnerFence) bulkCheck(namespace int) bson.D {
+	filter := append(idFilter(fence.runner.ID), activeRunnerRegistryEntries(),
+		bson.E{Key: "admission_fence", Value: fence.admissionFence},
+		bson.E{Key: "session_expires_at_ns", Value: timeToUnixNS(fence.runner.SessionExpiresAt)},
+	)
+	if expiresAt := fence.runner.SessionExpiresAt; expiresAt != nil {
+		filter = append(filter, runnerSessionLiveFilter(*expiresAt))
+	}
+	return bson.D{
+		{Key: "update", Value: namespace},
+		{Key: "filter", Value: filter},
+		{Key: "updateMods", Value: setFields(bson.D{{Key: "admission_fence", Value: fence.admissionFence}})},
+	}
+}
+
 func appendDispatchBulkInserts[T any](operations bson.A, namespace int, documents []T) bson.A {
 	for _, document := range documents {
 		operations = append(operations, bson.D{{Key: "insert", Value: namespace}, {Key: "document", Value: document}})
@@ -98,16 +124,18 @@ type dispatchBulkWriteError struct {
 
 type dispatchBulkWriteResult struct {
 	Inserted          int                     `bson:"nInserted"`
+	Matched           *int                    `bson:"nMatched"`
+	Modified          int                     `bson:"nModified"`
 	Errors            int                     `bson:"nErrors"`
 	Labels            []string                `bson:"errorLabels"`
 	WriteConcernError *dispatchBulkWriteError `bson:"writeConcernError"`
 	Cursor            struct {
-		ID    int64                    `bson:"id"`
+		ID    *int64                   `bson:"id"`
 		Batch []dispatchBulkWriteError `bson:"firstBatch"`
 	} `bson:"cursor"`
 }
 
-func (r *RunsRepo) insertFixedDispatchBulk(ctx context.Context, command bson.Raw, commandCount, historyCount int) error {
+func (r *RunsRepo) insertFixedDispatchBulk(ctx context.Context, command bson.Raw, commandCount, historyCount int, requireRunnerMatch bool) error {
 	var result dispatchBulkWriteResult
 	err := r.db.Client().Database("admin").RunCommand(ctx, command).Decode(&result)
 	if err != nil {
@@ -120,7 +148,7 @@ func (r *RunsRepo) insertFixedDispatchBulk(ctx context.Context, command bson.Raw
 		}
 		return err
 	}
-	return result.check(commandCount, historyCount)
+	return result.check(commandCount, historyCount, requireRunnerMatch)
 }
 
 func dispatchBulkUnsupported(err mongo.CommandError) bool {
@@ -130,28 +158,51 @@ func dispatchBulkUnsupported(err mongo.CommandError) bool {
 		err.Code == 40415 && strings.Contains(err.Message, "'bulkWrite.errorsOnly'"))
 }
 
-func (result dispatchBulkWriteResult) check(commandCount, historyCount int) error {
-	total := 3*commandCount + historyCount
+func (result dispatchBulkWriteResult) check(commandCount, historyCount int, requireRunnerMatch bool) error {
+	totalInserts := 3*commandCount + historyCount
 	if issue := result.WriteConcernError; issue != nil {
 		return mongo.CommandError{Code: issue.Code, Message: issue.Message, Labels: append(result.Labels, issue.Labels...)}
 	}
-	if result.Cursor.ID == 0 && result.Errors == 1 && len(result.Cursor.Batch) == 1 {
+	incomplete := mongo.CommandError{Message: "MongoDB did not apply every fixed dispatch bulk operation", Labels: result.Labels}
+	if result.Cursor.ID == nil || *result.Cursor.ID != 0 || result.Modified != 0 {
+		return incomplete
+	}
+	firstInsert := 0
+	runnerMatched := !requireRunnerMatch
+	runnerMissed := false
+	if requireRunnerMatch {
+		firstInsert = 1
+		runnerMatched = result.Matched != nil && *result.Matched == 1
+		runnerMissed = result.Matched != nil && *result.Matched == 0
+	}
+	if result.Errors == 1 && len(result.Cursor.Batch) == 1 {
 		item := result.Cursor.Batch[0]
 		serverErr := mongo.CommandError{Code: item.Code, Message: item.Message, Labels: append(result.Labels, item.Labels...)}
-		if item.Index != nil && *item.Index >= 0 && *item.Index < total {
-			index := *item.Index
-			if index < commandCount && result.Inserted == index && mongo.IsDuplicateKeyError(serverErr) {
-				return errors.Join(errWriteRace, serverErr)
-			}
-			if index >= commandCount && index < 2*commandCount {
-				return fmt.Errorf("insert initial MongoDB runs: %w", serverErr)
-			}
+		if item.Index == nil || *item.Index < firstInsert || *item.Index >= firstInsert+totalInserts {
+			return serverErr
+		}
+		insertIndex := *item.Index - firstInsert
+		if runnerMissed && result.Inserted == insertIndex && len(serverErr.Labels) == 0 {
+			return runstore.ErrRunTargetUnavailable
+		}
+		if runnerMatched && insertIndex < commandCount && result.Inserted == insertIndex && mongo.IsDuplicateKeyError(serverErr) {
+			return errors.Join(errWriteRace, serverErr)
+		}
+		if insertIndex >= commandCount && insertIndex < 2*commandCount {
+			return fmt.Errorf("insert initial MongoDB runs: %w", serverErr)
 		}
 		return serverErr
 	}
-	if result.Cursor.ID != 0 || result.Errors != 0 || len(result.Cursor.Batch) != 0 ||
-		result.Inserted != total || len(result.Labels) != 0 {
-		return mongo.CommandError{Message: "MongoDB did not apply every fixed dispatch bulk insert", Labels: result.Labels}
+	if result.Errors != 0 || len(result.Cursor.Batch) != 0 || result.Inserted != totalInserts || len(result.Labels) != 0 {
+		return incomplete
+	}
+	// An ordered bulk continues on a no-match. Reject before committing
+	// so any inserts following the expired Runner check are rolled back.
+	if runnerMissed {
+		return runstore.ErrRunTargetUnavailable
+	}
+	if !runnerMatched {
+		return incomplete
 	}
 	return nil
 }

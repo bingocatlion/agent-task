@@ -1,0 +1,57 @@
+{
+  "scope": "mantis_windows_rf3_common_build_pair_preflight",
+  "formal_release_evidence": false,
+  "release_eligible": false,
+  "common_build_pair": {
+    "control": {
+      "source_commit": "5499a97610b673f9cdeb4d53d395a38d1bc34cba",
+      "source_tree": "0e2cbae7968aefe5d1cdc3f15317907bec20053d",
+      "linux_amd64_archive_sha256": "3e80e652c1c38c3c04b4f7d43825898a35781261e68940b5db5defc9a1af2030",
+      "execution_sha256": "7ec2c19013600df2ac1e6c33c20bf03f1637bd6832f5a863a093e91164806648",
+      "runner_sha256": "24bbe875195cde81a3374ce5bf686d7c4e32d45f7f7230fcf24a1196bde5203f",
+      "artifact": 18411664097,
+      "artifact_digest": "sha256:4cdc97ddcbbe929d6ab143264cca0f4aa498a14e96ae668c103cbd7b90bbd216",
+      "linux_amd64_elf_and_go_provenance_verified": true
+    },
+    "candidate": {
+      "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+      "source_tree": "c81a76a61eb9f70a2b12f6cf28c5132c6659d3b3",
+      "linux_amd64_archive_sha256": "001ec014d842c95075886145e61b275eb3e175ca7fe330c5f538631bcde2aaae",
+      "execution_sha256": "d9a9fe8b111dc9132f18d11ab56206cf35964e1e7c774f64decbe87c28b6fcbf",
+      "runner_sha256": "dccc2cb856e8b6ed58443dae247e119e3b4951b6b74ddb41b96bbe0d422e39f7",
+      "artifact": 18414289568,
+      "artifact_digest": "sha256:ef2023c4540909120cecc86f909e341fd4fbad60d5c297f38325018ea2f8bf88",
+      "linux_amd64_elf_and_go_provenance_verified": true
+    }
+  },
+  "candidate_build_run": 53173430233,
+  "control_build_run": 53167398546,
+  "platform_evidence": {
+    "workflow_run": 53174262944,
+    "attempt": 2,
+    "receipt_sha256": "101a1a200dcace9d8761f3e64ca03fa130afa799877bc14daebabf4a112848bf"
+  },
+  "previous_scylladb_diagnostic_control": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "shared_scylladb_storage_tree": "0ee8d3789458a2b4fbaa3d93b209e63ebb7c8279",
+  "both_windows_backends_require_new_release_receipts": true,
+  "preflight_archive_verified": true,
+  "verified_scope_rejections": {
+    "windows_mongodb_profiled_terminal": {
+      "scope_rejected_by_release_verifier": true,
+      "receipt_sha256": "229a6e98de816fbb0c7dabc323d9927aadc24978bb10887d0909c18a38160160"
+    },
+    "windows_scylladb_host_boundary_capacity": {
+      "scope_rejected_by_release_verifier": true,
+      "receipt_sha256": "56716c4520cad5bc056003af841c9960918ae2a14c54af723d808f2e4021d335"
+    },
+    "hosted_linux_scylladb_comparison": {
+      "scope_rejected_by_release_verifier": true,
+      "receipt_sha256": "3441aa2ac01faa53607377960418625478aca990dada04dcbd9f26277aab45e2"
+    }
+  },
+  "existing_verifier_tests_passed": {
+    "release": 27,
+    "windows_topology_and_cleanup": 4,
+    "windows_recovery": 6
+  }
+}

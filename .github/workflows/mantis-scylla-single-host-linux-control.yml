@@ -15,15 +15,15 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: mantis-linux-amd64-scylla-runner-opening-hint-control-binaries
+          name: mantis-linux-amd64-scylla-runner-opening-hint-candidate-binaries
           github-token: ${{ github.token }}
           run-id: 53114115710
           path: ${{ runner.temp }}/mantis-control-builds/control
       - uses: actions/download-artifact@v8
         with:
-          name: mantis-linux-amd64-scylla-runner-opening-hint-candidate-binaries
+          name: mantis-linux-amd64-mongo-bulk-expiry-candidate-binaries
           github-token: ${{ github.token }}
-          run-id: 53114115710
+          run-id: 53173430233
           path: ${{ runner.temp }}/mantis-control-builds/candidate
       - name: Compare both exact artifacts on one authenticated Linux RF3 host
         run: |

@@ -1,0 +1,74 @@
+{
+  "scope": "same_binary_mongodb_admission_timing_signature_observation",
+  "formal_release_evidence": false,
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "signature_fields": [
+    "admission_batch",
+    "transaction_body",
+    "transaction_commit",
+    "transaction_retry"
+  ],
+  "signatures_are_not_transaction_ids": true,
+  "windows": {
+    "windows_standard": [
+      {
+        "round": 2,
+        "samples": 100,
+        "without_batch_span": 0,
+        "requests_per_shared_timing_signature": [
+          20,
+          20,
+          20,
+          20,
+          20
+        ],
+        "capacity_sha256": "8c7d3b6c664ee3df9a76be23b963555f93465ef97bdc6b870349f2bbefb2fe88"
+      },
+      {
+        "round": 3,
+        "samples": 100,
+        "without_batch_span": 0,
+        "requests_per_shared_timing_signature": [
+          20,
+          20,
+          20,
+          20,
+          20
+        ],
+        "capacity_sha256": "8b45f68b1c071625db568ba36a121db52ea0bfe7f30f9683f1792ca1b4efa513"
+      }
+    ],
+    "windows_cpu_isolated": [
+      {
+        "round": 2,
+        "samples": 100,
+        "without_batch_span": 2,
+        "requests_per_shared_timing_signature": [
+          7,
+          13,
+          19,
+          19,
+          20,
+          20
+        ],
+        "capacity_sha256": "d1bcf84a1b03916b623d4abf4f44d08b29f818c65f1e0c29710f7b34fdeeff6a"
+      },
+      {
+        "round": 3,
+        "samples": 100,
+        "without_batch_span": 2,
+        "requests_per_shared_timing_signature": [
+          2,
+          5,
+          6,
+          14,
+          15,
+          18,
+          19,
+          19
+        ],
+        "capacity_sha256": "69e1c76611741d3617814980c72d9ddf93bef2b03c288d2f8c5fd60464e1f621"
+      }
+    ]
+  }
+}

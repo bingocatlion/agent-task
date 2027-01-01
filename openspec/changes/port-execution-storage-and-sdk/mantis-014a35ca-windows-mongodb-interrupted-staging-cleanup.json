@@ -1,0 +1,8 @@
+{
+  "scope": "interrupted_mongodb_fixture_staged_archives",
+  "fixture_owner": "rf3-014a35ca-1798807442490647000",
+  "evidence_sha256": "abbe54e3f00f4c589c7ede483fe68604a4c6cb8017013d568183ef19e030fd30",
+  "staged_archives_removed": 2,
+  "staged_archive_bytes_removed": 116316972,
+  "volume_probe_staged_archives_remaining": 0
+}

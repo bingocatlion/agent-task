@@ -715,6 +715,10 @@ CPU 隔离的两个候选轮各结算 **100 项**，新派发 p95 为 **146.920�
 
 Windows Docker 引擎恢复后，原夹具四个容器均已退出，原 Runner 和 Writer 已结束。原件归档后按原身份移除了 **4 个容器、4 个卷和 1 个私有网络**，复核归属资源为空。多数派失效、同一进程复员及原 Runner 撤权仍缺正式证据。 [中断夹具清理回执](mantis-014a35ca-windows-mongodb-cpu-isolated-interrupted-fixture-retirement.json)
 
+中断夹具的容器与卷归属清理完成后，按发布制品摘要核对并删除候选和对照的 **2 份暂存归档**，共 **116,316,972 字节**。原始验收归档仍可复算，存储短测的镜像暂存归档也已核对为空。 [暂存文件清理回执](mantis-014a35ca-windows-mongodb-interrupted-staging-cleanup.json)
+
+按同一请求中的准入批次、事务体、提交和重试耗时核对共享计时组合，Windows 原配置的两轮候选均形成 **5 组各 20 项**。CPU 隔离后分别观察到 **6、8 组**共享计时组合，每轮另有 2 项缺少批次跨度。这与隔离试验更长的准入等待一致，计时组合仅用于定位批次形态。 [准入批次计时观察](mantis-014a35ca-windows-mongodb-admission-signatures.json)
+
 独立存储诊断在托管 Linux 已运行。三条写入流使用三份新建命名卷，每窗 **1,200 次** 16 KiB 写入及同步。命名卷两个窗口的 `fdatasync` p95/p99 为 **0.434/0.517、0.393/0.504 ms**，同容器内存对照为 **0.377/0.461、0.347/0.427 ms**。三份卷已按归属移除。Windows 等原 MongoDB 夹具状态恢复核查后再用相同镜像和脚本。该测试衡量独立存储路径，发布仍需原业务容量和恢复回执。 [Linux 存储短测回执](mantis-rf3-volume-linux-53142486982-diagnostic.json) [CI 原始制品](https://github.com/bingocatlion/agent-task/actions/runs/53142486982)
 
 同镜像、同脚本的 Windows 和 Linux 存储短测已完成。每个测量窗有三条流、1,200 次 16 KiB 同步写。Windows 命名卷的 `fdatasync` p95/p99 为 **1.407/1.637、1.362/1.608 ms**，Linux 为 **0.434/0.517、0.393/0.504 ms**。两边的内存对照 p95 都低于 **0.45 ms**。两边各三份测试卷均已清理。这项对照测到 Windows 命名卷同步写更慢，测试范围不含复制确认、条件读写和派发排队。 [同镜像存储对照](mantis-rf3-volume-linux-windows-comparison.json)

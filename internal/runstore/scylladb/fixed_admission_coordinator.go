@@ -698,7 +698,7 @@ func admissionOperation(runID string, epoch int64, action string) gocql.UUID {
 
 func (c *FixedAdmissionCoordinator) targetLimit(ctx context.Context, run domain.Run) (int, error) {
 	return c.targetLimitWithReads(ctx, run, fixedAdmissionTargetReads{
-		opening: c.readTargetOpening, membership: c.runners.projects.readMembership,
+		opening: c.readTargetOpening, membership: c.runners.projects.readMembershipCohort,
 		accountActive: c.runners.runnerOwnerActive, closing: c.readTargetFence,
 	}, nil)
 }
@@ -722,7 +722,7 @@ type fixedAdmissionTargetOpening struct {
 }
 
 func (c *FixedAdmissionCoordinator) readTargetOpening(ctx context.Context, runnerID string) (fixedAdmissionTargetOpening, error) {
-	row, err := c.runners.readRunner(ctx, runnerID, true)
+	row, err := c.readSubmitTargetRunner(ctx, runnerID, nil, fixedTargetOpeningWaitStage)
 	return fixedTargetOpeningProjection(row), err
 }
 
@@ -774,7 +774,7 @@ func (c *FixedAdmissionCoordinator) readSubmitTargetAccountActive(ctx context.Co
 }
 
 func (c *FixedAdmissionCoordinator) readTargetFence(ctx context.Context, runnerID string) (runnerRow, error) {
-	return c.runners.readRunner(ctx, runnerID, false)
+	return c.runners.readRunnerFence(ctx, runnerID)
 }
 
 func (c *FixedAdmissionCoordinator) readSubmitTargetRunner(ctx context.Context, runnerID string,

@@ -52,6 +52,7 @@ type RunnersRepo struct {
 	queueMu      sync.RWMutex
 	queueRevoker RunnerQueueRevoker
 	workerClaims workerClaimAuthority
+	fenceReads   closedReadCohort[string, runnerRow]
 }
 
 func OpenRunnersRepo(ctx context.Context, session *gocql.Session, keyspace string, accounts *AccountsRepo, projects *ProjectsRepo) (*RunnersRepo, error) {
@@ -67,7 +68,8 @@ func OpenRunnersRepo(ctx context.Context, session *gocql.Session, keyspace strin
 	}
 	return &RunnersRepo{session: session, registry: qualifiedTable(keyspace, runnerRegistryTable), sessions: qualifiedTable(keyspace, runnerSessionTable),
 		scopes: qualifiedTable(keyspace, runnerByScopeTable), accounts: accounts, projects: projects,
-		workerClaims: newWorkerClaimAuthority(session, keyspace, audit.Version)}, nil
+		workerClaims: newWorkerClaimAuthority(session, keyspace, audit.Version),
+		fenceReads:   closedReadCohort[string, runnerRow]{serializePerKey: true}}, nil
 }
 
 func (r *RunnersRepo) SetRunnerQueueRevoker(revoker RunnerQueueRevoker) {
@@ -127,6 +129,15 @@ func runnerDigest(hash string) (string, bool) {
 
 func (r *RunnersRepo) readRunner(ctx context.Context, id string, profile bool) (runnerRow, error) {
 	return r.readRunnerRecord(ctx, id, profile, false)
+}
+
+// readRunnerFence shares the same scalar LOCAL_SERIAL projection between
+// overlapping session checks and closing Worker checks. Late callers read
+// again, including after a rotation or revocation.
+func (r *RunnersRepo) readRunnerFence(ctx context.Context, id string) (runnerRow, error) {
+	return r.fenceReads.Do(ctx, id, func(ctx context.Context, id string) (runnerRow, error) {
+		return r.readRunner(ctx, id, false)
+	})
 }
 
 func (r *RunnersRepo) readRunnerForChange(ctx context.Context, id string, profile bool) (runnerRow, error) {
@@ -250,7 +261,7 @@ func (r *RunnersRepo) CheckRunnerSession(ctx context.Context, id, hash string) (
 	if !valid {
 		return false, nil
 	}
-	row, err := r.readRunner(ctx, id, false)
+	row, err := r.readRunnerFence(ctx, id)
 	if errors.Is(err, runnerstore.ErrNotFound) {
 		return false, nil
 	}
@@ -264,11 +275,11 @@ func (r *RunnersRepo) runnerOwnerActive(ctx context.Context, id int64) (bool, er
 	if id == 0 {
 		return true, nil // server-owned platform machine
 	}
-	row, err := r.accounts.readAccount(ctx, id, false)
+	identity, err := r.accounts.readAccountIdentityCohort(ctx, id)
 	if errors.Is(err, gocql.ErrNotFound) {
 		return false, nil
 	}
-	return row.state == accountActive, err
+	return identity.active, err
 }
 
 func (r *RunnersRepo) readSessionCandidate(ctx context.Context, hash string) (string, int64, error) {

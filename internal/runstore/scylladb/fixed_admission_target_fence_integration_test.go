@@ -450,6 +450,84 @@ func TestScyllaExecutionFixedAdmissionSubmitMiddleCohorts(t *testing.T) {
 }
 
 func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
+	t.Run("worker-and-session-checks-share-only-a-fresh-runner-fence", func(t *testing.T) {
+		f := testFixedAdmissionCoordinatorWithReplication(t, 3)
+		registry := f.first.runners
+		cohort := &registry.fenceReads
+		cohort.window = 8 * time.Second
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(f.ctx), 25*time.Second)
+		defer cancel()
+		type sessionResult struct {
+			active bool
+			err    error
+		}
+		check := func(hash string) <-chan sessionResult {
+			result := make(chan sessionResult, 1)
+			go func() {
+				active, err := registry.CheckRunnerSession(ctx, coordinatorRunner, hash)
+				result <- sessionResult{active, err}
+			}()
+			return result
+		}
+		initial := check(f.hash)
+		worker := make(chan runnerRow, 1)
+		workerErr := make(chan error, 1)
+		go func() {
+			row, err := f.first.readTargetFence(ctx, coordinatorRunner)
+			worker <- row
+			workerErr <- err
+		}()
+		first := waitForFixedTargetCohort(t, ctx, cohort, coordinatorRunner, 2)
+		rotated, found := f.peer.runners.Runner(coordinatorRunner)
+		if !found {
+			t.Fatal("could not read the Runner before rotation")
+		}
+		newHash := strings.Repeat("d", 64)
+		rotated.SessionTokenHash = newHash
+		if err := f.peer.runners.RegisterRunner(rotated, true); err != nil {
+			t.Fatal(err)
+		}
+		first.ready <- struct{}{}
+		if result := waitForClosedReadSignal(t, initial); result.err != nil || result.active {
+			t.Fatalf("shared session verification accepted the retired token: %+v", result)
+		}
+		row := waitForClosedReadSignal(t, worker)
+		if err := waitForClosedReadSignal(t, workerErr); err != nil || row.hash != newHash || row.sessionGeneration <= 1 || len(row.rawProfile) != 0 {
+			t.Fatalf("shared closing read did not retain the current scalar authority: generation=%d err=%v", row.sessionGeneration, err)
+		}
+		current := check(newHash)
+		next := waitForFixedTargetCohort(t, ctx, cohort, coordinatorRunner, 1)
+		if next == first {
+			t.Fatal("a later session check reused the completed Runner fence")
+		}
+		next.ready <- struct{}{}
+		if result := waitForClosedReadSignal(t, current); result.err != nil || !result.active {
+			t.Fatalf("fresh session verification did not accept the rotated token: %+v", result)
+		}
+
+		accounts := registry.accounts
+		accounts.identityReads.window = 8 * time.Second
+		owner, submit := make(chan sessionResult, 1), make(chan sessionResult, 1)
+		go func() {
+			active, err := registry.runnerOwnerActive(ctx, f.owner)
+			owner <- sessionResult{active, err}
+		}()
+		go func() {
+			active, err := f.first.readSubmitTargetAccountActive(ctx, f.owner)
+			submit <- sessionResult{active, err}
+		}()
+		identity := waitForFixedTargetCohort(t, ctx, &accounts.identityReads, f.owner, 2)
+		if err := f.peer.runners.accounts.query(ctx, "DELETE FROM "+accounts.table+" WHERE account_id=?", f.owner).
+			Consistency(gocql.LocalQuorum).Exec(); err != nil {
+			t.Fatal(err)
+		}
+		identity.ready <- struct{}{}
+		for _, result := range []sessionResult{waitForClosedReadSignal(t, owner), waitForClosedReadSignal(t, submit)} {
+			if result.err != nil || result.active {
+				t.Fatalf("a shared account read accepted the removed owner: %+v", result)
+			}
+		}
+	})
 	for _, scenario := range []struct {
 		name       string
 		revoke     bool

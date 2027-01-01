@@ -118,7 +118,10 @@ func (g *WorkerClaimGuards) AcquireProject(ctx context.Context, guard WorkerClai
 		if !runnerstore.WritableProject(project.membership(), projectID, runnerOwnerID) {
 			return runstore.ErrRunTargetDenied
 		}
-		for _, userID := range []int64{actorID, runnerOwnerID} {
+		for index, userID := range [2]int64{actorID, runnerOwnerID} {
+			if index == 1 && runnerOwnerID == actorID {
+				break
+			}
 			active, err := g.runners.runnerOwnerActive(ctx, userID)
 			if err != nil {
 				return err
@@ -153,7 +156,7 @@ func (g *WorkerClaimGuards) AcquireProject(ctx context.Context, guard WorkerClai
 // RunnerOwner identifies the absolute owner who must be covered by the project
 // guard. AcquireRunner still checks this owner against the authoritative row.
 func (g *WorkerClaimGuards) RunnerOwner(ctx context.Context, runnerID string) (int64, error) {
-	runner, err := g.runners.readRunner(ctx, runnerID, false)
+	runner, err := g.runners.readRunnerFence(ctx, runnerID)
 	if errors.Is(err, runnerstore.ErrNotFound) || err == nil && (runner.state != runnerRegistryActive || runner.ownerID <= 0) {
 		return 0, runstore.ErrRunTargetDenied
 	}

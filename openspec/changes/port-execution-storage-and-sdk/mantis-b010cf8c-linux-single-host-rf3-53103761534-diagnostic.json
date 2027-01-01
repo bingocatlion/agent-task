@@ -1,0 +1,283 @@
+{
+  "workflow_run": 53103761534,
+  "workflow_conclusion": "success",
+  "workflow_commit": "063afb26c67bbfe24519c23734eb47b7aa08f8f8",
+  "job": 164442278258,
+  "artifact": 18389205195,
+  "artifact_digest": "sha256:e85dccd72a11767f83ba3b35b4ca3efeb005d5636f5e2063c7ae03ce5612ac17",
+  "complete_linux_diagnostic": true,
+  "formal_release_evidence": false,
+  "capacity": {
+    "scope": "same_artifacts_linux_single_host_scylladb_diagnostic",
+    "formal_release_evidence": false,
+    "runtime_exit": 0,
+    "catalog_version": 43,
+    "builds": {
+      "control": {
+        "source_commit": "b1999b640505bb54bd5a6b95eb3b0f3080d7b4fc",
+        "source_tree": "a1c12964a6d644e57280163c68641286a1f13bb9",
+        "linux_amd64_archive_sha256": "8479c841f9a853fc95628f07730b7da35f31aba27b947cebb3e1c7509b91c9d0",
+        "execution_sha256": "99f6ff95c6ad0e1f67d8c40695161a9e57a3010a05ea6e07344d783ce06e367b",
+        "runner_sha256": "55ebedd3bc90b7b1af136f86bcaa78cdc792c8a197216e0387aff85e69bf1344",
+        "artifact": 18382789000
+      },
+      "candidate": {
+        "source_commit": "b010cf8c5fc8bceb2a94c42672d5af4f61a56bae",
+        "source_tree": "3f8280146744cbd633515a062100856e185ff99f",
+        "linux_amd64_archive_sha256": "b26e3d53ca5ecd46379ea1eb196776556e1644f9c8938bc1ee9b5d5cd19c60a1",
+        "execution_sha256": "04c69acee1b4e9b0d8d2c47e2b861330f86edd19e01be09b1e1a441be1324bb2",
+        "runner_sha256": "226bdfa7c4f1c856892b17b440219565f6a57c568ccc3824aa11483004c757d3",
+        "artifact": 18382769665
+      }
+    },
+    "terminal_reason": "write_gate_failed",
+    "rounds": [
+      {
+        "round": 1,
+        "arm": "control",
+        "service_create": {
+          "samples": 100,
+          "p50_ms": 133.305,
+          "p95_ms": 236.044,
+          "p99_ms": 241.315,
+          "max_ms": 244.305
+        },
+        "service_replay": {
+          "samples": 100,
+          "p50_ms": 14.773,
+          "p95_ms": 25.503,
+          "p99_ms": 33.237,
+          "max_ms": 33.864
+        },
+        "server_stage_p95_ms": {
+          "authentication": {
+            "samples": 100,
+            "p95_ms": 21.77
+          },
+          "dispatch_prepare": {
+            "samples": 100,
+            "p95_ms": 31.018
+          },
+          "dispatch_target": {
+            "samples": 100,
+            "p95_ms": 24.862
+          },
+          "dispatch_command": {
+            "samples": 100,
+            "p95_ms": 175.897
+          },
+          "dispatch_enqueue": {
+            "samples": 100,
+            "p95_ms": 146.731
+          },
+          "dispatch_attach": {
+            "samples": 100,
+            "p95_ms": 35.909
+          }
+        },
+        "linux_host_some_stall_delta_microseconds": {
+          "cpu": 351321,
+          "io": 13482,
+          "memory": 0
+        },
+        "client_minus_service_p95_ms": 18.471,
+        "runner_authority_retry_count": 40,
+        "capacity_sha256": "32fa295fef4a1bcf846902d1689dd3a8a0e18418a9ac1745926e6702b62481fd",
+        "settlement_sha256": "90aa576f617573b6d958fa7e04c321feebc624cc680d73cd35f525c8b652b10a",
+        "original_runs_settled": 100
+      },
+      {
+        "round": 2,
+        "arm": "candidate",
+        "service_create": {
+          "samples": 100,
+          "p50_ms": 94.668,
+          "p95_ms": 288.041,
+          "p99_ms": 299.615,
+          "max_ms": 299.664
+        },
+        "service_replay": {
+          "samples": 100,
+          "p50_ms": 12.913,
+          "p95_ms": 214.395,
+          "p99_ms": 219.55,
+          "max_ms": 219.672
+        },
+        "server_stage_p95_ms": {
+          "authentication": {
+            "samples": 100,
+            "p95_ms": 9.96
+          },
+          "dispatch_prepare": {
+            "samples": 100,
+            "p95_ms": 194.719
+          },
+          "dispatch_target": {
+            "samples": 100,
+            "p95_ms": 17.17
+          },
+          "dispatch_command": {
+            "samples": 100,
+            "p95_ms": 57.922
+          },
+          "dispatch_enqueue": {
+            "samples": 100,
+            "p95_ms": 74.873
+          },
+          "dispatch_attach": {
+            "samples": 100,
+            "p95_ms": 17.785
+          }
+        },
+        "linux_host_some_stall_delta_microseconds": {
+          "cpu": 335037,
+          "io": 57,
+          "memory": 0
+        },
+        "client_minus_service_p95_ms": 20.294,
+        "runner_authority_retry_count": 0,
+        "capacity_sha256": "2cfb4af53a6f3d744bb34cf391987ca2943ed57f29f358742f9ab29771b1d363",
+        "settlement_sha256": "c6b4546b3b49b4bd59cfccc830f0346e1f135091b48ea8980b4dc80ae6932479",
+        "original_runs_settled": 100
+      },
+      {
+        "round": 3,
+        "arm": "candidate",
+        "service_create": {
+          "samples": 100,
+          "p50_ms": 89.121,
+          "p95_ms": 211.102,
+          "p99_ms": 211.684,
+          "max_ms": 211.943
+        },
+        "service_replay": {
+          "samples": 100,
+          "p50_ms": 14.197,
+          "p95_ms": 21.292,
+          "p99_ms": 24.003,
+          "max_ms": 26.14
+        },
+        "server_stage_p95_ms": {
+          "authentication": {
+            "samples": 100,
+            "p95_ms": 5.455
+          },
+          "dispatch_prepare": {
+            "samples": 100,
+            "p95_ms": 128.418
+          },
+          "dispatch_target": {
+            "samples": 100,
+            "p95_ms": 17.03
+          },
+          "dispatch_command": {
+            "samples": 100,
+            "p95_ms": 46.449
+          },
+          "dispatch_enqueue": {
+            "samples": 100,
+            "p95_ms": 25.003
+          },
+          "dispatch_attach": {
+            "samples": 100,
+            "p95_ms": 16.465
+          }
+        },
+        "linux_host_some_stall_delta_microseconds": {
+          "cpu": 325108,
+          "io": 34,
+          "memory": 0
+        },
+        "client_minus_service_p95_ms": 16.044,
+        "runner_authority_retry_count": 0,
+        "capacity_sha256": "7002fc3d3dbae35143918078ef1250baaddf070f2c41e19ab4f9d9580fac616b",
+        "settlement_sha256": "0fac0398ee972820c433cfaca6fd223e9016c3b92f3ba8a6175b2c1d8b5056b9",
+        "original_runs_settled": 100
+      },
+      {
+        "round": 4,
+        "arm": "control",
+        "service_create": {
+          "samples": 100,
+          "p50_ms": 112.629,
+          "p95_ms": 240.099,
+          "p99_ms": 246.536,
+          "max_ms": 253.427
+        },
+        "service_replay": {
+          "samples": 100,
+          "p50_ms": 15.879,
+          "p95_ms": 62.934,
+          "p99_ms": 70.791,
+          "max_ms": 71.588
+        },
+        "server_stage_p95_ms": {
+          "authentication": {
+            "samples": 100,
+            "p95_ms": 28.05
+          },
+          "dispatch_prepare": {
+            "samples": 100,
+            "p95_ms": 36.204
+          },
+          "dispatch_target": {
+            "samples": 100,
+            "p95_ms": 60.491
+          },
+          "dispatch_command": {
+            "samples": 100,
+            "p95_ms": 78.075
+          },
+          "dispatch_enqueue": {
+            "samples": 100,
+            "p95_ms": 99.372
+          },
+          "dispatch_attach": {
+            "samples": 100,
+            "p95_ms": 92.803
+          }
+        },
+        "linux_host_some_stall_delta_microseconds": {
+          "cpu": 423060,
+          "io": 184823,
+          "memory": 0
+        },
+        "client_minus_service_p95_ms": 19.555,
+        "runner_authority_retry_count": 8,
+        "capacity_sha256": "ae3de83702e19be532a5d8184a7a14513a1dd085212cdaf81373d18c15bfcfec",
+        "settlement_sha256": "ef179318e40522769683681537a7c90dabb0df868046dda346c650a8b464a8db",
+        "original_runs_settled": 100
+      }
+    ],
+    "settled_warmup_runs": 24,
+    "comparison_complete": true,
+    "runner_credential_revoked": true
+  },
+  "status": {
+    "phase": "complete",
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "formal_release_evidence": false
+  },
+  "environment": {
+    "arch": "x86_64",
+    "logical_cpus": 4,
+    "memory_kib": 16367500,
+    "scylla_image": "scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682",
+    "shards_per_member": 1,
+    "member_memory_mib": 1024
+  },
+  "topology": {
+    "authenticated_tls": true,
+    "durable_writes": true,
+    "replication": {
+      "class": "org.apache.cassandra.locator.NetworkTopologyStrategy",
+      "mantis_dc": "3"
+    },
+    "racks": [
+      "rack-1",
+      "rack-2",
+      "rack-3"
+    ]
+  }
+}

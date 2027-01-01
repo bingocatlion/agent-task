@@ -20,6 +20,9 @@ TOP_LEVEL = (
     "execution_dispatch_attach",
 )
 TARGET_COMMAND_ENQUEUE = TOP_LEVEL[2:5]
+HTTP_PREPARATION = (
+    "writer", "replay_lookup", "project", "workflow", "sandbox",
+)
 DETAIL = (
     "target_opening", "target_opening_cql", "target_opening_wait",
     "target_project_accounts", "target_closing",
@@ -82,6 +85,35 @@ def compare_round(capacity, expected, number):
             detail[name] = {"observed_samples": len(measured),
                             "positive_duration_samples": sum(value > 0 for value in measured),
                             **percentiles(measured)}
+    # These are the foreground intervals inside preparation. Catalog fetches
+    # launched as prefetches are counted here only while the request waits.
+    preparation_keys = ["execution_dispatch_" + step for step in HTTP_PREPARATION]
+    prepared_rows = []
+    missing_preparation = invalid_preparation = 0
+    preparation_other = []
+    for row in stages:
+        if any(key not in row for key in preparation_keys):
+            missing_preparation += 1
+            continue
+        values = [duration(row[key]) for key in preparation_keys]
+        remainder = row["execution_dispatch_prepare"] - sum(values)
+        if remainder < -0.01:
+            invalid_preparation += 1
+            continue
+        prepared_rows.append(values)
+        preparation_other.append(max(0, remainder))
+    preparation = {
+        "complete_samples": len(prepared_rows),
+        "missing_samples": missing_preparation,
+        "invalid_samples": invalid_preparation,
+    }
+    if prepared_rows:
+        preparation["measured_foreground_intervals"] = {
+            step: percentiles([row[index] for row in prepared_rows])
+            for index, step in enumerate(HTTP_PREPARATION)
+        }
+        preparation["other_preparation_time"] = percentiles(preparation_other)
+
     remaining = {}
     perfect_overlap = {}
     for count in range(1, len(TARGET_COMMAND_ENQUEUE) + 1):
@@ -102,8 +134,13 @@ def compare_round(capacity, expected, number):
     )
     observed_report = sum(waits[1][0] in row for row in stages)
     outside_waits = []
+    outside_publisher_and_fifo = []
     invalid_waits = 0
+    publisher_and_fifo = waits[1:]
     for total, row in zip(service, stages):
+        if all(wait in row and parent in row and duration(row[wait]) <= duration(row[parent]) + 0.01
+               for wait, parent in publisher_and_fifo):
+            outside_publisher_and_fifo.append(max(0, total - sum(row[wait] for wait, _ in publisher_and_fifo)))
         if any(wait not in row or parent not in row for wait, parent in waits):
             continue
         if any(duration(row[wait]) > duration(row[parent]) + 0.01 for wait, parent in waits):
@@ -113,8 +150,11 @@ def compare_round(capacity, expected, number):
     wait_attribution = {
         "report_wait_observed_samples": observed_report,
         "samples_with_all_three_waits": len(outside_waits),
+        "samples_with_publisher_and_fifo_waits": len(outside_publisher_and_fifo),
         "samples_with_invalid_parent_timing": invalid_waits,
     }
+    if outside_publisher_and_fifo:
+        wait_attribution["same_request_service_without_publisher_and_fifo_wait"] = percentiles(outside_publisher_and_fifo)
     if outside_waits:
         wait_attribution["same_request_service_without_recorded_waits"] = percentiles(outside_waits)
 
@@ -124,7 +164,8 @@ def compare_round(capacity, expected, number):
                 duration(sample["client_round_trip_ms"]) - total
                 for sample, total in zip(samples, service)]),
             "top_level_server_phases": {name: percentiles([row[name] for row in stages]) for name in TOP_LEVEL},
-            "overlapping_detail": detail, "wait_attribution": wait_attribution,
+            "overlapping_detail": detail, "http_preparation": preparation,
+            "wait_attribution": wait_attribution,
             "same_request_phase_subtraction": remaining,
             "same_request_perfect_phase_overlap": perfect_overlap}
 

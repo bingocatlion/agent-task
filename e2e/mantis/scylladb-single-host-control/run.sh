@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+root=$(cd "$(dirname "$0")" && pwd -P)
+archives=$1
+evidence=$2
+: "${RUNNER_TEMP:?The isolated hosted runner is required}"
+: "${GITHUB_RUN_ID:?The isolated hosted runner is required}"
+if [[ ${RUNNER_OS:-} != Linux || ${GITHUB_ACTIONS:-} != true ]]; then
+    printf '%s\n' 'Run this control on the hosted Linux runner.' >&2
+    exit 1
+fi
+image=scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
+work=$(mktemp -d "$RUNNER_TEMP/scylladb-host-control.XXXXXX")
+owner="mantis-rf3-b010cf8c-${GITHUB_RUN_ID}-scylla"
+network="$owner"
+runtime_image="mantis-scylla-host-control:$GITHUB_RUN_ID"
+resources=()
+volumes=()
+network_created=false
+built_runtime=false
+phase=configuration
+original_aio=$(sysctl -n fs.aio-max-nr)
+mkdir -p "$evidence" "$work/seeds" "$work/releases"
+cp -a "$root/controller" "$work/controller"
+install -m 644 "$root/../execution-scylladb-capacity-fixture.mjs" "$work/controller/"
+cleanup() {
+    result=$?
+    trap - EXIT
+    set +e
+    local id volume failed=0
+    for id in "${resources[@]}"; do
+        if [[ $(docker inspect --format '{{index .Config.Labels "mantis.acceptance.owner"}}' "$id") == "$owner" ]]; then
+            docker rm -f "$id" >/dev/null || failed=1
+        else
+            failed=1
+        fi
+    done
+    for volume in "${volumes[@]}"; do
+        if [[ $(docker volume inspect --format '{{index .Labels "mantis.acceptance.owner"}}' "$volume") == "$owner" ]]; then
+            docker volume rm "$volume" >/dev/null || failed=1
+        else
+            failed=1
+        fi
+    done
+    if $network_created; then docker network rm "$network" >/dev/null || failed=1; fi
+    if $built_runtime; then docker image rm "$runtime_image" >/dev/null || failed=1; fi
+    if (( original_aio < 262144 )); then sudo sysctl -q -w "fs.aio-max-nr=$original_aio" || failed=1; fi
+    rm -rf -- "$work"
+    jq -n --arg phase "$phase" --argjson result "$result" --argjson cleanup "$failed" \
+        '{phase:$phase,fixture_exit:$result,cleanup_exit:$cleanup,formal_release_evidence:false}' > "$evidence/status.json"
+    if (( result != 0 )); then exit "$result"; fi
+    exit "$failed"
+}
+trap cleanup EXIT
+for arm in candidate control; do
+    expected=$(jq -er --arg arm "$arm" '.builds[$arm].linux_amd64_archive_sha256' "$root/build-pair.json")
+    test -s "$archives/$arm/mantis-linux-amd64-capacity.tar.zst"
+    printf '%s  %s\n' "$expected" "$archives/$arm/mantis-linux-amd64-capacity.tar.zst" | sha256sum -c --status
+    cp "$archives/$arm/mantis-linux-amd64-capacity.tar.zst" "$work/releases/$arm.tar.zst"
+done
+python3 - "$work/seeds/users.json" <<'PY'
+import json
+from pathlib import Path
+from secrets import token_urlsafe
+import sys
+Path(sys.argv[1]).write_text(json.dumps({role: token_urlsafe(24) for role in ('admin', 'migration', 'app', 'session')}))
+PY
+seed="$work/seeds"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$work/ca.key" -out "$seed/ca.crt" \
+    -subj '/CN=Mantis Linux control CA' >/dev/null 2>&1
+install -m 644 "$root/scylla-bootstrap.py" "$seed/scylla-bootstrap.py"
+chmod 755 "$seed"
+chmod 644 "$seed/users.json" "$seed/ca.crt"
+phase=images
+if (( original_aio < 262144 )); then sudo sysctl -q -w fs.aio-max-nr=262144; fi
+docker pull --platform linux/amd64 "$image" >/dev/null
+mkdir "$work/build-context"
+docker build -f "$root/Runtime.Dockerfile" -t "$runtime_image" "$work/build-context" > "$work/runtime-image.log" 2>&1
+built_runtime=true
+phase=database_start
+docker network create --internal --subnet 172.29.42.0/24 --label "mantis.acceptance.owner=$owner" "$network" >/dev/null
+network_created=true
+addresses=()
+wait_for_cql() {
+    local container=$1 attempt
+    for ((attempt=1;attempt<=40;attempt++)); do
+        if docker logs "$container" 2>&1 | grep -F 'Starting listening for CQL clients' > /dev/null; then return 0; fi
+        if [[ $(docker inspect --format '{{.State.Running}}' "$container") != true ]]; then return 1; fi
+        sleep 3
+    done
+    return 1
+}
+for index in 1 2 3; do
+    address="172.29.42.$((10+index))"
+    addresses+=("$address")
+    printf 'dc=mantis_dc\nrack=rack-%s\n' "$index" > "$seed/rack-$index.properties"
+    printf 'subjectAltName=DNS:mantis-scylla-fixture,IP:%s\nextendedKeyUsage=serverAuth\n' "$address" > "$work/node.ext"
+    openssl req -newkey rsa:2048 -nodes -keyout "$seed/scylla$index.key" -out "$work/node.csr" \
+        -subj '/CN=mantis-scylla-fixture' >/dev/null 2>&1
+    openssl x509 -req -in "$work/node.csr" -CA "$seed/ca.crt" -CAkey "$work/ca.key" -CAcreateserial \
+        -out "$seed/scylla$index.crt" -days 1 -extfile "$work/node.ext" >/dev/null 2>&1
+    cat > "$seed/scylla$index.yaml" <<YAML
+cluster_name: '$owner'
+listen_address: $address
+rpc_address: $address
+broadcast_address: $address
+broadcast_rpc_address: $address
+api_address: 127.0.0.1
+prometheus_address: $address
+endpoint_snitch: GossipingPropertyFileSnitch
+native_transport_port: 9042
+start_native_transport: true
+authenticator: PasswordAuthenticator
+authorizer: CassandraAuthorizer
+permissions_validity_in_ms: 0
+tablets_mode_for_new_keyspaces: disabled
+seed_provider:
+  - class_name: org.apache.cassandra.locator.SimpleSeedProvider
+    parameters:
+      - seeds: '172.29.42.11'
+client_encryption_options:
+  enabled: true
+  certificate: /mantis-seeds/scylla$index.crt
+  keyfile: /mantis-seeds/scylla$index.key
+YAML
+    chmod 644 "$seed/scylla$index.yaml" "$seed/rack-$index.properties" "$seed/scylla$index.crt" "$seed/scylla$index.key"
+    volume="$owner-node-$index"
+    docker volume create --label "mantis.acceptance.owner=$owner" "$volume" >/dev/null
+    volumes+=("$volume")
+    container=$(docker run -d --pull=never --label "mantis.acceptance.owner=$owner" --name "$owner-$index" \
+        --network "$network" --network-alias "scylla$index" --ip "$address" \
+        --mount "type=bind,src=$seed,dst=/mantis-seeds,readonly" \
+        --mount "type=bind,src=$seed/scylla$index.yaml,dst=/etc/scylla/scylla.yaml,readonly" \
+        --mount "type=bind,src=$seed/rack-$index.properties,dst=/etc/scylla/cassandra-rackdc.properties,readonly" \
+        --mount "type=volume,src=$volume,dst=/var/lib/scylla" "$image" \
+        --smp=1 --memory=1024M --developer-mode=1 --overprovisioned=1 --reactor-backend=epoll)
+    resources+=("$container")
+    wait_for_cql "$container"
+done
+for ((attempt=1;attempt<=30;attempt++)); do
+    normal=$(docker exec "${resources[0]}" nodetool status | awk '$1=="UN" {count++} END {print count+0}')
+    if [[ "$normal" == 3 ]]; then break; fi
+    sleep 3
+done
+[[ "$normal" == 3 ]]
+phase=database_tls_bootstrap
+docker exec "${resources[0]}" python3 -B /mantis-seeds/scylla-bootstrap.py "$owner" "${addresses[@]}" > "$work/topology.json"
+jq -e --arg owner "$owner" '.owner==$owner and .authenticated_tls and .durable_writes and .replication.mantis_dc=="3" and (.members | length)==3' "$work/topology.json" >/dev/null
+jq '{authenticated_tls,durable_writes,replication,racks:(.members|map(.rack))}' "$work/topology.json" > "$evidence/topology.json"
+phase=runtime_start
+volume="$owner-runtime"
+docker volume create --label "mantis.acceptance.owner=$owner" "$volume" >/dev/null
+volumes+=("$volume")
+apparmor=()
+if docker info --format '{{json .SecurityOptions}}' | grep -q 'name=apparmor'; then
+    apparmor=(--security-opt apparmor=unconfined)
+fi
+container=$(docker run -d --pull=never --label "mantis.acceptance.owner=$owner" --name "$owner-runtime" \
+    --network "$network" --security-opt seccomp=unconfined "${apparmor[@]}" \
+    --mount "type=bind,src=$work/controller,dst=/controller,readonly" \
+    --mount "type=bind,src=$seed,dst=/fixture-seeds,readonly" \
+    --mount "type=bind,src=$work/releases,dst=/release-archives,readonly" \
+    --mount "type=volume,src=$volume,dst=/fixture" \
+    --env "MANTIS_RF3_REPLICA=$owner" --env MANTIS_EXECUTION_SCYLLADB_HOSTS=scylla1,scylla2,scylla3 \
+    --env "MANTIS_RF3_CONTROL_SHA=$(jq -er '.builds.control.linux_amd64_archive_sha256' "$root/build-pair.json")" \
+    --env "MANTIS_RF3_CANDIDATE_SHA=$(jq -er '.builds.candidate.linux_amd64_archive_sha256' "$root/build-pair.json")" \
+    --env "MANTIS_RF3_CONTROL_COMMIT=$(jq -er '.builds.control.source_commit' "$root/build-pair.json")" \
+    --env "MANTIS_RF3_CANDIDATE_COMMIT=$(jq -er '.builds.candidate.source_commit' "$root/build-pair.json")" \
+    --env MANTIS_CAPACITY_COLLECT_SCYLLA_COORDINATOR=1 "$runtime_image" bash /controller/enter-runtime.sh)
+resources+=("$container")
+phase=capacity_and_native_runner
+jq -n --arg arch "$(uname -m)" --argjson logical_cpus "$(nproc)" \
+    --argjson memory_kib "$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)" --arg image "$image" \
+    '{arch:$arch,logical_cpus:$logical_cpus,memory_kib:$memory_kib,scylla_image:$image,shards_per_member:1,member_memory_mib:1024}' > "$evidence/environment.json"
+status=$(timeout 55m docker wait "$container")
+phase=collect
+# The summary includes observations and hashes, never the private Runner fixture or authentication logs.
+for item in verified-builds.txt abba/terminal.json fixture/cleanup.json catalog-v43-preflight/catalog.json; do
+    docker cp "$container:/fixture/$item" "$work/$(basename "$item")" 2>/dev/null || true
+done
+mkdir "$work/capacity"
+for index in 1 2 3 4; do
+    for label in "round-$index" "round-$index-warm"; do
+        for kind in capacity settlement; do
+            docker cp "$container:/fixture/abba/raw/$label.$kind.json" "$work/capacity/$label.$kind.json" 2>/dev/null || true
+        done
+    done
+done
+python3 -B "$root/collect.py" "$root/build-pair.json" "$work" "$evidence" "$status"
+phase=complete

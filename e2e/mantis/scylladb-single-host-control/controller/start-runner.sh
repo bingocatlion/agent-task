@@ -1,0 +1,18 @@
+set -euo pipefail
+umask 077
+root=$1
+ready=0
+sleep 3
+for attempt in 1 2 3; do
+  if [[ $(curl --noproxy '*' -s --max-time 8 -o /dev/null -w '%{http_code}' http://127.0.0.1:39961/api/runs) == 401 &&
+        $(curl --noproxy '*' -s --max-time 8 -o /dev/null -w '%{http_code}' http://127.0.0.1:39962/api/runs) == 401 ]]; then
+    ready=1
+    break
+  fi
+  sleep 120
+done
+[[ $ready == 1 ]]
+# The fixture's source lives below scripts/e2e/mantis; its private state is a separate sibling.
+exec "$root/node-v22.17.0-linux-x64/bin/node" "$root/scripts/e2e/mantis/execution-scylladb-capacity-fixture.mjs" \
+  --api http://127.0.0.1:39961 --observer http://127.0.0.1:39962 \
+  --runner "$root/project-snapshot/bin/agentflow-runner" --state-dir "$root/fixture" --profile scylladb-linux

@@ -838,9 +838,41 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			t.Fatal(request.Err())
 		}
 		t.Run("slow-packed-replay-retains-authoritative-result", func(t *testing.T) {
+			multi := os.Getenv("MANTIS_EXECUTION_TEST_SCYLLADB_ALL_COORDINATORS") == "1"
+			if multi && !runs.hasReplayReadAlternate() {
+				t.Fatal("the multi-coordinator fixture has no reachable alternate")
+			}
 			originalID, err := RunIDForDispatch(dispatch.ProjectID, dispatch.DispatchKey)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if multi {
+				t.Run("single-coordinator-keeps-serial-read", func(t *testing.T) {
+					connection := testScyllaConnection(t, keyspace)
+					singleCluster, err := connection.cluster()
+					if err != nil {
+						t.Fatal(err)
+					}
+					singleCluster.HostFilter = gocql.HostFilterFunc(func(host *gocql.HostInfo) bool {
+						return host.DataCenter() == connection.DataCenter && host.ConnectAddress().String() == connection.Hosts[0]
+					})
+					singleCluster.QueryObserver = cluster.QueryObserver
+					singleSession, err := singleCluster.CreateSession()
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer singleSession.Close()
+					single, err := OpenRunsRepo(ctx, singleSession, keyspace)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var calls atomic.Int32
+					observed := context.WithValue(ctx, fixedDispatchReplayObserverKey{}, func(*gocql.HostInfo) { calls.Add(1) })
+					command, err := single.readDispatchCommandWithReplayPolicy(observed, dispatch.ProjectID, dispatch.DispatchKey, true)
+					if err != nil || command.key != dispatch.DispatchKey || calls.Load() != 1 {
+						t.Fatalf("single coordinator did not preserve one serial replay read: calls=%d err=%v", calls.Load(), err)
+					}
+				})
 			}
 			for _, name := range []string{"missing", "existing"} {
 				t.Run(name, func(t *testing.T) {
@@ -856,11 +888,16 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 					hosts := make(chan *gocql.HostInfo, 2)
 					observed := context.WithValue(probe, fixedDispatchReplayObserverKey{}, func(host *gocql.HostInfo) {
 						number := calls.Add(1)
-						hosts <- host
-						if number == 1 {
+						if number <= 2 {
+							hosts <- host
+						}
+						if number == 1 && multi {
 							// Hold only the first response handoff; the
 							// second real coordinator reads the same row.
-							<-release
+							select {
+							case <-release:
+							case <-probe.Done():
+							}
 						}
 					})
 					got, miss, err := coordinator.CheckFixedDispatchReplay(observed, attempt)
@@ -871,11 +908,18 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 					} else if err != nil || miss != nil || got.ID != originalID {
 						t.Fatalf("slow lookup did not replay the original run: %v", err)
 					}
+					if !multi {
+						if calls.Load() != 1 {
+							t.Fatalf("observed %d replay reads on the single CQL endpoint, want one", calls.Load())
+						}
+						return
+					}
 					if calls.Load() != 2 {
 						t.Fatalf("observed %d replay reads, want two", calls.Load())
 					}
 					first, second := <-hosts, <-hosts
-					if first == nil || second == nil || first.ConnectAddress().Equal(second.ConnectAddress()) {
+					if first == nil || second == nil || first.HostID() == "" || second.HostID() == "" || first.HostID() == second.HostID() ||
+						first.ConnectAddress().Equal(second.ConnectAddress()) && first.Port() == second.Port() {
 						t.Fatal("the fallback read did not reach a different local coordinator")
 					}
 				})

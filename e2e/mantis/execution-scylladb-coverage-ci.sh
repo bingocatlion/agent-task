@@ -36,6 +36,7 @@ docker_local() {
 scratch=$(mktemp -d)
 network=
 topology=${3:-single}
+all_coordinators=${MANTIS_EXECUTION_TEST_SCYLLADB_ALL_COORDINATORS:-0}
 rf3=false
 case "$topology:$shard" in
   single:*) ;;
@@ -99,6 +100,7 @@ if [[ $rf3 == true ]]; then
   network=$(docker_local 20s network create "$fixture_name")
   first_node=
   seed=
+  client_port=
   for index in 1 2 3; do
     publish=()
     addresses=()
@@ -109,6 +111,11 @@ if [[ $rf3 == true ]]; then
       id_file="$scratch/container.id"
     else
       addresses=(--seeds "$seed")
+      if [[ $all_coordinators == 1 ]]; then
+        client_host="127.0.0.$index"
+        publish=(--publish "$client_host:$client_port:9042")
+        addresses+=(--rpc-address 0.0.0.0 --broadcast-rpc-address "$client_host")
+      fi
     fi
     docker_local 35s run --detach --pull never --platform linux/amd64 --cidfile "$id_file" \
       --network "$network" --name "$fixture_name-$index" "${publish[@]}" "$image" \
@@ -118,6 +125,14 @@ if [[ $rf3 == true ]]; then
     if [[ $index == 1 ]]; then
       first_node=$node
       seed=$(docker_local 15s inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$node")
+      if [[ $all_coordinators == 1 ]]; then
+        first_mapping=$(docker_local 10s port "$node" 9042/tcp)
+        if [[ ! $first_mapping =~ ^127\.0\.0\.1:([0-9]+)$ ]]; then
+          printf 'The coverage fixture did not assign a loopback client port.\n' >&2
+          exit 1
+        fi
+        client_port=${BASH_REMATCH[1]}
+      fi
     fi
     ready=false
     for ((attempt = 0; attempt < 40; attempt++)); do
@@ -181,6 +196,17 @@ if (( ready != 1 )); then
   exit 1
 fi
 printf 'ScyllaDB CQL and the published loopback port are ready for %s.\n' "$shard"
+if [[ $rf3 == true && $all_coordinators == 1 ]]; then
+  python3 -B - "$client_port" <<'PY'
+import socket
+import sys
+
+for member in range(1, 4):
+    with socket.create_connection((f"127.0.0.{member}", int(sys.argv[1])), timeout=2):
+        pass
+PY
+  printf 'Three distinct loopback CQL endpoints are reachable for %s.\n' "$shard"
+fi
 
 # These tests call the Execution HTTP transport and repository in the
 # instrumented process. The separately packaged service/Runner tests remain in

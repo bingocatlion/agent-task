@@ -216,6 +216,25 @@ func (r *RunsRepo) readCommandProjectionWithNative(ctx context.Context, address,
 	return r.readCommandProjectionWithReplayPolicy(ctx, address, projection, readNative, false)
 }
 
+func (r *RunsRepo) hasReplayReadAlternate() bool {
+	var first gocql.HostInformation
+	alternate := false
+	r.session.IterateHostPools(func(pool gocql.HostPoolInfo) bool {
+		host := pool.Host()
+		if !host.IsUp() || host.HostID() == "" || pool.GetConnectionCount() == 0 {
+			return true
+		}
+		if first == nil {
+			first = host
+			return true
+		}
+		alternate = first.HostID() != host.HostID() &&
+			(!first.ConnectAddress().Equal(host.ConnectAddress()) || first.Port() != host.Port())
+		return !alternate
+	})
+	return alternate
+}
+
 func (r *RunsRepo) readCommandProjectionWithReplayPolicy(ctx context.Context, address, projection string,
 	readNative, hedgeReplay bool,
 ) (runCommand, error) {
@@ -273,7 +292,8 @@ func (r *RunsRepo) readCommandProjectionWithReplayPolicy(ctx context.Context, ad
 	}
 	statement := `SELECT ` + columns + ` FROM ` + r.table + ` WHERE command_id = ?`
 	query := r.query(ctx, statement, address).Consistency(gocql.LocalSerial)
-	if hedgeReplay {
+	hedge := hedgeReplay && r.hasReplayReadAlternate()
+	if hedge {
 		// The delayed attempt uses the next local coordinator with the same
 		// consistency. Both branches only read the same dispatch command.
 		query.Idempotent(true).SetSpeculativeExecutionPolicy(&gocql.SimpleSpeculativeExecution{
@@ -281,6 +301,11 @@ func (r *RunsRepo) readCommandProjectionWithReplayPolicy(ctx context.Context, ad
 		})
 	}
 	err := query.Scan(bindings...)
+	if hedge && errors.Is(err, gocql.ErrNoConnections) && ctx.Err() == nil {
+		// The alternate can disappear after pool selection. The driver can
+		// return that error before the original read, so retry without overlap.
+		err = r.query(ctx, statement, address).Consistency(gocql.LocalSerial).Scan(bindings...)
+	}
 	if errors.Is(err, gocql.ErrNotFound) {
 		return runCommand{}, runstore.ErrRunDispatchNotFound
 	}

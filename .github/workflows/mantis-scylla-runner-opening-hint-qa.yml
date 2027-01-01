@@ -1,7 +1,7 @@
-name: ScyllaDB report publication and Runner authority in RF3
+name: ScyllaDB delayed serial replay reads in RF3
 on:
   push:
-    branches: [codex/mantis-scylla-report-publish-window-proof]
+    branches: [codex/mantis-scylla-replay-read-tail-proof]
 permissions:
   contents: read
 jobs:
@@ -13,11 +13,11 @@ jobs:
       matrix:
         include:
           - arm: control
-            commit: b010cf8c5fc8bceb2a94c42672d5af4f61a56bae
-            tree: 3f8280146744cbd633515a062100856e185ff99f
-          - arm: candidate
             commit: 47db7e481e8bde05f51c69d9ee914ed22c18cc30
             tree: e3c2ed2128ab3df8c34f2d6c9efc3018839cf94a
+          - arm: candidate
+            commit: 102a28736d1ed1f34400fedec5f1541e1c426bfc
+            tree: b56f8a95362b4bb04c67dbd4966eaeb797f4f13b
     env:
       SOURCE_COMMIT: ${{ matrix.commit }}
       CAPACITY_ARM: ${{ matrix.arm }}
@@ -91,8 +91,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: 47db7e481e8bde05f51c69d9ee914ed22c18cc30
-      SOURCE_TREE: e3c2ed2128ab3df8c34f2d6c9efc3018839cf94a
+      SOURCE_COMMIT: 102a28736d1ed1f34400fedec5f1541e1c426bfc
+      SOURCE_TREE: b56f8a95362b4bb04c67dbd4966eaeb797f4f13b
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -139,6 +139,8 @@ jobs:
           subtests = [
               target,
               "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/worker-and-session-checks-share-only-a-fresh-runner-fence",
+              target + "/slow-packed-replay-retains-authoritative-result/missing",
+              target + "/slow-packed-replay-retains-authoritative-result/existing",
               target + "/overlapped-absence-cannot-overwrite-a-concurrent-dispatch",
               target + "/bounded-worker-uses-the-attached-ticket-and-keeps-fifo",
               target + "/reads-workflow-during-index-staging-and-rechecks-frozen-shard",

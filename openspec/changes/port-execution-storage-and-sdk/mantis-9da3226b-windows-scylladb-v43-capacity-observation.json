@@ -1,0 +1,48 @@
+{
+  "scope": "live_windows_scylladb_v43_matched_capacity_observation",
+  "comparison_complete": false,
+  "candidate_source_commit": "9da3226bcdbebe97fb60c0f59bb7c46b6bcbacca",
+  "control_source_commit": "e9dffd535c0def70d9dd739a146e4b040b89eb2b",
+  "fixture_owner": "rf3-9da3226b-1798765254915626000",
+  "observation_utc": "2027-01-01T01:27:48+00:00",
+  "server_create_threshold_ms": {
+    "p95_exclusive": 150,
+    "p99_exclusive": 200
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "variant": "A",
+      "verified_requests": 100,
+      "original_runner_settled_observed": true,
+      "dispatch_create_service_p95_ms": 373.277,
+      "dispatch_replay_service_p95_ms": 71.453,
+      "observed_write_gate": "failed"
+    },
+    {
+      "round": 2,
+      "variant": "B",
+      "verified_requests": 100,
+      "original_runner_settled_observed": true,
+      "dispatch_create_service_p95_ms": 314.215,
+      "dispatch_replay_service_p95_ms": 90.465,
+      "observed_write_gate": "failed"
+    },
+    {
+      "round": 3,
+      "variant": "B",
+      "verified_requests": 100,
+      "original_runner_settled_observed": false,
+      "dispatch_create_service_p95_ms": 328.17,
+      "dispatch_replay_service_p95_ms": 62.967,
+      "observed_write_gate": "failed"
+    }
+  ],
+  "supporting_observer_sha256": {
+    "observe-3.log": "0ddd136ae08635572f4effd41188a38112a6261c565e6b475e79d8bce04a344a",
+    "observe-5.log": "ceb7cd75b8876c0246fec63d083f2a4515a6ed01aaf1fc5397acffd467804c76",
+    "observe-6.log": "f766abe9e42594dfd0ef250fdfeec51f70b5039fab0b7b2f83746123dd34cec5",
+    "observe-8.log": "74f9bb8f6674f7e7d87da1b016cda82cb280b8500343093ed9a674d6208b200f",
+    "observe-10.log": "c4c29161c3d90e187f790b66f9cb936475e2e45525b5382f0eb8d208464da22b"
+  }
+}

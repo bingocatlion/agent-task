@@ -549,4 +549,10 @@ Windows 上 `7fb703be` 与 `e9dffd53` 的新一组已通过三节点协调指标
 
 候选 `9da3226b` 已通过真实 ScyllaDB RF3 回归，两项顶层用例和六个指定场景通过。覆盖命令存在检查与 Runner 授权读取重叠、并发同键保留获胜命令、受限 Worker 保留原排队票据与 FIFO、工作流冻结以及索引发布前置检查。已独立核对候选 `9da3226b` 和对照 `e9dffd53` 的同作业 Linux amd64 Execution、Runner 制品与来源摘要。 [RF3 回归回执](mantis-9da3226b-scylladb-packed-dispatch-overlap-rf3-regression.json) [对照制品回执](mantis-9da3226b-linux-amd64-comparison-build-receipt.json) Windows 单机三容器的同环境 A/B/B/A 已启动，已校验本轮两份制品并拉起第一节点。新候选的正式容量、故障恢复和清理待本轮回执。
 
+Windows 实测 `9da3226b` 两个候选轮各采样 100 次，派发创建服务端 p95 为 314.215 ms 和 328.170 ms，均超过 150 ms。末轮对照、完整 p99 和 3→2→1→3 恢复仍在同一作业中。 [运行中容量回执](mantis-9da3226b-windows-scylladb-v43-capacity-observation.json)
+
+后续候选 `feda6f98` 在同一 Runner 分区按最多 8 张提示批量读取当前票据，继续逐张校验原票据和当前 epoch，游标仍跨过已经释放的旧提示。真实 RF3 回归核对 13 条提示使用 2 次有界的当前票据读取，已结算的历史和 packed 提示被排除，游标和 FIFO 顺序通过检查。Windows 本轮使用 `9da3226b` 对照 `e9dffd53`。 [候选代码](https://github.com/bingocatlion/agent-task/commit/feda6f9837c8b9bccb3039d7067a7815d161070b) [批量票据 RF3 回归](https://github.com/bingocatlion/agent-task/actions/runs/53067505149) [回归回执](mantis-feda6f98-scylladb-held-ticket-pages-rf3-regression.json) [对照制品回执](mantis-feda6f98-linux-amd64-comparison-build-receipt.json)
+
+在批量校对排队票据之上，`b74e9ee7` 让同一 Runner 或账号的并发授权校验复用该行的实时串行读取，并去掉任务发起人和 Runner 归属人相同时重复的账号读取。旧会话和已删除账号的检查均列入真实 RF3 回归。这个候选只有在本轮 Windows 完成清理、回归通过并核对制品后，才会进入同环境对照。 [候选代码](https://github.com/bingocatlion/agent-task/commit/b74e9ee708f84504765e7f4ac1254ea9e40c40aa) [会话授权 RF3 回归](https://github.com/bingocatlion/agent-task/actions/runs/53068739388)
+
 使用 `python3 scripts/analyze-mantis-scylla-rf3-dispatch.py --capacity-dir <capacity> --output <diagnostics.json>` 复算完整四轮正式请求的服务端 p95、p99 和分阶段时间。脚本核验每轮原始文件的 SHA-256、请求数与原 Runner 结算数，再逐请求区分串行阶段与重叠细项。客户端往返扣除服务端计时后的余额单独输出，阶段扣减只供定位性能瓶颈。

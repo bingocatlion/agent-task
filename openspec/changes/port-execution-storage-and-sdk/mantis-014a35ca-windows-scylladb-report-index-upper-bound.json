@@ -1,0 +1,43 @@
+{
+  "scope": "scylladb_windows_rf3_report_index_single_stage_upper_bound",
+  "formal_release_evidence": false,
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "evidence_archive_sha256": "535870e98546cbc25524f361818b095ffd21cb887ee1f69dbf11133cda3b1591",
+  "phase_subtraction_is_counterfactual": true,
+  "candidate_rounds": [
+    {
+      "round": 2,
+      "samples": 100,
+      "capacity_sha256": "2cf0454f44038de07efb247234629ac7d38d486a68ab1600db2a8adde71c667c",
+      "observed": {
+        "p95_ms": 297.426,
+        "p99_ms": 299.957
+      },
+      "without_report_index_counterfactual": {
+        "p95_ms": 256.225,
+        "p99_ms": 270.154
+      },
+      "without_command_and_attach_counterfactual": {
+        "p95_ms": 168.44,
+        "p99_ms": 197.743
+      }
+    },
+    {
+      "round": 3,
+      "samples": 100,
+      "capacity_sha256": "2c66c770b51a9c8f59ec78fda04eac3723400736906c0c230e3166c47f5d1063",
+      "observed": {
+        "p95_ms": 378.453,
+        "p99_ms": 396.196
+      },
+      "without_report_index_counterfactual": {
+        "p95_ms": 313.379,
+        "p99_ms": 318.527
+      },
+      "without_command_and_attach_counterfactual": {
+        "p95_ms": 208.4,
+        "p99_ms": 228.905
+      }
+    }
+  ]
+}

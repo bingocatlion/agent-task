@@ -1,0 +1,276 @@
+{
+  "scope": "execution_candidate_local_replica_regression",
+  "formal_release_evidence": false,
+  "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "source_tree": "c81a76a61eb9f70a2b12f6cf28c5132c6659d3b3",
+  "github_workflow_run": 53173430233,
+  "artifact": 18415596080,
+  "artifact_digest": "sha256:723be8f3a1457284632b0631489ec8ec1cd52f8fd4f37fe9e91ffa24f222d6e9",
+  "linux_kernel": "6.8.0-1077-azure",
+  "fixture": "MongoDB 8.0.32 loopback replica set with test failpoints",
+  "fixture_cleanup_verified": true,
+  "passed_top_level_count": 20,
+  "passed_subtest_count": 45,
+  "results": [
+    {
+      "test": "TestMongoFixedAdmissionRechecksGrantsAndExpiryAcrossConnections",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBatchSharesHeldClock",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence/queued_member",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence/held_batch_final_check",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence/oversized_held_batch_final_check",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBatchRejectsRunnerExpiryAfterFence",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBulkCommand",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBulkErrorSemantics",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBulkTransactionFailures/unsupported_primary",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBulkTransactionFailures/permission_denied",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBulkTransactionFailures/transient_insert",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBulkTransactionFailures/lost_commit_reply",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBulkTransactionFailures",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchBulkDerivedKeyDuplicateRollsBack",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneFIFOAndCancellation",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneGroupCompatibility/project",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneGroupCompatibility/actor",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneGroupCompatibility/runner",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneGroupCompatibility/managed_IDs",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneGroupCompatibility/managed_limit",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneGroupCompatibility/duplicate_key",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneGroupCompatibility/duplicate_run_ID",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneGroupCompatibility/ineligible",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneGroupCompatibility",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneCapsCompatibleGroup/unsupported",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneCapsCompatibleGroup/enabled",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneCapsCompatibleGroup/disabled",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneCapsCompatibleGroup",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneBoundsUseDirectFallback",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneStartupGather/full_batch_wakes_and_backlog_does_not_wait",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneStartupGather/incompatible_request_flushes_prefix_in_fifo_order",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneStartupGather/cancelled_head_preserves_live_fifo_prefix",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneStartupGather/cancelled_only_waiter_releases_lane",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneStartupGather/earlier_deadline_wakes_startup",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneStartupGather/singleton_flushes_at_window_expiry",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneStartupGather",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup/singleton_keeps_base_window",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup/compatible_burst_flushes_after_quiet",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup/sustained_burst_stops_at_hard_cutoff",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup/one_late_arrival_keeps_original_burst_window",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup/narrow_prefix_with_one_late_arrival_keeps_original_window",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup/narrow_prefix_with_coincident_late_arrivals_keeps_original_window",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup/four_waiters_with_distinct_late_arrivals_wait_for_quiet",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup/six_waiters_can_gather_the_following_fourteen",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup/near_deadline_prevents_extension",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup/existing_deadline_prevents_quiet_extension",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup/new_near_deadline_ends_extension",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup/incompatible_arrival_ends_extension",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup/cancellation_of_second_waiter_ends_extension",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup/near_deadline_cuts_short_quiet_window",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup/incompatible_arrival_cuts_short_quiet_window",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup/cancellation_below_minimum_cuts_short_quiet_window",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup/cancellation_below_narrow_minimum_cuts_short_quiet_window",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedDispatchLaneAdaptiveStartup",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedFirstClaimOneWrite/live_session",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedFirstClaimOneWrite/generation_one_without_expiry",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedFirstClaimOneWrite/legacy_projection",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedFirstClaimOneWrite/session_expires_after_fence",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedFirstClaimOneWrite",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoProjectAutoQueueRetainsReceiptAndFencesFirstWorker",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoChildClaimRequiresAncestorNativeReceipt",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoFixedWorkerRejectsLegacyChildClaim",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoExecutionRunLease",
+      "result": "pass"
+    },
+    {
+      "test": "TestMongoExecutionExpiredLeaseHasOneSuccessor",
+      "result": "pass"
+    }
+  ]
+}

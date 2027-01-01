@@ -28,22 +28,23 @@ def read_histograms(lines):
         counters = shards.setdefault(shard, {}).setdefault(series, {})
         assert upper not in counters, (shard, upper)
         counters[upper] = int(value)
-    assert shards, "No per-shard CAS read histograms were returned"
     return shards
 
 
 def summarize(before, after):
-    assert before.keys() == after.keys(), "Coordinator shards changed between snapshots"
+    assert before.keys() <= after.keys(), "A previously exported coordinator shard disappeared"
     summaries = []
     for shard, current_series in sorted(after.items()):
-        assert before[shard].keys() == current_series.keys(), (shard, "metric series changed")
+        prior_series = before.get(shard, {})
+        assert prior_series.keys() <= current_series.keys(), (shard, "a previously exported metric series disappeared")
         totals = {}
         for series, current in current_series.items():
-            prior = before[shard][series]
-            assert prior.keys() == current.keys(), (shard, "histogram layout changed")
+            # Seastar omits an empty histogram until it receives its first sample.
+            prior = prior_series.get(series)
+            assert prior is None or prior.keys() == current.keys(), (shard, "histogram layout changed")
             assert not totals or totals.keys() == current.keys(), (shard, "series have different bounds")
             for upper, current_count in current.items():
-                delta = current_count - prior[upper]
+                delta = current_count - (prior[upper] if prior is not None else 0)
                 assert delta >= 0, (shard, "histogram counter reset")
                 totals[upper] = totals.get(upper, 0) + delta
         count = totals["count"]

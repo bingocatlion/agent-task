@@ -605,6 +605,8 @@ Windows 四轮均已完成。同一原 Runner 结算 400 项测量派发和 24 �
 
 同一精确提交 `b1999b64` 已进入整仓 Platform，由独立作业复算 105 项结果及 Go 覆盖率。Windows 当前的 Docker Linux 客体可见 64 个逻辑处理器和 101.18 GiB 内存。这组资源上限只用于记录复测环境。Windows 已安排同制品连续验收，ScyllaDB 四轮延迟、故障恢复和清理全部核对后才启动 MongoDB。两库及 Platform 的原始回执均通过后才执行集成制品校验。 [同提交 Platform 作业](https://github.com/bingocatlion/agent-task/actions/runs/53086163798)
 
+`b1999b64` 通过 ScyllaDB RF3 两项顶层用例及 13 个指定子场景。包括冷打开时两个独立会话竞争同一派发键，以及热快照下跨会话撤权后拒绝新派发。候选和 `7025b42f` 对照的未插桩 Linux amd64 Execution 与原生 Runner 已核对提交、源码树、文件摘要及归档摘要。Windows 已封存两套制品和测试控制器，并开始启动三容器夹具。 [真库回执](mantis-b1999b64-scylladb-runner-opening-hint-rf3-regression.json) [对照制品回执](mantis-b1999b64-linux-amd64-comparison-build-receipt.json)
+
 候选 `3aa3ba6c` 用短期打开快照选择本次的项目和账户读取。关闭读取仍使用实时 `LOCAL_SERIAL`，只有版本和操作 ID 完全相符才可复用快照。一旦 Runner 变更或旧权限结论可能过时，会重新走当前授权检查。已启动成对制品构建和真实 RF3 回归，重点验证跨会话撤权及被拒派发没有产生原任务。 [源码提交](https://github.com/bingocatlion/agent-task/commit/3aa3ba6cb08b1d6f9b4800cd52d7912483889295) [真实 RF3 专项](https://github.com/bingocatlion/agent-task/actions/runs/53082386453)
 
 单次读取候选 `05395754` 已通过 2 项顶层真实 ScyllaDB RF3 用例和 12 个指定子场景。查询观察器确认正常固定票据变更使用一次状态读取，原 FIFO 页读取按需执行，旧操作重放和跨任务冲突均通过。候选及 `7cc22d02` 的未插桩 Linux amd64 原生制品均已按摘要和构建信息核对。若前一候选在 Windows 四轮里未过门槛，待故障恢复、原 Runner 撤权及资源清理凭证齐备后进入同环境对照。 [回归回执](mantis-05395754-scylladb-fixed-transition-snapshot-rf3-regression.json) [成对制品回执](mantis-05395754-linux-amd64-comparison-build-receipt.json)

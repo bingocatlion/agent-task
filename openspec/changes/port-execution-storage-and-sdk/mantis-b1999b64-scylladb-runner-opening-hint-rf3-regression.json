@@ -1,0 +1,28 @@
+{
+  "source_commit": "b1999b640505bb54bd5a6b95eb3b0f3080d7b4fc",
+  "source_tree": "a1c12964a6d644e57280163c68641286a1f13bb9",
+  "workflow_run": 53085333111,
+  "job": 164384284809,
+  "artifact": 18380142817,
+  "artifact_digest": "sha256:a8bc40ba7209a057a3a6cf6b1c2f0a1ee681dcbb07ed7ca303f3b0a20185672c",
+  "passed": 2,
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "heartbeat_abort_recovery_verified": true,
+  "runner_opening_hint_verified": true,
+  "passed_packed_subtests": [
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/worker-and-session-checks-share-only-a-fresh-runner-fence",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences/overlapped-absence-cannot-overwrite-a-concurrent-dispatch",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences/bounded-worker-uses-the-attached-ticket-and-keeps-fifo",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences/reads-workflow-during-index-staging-and-rechecks-frozen-shard",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences/recent-opening-requires-the-exact-fresh-runner-version",
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences/requires-both-indexes-before-the-command-is-visible",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3/packed-transition-retains-the-head-fence-across-pages",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3/held-pages-batch-current-lookups-and-skip-settled-hints",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3/packed-fifo-head-reuse-requires-the-current-serial-version",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3/packed-transition-reads-replay-head-and-ticket-together",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3/eight-tickets-and-fixed-lifecycle-use-the-migrated-catalog",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3/legacy-and-packed-auto-share-the-catalog-without-sharing-ticket-keys"
+  ]
+}

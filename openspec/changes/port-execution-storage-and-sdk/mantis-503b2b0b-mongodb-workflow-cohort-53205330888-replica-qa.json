@@ -1,0 +1,28 @@
+{
+  "scope": "mongodb_workflow_snapshot_cohort_hosted_replica_qa",
+  "formal_release_evidence": false,
+  "workflow_run": 53205330888,
+  "workflow_commit": "503b2b0bce564126463dffa2b3e5afe117c398b4",
+  "workflow_source_tree": "26361393492fa39faf1f6a2ff529cf7a7e66fb33",
+  "job": 164761598413,
+  "artifact": 18427534507,
+  "artifact_digest": "sha256:11aa96b700ef2d60cc74a4c39d28c78c90d26cd4508e344fc9db462bfe2caca8",
+  "verified_test_count": 12,
+  "cohort_test_count": 5,
+  "tests": [
+    "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry",
+    "TestMongoFixedDispatchTargetPreflightSnapshot",
+    "TestMongoFixedDispatchWorkflowSnapshotCohortCancellation",
+    "TestMongoFixedDispatchWorkflowSnapshotCohortClosesAtCapacity",
+    "TestMongoFixedDispatchWorkflowSnapshotCohortLateReadSeesNewRevision",
+    "TestMongoFixedDispatchWorkflowSnapshotCohortOverlappingReadsAreIsolated",
+    "TestMongoFixedDispatchWorkflowSnapshotCohortRawKeysAndErrors",
+    "TestMongoWorkflowConcurrentSavePublishAndRestore",
+    "TestMongoWorkflowGenericBundleLegacyCollisionAndHistory",
+    "TestMongoWorkflowHistoryAndReleaseRequireAuthorizedSnapshot",
+    "TestMongoWorkflowLookupReadsEffectiveEntryOnce",
+    "TestMongoWorkflowWriteFailureRollsBackHistory"
+  ],
+  "fixture_exit": 0,
+  "cleanup_exit": 0
+}

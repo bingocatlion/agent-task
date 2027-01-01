@@ -1,7 +1,7 @@
-name: ScyllaDB report publication and Runner authority in RF3
+name: ScyllaDB bounded Runner read overlap in RF3
 on:
   push:
-    branches: [codex/mantis-scylla-report-publish-window-proof]
+    branches: [codex/mantis-scylla-bounded-runner-reads-proof]
 permissions:
   contents: read
 jobs:
@@ -13,11 +13,11 @@ jobs:
       matrix:
         include:
           - arm: control
-            commit: b010cf8c5fc8bceb2a94c42672d5af4f61a56bae
-            tree: 3f8280146744cbd633515a062100856e185ff99f
-          - arm: candidate
             commit: 47db7e481e8bde05f51c69d9ee914ed22c18cc30
             tree: e3c2ed2128ab3df8c34f2d6c9efc3018839cf94a
+          - arm: candidate
+            commit: 6127ecaaf66685410166d5d7876fd96fce0a05b3
+            tree: 85e21c4cb6e6670927199d00dd25140eeb619df6
     env:
       SOURCE_COMMIT: ${{ matrix.commit }}
       CAPACITY_ARM: ${{ matrix.arm }}
@@ -91,8 +91,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: 47db7e481e8bde05f51c69d9ee914ed22c18cc30
-      SOURCE_TREE: e3c2ed2128ab3df8c34f2d6c9efc3018839cf94a
+      SOURCE_COMMIT: 6127ecaaf66685410166d5d7876fd96fce0a05b3
+      SOURCE_TREE: 85e21c4cb6e6670927199d00dd25140eeb619df6
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -121,6 +121,8 @@ jobs:
           mkdir -p "$evidence"
           go test -json -count=1 -run '^TestScyllaAPIHeartbeat' ./cmd/agentflow > "$RUNNER_TEMP/heartbeat-abort-tests.jsonl"
           jq -s -e 'map(select(.Test=="TestScyllaAPIHeartbeatRetriesUnexecutedReplicaAbortWithoutRestoringReadiness" and .Action=="pass")) | length==1' "$RUNNER_TEMP/heartbeat-abort-tests.jsonl" > "$RUNNER_TEMP/heartbeat-abort-verified.json"
+          go test -json -count=1 -run '^TestClosedReadCohort' ./internal/runstore/scylladb > "$RUNNER_TEMP/closed-read-cohort-tests.jsonl"
+          jq -s -e 'map(select(.Test=="TestClosedReadCohortBoundedOverlapStartsFreshAndWakesOnEitherCompletion" and .Action=="pass")) | length==1' "$RUNNER_TEMP/closed-read-cohort-tests.jsonl" > "$RUNNER_TEMP/bounded-runner-cohort-verified.json"
           original_aio=$(sysctl -n fs.aio-max-nr)
           trap 'sudo sysctl -q -w fs.aio-max-nr="$original_aio"' EXIT
           if (( original_aio < 262144 )); then sudo sysctl -q -w fs.aio-max-nr=262144; fi
@@ -168,4 +170,5 @@ jobs:
             ${{ runner.temp }}/mantis-scylla-runner-opening-hint-rf3/status.txt
             ${{ runner.temp }}/mantis-scylla-runner-opening-hint-rf3/provenance.txt
             ${{ runner.temp }}/heartbeat-abort-verified.json
+            ${{ runner.temp }}/bounded-runner-cohort-verified.json
           if-no-files-found: error

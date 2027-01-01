@@ -1,0 +1,1125 @@
+{
+  "source_commit": "47db7e481e8bde05f51c69d9ee914ed22c18cc30",
+  "control_commit": "b010cf8c5fc8bceb2a94c42672d5af4f61a56bae",
+  "build_run": 53101881232,
+  "backend": "scylladb",
+  "scope": "Windows Docker Desktop Linux authenticated TLS RF3 v43 capacity, settled A/B/B/A; recovery and cleanup are verified separately",
+  "conditions": {
+    "concurrency": 20,
+    "runs_per_round": 100,
+    "threshold_p95_strictly_below_ms": 150,
+    "threshold_p99_strictly_below_ms": 200
+  },
+  "settled_round_runs": 400,
+  "settled_warmup_runs": 24,
+  "all_candidate_capacity_rounds_passed": false,
+  "phase_subtraction_is_measured_capacity": false,
+  "evidence_sha256": {
+    "terminal": "74556637d4c3d8f4e9d8c6eace4ae4c5f423148c903915a154bf45240194efa4",
+    "server_attribution": "9d5470404237dbb7a9018f956ce370c7c715b9ff23e7037ae027daf4be44d76a",
+    "coordinator_windows": "1b8d850f62c3e3010cc50ef2c7a612748686e88c8bef66170ef806077eaec18b"
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "capacity_sha256": "2f25c6baa05d98405135aa949cef59cc4fdd074a6cb7ba074e34fad07ce8faad",
+      "new_dispatch_server": {
+        "p50_ms": 235.33,
+        "p95_ms": 334.51,
+        "p99_ms": 367.394
+      },
+      "replay_service": {
+        "samples": 100,
+        "p95_ms": 66.942,
+        "p99_ms": 70.412
+      },
+      "client_minus_server": {
+        "p50_ms": 27.149,
+        "p95_ms": 41.009,
+        "p99_ms": 44.399
+      },
+      "report_publication_wait": {
+        "observed_samples": 100,
+        "positive_duration_samples": 100,
+        "p50_ms": 3.006,
+        "p95_ms": 28.615,
+        "p99_ms": 37.247
+      },
+      "fifo_wait": {
+        "observed_samples": 100,
+        "positive_duration_samples": 100,
+        "p50_ms": 22.29,
+        "p95_ms": 44.179,
+        "p99_ms": 82.646
+      },
+      "http_preparation": {
+        "complete_samples": 100,
+        "missing_samples": 0,
+        "invalid_samples": 0,
+        "measured_foreground_intervals": {
+          "writer": {
+            "p50_ms": 10.007,
+            "p95_ms": 16.534,
+            "p99_ms": 29.021
+          },
+          "replay_lookup": {
+            "p50_ms": 13.45,
+            "p95_ms": 36.488,
+            "p99_ms": 37.676
+          },
+          "project": {
+            "p50_ms": 0.052,
+            "p95_ms": 0.103,
+            "p99_ms": 0.148
+          },
+          "workflow": {
+            "p50_ms": 1.141,
+            "p95_ms": 7.803,
+            "p99_ms": 9.995
+          },
+          "sandbox": {
+            "p50_ms": 11.124,
+            "p95_ms": 15.862,
+            "p99_ms": 16.543
+          }
+        },
+        "other_preparation_time": {
+          "p50_ms": 0.079,
+          "p95_ms": 0.136,
+          "p99_ms": 0.188
+        }
+      },
+      "runner_authority_retry_samples": 0,
+      "top_level_server_phases": {
+        "execution_authentication": {
+          "p50_ms": 15.585,
+          "p95_ms": 35.816,
+          "p99_ms": 57.609
+        },
+        "execution_dispatch_prepare": {
+          "p50_ms": 40.431,
+          "p95_ms": 56.021,
+          "p99_ms": 56.131
+        },
+        "execution_dispatch_target": {
+          "p50_ms": 33.667,
+          "p95_ms": 74.276,
+          "p99_ms": 74.802
+        },
+        "execution_dispatch_command": {
+          "p50_ms": 67.673,
+          "p95_ms": 90.683,
+          "p99_ms": 124.101
+        },
+        "execution_dispatch_enqueue": {
+          "p50_ms": 42.426,
+          "p95_ms": 97.512,
+          "p99_ms": 123.142
+        },
+        "execution_dispatch_workflow_settle_join": {
+          "p50_ms": 0.001,
+          "p95_ms": 0.004,
+          "p99_ms": 3.981
+        },
+        "execution_dispatch_attach": {
+          "p50_ms": 20.668,
+          "p95_ms": 32.036,
+          "p99_ms": 36.476
+        }
+      },
+      "same_request_service_without_publisher_and_fifo_wait": {
+        "p50_ms": 196.372,
+        "p95_ms": 298.492,
+        "p99_ms": 307.303
+      },
+      "coordinator_windows": {
+        "round": 1,
+        "variant": "A",
+        "raw_capacity_sha256": "2f25c6baa05d98405135aa949cef59cc4fdd074a6cb7ba074e34fad07ce8faad",
+        "status": "complete",
+        "settlement_verifier_wall_ms": null,
+        "linux_guest_pressure": {
+          "before_utc": "2027-01-01T07:13:23.662000+00:00",
+          "after_utc": "2027-01-01T07:13:28.555000+00:00",
+          "stall_delta_microseconds": {
+            "cpu": {
+              "some": 426034,
+              "full": 0
+            },
+            "io": {
+              "some": 1033987,
+              "full": 2434
+            },
+            "memory": {
+              "some": 0,
+              "full": 0
+            }
+          }
+        },
+        "measured_from_utc": "2027-01-01T07:13:23.723000+00:00",
+        "measured_to_utc": "2027-01-01T07:13:28.546000+00:00",
+        "members": [
+          {
+            "member": "scylla1",
+            "before_utc": "2027-01-01T07:13:23.723000+00:00",
+            "after_utc": "2027-01-01T07:13:28.608000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 6701,
+              "commitlog_flush_limit_exceeded": 0,
+              "reactor_stalls": 16
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 237,
+                "sum_microseconds": 3617790.0,
+                "p95_bucket_ms": [
+                  20.48,
+                  24.576
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 643,
+                "sum_microseconds": 21483500.0,
+                "p95_bucket_ms": [
+                  131.072,
+                  163.84
+                ]
+              },
+              "write_latency": {
+                "operations": 9167,
+                "sum_microseconds": 28848200.0,
+                "p95_bucket_ms": [
+                  7.168,
+                  8.192
+                ]
+              },
+              "read_latency": {
+                "operations": 16840,
+                "sum_microseconds": 11642600.0,
+                "p95_bucket_ms": [
+                  0.896,
+                  1.024
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla2",
+            "before_utc": "2027-01-01T07:13:23.706000+00:00",
+            "after_utc": "2027-01-01T07:13:28.593000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 6935,
+              "commitlog_flush_limit_exceeded": 0,
+              "reactor_stalls": 14
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 106,
+                "sum_microseconds": 1481726.0,
+                "p95_bucket_ms": [
+                  20.48,
+                  24.576
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 229,
+                "sum_microseconds": 3055620.0,
+                "p95_bucket_ms": [
+                  20.48,
+                  24.576
+                ]
+              },
+              "write_latency": {
+                "operations": 8523,
+                "sum_microseconds": 23753000.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 10872,
+                "sum_microseconds": 7368500.0,
+                "p95_bucket_ms": [
+                  0.768,
+                  0.896
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla3",
+            "before_utc": "2027-01-01T07:13:23.714000+00:00",
+            "after_utc": "2027-01-01T07:13:28.599000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 6870,
+              "commitlog_flush_limit_exceeded": 0,
+              "reactor_stalls": 11
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 194,
+                "sum_microseconds": 2871300.0,
+                "p95_bucket_ms": [
+                  16.384,
+                  20.48
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 451,
+                "sum_microseconds": 7956530.0,
+                "p95_bucket_ms": [
+                  40.96,
+                  49.152
+                ]
+              },
+              "write_latency": {
+                "operations": 8908,
+                "sum_microseconds": 26459700.0,
+                "p95_bucket_ms": [
+                  7.168,
+                  8.192
+                ]
+              },
+              "read_latency": {
+                "operations": 14374,
+                "sum_microseconds": 9749000.0,
+                "p95_bucket_ms": [
+                  0.768,
+                  0.896
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "capacity_sha256": "d79f4ad44c7a56ede4702b288550af2a8f3e2728081a9e91bc10b6ea13214b4a",
+      "new_dispatch_server": {
+        "p50_ms": 224.889,
+        "p95_ms": 316.591,
+        "p99_ms": 336.198
+      },
+      "replay_service": {
+        "samples": 100,
+        "p95_ms": 67.121,
+        "p99_ms": 69.346
+      },
+      "client_minus_server": {
+        "p50_ms": 26.79,
+        "p95_ms": 44.32,
+        "p99_ms": 45.727
+      },
+      "report_publication_wait": {
+        "observed_samples": 100,
+        "positive_duration_samples": 100,
+        "p50_ms": 2.139,
+        "p95_ms": 17.666,
+        "p99_ms": 20.364
+      },
+      "fifo_wait": {
+        "observed_samples": 100,
+        "positive_duration_samples": 100,
+        "p50_ms": 18.231,
+        "p95_ms": 61.846,
+        "p99_ms": 66.477
+      },
+      "http_preparation": {
+        "complete_samples": 100,
+        "missing_samples": 0,
+        "invalid_samples": 0,
+        "measured_foreground_intervals": {
+          "writer": {
+            "p50_ms": 10.4,
+            "p95_ms": 16.752,
+            "p99_ms": 19.241
+          },
+          "replay_lookup": {
+            "p50_ms": 13.158,
+            "p95_ms": 19.504,
+            "p99_ms": 21.83
+          },
+          "project": {
+            "p50_ms": 0.045,
+            "p95_ms": 0.101,
+            "p99_ms": 0.115
+          },
+          "workflow": {
+            "p50_ms": 1.833,
+            "p95_ms": 10.446,
+            "p99_ms": 11.538
+          },
+          "sandbox": {
+            "p50_ms": 10.684,
+            "p95_ms": 17.368,
+            "p99_ms": 24.831
+          }
+        },
+        "other_preparation_time": {
+          "p50_ms": 0.088,
+          "p95_ms": 0.167,
+          "p99_ms": 0.191
+        }
+      },
+      "runner_authority_retry_samples": 0,
+      "top_level_server_phases": {
+        "execution_authentication": {
+          "p50_ms": 10.824,
+          "p95_ms": 33.812,
+          "p99_ms": 34.088
+        },
+        "execution_dispatch_prepare": {
+          "p50_ms": 36.757,
+          "p95_ms": 54.441,
+          "p99_ms": 54.556
+        },
+        "execution_dispatch_target": {
+          "p50_ms": 36.555,
+          "p95_ms": 77.267,
+          "p99_ms": 80.452
+        },
+        "execution_dispatch_command": {
+          "p50_ms": 71.384,
+          "p95_ms": 100.967,
+          "p99_ms": 176.098
+        },
+        "execution_dispatch_enqueue": {
+          "p50_ms": 39.505,
+          "p95_ms": 93.002,
+          "p99_ms": 120.419
+        },
+        "execution_dispatch_workflow_settle_join": {
+          "p50_ms": 0.001,
+          "p95_ms": 0.002,
+          "p99_ms": 0.029
+        },
+        "execution_dispatch_attach": {
+          "p50_ms": 19.578,
+          "p95_ms": 28.037,
+          "p99_ms": 55.281
+        }
+      },
+      "same_request_service_without_publisher_and_fifo_wait": {
+        "p50_ms": 194.452,
+        "p95_ms": 289.375,
+        "p99_ms": 304.898
+      },
+      "coordinator_windows": {
+        "round": 2,
+        "variant": "B",
+        "raw_capacity_sha256": "d79f4ad44c7a56ede4702b288550af2a8f3e2728081a9e91bc10b6ea13214b4a",
+        "status": "complete",
+        "settlement_verifier_wall_ms": null,
+        "linux_guest_pressure": {
+          "before_utc": "2027-01-01T07:19:51.729000+00:00",
+          "after_utc": "2027-01-01T07:19:56.416000+00:00",
+          "stall_delta_microseconds": {
+            "cpu": {
+              "some": 476441,
+              "full": 0
+            },
+            "io": {
+              "some": 1164420,
+              "full": 2687
+            },
+            "memory": {
+              "some": 0,
+              "full": 0
+            }
+          }
+        },
+        "measured_from_utc": "2027-01-01T07:19:51.792000+00:00",
+        "measured_to_utc": "2027-01-01T07:19:56.409000+00:00",
+        "members": [
+          {
+            "member": "scylla1",
+            "before_utc": "2027-01-01T07:19:51.771000+00:00",
+            "after_utc": "2027-01-01T07:19:56.460000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 6225,
+              "commitlog_flush_limit_exceeded": 0,
+              "reactor_stalls": 14
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 239,
+                "sum_microseconds": 3783700.0,
+                "p95_bucket_ms": [
+                  24.576,
+                  28.672
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 704,
+                "sum_microseconds": 21398000.0,
+                "p95_bucket_ms": [
+                  131.072,
+                  163.84
+                ]
+              },
+              "write_latency": {
+                "operations": 8963,
+                "sum_microseconds": 28377000.0,
+                "p95_bucket_ms": [
+                  7.168,
+                  8.192
+                ]
+              },
+              "read_latency": {
+                "operations": 17144,
+                "sum_microseconds": 11917000.0,
+                "p95_bucket_ms": [
+                  0.896,
+                  1.024
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla2",
+            "before_utc": "2027-01-01T07:19:51.792000+00:00",
+            "after_utc": "2027-01-01T07:19:56.447000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 6540,
+              "commitlog_flush_limit_exceeded": 0,
+              "reactor_stalls": 9
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 69,
+                "sum_microseconds": 884700.0,
+                "p95_bucket_ms": [
+                  16.384,
+                  20.48
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 106,
+                "sum_microseconds": 1259500.0,
+                "p95_bucket_ms": [
+                  16.384,
+                  20.48
+                ]
+              },
+              "write_latency": {
+                "operations": 8058,
+                "sum_microseconds": 21731000.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 9046,
+                "sum_microseconds": 6062000.0,
+                "p95_bucket_ms": [
+                  0.768,
+                  0.896
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla3",
+            "before_utc": "2027-01-01T07:19:51.784000+00:00",
+            "after_utc": "2027-01-01T07:19:56.453000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 6445,
+              "commitlog_flush_limit_exceeded": 0,
+              "reactor_stalls": 10
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 203,
+                "sum_microseconds": 3010600.0,
+                "p95_bucket_ms": [
+                  24.576,
+                  28.672
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 497,
+                "sum_microseconds": 7427000.0,
+                "p95_bucket_ms": [
+                  32.768,
+                  40.96
+                ]
+              },
+              "write_latency": {
+                "operations": 8667,
+                "sum_microseconds": 25757000.0,
+                "p95_bucket_ms": [
+                  7.168,
+                  8.192
+                ]
+              },
+              "read_latency": {
+                "operations": 14742,
+                "sum_microseconds": 10217000.0,
+                "p95_bucket_ms": [
+                  0.896,
+                  1.024
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "round": 3,
+      "arm": "candidate",
+      "capacity_sha256": "7332066dda58df84379ea4db334000b0427f02e16b87aa6f1dec88d875fcdee3",
+      "new_dispatch_server": {
+        "p50_ms": 242.304,
+        "p95_ms": 292.814,
+        "p99_ms": 299.027
+      },
+      "replay_service": {
+        "samples": 100,
+        "p95_ms": 82.145,
+        "p99_ms": 85.968
+      },
+      "client_minus_server": {
+        "p50_ms": 22.632,
+        "p95_ms": 40.887,
+        "p99_ms": 42.243
+      },
+      "report_publication_wait": {
+        "observed_samples": 100,
+        "positive_duration_samples": 100,
+        "p50_ms": 2.144,
+        "p95_ms": 24.897,
+        "p99_ms": 32.105
+      },
+      "fifo_wait": {
+        "observed_samples": 100,
+        "positive_duration_samples": 100,
+        "p50_ms": 18.429,
+        "p95_ms": 43.985,
+        "p99_ms": 68.895
+      },
+      "http_preparation": {
+        "complete_samples": 100,
+        "missing_samples": 0,
+        "invalid_samples": 0,
+        "measured_foreground_intervals": {
+          "writer": {
+            "p50_ms": 12.641,
+            "p95_ms": 26.154,
+            "p99_ms": 51.908
+          },
+          "replay_lookup": {
+            "p50_ms": 13.328,
+            "p95_ms": 17.986,
+            "p99_ms": 19.389
+          },
+          "project": {
+            "p50_ms": 0.051,
+            "p95_ms": 0.091,
+            "p99_ms": 0.154
+          },
+          "workflow": {
+            "p50_ms": 0.743,
+            "p95_ms": 5.637,
+            "p99_ms": 19.006
+          },
+          "sandbox": {
+            "p50_ms": 12.495,
+            "p95_ms": 22.264,
+            "p99_ms": 22.61
+          }
+        },
+        "other_preparation_time": {
+          "p50_ms": 0.072,
+          "p95_ms": 0.153,
+          "p99_ms": 0.163
+        }
+      },
+      "runner_authority_retry_samples": 0,
+      "top_level_server_phases": {
+        "execution_authentication": {
+          "p50_ms": 15.431,
+          "p95_ms": 35.508,
+          "p99_ms": 47.897
+        },
+        "execution_dispatch_prepare": {
+          "p50_ms": 38.899,
+          "p95_ms": 64.17,
+          "p99_ms": 78.076
+        },
+        "execution_dispatch_target": {
+          "p50_ms": 42.966,
+          "p95_ms": 70.055,
+          "p99_ms": 78.427
+        },
+        "execution_dispatch_command": {
+          "p50_ms": 68.483,
+          "p95_ms": 89.034,
+          "p99_ms": 105.6
+        },
+        "execution_dispatch_enqueue": {
+          "p50_ms": 41.648,
+          "p95_ms": 77.597,
+          "p99_ms": 82.309
+        },
+        "execution_dispatch_workflow_settle_join": {
+          "p50_ms": 0.001,
+          "p95_ms": 0.002,
+          "p99_ms": 0.027
+        },
+        "execution_dispatch_attach": {
+          "p50_ms": 19.422,
+          "p95_ms": 29.872,
+          "p99_ms": 31.732
+        }
+      },
+      "same_request_service_without_publisher_and_fifo_wait": {
+        "p50_ms": 218.589,
+        "p95_ms": 261.123,
+        "p99_ms": 273.166
+      },
+      "coordinator_windows": {
+        "round": 3,
+        "variant": "B",
+        "raw_capacity_sha256": "7332066dda58df84379ea4db334000b0427f02e16b87aa6f1dec88d875fcdee3",
+        "status": "complete",
+        "settlement_verifier_wall_ms": null,
+        "linux_guest_pressure": {
+          "before_utc": "2027-01-01T07:26:16.781000+00:00",
+          "after_utc": "2027-01-01T07:26:21.935000+00:00",
+          "stall_delta_microseconds": {
+            "cpu": {
+              "some": 531785,
+              "full": 0
+            },
+            "io": {
+              "some": 1248504,
+              "full": 2880
+            },
+            "memory": {
+              "some": 0,
+              "full": 0
+            }
+          }
+        },
+        "measured_from_utc": "2027-01-01T07:26:16.837000+00:00",
+        "measured_to_utc": "2027-01-01T07:26:21.927000+00:00",
+        "members": [
+          {
+            "member": "scylla1",
+            "before_utc": "2027-01-01T07:26:16.828000+00:00",
+            "after_utc": "2027-01-01T07:26:21.972000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 7173,
+              "commitlog_flush_limit_exceeded": 7,
+              "reactor_stalls": 6
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 232,
+                "sum_microseconds": 3469000.0,
+                "p95_bucket_ms": [
+                  20.48,
+                  24.576
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 789,
+                "sum_microseconds": 24451000.0,
+                "p95_bucket_ms": [
+                  163.84,
+                  196.608
+                ]
+              },
+              "write_latency": {
+                "operations": 9962,
+                "sum_microseconds": 29990000.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 17618,
+                "sum_microseconds": 12216640.0,
+                "p95_bucket_ms": [
+                  0.896,
+                  1.024
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla2",
+            "before_utc": "2027-01-01T07:26:16.817000+00:00",
+            "after_utc": "2027-01-01T07:26:21.978000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 7534,
+              "commitlog_flush_limit_exceeded": 7,
+              "reactor_stalls": 5
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 95,
+                "sum_microseconds": 1233900.0,
+                "p95_bucket_ms": [
+                  20.48,
+                  24.576
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 197,
+                "sum_microseconds": 2268000.0,
+                "p95_bucket_ms": [
+                  16.384,
+                  20.48
+                ]
+              },
+              "write_latency": {
+                "operations": 9142,
+                "sum_microseconds": 23840000.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 10791,
+                "sum_microseconds": 7384000.0,
+                "p95_bucket_ms": [
+                  0.896,
+                  1.024
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla3",
+            "before_utc": "2027-01-01T07:26:16.837000+00:00",
+            "after_utc": "2027-01-01T07:26:21.989000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 7343,
+              "commitlog_flush_limit_exceeded": 0,
+              "reactor_stalls": 11
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 219,
+                "sum_microseconds": 5639100.0,
+                "p95_bucket_ms": [
+                  131.072,
+                  163.84
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 506,
+                "sum_microseconds": 11308000.0,
+                "p95_bucket_ms": [
+                  49.152,
+                  57.344
+                ]
+              },
+              "write_latency": {
+                "operations": 9682,
+                "sum_microseconds": 27550000.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 15732,
+                "sum_microseconds": 11193000.0,
+                "p95_bucket_ms": [
+                  0.896,
+                  1.024
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "round": 4,
+      "arm": "control",
+      "capacity_sha256": "9b0a6f6a1f570e26447ba9d9df73673dba4ba0cd76938984d32c46d5bcdd300b",
+      "new_dispatch_server": {
+        "p50_ms": 213.944,
+        "p95_ms": 243.005,
+        "p99_ms": 260.602
+      },
+      "replay_service": {
+        "samples": 100,
+        "p95_ms": 57.978,
+        "p99_ms": 73.08
+      },
+      "client_minus_server": {
+        "p50_ms": 26.64,
+        "p95_ms": 40.755,
+        "p99_ms": 44.304
+      },
+      "report_publication_wait": {
+        "observed_samples": 100,
+        "positive_duration_samples": 100,
+        "p50_ms": 12.86,
+        "p95_ms": 28.8,
+        "p99_ms": 35.091
+      },
+      "fifo_wait": {
+        "observed_samples": 100,
+        "positive_duration_samples": 100,
+        "p50_ms": 14.983,
+        "p95_ms": 28.715,
+        "p99_ms": 31.381
+      },
+      "http_preparation": {
+        "complete_samples": 100,
+        "missing_samples": 0,
+        "invalid_samples": 0,
+        "measured_foreground_intervals": {
+          "writer": {
+            "p50_ms": 9.76,
+            "p95_ms": 16.778,
+            "p99_ms": 17.006
+          },
+          "replay_lookup": {
+            "p50_ms": 12.849,
+            "p95_ms": 16.418,
+            "p99_ms": 17.492
+          },
+          "project": {
+            "p50_ms": 0.042,
+            "p95_ms": 0.101,
+            "p99_ms": 0.139
+          },
+          "workflow": {
+            "p50_ms": 2.036,
+            "p95_ms": 8.209,
+            "p99_ms": 9.223
+          },
+          "sandbox": {
+            "p50_ms": 8.792,
+            "p95_ms": 17.269,
+            "p99_ms": 20.412
+          }
+        },
+        "other_preparation_time": {
+          "p50_ms": 0.072,
+          "p95_ms": 0.156,
+          "p99_ms": 0.192
+        }
+      },
+      "runner_authority_retry_samples": 0,
+      "top_level_server_phases": {
+        "execution_authentication": {
+          "p50_ms": 14.482,
+          "p95_ms": 37.033,
+          "p99_ms": 43.784
+        },
+        "execution_dispatch_prepare": {
+          "p50_ms": 36.304,
+          "p95_ms": 44.482,
+          "p99_ms": 46.368
+        },
+        "execution_dispatch_target": {
+          "p50_ms": 28.676,
+          "p95_ms": 46.139,
+          "p99_ms": 53.17
+        },
+        "execution_dispatch_command": {
+          "p50_ms": 67.882,
+          "p95_ms": 99.936,
+          "p99_ms": 108.792
+        },
+        "execution_dispatch_enqueue": {
+          "p50_ms": 35.356,
+          "p95_ms": 52.86,
+          "p99_ms": 56.597
+        },
+        "execution_dispatch_workflow_settle_join": {
+          "p50_ms": 0.001,
+          "p95_ms": 0.003,
+          "p99_ms": 10.412
+        },
+        "execution_dispatch_attach": {
+          "p50_ms": 19.531,
+          "p95_ms": 29.345,
+          "p99_ms": 30.124
+        }
+      },
+      "same_request_service_without_publisher_and_fifo_wait": {
+        "p50_ms": 187.126,
+        "p95_ms": 221.065,
+        "p99_ms": 244.121
+      },
+      "coordinator_windows": {
+        "round": 4,
+        "variant": "A",
+        "raw_capacity_sha256": "9b0a6f6a1f570e26447ba9d9df73673dba4ba0cd76938984d32c46d5bcdd300b",
+        "status": "complete",
+        "settlement_verifier_wall_ms": null,
+        "linux_guest_pressure": {
+          "before_utc": "2027-01-01T07:32:39.553000+00:00",
+          "after_utc": "2027-01-01T07:32:44.437000+00:00",
+          "stall_delta_microseconds": {
+            "cpu": {
+              "some": 500516,
+              "full": 0
+            },
+            "io": {
+              "some": 1185993,
+              "full": 2363
+            },
+            "memory": {
+              "some": 0,
+              "full": 0
+            }
+          }
+        },
+        "measured_from_utc": "2027-01-01T07:32:39.609000+00:00",
+        "measured_to_utc": "2027-01-01T07:32:44.430000+00:00",
+        "members": [
+          {
+            "member": "scylla1",
+            "before_utc": "2027-01-01T07:32:39.601000+00:00",
+            "after_utc": "2027-01-01T07:32:44.478000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 6873,
+              "commitlog_flush_limit_exceeded": 1,
+              "reactor_stalls": 13
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 263,
+                "sum_microseconds": 3816000.0,
+                "p95_bucket_ms": [
+                  20.48,
+                  24.576
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 774,
+                "sum_microseconds": 23380000.0,
+                "p95_bucket_ms": [
+                  163.84,
+                  196.608
+                ]
+              },
+              "write_latency": {
+                "operations": 9525,
+                "sum_microseconds": 27830000.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 18071,
+                "sum_microseconds": 12344640.0,
+                "p95_bucket_ms": [
+                  0.896,
+                  1.024
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla2",
+            "before_utc": "2027-01-01T07:32:39.589000+00:00",
+            "after_utc": "2027-01-01T07:32:44.485000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 7103,
+              "commitlog_flush_limit_exceeded": 5,
+              "reactor_stalls": 6
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 79,
+                "sum_microseconds": 1074200.0,
+                "p95_bucket_ms": [
+                  28.672,
+                  32.768
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 92,
+                "sum_microseconds": 1020000.0,
+                "p95_bucket_ms": [
+                  16.384,
+                  20.48
+                ]
+              },
+              "write_latency": {
+                "operations": 8504,
+                "sum_microseconds": 21680000.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 9692,
+                "sum_microseconds": 6385000.0,
+                "p95_bucket_ms": [
+                  0.64,
+                  0.768
+                ]
+              }
+            }
+          },
+          {
+            "member": "scylla3",
+            "before_utc": "2027-01-01T07:32:39.609000+00:00",
+            "after_utc": "2027-01-01T07:32:44.471000+00:00",
+            "resource_counters": {
+              "commitlog_flushes": 6912,
+              "commitlog_flush_limit_exceeded": 5,
+              "reactor_stalls": 3
+            },
+            "coordinator_latency": {
+              "cas_write_latency": {
+                "operations": 208,
+                "sum_microseconds": 5040100.0,
+                "p95_bucket_ms": [
+                  98.304,
+                  114.688
+                ]
+              },
+              "cas_read_latency": {
+                "operations": 501,
+                "sum_microseconds": 11342000.0,
+                "p95_bucket_ms": [
+                  40.96,
+                  49.152
+                ]
+              },
+              "write_latency": {
+                "operations": 9153,
+                "sum_microseconds": 25830000.0,
+                "p95_bucket_ms": [
+                  6.144,
+                  7.168
+                ]
+              },
+              "read_latency": {
+                "operations": 14871,
+                "sum_microseconds": 10287000.0,
+                "p95_bucket_ms": [
+                  0.896,
+                  1.024
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "release_eligible": false
+}

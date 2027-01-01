@@ -579,6 +579,12 @@ Windows 四轮均完成 100 次正式派发测量。末轮对照服务端 p95 �
 
 `b74e9ee7` 四轮的终态容量回执已核对，原 Runner 结算 400 项正测与 24 项预热。两轮候选派发创建服务端 p95/p99 为 359.899/366.842 ms、435.411/441.363 ms，超过 150/200 ms 门槛。同一 Writer 和 Runner 通过两节点探针。继续缩减到一节点时，环状态显示 1 个节点在线、2 个停止，验收检查未找到原 Writer，因此未执行单节点 HTTP 拒写探针。脚本恢复了三节点容器，原 Runner 回接、撤权及按归属清理仍须验证。 [容量终态及恢复中断回执](mantis-b74e9ee7-windows-scylladb-v43-interrupted-recovery.json)
 
+单节点期间的 Writer 日志确认，普通 API 心跳返回 `abort requested (potentially executed: false)` 并触发进程退出。三节点恢复后，原 Runner 正常退出且凭证撤销。已清理本轮 4 个容器、4 个卷、1 个网络及两份确切暂存制品，共释放 116,327,077 字节的暂存制品空间。单节点 HTTP 拒写和同一 Writer 恢复继续待正式验收。 [退出诊断与清理回执](mantis-b74e9ee7-windows-scylladb-aborted-fixture-closure.json)
+
+候选 `606880ac` 已通过 2 项顶层真实 ScyllaDB RF3 用例及 12 个指定子场景，确认索引写入期间可预读冷工作流分片，以及并行会话创建并冻结分片后仍会拒绝原派发。成对未插桩 Linux amd64 制品已核对。 [真实回归回执](mantis-606880ac-scylladb-workflow-shard-preflight-rf3-regression.json) [成对制品回执](mantis-606880ac-linux-amd64-comparison-build-receipt.json)
+
+修复候选 `7025b42f` 在普通 API 心跳收到该未执行的中止后关闭就绪状态并重试。后续多数派心跳和运行授权都成功时才恢复接收请求。已排队等待专项回归和制品核验，之后以该候选开启新的 Windows 四轮与故障恢复验收。 [修复提交](https://github.com/bingocatlion/agent-task/commit/7025b42f595d1f5b7665001ad49c13deca32c6be) [专项与真实 RF3 作业](https://github.com/bingocatlion/agent-task/actions/runs/53078363831)
+
 单次读取候选 `05395754` 已通过 2 项顶层真实 ScyllaDB RF3 用例和 12 个指定子场景。查询观察器确认正常固定票据变更使用一次状态读取，原 FIFO 页读取按需执行，旧操作重放和跨任务冲突均通过。候选及 `7cc22d02` 的未插桩 Linux amd64 原生制品均已按摘要和构建信息核对。若前一候选在 Windows 四轮里未过门槛，待故障恢复、原 Runner 撤权及资源清理凭证齐备后进入同环境对照。 [回归回执](mantis-05395754-scylladb-fixed-transition-snapshot-rf3-regression.json) [成对制品回执](mantis-05395754-linux-amd64-comparison-build-receipt.json)
 
 后续候选 `606880ac` 在等待报表和运行索引时预读冷工作流分片头，再按原开放代次执行条件写。真实 RF3 回归将核对索引阻塞期间完成只读探测，以及另一会话从空分片创建并冻结后原派发仍被拒绝。 [源码提交](https://github.com/bingocatlion/agent-task/commit/606880acbcbf4bdee3fc3a04184ef1ad3c40f753) [真实 RF3 与成对制品作业](https://github.com/bingocatlion/agent-task/actions/runs/53075726013)

@@ -1,0 +1,29 @@
+{
+  "scope": "windows_scylladb_rf3_writer_heartbeat_abort_and_scoped_cleanup",
+  "source_commit": "b74e9ee708f84504765e7f4ac1254ea9e40c40aa",
+  "recovery_gate_passed": false,
+  "cause": "abort requested (potentially executed: false)",
+  "writer_exit_during_ordinary_api_heartbeat": true,
+  "writer_diagnostic_sha256": "50e37dacbdf09a249cb805638f31d15def68fc6ee1339659c976c21f8579f883",
+  "runner_cleanup_sha256": "d317ca83acf82e113520f5cb4b790cef48b1cc45ad408867e10206f6d3cb11f3",
+  "capacity_terminal_sha256": "b48947bc54410eadfe76d577d2bffb174063bc7f3111982613033f5b9abea5e7",
+  "resource_cleanup_receipt_sha256": "5820f8513dcd38c2c2a347830d1525a9d61adebad6f8e639b598755f4c4f2cb9",
+  "original_runner_exited_and_credentials_revoked": true,
+  "cleanup": {
+    "scope": "aborted_recovery_owned_resource_cleanup",
+    "owner": "rf3-b74e9ee7-1798768169471589000",
+    "checked_absent": true,
+    "containers_removed": 4,
+    "volumes_removed": 4,
+    "networks_removed": 1,
+    "staged_archives_removed": 2,
+    "staged_archive_bytes_removed": 116327077,
+    "runner_credentials_revoked": true,
+    "capacity_terminal_sha256": "b48947bc54410eadfe76d577d2bffb174063bc7f3111982613033f5b9abea5e7",
+    "runner_cleanup_sha256": "d317ca83acf82e113520f5cb4b790cef48b1cc45ad408867e10206f6d3cb11f3",
+    "review_inventory_sha256": "fd5683d63bc3dc2fa8c3426bbd80ac76a17794e2a7bec4a8043363700c373960",
+    "recovery_gate_passed": false
+  },
+  "candidate_fix": "7025b42f595d1f5b7665001ad49c13deca32c6be",
+  "candidate_fix_ci_run": 53078363831
+}

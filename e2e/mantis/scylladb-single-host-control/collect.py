@@ -78,8 +78,23 @@ for index, arm in enumerate(('control', 'candidate', 'candidate', 'control'), st
         observed = [s['service_ms'] for s in op['samples']]
         assert metrics['p95_ms'] == p95(observed) and metrics['p99_ms'] == sorted(observed)[ceil(.99 * count) - 1]
         retry = [s['native_dispatch_stages_ms'].get('execution_dispatch_target_retry', 0) for s in op['samples']]
+        stages = {}
+        for name in ('authentication', 'dispatch_prepare', 'dispatch_target', 'dispatch_command', 'dispatch_enqueue', 'dispatch_attach'):
+            key = 'execution_' + name
+            values = [s['native_dispatch_stages_ms'][key] for s in op['samples'] if key in s['native_dispatch_stages_ms']]
+            stages[name] = {'samples': len(values), 'p95_ms': p95(values)}
+        window = report.get('database_coordinator_window') or {}
+        pressure = window.get('linux_guest_pressure') or {}
+        before = (pressure.get('before') or {}).get('stall_totals_microseconds') or {}
+        after = (pressure.get('after') or {}).get('stall_totals_microseconds') or {}
+        partial_stalls = {}
+        for name in ('cpu', 'io', 'memory'):
+            first = (before.get(name) or {}).get('some')
+            last = (after.get(name) or {}).get('some')
+            partial_stalls[name] = last - first if type(first) is int and type(last) is int and 0 <= first <= last else None
         rounds.append({
             'round': index, 'arm': arm, 'service_create': metrics, 'service_replay': report['operations']['dispatch_replay']['service'],
+            'server_stage_p95_ms': stages, 'linux_host_some_stall_delta_microseconds': partial_stalls,
             'client_minus_service_p95_ms': round(p95([s['client_round_trip_ms'] - s['service_ms'] for s in op['samples']]), 3),
             'runner_authority_retry_count': sum(elapsed > 0 for elapsed in retry),
             'capacity_sha256': sha256(capacity_path.read_bytes()).hexdigest(),

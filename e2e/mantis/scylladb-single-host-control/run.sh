@@ -75,6 +75,11 @@ chmod 644 "$seed/users.json" "$seed/ca.crt"
 phase=images
 if (( original_aio < 262144 )); then sudo sysctl -q -w fs.aio-max-nr=262144; fi
 docker pull --platform linux/amd64 "$image" >/dev/null
+version=$(docker run --rm --network none --entrypoint scylla "$image" --version)
+case "$version" in
+    2025.1.17|2025.1.17-*) ;;
+    *) printf 'Unexpected ScyllaDB control version: %s\n' "$version" >&2; exit 1 ;;
+esac
 mkdir "$work/build-context"
 docker build -f "$root/Runtime.Dockerfile" -t "$runtime_image" "$work/build-context" > "$work/runtime-image.log" 2>&1
 built_runtime=true
@@ -83,12 +88,40 @@ docker network create --internal --subnet 172.29.42.0/24 --label "mantis.accepta
 network_created=true
 addresses=()
 wait_for_cql() {
-    local container=$1 attempt
+    local container=$1 address=$2 attempt
     for ((attempt=1;attempt<=40;attempt++)); do
-        if docker logs "$container" 2>&1 | grep -F 'Starting listening for CQL clients' > /dev/null; then return 0; fi
-        if [[ $(docker inspect --format '{{.State.Running}}' "$container") != true ]]; then return 1; fi
+        if ! [[ $(docker inspect --format '{{.State.Running}}' "$container") == true ]]; then break; fi
+        if docker exec -i "$container" python3 -B - "$address" > /dev/null 2>&1 <<'PY'
+import socket
+import ssl
+import sys
+
+context = ssl.create_default_context(cafile='/mantis-seeds/ca.crt')
+with socket.create_connection((sys.argv[1], 9042), timeout=2) as conn:
+    with context.wrap_socket(conn, server_hostname='mantis-scylla-fixture'):
+        pass
+PY
+        then
+            return 0
+        fi
         sleep 3
     done
+    docker logs --tail 200 "$container" > "$work/node-start.log" 2>&1 || true
+    python3 -B - "$work/node-start.log" "$seed/users.json" <<'PY'
+import json
+from pathlib import Path
+import re
+import sys
+
+message = re.compile(r'error|critical|failed|exception|aio|cql|configuration', re.IGNORECASE)
+secret = json.loads(Path(sys.argv[2]).read_text())
+lines = [line for line in Path(sys.argv[1]).read_text(errors='replace').splitlines() if message.search(line)]
+for line in lines[-12:]:
+    for value in secret.values():
+        line = line.replace(value, '[redacted]')
+    print(line[:350], file=sys.stderr)
+PY
+    printf 'The isolated ScyllaDB member did not accept verified TLS on port 9042.\n' >&2
     return 1
 }
 for index in 1 2 3; do
@@ -136,7 +169,8 @@ YAML
         --mount "type=volume,src=$volume,dst=/var/lib/scylla" "$image" \
         --smp=1 --memory=1024M --developer-mode=1 --overprovisioned=1 --reactor-backend=epoll)
     resources+=("$container")
-    wait_for_cql "$container"
+    wait_for_cql "$container" "$address"
+    printf 'ScyllaDB member %s CQL TLS ready.\n' "$index"
 done
 for ((attempt=1;attempt<=30;attempt++)); do
     normal=$(docker exec "${resources[0]}" nodetool status | awk '$1=="UN" {count++} END {print count+0}')

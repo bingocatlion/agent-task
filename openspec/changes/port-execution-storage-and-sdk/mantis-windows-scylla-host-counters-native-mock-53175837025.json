@@ -1,0 +1,15 @@
+{
+  "scope": "hosted_windows_native_mock_and_synthetic_counter_validation",
+  "formal_release_evidence": false,
+  "source_commit": "f6f59c9ef11f54ece524c5b0647b5f57533bc7b8",
+  "run": 53175837025,
+  "job": 164668119166,
+  "hosted_runner": "windows-2025",
+  "checks": {
+    "Parse and exercise the collector with Windows PowerShell 5.1": "success",
+    "Verify synthetic raw counters and diagnostic calculations": "success"
+  },
+  "snapshot_sha256": "19b2aff2a430021745cbec140dd3542df43a4503113c1a4aaec352edba25199c",
+  "native_mock_sha256": "36f00f497cd5dd06e4cc012b6f25ff3c8393e1a7bc5c969beca8ac2dd275b338",
+  "summarizer_sha256": "1aa11c26b133e260962855f8d4a2f34258c62e1db872730d6955cfa43b571770"
+}

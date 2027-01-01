@@ -6,6 +6,10 @@
 
 当前 MongoDB 候选 `5499a976` 已通过 14 项真实副本集回归及 11 项子场景，已按摘要核对与 `44b9981b` 的未插桩成对制品。Windows 两轮候选新派发 p95 为 **126.136、100.088 ms**，均超过 100 ms，原 Runner 已结算两轮共 200 项。四轮与 3→2→1→3 故障恢复均已完成，恢复后核对 401 项结算，Runner 撤权与归属清理通过。 [故障恢复回执](mantis-5499a976-windows-mongodb-rf3-preverification.json) [两轮现场观察](mantis-5499a976-windows-mongodb-rf3-candidate-rounds-observation.json)Linux 同制品 RF3 对照已通过，两轮候选新派发服务端 p95 为 **43.372、41.250 ms**。整仓 Platform 待回执。 [Linux 四轮对照回执](mantis-5499a976-linux-mongodb-single-host-rf3-53167398546-diagnostic.json) [真库回执](mantis-5499a976-mongodb-bulk-expiry-replica-regression.json) [成对制品](mantis-5499a976-linux-amd64-comparison-build-receipt.json) [Linux RF3](https://github.com/bingocatlion/agent-task/actions/runs/53167398546) [Platform](https://github.com/bingocatlion/agent-task/actions/runs/53168082785)
 
+`95e5272b` 的 Windows 两轮候选新派发服务端 p95 为 **98.745、106.298 ms**，同键重放 p95 为 **24.940、33.080 ms**，原 Runner 已结算两轮共 200 项。第二轮超过严格的 100 ms 门槛。末轮对照、四轮原始样本复算和故障恢复由同一作业继续。 [Windows 候选两轮观察](mantis-95e5272b-windows-mongodb-rf3-candidate-rounds-observation.json)
+
+相同候选的 Linux 认证 TLS RF3 四轮已完成，原 Runner 结算 400 项正式派发与 24 项预热，凭证已撤销，归属清理通过。候选两轮的新派发 p95 为 **59.999、434.189 ms**，重放 p95 为 **25.611、132.162 ms**。第二轮的准备、准入等待和提交 p95 分别为 **210.073、120.138、111.187 ms**，事务体 p95 为 **21.010 ms**。该轮存在多个耗时来源，下一轮将按时间窗采集主机及容器压力。 [Linux 四轮对照回执](mantis-95e5272b-linux-mongodb-single-host-rf3-53173430233-diagnostic.json)
+
 **历史同提交对照。**MongoDB `e4b43fff` 已完成四轮及故障恢复，两轮候选的新派发服务端 p95 为 98.632 和 81.774 ms，达到 100 ms 容量门槛。同提交 Platform 105 项通过，Go 语句覆盖率为 84.8335%。ScyllaDB 同提交已完成四轮和故障恢复，两轮候选新派发的 p95/p99 为 349.544/379.944 和 354.383/388.146 ms，超过 150/200 ms 门槛。 [MongoDB 回执](mantis-e4b43fff-windows-mongodb-rf3-preverification.json) [整仓回执](mantis-e4b43fff-platform-coverage-53044960050.json) [ScyllaDB 四轮回执](mantis-e4b43fff-windows-scylladb-v43-rf3-preverification.json)
 
 ## 发布候选与试验环境

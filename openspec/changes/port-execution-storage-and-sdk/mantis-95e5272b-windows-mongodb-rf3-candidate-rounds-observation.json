@@ -1,0 +1,27 @@
+{
+  "scope": "windows_mongodb_rf3_live_candidate_rounds_observation",
+  "formal_release_evidence": false,
+  "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "archive_sha256": "001ec014d842c95075886145e61b275eb3e175ca7fe330c5f538631bcde2aaae",
+  "candidate_rounds": {
+    "round-2": {
+      "new_dispatch_service_p95_ms": 98.745,
+      "same_key_replay_service_p95_ms": 24.94,
+      "samples": 100,
+      "original_runs_settled": 100,
+      "capacity_gate": "passed",
+      "source_observation_sha256": "4e6ac5b80f00399ce4d11842b1b86a96836f9618d639556ec1cec48a16eaec4b"
+    },
+    "round-3": {
+      "new_dispatch_service_p95_ms": 106.298,
+      "same_key_replay_service_p95_ms": 33.08,
+      "samples": 100,
+      "original_runs_settled": 100,
+      "capacity_gate": "failed",
+      "source_observation_sha256": "a721797e13807cafcb3f63392633357a02b012504f13cd7a1e1fe13dd8c33362"
+    }
+  },
+  "mongo_gate_ms": 100,
+  "candidate_capacity_passed": false,
+  "full_four_round_recovery_evidence_pending": true
+}

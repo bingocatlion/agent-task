@@ -1,0 +1,15 @@
+{
+  "scope": "windows_archived_compose_three_member_argument_precheck",
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "members": [
+    "scylla1",
+    "scylla2",
+    "scylla3"
+  ],
+  "database_shards_per_member": 1,
+  "database_memory_mib_per_member": 1024,
+  "database_overprovisioned": 1,
+  "unrelated_arguments_preserved": true,
+  "probe_sha256": "b1385c911393a89a83a9bd7350f3bcca713f0a6ad0c3c6589499ea20034cd5ae",
+  "stdout_sha256": "31c433f5aa49cd033f4f1009a7475d2a02b7b678706e01b766d2c8e8dbf1915e"
+}

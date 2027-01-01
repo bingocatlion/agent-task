@@ -1,0 +1,282 @@
+{
+  "source_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "scope": "windows_same_binaries_scylla_four_shard_polling_contrast",
+  "polling_overrides": {
+    "idle_poll_time_us": 0,
+    "poll_aio": 0
+  },
+  "samples_per_round": 100,
+  "concurrency": 20,
+  "settled_round_runs": 400,
+  "settled_warmup_runs": 24,
+  "capacity_passed": false,
+  "phase_percentiles_are_not_additive": true,
+  "guest_pressure_is_aggregate_observation": true,
+  "measured_baseline": [
+    {
+      "round": 1,
+      "arm": "A",
+      "create_service_ms": {
+        "p50_ms": 249.134,
+        "p95_ms": 301.221,
+        "p99_ms": 336.201
+      },
+      "phase_p95_ms": {
+        "target": 54.377,
+        "command": 115.562,
+        "enqueue": 109.337
+      },
+      "guest_pressure": {
+        "before_utc": "2027-01-01T09:15:40.877000+00:00",
+        "after_utc": "2027-01-01T09:15:46.730000+00:00",
+        "stall_delta_microseconds": {
+          "cpu": {
+            "some": 2197054,
+            "full": 0
+          },
+          "io": {
+            "some": 378688,
+            "full": 655
+          },
+          "memory": {
+            "some": 0,
+            "full": 0
+          }
+        }
+      }
+    },
+    {
+      "round": 2,
+      "arm": "B",
+      "create_service_ms": {
+        "p50_ms": 233.124,
+        "p95_ms": 272.603,
+        "p99_ms": 314.52
+      },
+      "phase_p95_ms": {
+        "target": 49.538,
+        "command": 87.118,
+        "enqueue": 96.096
+      },
+      "guest_pressure": {
+        "before_utc": "2027-01-01T09:22:07.404000+00:00",
+        "after_utc": "2027-01-01T09:22:12.835000+00:00",
+        "stall_delta_microseconds": {
+          "cpu": {
+            "some": 595631,
+            "full": 0
+          },
+          "io": {
+            "some": 1030797,
+            "full": 2086
+          },
+          "memory": {
+            "some": 0,
+            "full": 0
+          }
+        }
+      }
+    },
+    {
+      "round": 3,
+      "arm": "B",
+      "create_service_ms": {
+        "p50_ms": 216.513,
+        "p95_ms": 281.012,
+        "p99_ms": 299.193
+      },
+      "phase_p95_ms": {
+        "target": 57.491,
+        "command": 91.454,
+        "enqueue": 80.933
+      },
+      "guest_pressure": {
+        "before_utc": "2027-01-01T09:28:34.803000+00:00",
+        "after_utc": "2027-01-01T09:28:40.562000+00:00",
+        "stall_delta_microseconds": {
+          "cpu": {
+            "some": 644248,
+            "full": 0
+          },
+          "io": {
+            "some": 1065014,
+            "full": 2539
+          },
+          "memory": {
+            "some": 0,
+            "full": 0
+          }
+        }
+      }
+    },
+    {
+      "round": 4,
+      "arm": "A",
+      "create_service_ms": {
+        "p50_ms": 249.023,
+        "p95_ms": 352.331,
+        "p99_ms": 373.73
+      },
+      "phase_p95_ms": {
+        "target": 125.038,
+        "command": 97.31,
+        "enqueue": 71.763
+      },
+      "guest_pressure": {
+        "before_utc": "2027-01-01T09:35:01.599000+00:00",
+        "after_utc": "2027-01-01T09:35:07.493000+00:00",
+        "stall_delta_microseconds": {
+          "cpu": {
+            "some": 599774,
+            "full": 0
+          },
+          "io": {
+            "some": 1075132,
+            "full": 1739
+          },
+          "memory": {
+            "some": 0,
+            "full": 0
+          }
+        }
+      }
+    }
+  ],
+  "measured_polling": [
+    {
+      "round": 1,
+      "arm": "A",
+      "create_service_ms": {
+        "p50_ms": 247.542,
+        "p95_ms": 295.957,
+        "p99_ms": 318.928
+      },
+      "phase_p95_ms": {
+        "target": 65.605,
+        "command": 94.654,
+        "enqueue": 76.942
+      },
+      "guest_pressure": {
+        "before_utc": "2027-01-01T10:50:19.689000+00:00",
+        "after_utc": "2027-01-01T10:50:24.519000+00:00",
+        "stall_delta_microseconds": {
+          "cpu": {
+            "some": 185537,
+            "full": 0
+          },
+          "io": {
+            "some": 1045160,
+            "full": 735590
+          },
+          "memory": {
+            "some": 0,
+            "full": 0
+          }
+        }
+      }
+    },
+    {
+      "round": 2,
+      "arm": "B",
+      "create_service_ms": {
+        "p50_ms": 228.452,
+        "p95_ms": 293.606,
+        "p99_ms": 314.208
+      },
+      "phase_p95_ms": {
+        "target": 59.688,
+        "command": 88.869,
+        "enqueue": 90.275
+      },
+      "guest_pressure": {
+        "before_utc": "2027-01-01T10:56:43.899000+00:00",
+        "after_utc": "2027-01-01T10:56:48.590000+00:00",
+        "stall_delta_microseconds": {
+          "cpu": {
+            "some": 169149,
+            "full": 0
+          },
+          "io": {
+            "some": 942112,
+            "full": 670160
+          },
+          "memory": {
+            "some": 0,
+            "full": 0
+          }
+        }
+      }
+    },
+    {
+      "round": 3,
+      "arm": "B",
+      "create_service_ms": {
+        "p50_ms": 270.234,
+        "p95_ms": 325.46,
+        "p99_ms": 352.987
+      },
+      "phase_p95_ms": {
+        "target": 73.643,
+        "command": 96.119,
+        "enqueue": 79.342
+      },
+      "guest_pressure": {
+        "before_utc": "2027-01-01T11:03:11.907000+00:00",
+        "after_utc": "2027-01-01T11:03:17.095000+00:00",
+        "stall_delta_microseconds": {
+          "cpu": {
+            "some": 141471,
+            "full": 0
+          },
+          "io": {
+            "some": 714521,
+            "full": 505566
+          },
+          "memory": {
+            "some": 0,
+            "full": 0
+          }
+        }
+      }
+    },
+    {
+      "round": 4,
+      "arm": "A",
+      "create_service_ms": {
+        "p50_ms": 253.036,
+        "p95_ms": 360.866,
+        "p99_ms": 385.97
+      },
+      "phase_p95_ms": {
+        "target": 77.311,
+        "command": 128.065,
+        "enqueue": 169.703
+      },
+      "guest_pressure": {
+        "before_utc": "2027-01-01T11:09:37.247000+00:00",
+        "after_utc": "2027-01-01T11:09:42.195000+00:00",
+        "stall_delta_microseconds": {
+          "cpu": {
+            "some": 186900,
+            "full": 0
+          },
+          "io": {
+            "some": 1063407,
+            "full": 761027
+          },
+          "memory": {
+            "some": 0,
+            "full": 0
+          }
+        }
+      }
+    }
+  ],
+  "source_sha256": {
+    "mantis-014a35ca-windows-scylladb-v43-server-attribution.json": "aa034b49a40084062795e9282f5ea3a80289033b80b3f460bfed140290139b62",
+    "mantis-014a35ca-windows-scylladb-four-shard-polling-v43-server-attribution.json": "c5dcc3c3c6cfab882b5a8e5a0adc19fc99b7ac6d42663caba7345118b0d9e64c",
+    "mantis-014a35ca-windows-scylladb-coordinator-windows.json": "1ea8bc89cd3c7b29a35534173b2e4852144ee3fdb10ea3a951d58aa078ffbb8f",
+    "mantis-014a35ca-windows-scylladb-four-shard-polling-early-coordinator-windows.json": "5ad40b5f041c7afa89c362fda5a03f462e843ceb7d25acd37434905245010ce9",
+    "capacity-receipt.json": "209c06368d711df34eee5b91f518ac3e8097be00cbc2fe0748c01ea6111be4da"
+  }
+}

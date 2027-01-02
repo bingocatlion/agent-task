@@ -1,0 +1,42 @@
+{
+  "scope": "windows_scylladb_storage_path_evidence_gap",
+  "frozen_candidate": "95e5272b",
+  "audited_capacity_rounds": [
+    {
+      "round": 2,
+      "capacity_sha256": "8555a4250ff79378326cd879225ab1aa9e5932035739480261bcd6e2ba8a0045",
+      "windows_physical_disk": {
+        "before": {
+          "status": "unavailable",
+          "reason": "native_cpu_only"
+        },
+        "after": {
+          "status": "unavailable",
+          "reason": "native_cpu_only"
+        }
+      }
+    },
+    {
+      "round": 3,
+      "capacity_sha256": "cfa55f94110491ce49142510ac429b0c9a4d5ce9eabcd70b2a7c21bda4b1ba41",
+      "windows_physical_disk": {
+        "before": {
+          "status": "unavailable",
+          "reason": "native_cpu_only"
+        },
+        "after": {
+          "status": "unavailable",
+          "reason": "native_cpu_only"
+        }
+      }
+    }
+  ],
+  "original_windows_provider_probe_sha256": "7ade62867ae8b241a670fe2e7a2e2e122b9178b65274a9dddc45c79e393edbca",
+  "original_perfdisk_failures": {
+    "legacy_counter_status": "physical_disk_query_failed",
+    "replacement_counter_status": "physical_disk_query_failed"
+  },
+  "physical_nvme_latency_measured": false,
+  "diagnostic_probe_commit": "6c34cfc5fb78df7cde8d0f5e4847c7717ea48ac3",
+  "formal_release_evidence": false
+}

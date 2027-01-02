@@ -1,0 +1,143 @@
+{
+  "scope": "mantis_storage_path_cross_host_diagnostic",
+  "formal_release_evidence": false,
+  "probe_source_sha256": "ab4f60fffd21a96ffafdd44adcf824e618498371e0afb995883c5207c8f59009",
+  "linux": {
+    "run": 53228523062,
+    "artifact": 18437400781,
+    "artifact_digest": "sha256:c1dcac3850b50d1d5f836e8e9f08d9dbfa99c2cd680d67c17de5a445781f4059",
+    "provenance": {
+      "commit": "57d1e895d986075bf5b03e968534a76fa403e515",
+      "docker_image": "sha256:341b84210b3300ec9d6e0f0bcf477b1714b802209b5a4ca475e2077ffc07511d",
+      "probe_sha256": "ab4f60fffd21a96ffafdd44adcf824e618498371e0afb995883c5207c8f59009",
+      "volume_removed": "true"
+    },
+    "results": [
+      {
+        "scope": "mantis_scylladb_storage_path_diagnostic",
+        "formal_release_evidence": false,
+        "layer": "native_volume",
+        "platform": "linux",
+        "block_bytes": 4096,
+        "sync": "fsync_after_each_write",
+        "rounds": [
+          {
+            "workers": 1,
+            "peak_write_and_flush_operations": 1,
+            "warmup_count": 24,
+            "measured_count": 120,
+            "write_ms": {
+              "p50": 0.009,
+              "p95": 0.013,
+              "p99": 0.016,
+              "max": 0.023
+            },
+            "flush_ms": {
+              "p50": 0.323,
+              "p95": 0.455,
+              "p99": 0.622,
+              "max": 0.879
+            },
+            "write_and_flush_ms": {
+              "p50": 0.331,
+              "p95": 0.467,
+              "p99": 0.63,
+              "max": 0.887
+            }
+          },
+          {
+            "workers": 3,
+            "peak_write_and_flush_operations": 3,
+            "warmup_count": 24,
+            "measured_count": 120,
+            "write_ms": {
+              "p50": 0.015,
+              "p95": 0.193,
+              "p99": 0.244,
+              "max": 0.252
+            },
+            "flush_ms": {
+              "p50": 0.43,
+              "p95": 0.713,
+              "p99": 0.932,
+              "max": 0.986
+            },
+            "write_and_flush_ms": {
+              "p50": 0.483,
+              "p95": 0.749,
+              "p99": 0.944,
+              "max": 1.116
+            }
+          }
+        ],
+        "cleanup": "verified_by_removal"
+      },
+      {
+        "scope": "mantis_scylladb_storage_path_diagnostic",
+        "formal_release_evidence": false,
+        "layer": "docker_linux_volume",
+        "platform": "linux",
+        "block_bytes": 4096,
+        "sync": "fsync_after_each_write",
+        "rounds": [
+          {
+            "workers": 1,
+            "peak_write_and_flush_operations": 1,
+            "warmup_count": 24,
+            "measured_count": 120,
+            "write_ms": {
+              "p50": 0.01,
+              "p95": 0.019,
+              "p99": 0.033,
+              "max": 0.038
+            },
+            "flush_ms": {
+              "p50": 0.292,
+              "p95": 0.408,
+              "p99": 0.843,
+              "max": 2.498
+            },
+            "write_and_flush_ms": {
+              "p50": 0.303,
+              "p95": 0.421,
+              "p99": 0.862,
+              "max": 2.517
+            }
+          },
+          {
+            "workers": 3,
+            "peak_write_and_flush_operations": 3,
+            "warmup_count": 24,
+            "measured_count": 120,
+            "write_ms": {
+              "p50": 0.014,
+              "p95": 0.144,
+              "p99": 0.219,
+              "max": 0.238
+            },
+            "flush_ms": {
+              "p50": 0.364,
+              "p95": 0.641,
+              "p99": 1.474,
+              "max": 1.506
+            },
+            "write_and_flush_ms": {
+              "p50": 0.381,
+              "p95": 0.805,
+              "p99": 1.487,
+              "max": 1.65
+            }
+          }
+        ],
+        "cleanup": "verified_by_removal"
+      }
+    ]
+  },
+  "windows": {
+    "receipt_sha256": "e97ab9eb563e4e5ae4ccaf22760114ce8da7fdced21237304589eb89fd85f1fa",
+    "drive": "H",
+    "bus_type": "NVMe",
+    "docker_engine": "linux/amd64",
+    "named_volume_cleared": true
+  }
+}

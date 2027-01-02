@@ -1,0 +1,21 @@
+{
+  "commit": "72ef1886ccf8caf0da9939e7e1628b5fb11dc8cf",
+  "workflow_run": 53222189299,
+  "workflow_attempt": 2,
+  "artifact": 18435484754,
+  "artifact_digest": "sha256:0cf9784aeeb5bbde039ca8b32c8b9f383d7b90a0b4de5354b69f8f2ba248ae92",
+  "passed_tests": [
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3"
+  ],
+  "optional_skips": 0,
+  "fixture_status": {
+    "fixture_exit": "0",
+    "cleanup_exit": "0"
+  },
+  "replica_state": {
+    "datacenter1_members_up_normal": "3",
+    "datacenter1_members_after_up_normal": "3"
+  },
+  "windows_formal_release_evidence": false
+}

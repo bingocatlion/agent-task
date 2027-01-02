@@ -1,0 +1,253 @@
+{
+  "scope": "mantis_scylladb_windows_storage_path_diagnostic",
+  "formal_release_evidence": false,
+  "docker_engine": "linux/amd64",
+  "docker_node_image": "sha256:9f6d5975c7dca860947d3915877f85607946403fc55349f39b4bc3688448bb6e",
+  "windows_node_version": "v26.15.1",
+  "probe_source_sha256": "ab4f60fffd21a96ffafdd44adcf824e618498371e0afb995883c5207c8f59009",
+  "windows_drive": "H",
+  "windows_bus_type": "NVMe",
+  "named_volume_cleared": true,
+  "windows_probe_folder_cleared": true,
+  "rounds": [
+    {
+      "scope": "mantis_scylladb_storage_path_diagnostic",
+      "formal_release_evidence": false,
+      "layer": "windows_volume",
+      "platform": "win32",
+      "block_bytes": 4096,
+      "sync": "fsync_after_each_write",
+      "rounds": [
+        {
+          "workers": 1,
+          "peak_write_and_flush_operations": 1,
+          "warmup_count": 24,
+          "measured_count": 120,
+          "write_ms": {
+            "p50": 0.017,
+            "p95": 0.055,
+            "p99": 0.071,
+            "max": 0.074
+          },
+          "flush_ms": {
+            "p50": 0.228,
+            "p95": 0.262,
+            "p99": 0.341,
+            "max": 0.351
+          },
+          "write_and_flush_ms": {
+            "p50": 0.247,
+            "p95": 0.303,
+            "p99": 0.368,
+            "max": 0.402
+          }
+        },
+        {
+          "workers": 3,
+          "peak_write_and_flush_operations": 3,
+          "warmup_count": 24,
+          "measured_count": 120,
+          "write_ms": {
+            "p50": 0.019,
+            "p95": 0.068,
+            "p99": 0.085,
+            "max": 0.093
+          },
+          "flush_ms": {
+            "p50": 0.313,
+            "p95": 0.416,
+            "p99": 0.477,
+            "max": 0.512
+          },
+          "write_and_flush_ms": {
+            "p50": 0.335,
+            "p95": 0.452,
+            "p99": 0.527,
+            "max": 0.528
+          }
+        }
+      ],
+      "cleanup": "verified_by_removal"
+    },
+    {
+      "scope": "mantis_scylladb_storage_path_diagnostic",
+      "formal_release_evidence": false,
+      "layer": "docker_linux_volume",
+      "platform": "linux",
+      "block_bytes": 4096,
+      "sync": "fsync_after_each_write",
+      "rounds": [
+        {
+          "workers": 1,
+          "peak_write_and_flush_operations": 1,
+          "warmup_count": 24,
+          "measured_count": 120,
+          "write_ms": {
+            "p50": 0.029,
+            "p95": 0.103,
+            "p99": 0.144,
+            "max": 0.375
+          },
+          "flush_ms": {
+            "p50": 1.594,
+            "p95": 2.373,
+            "p99": 3.573,
+            "max": 3.573
+          },
+          "write_and_flush_ms": {
+            "p50": 1.642,
+            "p95": 2.404,
+            "p99": 3.605,
+            "max": 3.612
+          }
+        },
+        {
+          "workers": 3,
+          "peak_write_and_flush_operations": 3,
+          "warmup_count": 24,
+          "measured_count": 120,
+          "write_ms": {
+            "p50": 0.255,
+            "p95": 0.405,
+            "p99": 0.74,
+            "max": 1.201
+          },
+          "flush_ms": {
+            "p50": 2.392,
+            "p95": 3.593,
+            "p99": 5.059,
+            "max": 6.502
+          },
+          "write_and_flush_ms": {
+            "p50": 2.597,
+            "p95": 3.9,
+            "p99": 5.69,
+            "max": 7.241
+          }
+        }
+      ],
+      "cleanup": "verified_by_removal"
+    },
+    {
+      "scope": "mantis_scylladb_storage_path_diagnostic",
+      "formal_release_evidence": false,
+      "layer": "docker_linux_volume",
+      "platform": "linux",
+      "block_bytes": 4096,
+      "sync": "fsync_after_each_write",
+      "rounds": [
+        {
+          "workers": 1,
+          "peak_write_and_flush_operations": 1,
+          "warmup_count": 24,
+          "measured_count": 120,
+          "write_ms": {
+            "p50": 0.031,
+            "p95": 0.06,
+            "p99": 0.095,
+            "max": 0.098
+          },
+          "flush_ms": {
+            "p50": 2.333,
+            "p95": 3.439,
+            "p99": 4.215,
+            "max": 5.344
+          },
+          "write_and_flush_ms": {
+            "p50": 2.357,
+            "p95": 3.463,
+            "p99": 4.258,
+            "max": 5.367
+          }
+        },
+        {
+          "workers": 3,
+          "peak_write_and_flush_operations": 3,
+          "warmup_count": 24,
+          "measured_count": 120,
+          "write_ms": {
+            "p50": 0.276,
+            "p95": 0.391,
+            "p99": 0.483,
+            "max": 0.586
+          },
+          "flush_ms": {
+            "p50": 2.573,
+            "p95": 2.971,
+            "p99": 3.187,
+            "max": 3.834
+          },
+          "write_and_flush_ms": {
+            "p50": 2.778,
+            "p95": 3.204,
+            "p99": 3.648,
+            "max": 4.068
+          }
+        }
+      ],
+      "cleanup": "verified_by_removal"
+    },
+    {
+      "scope": "mantis_scylladb_storage_path_diagnostic",
+      "formal_release_evidence": false,
+      "layer": "windows_volume",
+      "platform": "win32",
+      "block_bytes": 4096,
+      "sync": "fsync_after_each_write",
+      "rounds": [
+        {
+          "workers": 1,
+          "peak_write_and_flush_operations": 1,
+          "warmup_count": 24,
+          "measured_count": 120,
+          "write_ms": {
+            "p50": 0.017,
+            "p95": 0.051,
+            "p99": 0.066,
+            "max": 0.071
+          },
+          "flush_ms": {
+            "p50": 0.229,
+            "p95": 0.319,
+            "p99": 0.356,
+            "max": 0.365
+          },
+          "write_and_flush_ms": {
+            "p50": 0.246,
+            "p95": 0.357,
+            "p99": 0.39,
+            "max": 0.391
+          }
+        },
+        {
+          "workers": 3,
+          "peak_write_and_flush_operations": 3,
+          "warmup_count": 24,
+          "measured_count": 120,
+          "write_ms": {
+            "p50": 0.018,
+            "p95": 0.069,
+            "p99": 0.146,
+            "max": 0.147
+          },
+          "flush_ms": {
+            "p50": 0.326,
+            "p95": 0.544,
+            "p99": 0.685,
+            "max": 0.742
+          },
+          "write_and_flush_ms": {
+            "p50": 0.344,
+            "p95": 0.601,
+            "p99": 0.757,
+            "max": 0.797
+          }
+        }
+      ],
+      "cleanup": "verified_by_removal"
+    }
+  ],
+  "observed_from_utc": "2027-01-02T01:22:31.690108+00:00",
+  "observed_to_utc": "2027-01-02T01:22:40.369863+00:00",
+  "raw_ssh_stdout_sha256": "691b8d9a4984b23091566d78a938d415cc9b2e5a4d4a8b5f70d6a825f7eb8fc3"
+}

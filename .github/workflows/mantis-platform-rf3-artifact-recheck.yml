@@ -207,6 +207,7 @@ jobs:
         digest-mismatch: error
     - name: Go statement coverage gate
       run: |
+        trap 'printf "coverage_gate_line=%s\n" "$LINENO" >&2' ERR
         min=$(tr -d '[:space:]' < scripts/coverage-go.min)
         test -n "$min"
         python3 -B scripts/check-scylladb-coverage-plans.py "$RUNNER_TEMP/execution-storage-coverage"

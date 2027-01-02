@@ -1,0 +1,530 @@
+{
+  "scope": "scylladb_rf3_exact_linux_windows_dispatch_diagnostic",
+  "formal_release_evidence": false,
+  "source_commit": "231e802afce9cb2dae2a61ad59210ab1ab6d8e14",
+  "evidence_sha256": {
+    "windows_final_receipt": "f58d405a34a5f443335e9f9360bf1ba7e18ec08d9cbac3056e23bbb7bc32c989",
+    "windows_phase_sensitivity": "0dcf4e80024ba84d41b008bca114a36f83ca61acf6e346d1944cd43d6e63efb7",
+    "windows_host_correlation": "94c994ca6e601e3d55d870942a4d93a00b38733cdfc6de58c753caf3483f4d61",
+    "windows_coordinators": "108488a929f3f13058295eb8a571d7d7e71084f4dafc1afd901407f1fe0253c6",
+    "linux_receipt": "d818a6e860590709f9df9be35b0273b2d62a5e8d1e68c7703430b3585a78d4be"
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "windows_create_p95_ms": 288.611,
+      "windows_create_p99_ms": 309.055,
+      "linux_create_p95_ms": 124.607,
+      "linux_create_p99_ms": 129.058,
+      "windows_replay_p95_ms": 68.346,
+      "linux_replay_p95_ms": 23.458,
+      "windows_cpu_measurement": {
+        "status": "ok",
+        "source": "get_system_times",
+        "processor_groups": 1,
+        "first_observed_utc": "2027-01-02T07:26:59.6430107Z",
+        "last_observed_utc": "2027-01-02T07:27:04.8653082Z",
+        "metrics": {
+          "busy_percent": {
+            "status": "ok",
+            "value": 7.971557
+          },
+          "privileged_percent": {
+            "status": "ok",
+            "value": 7.180951
+          },
+          "user_percent": {
+            "status": "ok",
+            "value": 0.790606
+          }
+        }
+      },
+      "windows_h_disk_counter_status": "unavailable",
+      "windows_guest_pressure": {
+        "status": "observed",
+        "before_utc": "2027-01-02T07:26:58.736000+00:00",
+        "after_utc": "2027-01-02T07:27:04.065000+00:00",
+        "stall_delta_microseconds": {
+          "cpu": {
+            "some": 228580,
+            "full": 0
+          },
+          "io": {
+            "some": 538900,
+            "full": 362957
+          },
+          "memory": {
+            "some": 0,
+            "full": 0
+          }
+        }
+      },
+      "linux_host_full_stall_delta_microseconds": {
+        "cpu": 0,
+        "io": 78,
+        "memory": 0
+      },
+      "linux_extra_round_trip_p95_ms": 29.639,
+      "windows_serial_read_share_percent": {
+        "scylla1": 96.959,
+        "scylla2": 1.486,
+        "scylla3": 1.554
+      },
+      "linux_serial_read_share_percent": {
+        "scylla1": 73.547,
+        "scylla2": 25.19,
+        "scylla3": 1.264
+      },
+      "stages": {
+        "prepare": {
+          "windows_p95_ms": 36.84,
+          "linux_p95_ms": 16.222,
+          "windows_phase_at_service_p95_rank_ms": 30.226,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 258.385
+        },
+        "target": {
+          "windows_p95_ms": 48.227,
+          "linux_p95_ms": 24.44,
+          "windows_phase_at_service_p95_rank_ms": 47.851,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 250.745
+        },
+        "command": {
+          "windows_p95_ms": 115.525,
+          "linux_p95_ms": 57.173,
+          "windows_phase_at_service_p95_rank_ms": 109.174,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 197.261
+        },
+        "command_run_index": {
+          "windows_p95_ms": 27.437,
+          "linux_p95_ms": 16.49,
+          "windows_phase_at_service_p95_rank_ms": 20.231,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 272.804
+        },
+        "command_run_index_join": {
+          "windows_p95_ms": 0.001,
+          "linux_p95_ms": 0,
+          "windows_phase_at_service_p95_rank_ms": 0,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 288.611
+        },
+        "command_report_index": {
+          "windows_p95_ms": 50.617,
+          "linux_p95_ms": 28.32,
+          "windows_phase_at_service_p95_rank_ms": 50.948,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 253.855
+        },
+        "command_workflow_reserve": {
+          "windows_p95_ms": 34.615,
+          "linux_p95_ms": 29.255,
+          "windows_phase_at_service_p95_rank_ms": 32.418,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 257.182
+        },
+        "command_insert_cas": {
+          "windows_p95_ms": 32.738,
+          "linux_p95_ms": 16.207,
+          "windows_phase_at_service_p95_rank_ms": 25.433,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 265.132
+        },
+        "enqueue": {
+          "windows_p95_ms": 76.133,
+          "linux_p95_ms": 30.026,
+          "windows_phase_at_service_p95_rank_ms": 45.135,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 241.8
+        },
+        "attach": {
+          "windows_p95_ms": 41.013,
+          "linux_p95_ms": 15.428,
+          "windows_phase_at_service_p95_rank_ms": 41.013,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 258.161
+        }
+      }
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "windows_create_p95_ms": 575.169,
+      "windows_create_p99_ms": 575.974,
+      "linux_create_p95_ms": 130.74,
+      "linux_create_p99_ms": 134.316,
+      "windows_replay_p95_ms": 53.128,
+      "linux_replay_p95_ms": 26.033,
+      "windows_cpu_measurement": {
+        "status": "ok",
+        "source": "get_system_times",
+        "processor_groups": 1,
+        "first_observed_utc": "2027-01-02T07:33:24.1935550Z",
+        "last_observed_utc": "2027-01-02T07:33:29.9811495Z",
+        "metrics": {
+          "busy_percent": {
+            "status": "ok",
+            "value": 10.966981
+          },
+          "privileged_percent": {
+            "status": "ok",
+            "value": 10.571092
+          },
+          "user_percent": {
+            "status": "ok",
+            "value": 0.395889
+          }
+        }
+      },
+      "windows_h_disk_counter_status": "unavailable",
+      "windows_guest_pressure": {
+        "status": "observed",
+        "before_utc": "2027-01-02T07:33:23.267000+00:00",
+        "after_utc": "2027-01-02T07:33:29.212000+00:00",
+        "stall_delta_microseconds": {
+          "cpu": {
+            "some": 159325,
+            "full": 0
+          },
+          "io": {
+            "some": 383035,
+            "full": 268974
+          },
+          "memory": {
+            "some": 0,
+            "full": 0
+          }
+        }
+      },
+      "linux_host_full_stall_delta_microseconds": {
+        "cpu": 0,
+        "io": 8,
+        "memory": 0
+      },
+      "linux_extra_round_trip_p95_ms": 24.973,
+      "windows_serial_read_share_percent": {
+        "scylla1": 88.076,
+        "scylla2": 5.633,
+        "scylla3": 6.291
+      },
+      "linux_serial_read_share_percent": {
+        "scylla1": 68.098,
+        "scylla2": 22.174,
+        "scylla3": 9.728
+      },
+      "stages": {
+        "prepare": {
+          "windows_p95_ms": 36.824,
+          "linux_p95_ms": 15.18,
+          "windows_phase_at_service_p95_rank_ms": 36.812,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 538.357
+        },
+        "target": {
+          "windows_p95_ms": 295.059,
+          "linux_p95_ms": 25.721,
+          "windows_phase_at_service_p95_rank_ms": 294.46,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 280.254
+        },
+        "command": {
+          "windows_p95_ms": 136.371,
+          "linux_p95_ms": 65.31,
+          "windows_phase_at_service_p95_rank_ms": 137.501,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 439.523
+        },
+        "command_run_index": {
+          "windows_p95_ms": 30.828,
+          "linux_p95_ms": 17.704,
+          "windows_phase_at_service_p95_rank_ms": 17.685,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 556.017
+        },
+        "command_run_index_join": {
+          "windows_p95_ms": 0.001,
+          "linux_p95_ms": 0,
+          "windows_phase_at_service_p95_rank_ms": 0.001,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 575.168
+        },
+        "command_report_index": {
+          "windows_p95_ms": 57.307,
+          "linux_p95_ms": 31.769,
+          "windows_phase_at_service_p95_rank_ms": 27.942,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 544.921
+        },
+        "command_workflow_reserve": {
+          "windows_p95_ms": 51.363,
+          "linux_p95_ms": 17.585,
+          "windows_phase_at_service_p95_rank_ms": 48.561,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 526.429
+        },
+        "command_insert_cas": {
+          "windows_p95_ms": 46.834,
+          "linux_p95_ms": 14.779,
+          "windows_phase_at_service_p95_rank_ms": 38.187,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 536.486
+        },
+        "enqueue": {
+          "windows_p95_ms": 101.082,
+          "linux_p95_ms": 31.585,
+          "windows_phase_at_service_p95_rank_ms": 75.709,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 499.46
+        },
+        "attach": {
+          "windows_p95_ms": 48.404,
+          "linux_p95_ms": 13.971,
+          "windows_phase_at_service_p95_rank_ms": 18.341,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 556.766
+        }
+      }
+    },
+    {
+      "round": 3,
+      "arm": "candidate",
+      "windows_create_p95_ms": 423.569,
+      "windows_create_p99_ms": 433.906,
+      "linux_create_p95_ms": 129.555,
+      "linux_create_p99_ms": 132.07,
+      "windows_replay_p95_ms": 67.723,
+      "linux_replay_p95_ms": 29.09,
+      "windows_cpu_measurement": {
+        "status": "ok",
+        "source": "get_system_times",
+        "processor_groups": 1,
+        "first_observed_utc": "2027-01-02T07:39:48.7506829Z",
+        "last_observed_utc": "2027-01-02T07:39:55.9320412Z",
+        "metrics": {
+          "busy_percent": {
+            "status": "ok",
+            "value": 23.53622
+          },
+          "privileged_percent": {
+            "status": "ok",
+            "value": 18.001089
+          },
+          "user_percent": {
+            "status": "ok",
+            "value": 5.535131
+          }
+        }
+      },
+      "windows_h_disk_counter_status": "unavailable",
+      "windows_guest_pressure": {
+        "status": "observed",
+        "before_utc": "2027-01-02T07:39:47.763000+00:00",
+        "after_utc": "2027-01-02T07:39:54.966000+00:00",
+        "stall_delta_microseconds": {
+          "cpu": {
+            "some": 2041115,
+            "full": 0
+          },
+          "io": {
+            "some": 178280,
+            "full": 116944
+          },
+          "memory": {
+            "some": 0,
+            "full": 0
+          }
+        }
+      },
+      "linux_host_full_stall_delta_microseconds": {
+        "cpu": 0,
+        "io": 0,
+        "memory": 0
+      },
+      "linux_extra_round_trip_p95_ms": 28.632,
+      "windows_serial_read_share_percent": {
+        "scylla1": 83.508,
+        "scylla2": 6.283,
+        "scylla3": 10.209
+      },
+      "linux_serial_read_share_percent": {
+        "scylla1": 67.951,
+        "scylla2": 24.884,
+        "scylla3": 7.165
+      },
+      "stages": {
+        "prepare": {
+          "windows_p95_ms": 74.144,
+          "linux_p95_ms": 15.815,
+          "windows_phase_at_service_p95_rank_ms": 74.323,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 366.932
+        },
+        "target": {
+          "windows_p95_ms": 114.347,
+          "linux_p95_ms": 29.098,
+          "windows_phase_at_service_p95_rank_ms": 114.347,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 368.39
+        },
+        "command": {
+          "windows_p95_ms": 171.698,
+          "linux_p95_ms": 61.316,
+          "windows_phase_at_service_p95_rank_ms": 138.16,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 304.276
+        },
+        "command_run_index": {
+          "windows_p95_ms": 42.822,
+          "linux_p95_ms": 15.203,
+          "windows_phase_at_service_p95_rank_ms": 15.835,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 407.193
+        },
+        "command_run_index_join": {
+          "windows_p95_ms": 0.001,
+          "linux_p95_ms": 0,
+          "windows_phase_at_service_p95_rank_ms": 0.001,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 423.568
+        },
+        "command_report_index": {
+          "windows_p95_ms": 78.087,
+          "linux_p95_ms": 30.974,
+          "windows_phase_at_service_p95_rank_ms": 48.589,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 372.905
+        },
+        "command_workflow_reserve": {
+          "windows_p95_ms": 51.905,
+          "linux_p95_ms": 20.009,
+          "windows_phase_at_service_p95_rank_ms": 29.274,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 395.307
+        },
+        "command_insert_cas": {
+          "windows_p95_ms": 66.347,
+          "linux_p95_ms": 17.494,
+          "windows_phase_at_service_p95_rank_ms": 32.344,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 388.347
+        },
+        "enqueue": {
+          "windows_p95_ms": 134.94,
+          "linux_p95_ms": 35.715,
+          "windows_phase_at_service_p95_rank_ms": 50.517,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 350.197
+        },
+        "attach": {
+          "windows_p95_ms": 45.656,
+          "linux_p95_ms": 15.102,
+          "windows_phase_at_service_p95_rank_ms": 25.025,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 398.664
+        }
+      }
+    },
+    {
+      "round": 4,
+      "arm": "control",
+      "windows_create_p95_ms": 382.787,
+      "windows_create_p99_ms": 403.954,
+      "linux_create_p95_ms": 133.07,
+      "linux_create_p99_ms": 135.346,
+      "windows_replay_p95_ms": 86.692,
+      "linux_replay_p95_ms": 34.057,
+      "windows_cpu_measurement": {
+        "status": "ok",
+        "source": "get_system_times",
+        "processor_groups": 1,
+        "first_observed_utc": "2027-01-02T07:46:12.3242983Z",
+        "last_observed_utc": "2027-01-02T07:46:18.9803911Z",
+        "metrics": {
+          "busy_percent": {
+            "status": "ok",
+            "value": 16.516285
+          },
+          "privileged_percent": {
+            "status": "ok",
+            "value": 16.002788
+          },
+          "user_percent": {
+            "status": "ok",
+            "value": 0.513498
+          }
+        }
+      },
+      "windows_h_disk_counter_status": "unavailable",
+      "windows_guest_pressure": {
+        "status": "observed",
+        "before_utc": "2027-01-02T07:46:11.495000+00:00",
+        "after_utc": "2027-01-02T07:46:18.133000+00:00",
+        "stall_delta_microseconds": {
+          "cpu": {
+            "some": 1452969,
+            "full": 0
+          },
+          "io": {
+            "some": 185820,
+            "full": 114479
+          },
+          "memory": {
+            "some": 0,
+            "full": 0
+          }
+        }
+      },
+      "linux_host_full_stall_delta_microseconds": {
+        "cpu": 0,
+        "io": 24,
+        "memory": 0
+      },
+      "linux_extra_round_trip_p95_ms": 28.645,
+      "windows_serial_read_share_percent": {
+        "scylla1": 97.397,
+        "scylla2": 2.003,
+        "scylla3": 0.601
+      },
+      "linux_serial_read_share_percent": {
+        "scylla1": 70.209,
+        "scylla2": 24.36,
+        "scylla3": 5.431
+      },
+      "stages": {
+        "prepare": {
+          "windows_p95_ms": 60.582,
+          "linux_p95_ms": 19.725,
+          "windows_phase_at_service_p95_rank_ms": 59.866,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 332.492
+        },
+        "target": {
+          "windows_p95_ms": 94.077,
+          "linux_p95_ms": 21.22,
+          "windows_phase_at_service_p95_rank_ms": 76.159,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 310.109
+        },
+        "command": {
+          "windows_p95_ms": 132.603,
+          "linux_p95_ms": 54.207,
+          "windows_phase_at_service_p95_rank_ms": 125.521,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 264.245
+        },
+        "command_run_index": {
+          "windows_p95_ms": 33.656,
+          "linux_p95_ms": 19.138,
+          "windows_phase_at_service_p95_rank_ms": 12.016,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 370.771
+        },
+        "command_run_index_join": {
+          "windows_p95_ms": 0.001,
+          "linux_p95_ms": 0.703,
+          "windows_phase_at_service_p95_rank_ms": 0,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 382.787
+        },
+        "command_report_index": {
+          "windows_p95_ms": 62.667,
+          "linux_p95_ms": 33.865,
+          "windows_phase_at_service_p95_rank_ms": 22.871,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 358.597
+        },
+        "command_workflow_reserve": {
+          "windows_p95_ms": 61.943,
+          "linux_p95_ms": 16.213,
+          "windows_phase_at_service_p95_rank_ms": 61.943,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 334.702
+        },
+        "command_insert_cas": {
+          "windows_p95_ms": 37.718,
+          "linux_p95_ms": 14.025,
+          "windows_phase_at_service_p95_rank_ms": 26.926,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 356.851
+        },
+        "enqueue": {
+          "windows_p95_ms": 106.624,
+          "linux_p95_ms": 29.271,
+          "windows_phase_at_service_p95_rank_ms": 79.569,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 308.224
+        },
+        "attach": {
+          "windows_p95_ms": 55.063,
+          "linux_p95_ms": 19.763,
+          "windows_phase_at_service_p95_rank_ms": 26.164,
+          "windows_service_p95_if_only_this_stage_took_zero_ms": 356.623
+        }
+      }
+    }
+  ]
+}

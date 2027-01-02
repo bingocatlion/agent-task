@@ -1,0 +1,227 @@
+{
+  "source_commit": "a2e1f4af56d745f7a2be6047e72d98ddafe2cdce",
+  "verified_package": {
+    "source_commit": "a2e1f4af56d745f7a2be6047e72d98ddafe2cdce",
+    "source_tree": "79f29f912117c6c58b43b9c3f33707df20473440",
+    "workflow_run": 53278435555,
+    "binary_build_job": 164995332000,
+    "artifact": 18458355736,
+    "artifact_digest": "sha256:d409e7ba2ef8a90edf5fc9e4b4ef2d7a5f33a7761200311f73c72f424a914c4f",
+    "linux_amd64_archive_sha256": "37d468a76c05028eb67d2aed5bc4ec60551013fe4e61cedfee887a2227e62ab4",
+    "execution_sha256": "c6b3ed4a1f536256f2cec3648bf26876897ef982af3c002abbd99dea7bd078ec",
+    "runner_sha256": "6a2fbc085275c6a992365f9a1cdb6d28faa5956a317c9b967cc32249c3b9098d",
+    "native_uninstrumented_elf_verified": true,
+    "binary_headers_and_build_metadata_verified": true
+  },
+  "verified_control": {
+    "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+    "source_tree": "c81a76a61eb9f70a2b12f6cf28c5132c6659d3b3",
+    "linux_amd64_archive_sha256": "001ec014d842c95075886145e61b275eb3e175ca7fe330c5f538631bcde2aaae",
+    "execution_sha256": "d9a9fe8b111dc9132f18d11ab56206cf35964e1e7c774f64decbe87c28b6fcbf",
+    "runner_sha256": "dccc2cb856e8b6ed58443dae247e119e3b4951b6b74ddb41b96bbe0d422e39f7",
+    "binary_headers_and_build_metadata_verified": true,
+    "artifact": 18414289568,
+    "artifact_digest": "sha256:ef2023c4540909120cecc86f909e341fd4fbad60d5c297f38325018ea2f8bf88",
+    "archive_comparison_arm": "candidate"
+  },
+  "build_run": 53278435555,
+  "scope": "mongodb_windows_rf3_integrated_compatibility_recovery",
+  "mongodb_candidate_capacity_passed": false,
+  "measured_settlements": 400,
+  "warmup_settlements": 24,
+  "recovered_settlements": 401,
+  "comparison_rounds": [
+    {
+      "round": 1,
+      "variant": "A",
+      "create": {
+        "service_p95_ms": 113.788,
+        "passed": false,
+        "service_p99_ms": 115.751
+      },
+      "replay": {
+        "service_p95_ms": 32.038,
+        "passed": true,
+        "service_p99_ms": 35.705
+      },
+      "capacity_sha256": "2ccc67daaf34745f294f3f193e9f50e90ff5098c515458079b77dafd5b73cf03",
+      "settlement_sha256": "4347f7a7a1f37c815ad084a278ab3be06a402e44dbb4efd259cdcd000566043f"
+    },
+    {
+      "round": 2,
+      "variant": "B",
+      "create": {
+        "service_p95_ms": 141.346,
+        "passed": false,
+        "service_p99_ms": 141.928
+      },
+      "replay": {
+        "service_p95_ms": 40.183,
+        "passed": true,
+        "service_p99_ms": 42.135
+      },
+      "capacity_sha256": "0bd3d95c949c950a43a1ecfd4a9f430a1b570b40383e4a44d6739379e1e15aa8",
+      "settlement_sha256": "ec9f0181b570cad684206a3a917b0cd840959572f210eccc03730f3c38950849"
+    },
+    {
+      "round": 3,
+      "variant": "B",
+      "create": {
+        "service_p95_ms": 99.163,
+        "passed": true,
+        "service_p99_ms": 106.98
+      },
+      "replay": {
+        "service_p95_ms": 36.425,
+        "passed": true,
+        "service_p99_ms": 37.622
+      },
+      "capacity_sha256": "626aa9b948e5ba4d01b30f10d7e2196c9e2223d08f733c112a685e97b856d3bc",
+      "settlement_sha256": "6b45c70c8ad5a2f1a08d5e87c611f87545c0f7c1cec8002cd473a7c8dc4cd985"
+    },
+    {
+      "round": 4,
+      "variant": "A",
+      "create": {
+        "service_p95_ms": 111.152,
+        "passed": false,
+        "service_p99_ms": 111.663
+      },
+      "replay": {
+        "service_p95_ms": 32.648,
+        "passed": true,
+        "service_p99_ms": 33.545
+      },
+      "capacity_sha256": "1697cda39d7a29b89336f73278dad512561213fe4c0671cba34ba1786fc9c920",
+      "settlement_sha256": "1eb7b5e16ad4081ab8762eb449df1739b6fb4c95b4585aee25c8ede823114872"
+    }
+  ],
+  "transaction_phase_attribution": [
+    {
+      "label": "round-2",
+      "samples": 100,
+      "body_p95_ms": 57.071,
+      "commit_p95_ms": 13.09,
+      "transaction_p95_ms": 85.708,
+      "capacity_sha256": "0bd3d95c949c950a43a1ecfd4a9f430a1b570b40383e4a44d6739379e1e15aa8",
+      "group_phases_ms": {
+        "reservation": {
+          "samples": 100,
+          "p95_ms": 6.253
+        },
+        "prepare": {
+          "samples": 100,
+          "p95_ms": 43.118
+        },
+        "persist": {
+          "samples": 100,
+          "p95_ms": 9.023
+        },
+        "runner_fence": {
+          "samples": 100,
+          "p95_ms": 3.879
+        },
+        "runner_clock": {
+          "samples": 100,
+          "p95_ms": 23.566
+        },
+        "admission_read": {
+          "samples": 100,
+          "p95_ms": 4.625
+        }
+      }
+    },
+    {
+      "label": "round-3",
+      "samples": 100,
+      "body_p95_ms": 59.065,
+      "commit_p95_ms": 10.684,
+      "transaction_p95_ms": 68.398,
+      "capacity_sha256": "626aa9b948e5ba4d01b30f10d7e2196c9e2223d08f733c112a685e97b856d3bc",
+      "group_phases_ms": {
+        "reservation": {
+          "samples": 100,
+          "p95_ms": 2.961
+        },
+        "prepare": {
+          "samples": 100,
+          "p95_ms": 46.484
+        },
+        "persist": {
+          "samples": 100,
+          "p95_ms": 10.97
+        },
+        "runner_fence": {
+          "samples": 100,
+          "p95_ms": 1.313
+        },
+        "runner_clock": {
+          "samples": 100,
+          "p95_ms": 30.54
+        },
+        "admission_read": {
+          "samples": 100,
+          "p95_ms": 4.308
+        }
+      }
+    }
+  ],
+  "quorum_refusal_timing": {
+    "request_timeout_ms": 45000,
+    "max_service_ms": 10001.261,
+    "max_client_round_trip_ms": 10065.900614
+  },
+  "same_runner_exited_with_credentials_revoked": true,
+  "docker_removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "evidence_archive": "mantis-a2e1f4af-windows-mongodb-compatibility-recovery-evidence.zip",
+  "evidence_archive_sha256": "1636621e6e89c0082db8facd929916483aa01d7b3e76a70a40c757e9ee47278c",
+  "release_eligible": false,
+  "host_pressure_samples": [
+    {
+      "observed_utc": "2027-01-02T09:54:06.7211523Z",
+      "other_tests": 0,
+      "mantis_tests": 4
+    },
+    {
+      "observed_utc": "2027-01-02T09:56:08.2615953Z",
+      "other_tests": 0,
+      "mantis_tests": 4
+    },
+    {
+      "observed_utc": "2027-01-02T09:58:09.9134981Z",
+      "other_tests": 0,
+      "mantis_tests": 4
+    },
+    {
+      "observed_utc": "2027-01-02T10:00:11.6325312Z",
+      "other_tests": 0,
+      "mantis_tests": 4
+    },
+    {
+      "observed_utc": "2027-01-02T10:02:13.1663492Z",
+      "other_tests": 0,
+      "mantis_tests": 4
+    },
+    {
+      "observed_utc": "2027-01-02T10:04:14.7921948Z",
+      "other_tests": 0,
+      "mantis_tests": 4
+    },
+    {
+      "observed_utc": "2027-01-02T10:06:16.4767944Z",
+      "other_tests": 0,
+      "mantis_tests": 4
+    },
+    {
+      "observed_utc": "2027-01-02T10:08:18.0732140Z",
+      "other_tests": 0,
+      "mantis_tests": 4
+    }
+  ],
+  "unavailable_host_pressure_samples": 0,
+  "host_pressure_samples_with_other_tests": 0
+}

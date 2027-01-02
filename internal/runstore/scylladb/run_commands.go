@@ -291,8 +291,12 @@ func (r *RunsRepo) readCommandProjectionWithReplayPolicy(ctx context.Context, ad
 		bindings = append(bindings, &origin)
 	}
 	statement := `SELECT ` + columns + ` FROM ` + r.table + ` WHERE command_id = ?`
-	query := r.query(ctx, statement, address).Consistency(gocql.LocalSerial)
 	hedge := hedgeReplay && r.hasReplayReadAlternate()
+	queryCtx := ctx
+	if hedge {
+		queryCtx = withDispatchSerialReplicas(ctx)
+	}
+	query := r.query(queryCtx, statement, address).Consistency(gocql.LocalSerial)
 	if hedge {
 		// The delayed attempt uses the next local coordinator with the same
 		// consistency. Both branches only read the same dispatch command.

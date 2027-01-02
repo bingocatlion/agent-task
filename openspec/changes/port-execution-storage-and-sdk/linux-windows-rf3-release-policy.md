@@ -18,3 +18,5 @@ Linux 恢复复用完成容量四轮的原 Runner，候选 Writer 从故障前�
 首轮集成候选为 `a2e1f4af56d745f7a2be6047e72d98ddafe2cdce`。同提交 Platform 已启动。未插桩原生归档来自构建制品 `18458355736`，两个后端及两个环境按此制品复验。 [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/53278042487) [冻结制品与 Linux 性能对照](https://github.com/bingocatlion/agent-task/actions/runs/53278435555) [Linux 四轮原 Runner 故障恢复](https://github.com/bingocatlion/agent-task/actions/runs/53279379400)
 
 a2e1f4af 的 Platform 有 103/105 项通过。覆盖率门槛和所依赖的总检查失败，因为 ScyllaDB 新增三协调节点回归未纳入 Platform 分片。已为 store-3 指定真实三节点拓扑并收录该用例。Linux ScyllaDB 首次恢复已验证两成员降级时读取 400 项。进入少数派阶段后进程身份采集失败，已按归属清理。复验先保存四轮原件，再核对少数派拒绝及进程连续性。修正后的候选 57b2dde2 重新冻结原生制品并运行 Platform、Linux 双库容量与恢复，Windows 串行复验同一制品。 [覆盖分片修正](https://github.com/bingocatlion/agent-task/commit/57b2dde283822886a277f4448516f543be220168) [新版 Platform](https://github.com/bingocatlion/agent-task/actions/runs/53283808269) [新版 Linux 容量与恢复](https://github.com/bingocatlion/agent-task/actions/runs/53284242927)
+
+已核对候选 57b2dde2 的冻结 Linux amd64 制品。构建制品为 18459599816，Execution 和 Runner 的内嵌提交、源码树和二进制摘要均已复核。正式 Linux 和 Windows 复验使用这同一归档。 [冻结制品回执](mantis-57b2dde2-linux-amd64-release-build.json)

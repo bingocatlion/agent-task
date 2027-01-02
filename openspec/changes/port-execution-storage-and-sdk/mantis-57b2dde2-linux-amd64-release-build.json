@@ -1,0 +1,15 @@
+{
+  "source_commit": "57b2dde283822886a277f4448516f543be220168",
+  "source_tree": "bf6ccd58a3ddb8e871f73bc86f0ac8b6e3505d02",
+  "workflow_run": 53284242927,
+  "binary_build_job": 165013791349,
+  "artifact": 18459599816,
+  "artifact_digest": "sha256:0df713243ccdaed8e97fcd40a16d3e7e3cf33cf31fcf5a11b7fbb44a00d883b2",
+  "linux_amd64_archive_sha256": "e879c2dd1f2baa0e222afe1d26820a9b83190f69b351b3db2e57a801964ca276",
+  "execution_sha256": "3a72a99f0d62b64c787c05c360ec386b58bafa848fcc723aab292c9505916a2e",
+  "runner_sha256": "5ad6446ca825d08806dd168854fb5e88af09c6e2dd26d11be353cae4762dac6f",
+  "native_uninstrumented_elf_verified": true,
+  "build_workflow_commit": "9287b27f630ef35eed7499c35a9aaa180f67f75b",
+  "platform_run": 53283808269,
+  "release_acceptance_pending": true
+}

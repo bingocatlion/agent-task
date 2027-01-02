@@ -1,0 +1,142 @@
+{
+  "scope": "linux_rf3_capacity_recovery_diagnostic",
+  "formal_release_evidence": false,
+  "backend": "scylladb",
+  "candidate": {
+    "source_commit": "31e49d6748360f7ca1e4139825b684e277d31fa0",
+    "source_tree": "4c9aae4bd89f4782e1b092230cd20e9a7a7fcb01",
+    "workflow_run": 53288777115,
+    "binary_build_job": 165028185298,
+    "artifact": 18463145301,
+    "artifact_digest": "sha256:727e87b370d1243638a94aedfd5dde4739f4723771930d97902587124d99545c",
+    "linux_amd64_archive_sha256": "0e808e491593b4302b361f1b62f5ee234eb9e655778b323ad26e31dd10b873c6",
+    "execution_sha256": "99cbffff0b3af8e50a23cf2d40bc4606d315ff7f3133966dcd2b9bd0d40ae3f5",
+    "runner_sha256": "92389f3e33762f14bc667657cc44c970954a35c7799cd840118a2faf7eb55088",
+    "native_uninstrumented_elf_verified": true
+  },
+  "artifact_id": 18462974560,
+  "artifact_digest": "sha256:e1599dd86533c2704a2223124b70d6a4a7a20d6142b917be889037ce7cf641de",
+  "fixture_status": {
+    "phase": "capacity_and_native_runner",
+    "fixture_exit": 1,
+    "cleanup_exit": 0,
+    "formal_release_evidence": false
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "A",
+      "dispatch_create": {
+        "service_p95_ms": 69.634,
+        "service_p99_ms": 75.959,
+        "under_gate": true,
+        "count_at_or_over_p95_limit": 0,
+        "mongo_tail_write_conflicts": {}
+      },
+      "dispatch_replay": {
+        "service_p95_ms": 17.033,
+        "service_p99_ms": 18.079,
+        "under_gate": true,
+        "count_at_or_over_p95_limit": 0,
+        "mongo_tail_write_conflicts": {}
+      }
+    },
+    {
+      "round": 2,
+      "arm": "B",
+      "dispatch_create": {
+        "service_p95_ms": 74.129,
+        "service_p99_ms": 77.531,
+        "under_gate": true,
+        "count_at_or_over_p95_limit": 0,
+        "mongo_tail_write_conflicts": {}
+      },
+      "dispatch_replay": {
+        "service_p95_ms": 16.381,
+        "service_p99_ms": 16.986,
+        "under_gate": true,
+        "count_at_or_over_p95_limit": 0,
+        "mongo_tail_write_conflicts": {}
+      }
+    },
+    {
+      "round": 3,
+      "arm": "B",
+      "dispatch_create": {
+        "service_p95_ms": 72.834,
+        "service_p99_ms": 73.668,
+        "under_gate": true,
+        "count_at_or_over_p95_limit": 0,
+        "mongo_tail_write_conflicts": {}
+      },
+      "dispatch_replay": {
+        "service_p95_ms": 17.543,
+        "service_p99_ms": 19.141,
+        "under_gate": true,
+        "count_at_or_over_p95_limit": 0,
+        "mongo_tail_write_conflicts": {}
+      }
+    },
+    {
+      "round": 4,
+      "arm": "A",
+      "dispatch_create": {
+        "service_p95_ms": 76.579,
+        "service_p99_ms": 79.593,
+        "under_gate": true,
+        "count_at_or_over_p95_limit": 0,
+        "mongo_tail_write_conflicts": {}
+      },
+      "dispatch_replay": {
+        "service_p95_ms": 17.135,
+        "service_p99_ms": 18.041,
+        "under_gate": true,
+        "count_at_or_over_p95_limit": 0,
+        "mongo_tail_write_conflicts": {}
+      }
+    }
+  ],
+  "recovery": {
+    "before": {
+      "running_members": 3,
+      "snapshot_sha256": "2f4355d6d17107caecf05ae82978e70cc3449b04df43cecb1f3ebd836b6c6de2"
+    },
+    "degraded": {
+      "running_members": 2,
+      "snapshot_sha256": "08dcb8aa195e35873c1f529cc53e8302c632db6385a47b958b2ecdfac21b6afe",
+      "probe_status": "passed",
+      "probe_sha256": "e33ecd3986f91f40172b2811b54ddfd831cff8a9ddfbdcd82e4c0d36d6a8f993",
+      "verified_operations": {
+        "read_run": 400,
+        "read_dispatch_key": 400,
+        "probe_absence": 1
+      }
+    },
+    "quorum-lost": {
+      "running_members": 1,
+      "snapshot_sha256": "ceb3d94032fcb53b9c1e0a2cca182734af986df89ab4e00f83c7fffa4b3361bd",
+      "probe_status": "passed",
+      "probe_sha256": "31f2bc2624d4863456ed48c98852c5110c8b916587e3f5d7f803841bb8357f20",
+      "verified_operations": {
+        "prior_lookup": 1,
+        "probe_lookup": 1,
+        "prior_replay": 1,
+        "probe_dispatch": 1
+      }
+    },
+    "recovered": {
+      "process_unavailable": {
+        "phase": "recovered",
+        "runtime_running": true,
+        "runtime_exit_code": 0,
+        "runtime_oom_killed": false,
+        "process_observation": "writer-process-missing",
+        "identity_assertion_failed": false
+      }
+    }
+  },
+  "same_process_checkpoints": {
+    "process-after-member-start": "a99a6f82ea7cc5b63248b8893e32cfb233f422ffef53349e807229f4c6a582f4"
+  },
+  "runner_exit_and_revocation_verified": false
+}

@@ -1,0 +1,27 @@
+{
+  "source_commit": "305203dafe9b0f24a3e5835359313a278222e45d",
+  "run": 53237275688,
+  "native_build_job": 164864110974,
+  "packed_recovery_job": 164864110678,
+  "rf3_proof_artifact": 18441548368,
+  "rf3_proof_artifact_digest": "sha256:cb7a32c8a541aff06d187f2dd4d7444cd01143f52b741f73ff616d8ff692766c",
+  "native_build_passed": true,
+  "packed_runtime_passed": true,
+  "prepared_opening_top_level_passed": false,
+  "rf3_fixture_cleanup_verified": true,
+  "capacity_comparison_started": false,
+  "failure_source_location": "fixed_admission_target_fence_integration_test.go:1054",
+  "nested_outcomes": {
+    "same-bucket-directory-write-covers-each-independent-run-row": {
+      "status": "pass"
+    },
+    "slow-packed-replay-retains-authoritative-result/missing": {
+      "status": "pass"
+    },
+    "slow-packed-replay-retains-authoritative-result/existing": {
+      "failure_reason": "same_member",
+      "status": "fail"
+    }
+  },
+  "release_eligible": false
+}

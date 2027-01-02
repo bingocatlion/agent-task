@@ -1,0 +1,90 @@
+name: Mantis MongoDB Linux dispatch transaction phase comparison
+
+on:
+  push:
+    branches: [codex/mantis-mongo-dispatch-transaction-phase-timing-linux]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  linux-rf3:
+    if: ${{ github.repository == 'bingocatlion/agent-task' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Confirm both published archives and the successful fixture jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          root="repos/$GITHUB_REPOSITORY/actions"
+          for run in 53249005648 53262137814; do
+            gh api "$root/runs/$run" | jq -e --arg repo "$GITHUB_REPOSITORY" '
+              .status == "completed" and .conclusion == "success" and .run_attempt == 1
+              and .repository.full_name == $repo and .head_repository.full_name == $repo
+            ' >/dev/null
+          done
+          gh api "$root/artifacts/18445647788" | jq -e '
+            .expired == false and .workflow_run.id == 53249005648
+            and .workflow_run.head_sha == "5c19d496733d4ec7e484ba95e50df7e875879846"
+            and .digest == "sha256:0e694e57f8139ca1c4908a557217e3b12e07d9130301c3654f5569b78f8946ef"
+          ' >/dev/null
+          gh api "$root/artifacts/18449929540" | jq -e '
+            .expired == false and .workflow_run.id == 53262137814
+            and .workflow_run.head_sha == "506931c0516799246158a61ef4fa77ad9665cf0a"
+            and .digest == "sha256:2b8b03055264306c751ca64aaa2839152a798f6e4fa971f918ef109d2c9d51d4"
+          ' >/dev/null
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: 18445647788
+          run-id: 53249005648
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/mantis-mongo-retry-builds/control
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: 18449929540
+          run-id: 53262137814
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/mantis-mongo-retry-builds/candidate
+      - name: Capture correlated dispatch spans on authenticated MongoDB RF3
+        run: |
+          set -euo pipefail
+          fixture=e2e/mantis/mongodb-single-host-control
+          result="$RUNNER_TEMP/mantis-mongo-retry-rounds"
+          cat > "$fixture/build-pair.json" <<'JSON'
+          {"builds":{"control":{
+            "source_commit":"5c19d496733d4ec7e484ba95e50df7e875879846",
+            "source_tree":"71e04887d2cce1db22f94dc25af193b15acec4e7",
+            "linux_amd64_archive_sha256":"30243d4331def6499b6535b9593fec09a4999eaddfa8e76ad289257a36fea2bb",
+            "execution_sha256":"8e0de5767090e32b1bba7d3c55f01bd0cdcd8c9cc91c6102ee65161500e2de7f",
+            "runner_sha256":"773037723b5dbe0fa05dab27873277e941aaf4975f867aa23265c2026143604d"
+          },"candidate":{
+            "source_commit":"506931c0516799246158a61ef4fa77ad9665cf0a",
+            "source_tree":"5be835177760c7c26c2931e2fffd720ae2bcb0b2",
+            "linux_amd64_archive_sha256":"63830429e0ab304623fed2066a5f58fd8f269dc979128acace27f8172372674d",
+            "execution_sha256":"12037617de773661bfc8bbeaa6f9b5a92e1352d29473b301298a59ab91247c8f",
+            "runner_sha256":"06a3c6aaa70c02a19b5b36a2f8631dbdb950edd586c995239de57cc24ee02864"
+          }}}
+          JSON
+          bash "$fixture/run.sh" "$RUNNER_TEMP/mantis-mongo-retry-builds" "$result"
+          jq -e '.formal_release_evidence == false and .fixture_exit == 0 and .cleanup_exit == 0' "$result/status.json" >/dev/null
+          jq -e '.formal_release_evidence == false and ([.rounds[].variant] == ["A","B","B","A"])
+            and all(.rounds[]; (.samples | length) == 100 and
+              all(.samples[]; (.create.stages_ms | has("execution_dispatch_mongo_admission_wait"))))' \
+            "$result/dispatch-retry-timing-samples.json" >/dev/null
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongodb-linux-rf3-dispatch-transaction-phases
+          path: ${{ runner.temp }}/mantis-mongo-retry-rounds/*.json
+          if-no-files-found: error
+          retention-days: 14

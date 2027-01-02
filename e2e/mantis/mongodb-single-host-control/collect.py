@@ -49,6 +49,12 @@ for_measurement = (
     "execution_dispatch_mongo_admission_wait", "execution_dispatch_mongo_admission_batch",
     "execution_dispatch_mongo_transaction", "execution_dispatch_mongo_transaction_body",
     "execution_dispatch_mongo_transaction_commit", "execution_dispatch_mongo_retry",
+    "execution_dispatch_mongo_group_reservation",
+    "execution_dispatch_mongo_group_prepare",
+    "execution_dispatch_mongo_group_persist",
+    "execution_dispatch_mongo_runner_fence",
+    "execution_dispatch_mongo_runner_clock",
+    "execution_dispatch_mongo_group_admission_read",
     "execution_dispatch_mongo_write_conflict_project", "execution_dispatch_engine_finalize",
 )
 retry_operations = ("other", "reservation", "bucket", "project", "runner", "workflow", "admission", "insert", "commit")

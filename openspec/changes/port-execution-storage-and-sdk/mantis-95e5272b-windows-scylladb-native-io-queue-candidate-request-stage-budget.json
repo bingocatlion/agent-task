@@ -1,0 +1,131 @@
+{
+  "scope": "windows_scylladb_early_native_io_two_candidate_request_stage_budget",
+  "formal_release_evidence": false,
+  "hypothetical_subtraction_is_a_capacity_result": false,
+  "source_receipt_sha256": "53a1c312fd716ce59e2566454def83cd022318180ebf3f046ed7bf8ea9533b05",
+  "candidate_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "rounds": [
+    {
+      "round": 2,
+      "source_capacity_sha256": "8555a4250ff79378326cd879225ab1aa9e5932035739480261bcd6e2ba8a0045",
+      "original_runs_settled": 100,
+      "measured_service": {
+        "p95_ms": 270.561,
+        "p99_ms": 299.048
+      },
+      "stage_percentiles_ms": {
+        "target_project_accounts": {
+          "p95_ms": 21.822,
+          "p99_ms": 22.032
+        },
+        "target_closing_wait": {
+          "p95_ms": 11.647,
+          "p99_ms": 11.692
+        },
+        "target_closing_cql": {
+          "p95_ms": 26.446,
+          "p99_ms": 37.371
+        },
+        "target": {
+          "p95_ms": 50.812,
+          "p99_ms": 70.019
+        },
+        "command": {
+          "p95_ms": 123.425,
+          "p99_ms": 131.011
+        },
+        "enqueue_wait": {
+          "p95_ms": 33.821,
+          "p99_ms": 43.898
+        },
+        "enqueue_cas": {
+          "p95_ms": 24.21,
+          "p99_ms": 36.65
+        },
+        "enqueue": {
+          "p95_ms": 58.315,
+          "p99_ms": 83.972
+        }
+      },
+      "hypothetical_upper_savings": {
+        "without_project_and_account_checks": {
+          "p95_ms": 260.717,
+          "p99_ms": 288.438
+        },
+        "without_enqueue_wait": {
+          "p95_ms": 252.179,
+          "p99_ms": 262.309
+        },
+        "without_project_and_account_checks_and_enqueue_wait": {
+          "p95_ms": 241.566,
+          "p99_ms": 251.805
+        },
+        "without_entire_target_and_enqueue": {
+          "p95_ms": 197.895,
+          "p99_ms": 201.1
+        }
+      }
+    },
+    {
+      "round": 3,
+      "source_capacity_sha256": "cfa55f94110491ce49142510ac429b0c9a4d5ce9eabcd70b2a7c21bda4b1ba41",
+      "original_runs_settled": 100,
+      "measured_service": {
+        "p95_ms": 350.881,
+        "p99_ms": 368.045
+      },
+      "stage_percentiles_ms": {
+        "target_project_accounts": {
+          "p95_ms": 55.177,
+          "p99_ms": 55.371
+        },
+        "target_closing_wait": {
+          "p95_ms": 22.282,
+          "p99_ms": 22.392
+        },
+        "target_closing_cql": {
+          "p95_ms": 23.386,
+          "p99_ms": 28.73
+        },
+        "target": {
+          "p95_ms": 91.08,
+          "p99_ms": 91.408
+        },
+        "command": {
+          "p95_ms": 99.429,
+          "p99_ms": 106.722
+        },
+        "enqueue_wait": {
+          "p95_ms": 54.123,
+          "p99_ms": 64.993
+        },
+        "enqueue_cas": {
+          "p95_ms": 28.546,
+          "p99_ms": 114.618
+        },
+        "enqueue": {
+          "p95_ms": 85.891,
+          "p99_ms": 183.749
+        }
+      },
+      "hypothetical_upper_savings": {
+        "without_project_and_account_checks": {
+          "p95_ms": 341.699,
+          "p99_ms": 359.011
+        },
+        "without_enqueue_wait": {
+          "p95_ms": 296.801,
+          "p99_ms": 314.789
+        },
+        "without_project_and_account_checks_and_enqueue_wait": {
+          "p95_ms": 287.619,
+          "p99_ms": 305.554
+        },
+        "without_entire_target_and_enqueue": {
+          "p95_ms": 235.473,
+          "p99_ms": 253.541
+        }
+      }
+    }
+  ]
+}

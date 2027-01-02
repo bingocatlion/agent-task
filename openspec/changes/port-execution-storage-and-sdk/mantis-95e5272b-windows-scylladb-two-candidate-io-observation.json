@@ -1,0 +1,307 @@
+{
+  "scope": "windows_scylladb_two_candidate_rounds_io_queue_live_observation",
+  "formal_release_evidence": false,
+  "candidate_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "control_commit": "014a35ca9962b70f4e15342b36a9296b9bee0558",
+  "projected_source_sha256": "b7fca75ac888735a6a19783f301f08b80fa16abb2eeb0e49084a048c72af05e6",
+  "sealed_controller_sha256": "4c50bb7c8045e4f11930579cbbd31b6d9bda3a9b119e0dcc8c5317980ea82690",
+  "physical_h_disk_counters_measured": false,
+  "full_recovery_and_independent_archive_verification": "matched_after_closure",
+  "rounds": [
+    {
+      "round": 2,
+      "raw_capacity_sha256": "8555a4250ff79378326cd879225ab1aa9e5932035739480261bcd6e2ba8a0045",
+      "service": {
+        "dispatch_create": {
+          "samples": 100,
+          "p95_ms": 270.561,
+          "p99_ms": 299.048
+        },
+        "dispatch_replay": {
+          "samples": 100,
+          "p95_ms": 50.648,
+          "p99_ms": 65.5
+        }
+      },
+      "phases": {
+        "target": {
+          "samples": 100,
+          "p95_ms": 50.812,
+          "p99_ms": 70.019
+        },
+        "command": {
+          "samples": 100,
+          "p95_ms": 123.425,
+          "p99_ms": 131.011
+        },
+        "enqueue": {
+          "samples": 100,
+          "p95_ms": 58.315,
+          "p99_ms": 83.972
+        }
+      },
+      "window": {
+        "from": "2027-01-01T23:34:26.351Z",
+        "to": "2027-01-01T23:34:30.389Z"
+      },
+      "measured_window_seconds": 4.038,
+      "guest_io_pressure_delta_us": {
+        "some": 366538,
+        "full": 242525
+      },
+      "members": [
+        {
+          "member": "scylla1",
+          "series": {
+            "dispatch_queue_delay_seconds": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 0.080409
+            },
+            "completion_execution_seconds": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3.200333
+            },
+            "dispatched_operations": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3179
+            },
+            "dispatched_read_operations": {
+              "observed_series": 8,
+              "positive_series": 0,
+              "commitlog_delta": 0
+            },
+            "dispatched_write_operations": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3179
+            }
+          }
+        },
+        {
+          "member": "scylla2",
+          "series": {
+            "dispatch_queue_delay_seconds": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 0.082239
+            },
+            "completion_execution_seconds": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3.226654
+            },
+            "dispatched_operations": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3341
+            },
+            "dispatched_read_operations": {
+              "observed_series": 8,
+              "positive_series": 0,
+              "commitlog_delta": 0
+            },
+            "dispatched_write_operations": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3341
+            }
+          }
+        },
+        {
+          "member": "scylla3",
+          "series": {
+            "dispatch_queue_delay_seconds": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 0.029745
+            },
+            "completion_execution_seconds": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3.341115
+            },
+            "dispatched_operations": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3612
+            },
+            "dispatched_read_operations": {
+              "observed_series": 8,
+              "positive_series": 0,
+              "commitlog_delta": 0
+            },
+            "dispatched_write_operations": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3612
+            }
+          }
+        }
+      ],
+      "commitlog_counter_deltas_all_members": {
+        "dispatch_queue_delay_seconds": 0.192393,
+        "completion_execution_seconds": 9.768102,
+        "dispatched_operations": 10132,
+        "dispatched_read_operations": 0,
+        "dispatched_write_operations": 10132
+      },
+      "window_normalized_counters": {
+        "commitlog_dispatched_writes_per_second_all_members": 2509.16,
+        "queue_delay_seconds_per_window_second_all_members": 0.047646,
+        "completion_execution_seconds_per_window_second_all_members": 2.419045,
+        "guest_io_full_stall_percent_of_window": 6.006
+      }
+    },
+    {
+      "round": 3,
+      "raw_capacity_sha256": "cfa55f94110491ce49142510ac429b0c9a4d5ce9eabcd70b2a7c21bda4b1ba41",
+      "service": {
+        "dispatch_create": {
+          "samples": 100,
+          "p95_ms": 350.881,
+          "p99_ms": 368.045
+        },
+        "dispatch_replay": {
+          "samples": 100,
+          "p95_ms": 52.498,
+          "p99_ms": 65.078
+        }
+      },
+      "phases": {
+        "target": {
+          "samples": 100,
+          "p95_ms": 91.08,
+          "p99_ms": 91.408
+        },
+        "command": {
+          "samples": 100,
+          "p95_ms": 99.429,
+          "p99_ms": 106.722
+        },
+        "enqueue": {
+          "samples": 100,
+          "p95_ms": 85.891,
+          "p99_ms": 183.749
+        }
+      },
+      "window": {
+        "from": "2027-01-01T23:40:54.618Z",
+        "to": "2027-01-01T23:40:59.148Z"
+      },
+      "measured_window_seconds": 4.53,
+      "guest_io_pressure_delta_us": {
+        "some": 564050,
+        "full": 378964
+      },
+      "members": [
+        {
+          "member": "scylla1",
+          "series": {
+            "dispatch_queue_delay_seconds": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 0.080103
+            },
+            "completion_execution_seconds": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3.596024
+            },
+            "dispatched_operations": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3646
+            },
+            "dispatched_read_operations": {
+              "observed_series": 8,
+              "positive_series": 0,
+              "commitlog_delta": 0
+            },
+            "dispatched_write_operations": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3646
+            }
+          }
+        },
+        {
+          "member": "scylla2",
+          "series": {
+            "dispatch_queue_delay_seconds": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 0.104402
+            },
+            "completion_execution_seconds": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3.618924
+            },
+            "dispatched_operations": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3645
+            },
+            "dispatched_read_operations": {
+              "observed_series": 8,
+              "positive_series": 0,
+              "commitlog_delta": 0
+            },
+            "dispatched_write_operations": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3645
+            }
+          }
+        },
+        {
+          "member": "scylla3",
+          "series": {
+            "dispatch_queue_delay_seconds": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 0.029474
+            },
+            "completion_execution_seconds": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3.791253
+            },
+            "dispatched_operations": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3991
+            },
+            "dispatched_read_operations": {
+              "observed_series": 8,
+              "positive_series": 0,
+              "commitlog_delta": 0
+            },
+            "dispatched_write_operations": {
+              "observed_series": 8,
+              "positive_series": 1,
+              "commitlog_delta": 3991
+            }
+          }
+        }
+      ],
+      "commitlog_counter_deltas_all_members": {
+        "dispatch_queue_delay_seconds": 0.21397899999999997,
+        "completion_execution_seconds": 11.006201,
+        "dispatched_operations": 11282,
+        "dispatched_read_operations": 0,
+        "dispatched_write_operations": 11282
+      },
+      "window_normalized_counters": {
+        "commitlog_dispatched_writes_per_second_all_members": 2490.51,
+        "queue_delay_seconds_per_window_second_all_members": 0.047236,
+        "completion_execution_seconds_per_window_second_all_members": 2.429625,
+        "guest_io_full_stall_percent_of_window": 8.366
+      }
+    }
+  ],
+  "verified_summary_sha256": "ccad7181d5ac74dfed24ead6de8d90c4f048a05c5757df7b8e4ad9a9415c4ab8"
+}

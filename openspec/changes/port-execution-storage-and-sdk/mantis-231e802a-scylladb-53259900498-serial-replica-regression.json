@@ -1,0 +1,33 @@
+{
+  "source_commit": "231e802afce9cb2dae2a61ad59210ab1ab6d8e14",
+  "workflow_run": 53259900498,
+  "scope": "scylladb_rf3_distinct_serial_read_coordinators_and_packed_replay",
+  "focused_test_passed": true,
+  "full_top_level_tests_passed": 2,
+  "fixture_cleanup_verified": true,
+  "rf3_members_up_normal_before_and_after": 3,
+  "formal_release_evidence": false,
+  "evidence_artifact": 18450647590,
+  "evidence_sha256": "a0ea557d3c2162be0eb16329eaf4637fb9fcbd467e67c2542d93bde5f2a929c7",
+  "production_build": {
+    "source_commit": "231e802afce9cb2dae2a61ad59210ab1ab6d8e14",
+    "source_tree": "738ef02ce33694650a010ab437c6de9cd2640b7c",
+    "workflow_run": 53259900498,
+    "binary_build_job": 164936293296,
+    "artifact": 18450471193,
+    "artifact_digest": "sha256:5782c004aef86a2dfb60f896effe0da75b6143eba4cecf4532991845752d5a34",
+    "linux_amd64_archive_sha256": "67a98959fd34e4545e9d83daab05b15f7ffaf53401ae8e3a8f52728e84587741",
+    "execution_sha256": "f734b12eb3269bc0d92108994a9ec299691cf58616bb63de2e2cc43d1a9d825b",
+    "runner_sha256": "e68b36b2d9573c2e9fd48cba0c348b44593837fc65e0f763130fd10508438799",
+    "native_uninstrumented_elf_verified": true
+  },
+  "diagnostics": [
+    "serial_replica_pools discovered=3 pools=3 ready=3 pinned=3",
+    "serial_replica_iteration picks=108 candidates=324 distinct=3",
+    "serial_replica_first table=Project members=3 picks=54 unavailable=0",
+    "serial_replica_first table=Runner members=3 picks=54 unavailable=0",
+    "serial_replica_first table=Unknown members=0 picks=0 unavailable=0",
+    "serial_replica_reads table=Project members=3 first_attempts=54",
+    "serial_replica_reads table=Runner members=3 first_attempts=54"
+  ]
+}

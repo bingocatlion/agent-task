@@ -1,0 +1,137 @@
+{
+  "scope": "mongodb_linux_rf3_replay_latency_attribution",
+  "formal_release_evidence": false,
+  "source_commit": "31e49d6748360f7ca1e4139825b684e277d31fa0",
+  "workflow_run": 53290579931,
+  "raw_artifact": {
+    "id": 18463916608,
+    "digest": "sha256:b7cb443e47b2a822f96501ba4980622871f6633f0f58ef1c1706c18e5b69e3e5"
+  },
+  "service_p95_limit_ms": 100,
+  "rounds": [
+    {
+      "round": 2,
+      "capacity_sha256": "910eaae57fd13125950c77aebe5ac4b5f067e8ad5edad9a5ab7dff39e623d1f5",
+      "waves": [
+        {
+          "wave": 1,
+          "count": 20,
+          "at_or_over_100ms": 0,
+          "service_p95_ms": 84.582,
+          "replay_lookup_p95_ms": 75.98,
+          "other_service_work_p95_ms": 13.493,
+          "round_trip_minus_service_p95_ms": 16.934,
+          "neighbor_read_run_service_p95_ms": 25.881,
+          "neighbor_key_read_service_p95_ms": 42.974
+        },
+        {
+          "wave": 2,
+          "count": 20,
+          "at_or_over_100ms": 0,
+          "service_p95_ms": 27.51,
+          "replay_lookup_p95_ms": 19.642,
+          "other_service_work_p95_ms": 11.991,
+          "round_trip_minus_service_p95_ms": 12.944,
+          "neighbor_read_run_service_p95_ms": 24.006,
+          "neighbor_key_read_service_p95_ms": 25.324
+        },
+        {
+          "wave": 3,
+          "count": 20,
+          "at_or_over_100ms": 0,
+          "service_p95_ms": 38.325,
+          "replay_lookup_p95_ms": 23.489,
+          "other_service_work_p95_ms": 26.313,
+          "round_trip_minus_service_p95_ms": 12.498,
+          "neighbor_read_run_service_p95_ms": 94.911,
+          "neighbor_key_read_service_p95_ms": 25.485
+        },
+        {
+          "wave": 4,
+          "count": 20,
+          "at_or_over_100ms": 0,
+          "service_p95_ms": 27.736,
+          "replay_lookup_p95_ms": 19.583,
+          "other_service_work_p95_ms": 11.984,
+          "round_trip_minus_service_p95_ms": 17.261,
+          "neighbor_read_run_service_p95_ms": 28.391,
+          "neighbor_key_read_service_p95_ms": 19.541
+        },
+        {
+          "wave": 5,
+          "count": 20,
+          "at_or_over_100ms": 0,
+          "service_p95_ms": 24.636,
+          "replay_lookup_p95_ms": 17.622,
+          "other_service_work_p95_ms": 12.378,
+          "round_trip_minus_service_p95_ms": 13.931,
+          "neighbor_read_run_service_p95_ms": 38.667,
+          "neighbor_key_read_service_p95_ms": 22.805
+        }
+      ]
+    },
+    {
+      "round": 3,
+      "capacity_sha256": "b8a821146b0d517bfe9a67165d3c6c92b6d98946cbf62585843f23d58150f03c",
+      "waves": [
+        {
+          "wave": 1,
+          "count": 20,
+          "at_or_over_100ms": 0,
+          "service_p95_ms": 77.223,
+          "replay_lookup_p95_ms": 66.929,
+          "other_service_work_p95_ms": 13.324,
+          "round_trip_minus_service_p95_ms": 14.523,
+          "neighbor_read_run_service_p95_ms": 57.914,
+          "neighbor_key_read_service_p95_ms": 24.518
+        },
+        {
+          "wave": 2,
+          "count": 20,
+          "at_or_over_100ms": 0,
+          "service_p95_ms": 30.777,
+          "replay_lookup_p95_ms": 17.494,
+          "other_service_work_p95_ms": 17.381,
+          "round_trip_minus_service_p95_ms": 16.665,
+          "neighbor_read_run_service_p95_ms": 26.018,
+          "neighbor_key_read_service_p95_ms": 58.51
+        },
+        {
+          "wave": 3,
+          "count": 20,
+          "at_or_over_100ms": 0,
+          "service_p95_ms": 36.97,
+          "replay_lookup_p95_ms": 29.689,
+          "other_service_work_p95_ms": 10.311,
+          "round_trip_minus_service_p95_ms": 17.479,
+          "neighbor_read_run_service_p95_ms": 64.166,
+          "neighbor_key_read_service_p95_ms": 42.532
+        },
+        {
+          "wave": 4,
+          "count": 20,
+          "at_or_over_100ms": 0,
+          "service_p95_ms": 42.622,
+          "replay_lookup_p95_ms": 35.035,
+          "other_service_work_p95_ms": 11.403,
+          "round_trip_minus_service_p95_ms": 15.508,
+          "neighbor_read_run_service_p95_ms": 22.627,
+          "neighbor_key_read_service_p95_ms": 25.965
+        },
+        {
+          "wave": 5,
+          "count": 20,
+          "at_or_over_100ms": 20,
+          "service_p95_ms": 130.247,
+          "replay_lookup_p95_ms": 122.59,
+          "other_service_work_p95_ms": 11.296,
+          "round_trip_minus_service_p95_ms": 17.833,
+          "neighbor_read_run_service_p95_ms": 55.612,
+          "neighbor_key_read_service_p95_ms": 58.298
+        }
+      ]
+    }
+  ],
+  "measured_boundary": "execution_dispatch_replay_lookup",
+  "substage_attribution": "unmeasured_snapshot_probe_transaction_and_commit"
+}

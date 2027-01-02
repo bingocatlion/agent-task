@@ -1,0 +1,431 @@
+{
+  "scope": "windows_scylladb_rf3_dispatch_phase_sensitivity",
+  "formal_release_evidence": false,
+  "source_commit": "b3ebbc2f6013552709e517e79401adef67bfedb6",
+  "rounds": [
+    {
+      "round": 1,
+      "variant": "A",
+      "capacity_sha256": "90d97d170b6a92f3bc5833dd069ab2b0eaad721ca6be1bda23dcfbefadf8c061",
+      "service_create": {
+        "service_p95_ms": 287.684,
+        "service_p99_ms": 304.517,
+        "passed": false
+      },
+      "service_replay": {
+        "service_p95_ms": 54.788,
+        "service_p99_ms": 61.104,
+        "passed": true
+      },
+      "create_requests_at_or_above_150ms": 100,
+      "phase_sensitivity": {
+        "prepare": {
+          "samples": 100,
+          "p95_ms": 41.864,
+          "at_service_p95_rank_ms": 31.961,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 41.864,
+          "per_request_service_p95_without_this_stage_ms": 255.723
+        },
+        "target": {
+          "samples": 100,
+          "p95_ms": 57.97,
+          "at_service_p95_rank_ms": 45.856,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 57.97,
+          "per_request_service_p95_without_this_stage_ms": 239.772
+        },
+        "command": {
+          "samples": 100,
+          "p95_ms": 111.112,
+          "at_service_p95_rank_ms": 100.565,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 111.112,
+          "per_request_service_p95_without_this_stage_ms": 196.946
+        },
+        "command_run_index": {
+          "samples": 100,
+          "p95_ms": 19.446,
+          "at_service_p95_rank_ms": 18.619,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 19.446,
+          "per_request_service_p95_without_this_stage_ms": 271.899
+        },
+        "command_run_index_join": {
+          "samples": 100,
+          "p95_ms": 0.001,
+          "at_service_p95_rank_ms": 0,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 0.001,
+          "per_request_service_p95_without_this_stage_ms": 287.684
+        },
+        "command_report_index": {
+          "samples": 100,
+          "p95_ms": 45.54,
+          "at_service_p95_rank_ms": 26.309,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 45.54,
+          "per_request_service_p95_without_this_stage_ms": 261.953
+        },
+        "command_workflow_reserve": {
+          "samples": 100,
+          "p95_ms": 43.061,
+          "at_service_p95_rank_ms": 43.061,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 43.061,
+          "per_request_service_p95_without_this_stage_ms": 267.612
+        },
+        "command_insert_cas": {
+          "samples": 100,
+          "p95_ms": 35.741,
+          "at_service_p95_rank_ms": 30.661,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 35.741,
+          "per_request_service_p95_without_this_stage_ms": 255.528
+        },
+        "enqueue": {
+          "samples": 100,
+          "p95_ms": 70.715,
+          "at_service_p95_rank_ms": 67.489,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 70.715,
+          "per_request_service_p95_without_this_stage_ms": 233.725
+        },
+        "enqueue_wait": {
+          "samples": 100,
+          "p95_ms": 39.395,
+          "at_service_p95_rank_ms": 40.905,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 39.395,
+          "per_request_service_p95_without_this_stage_ms": 260.317
+        },
+        "attach": {
+          "samples": 100,
+          "p95_ms": 35.369,
+          "at_service_p95_rank_ms": 21.538,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 35.369,
+          "per_request_service_p95_without_this_stage_ms": 266.196
+        }
+      }
+    },
+    {
+      "round": 2,
+      "variant": "B",
+      "capacity_sha256": "b6b25e30c4395a478891b726654d52467dd392c4c876caac190bf83f1b780527",
+      "service_create": {
+        "service_p95_ms": 567.179,
+        "service_p99_ms": 575.728,
+        "passed": false
+      },
+      "service_replay": {
+        "service_p95_ms": 97.42,
+        "service_p99_ms": 127.229,
+        "passed": true
+      },
+      "create_requests_at_or_above_150ms": 100,
+      "phase_sensitivity": {
+        "prepare": {
+          "samples": 100,
+          "p95_ms": 85.895,
+          "at_service_p95_rank_ms": 58.209,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 85.895,
+          "per_request_service_p95_without_this_stage_ms": 508.97
+        },
+        "target": {
+          "samples": 100,
+          "p95_ms": 149.803,
+          "at_service_p95_rank_ms": 150.154,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 149.803,
+          "per_request_service_p95_without_this_stage_ms": 459.644
+        },
+        "command": {
+          "samples": 100,
+          "p95_ms": 251.223,
+          "at_service_p95_rank_ms": 197.713,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 251.223,
+          "per_request_service_p95_without_this_stage_ms": 376.465
+        },
+        "command_run_index": {
+          "samples": 100,
+          "p95_ms": 49.057,
+          "at_service_p95_rank_ms": 45.485,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 49.057,
+          "per_request_service_p95_without_this_stage_ms": 524.042
+        },
+        "command_run_index_join": {
+          "samples": 100,
+          "p95_ms": 2.27,
+          "at_service_p95_rank_ms": 0.002,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 2.27,
+          "per_request_service_p95_without_this_stage_ms": 567.177
+        },
+        "command_report_index": {
+          "samples": 100,
+          "p95_ms": 97.223,
+          "at_service_p95_rank_ms": 60.387,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 97.223,
+          "per_request_service_p95_without_this_stage_ms": 506.194
+        },
+        "command_workflow_reserve": {
+          "samples": 100,
+          "p95_ms": 78.761,
+          "at_service_p95_rank_ms": 60.538,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 78.761,
+          "per_request_service_p95_without_this_stage_ms": 507.469
+        },
+        "command_insert_cas": {
+          "samples": 100,
+          "p95_ms": 76.519,
+          "at_service_p95_rank_ms": 76.118,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 76.519,
+          "per_request_service_p95_without_this_stage_ms": 505.069
+        },
+        "enqueue": {
+          "samples": 100,
+          "p95_ms": 151.395,
+          "at_service_p95_rank_ms": 67.314,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 151.395,
+          "per_request_service_p95_without_this_stage_ms": 457.575
+        },
+        "enqueue_wait": {
+          "samples": 100,
+          "p95_ms": 78.661,
+          "at_service_p95_rank_ms": 22.242,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 78.661,
+          "per_request_service_p95_without_this_stage_ms": 506.051
+        },
+        "attach": {
+          "samples": 100,
+          "p95_ms": 67.871,
+          "at_service_p95_rank_ms": 53.585,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 67.871,
+          "per_request_service_p95_without_this_stage_ms": 513.594
+        }
+      }
+    },
+    {
+      "round": 3,
+      "variant": "B",
+      "capacity_sha256": "b7100b9449c885f0c6dd0c05147d039e089961070e4530a6cd9fa901230c61fc",
+      "service_create": {
+        "service_p95_ms": 332.145,
+        "service_p99_ms": 343.611,
+        "passed": false
+      },
+      "service_replay": {
+        "service_p95_ms": 85.671,
+        "service_p99_ms": 87.759,
+        "passed": true
+      },
+      "create_requests_at_or_above_150ms": 100,
+      "phase_sensitivity": {
+        "prepare": {
+          "samples": 100,
+          "p95_ms": 49.072,
+          "at_service_p95_rank_ms": 43.685,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 49.072,
+          "per_request_service_p95_without_this_stage_ms": 288.46
+        },
+        "target": {
+          "samples": 100,
+          "p95_ms": 71.289,
+          "at_service_p95_rank_ms": 56.553,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 71.289,
+          "per_request_service_p95_without_this_stage_ms": 279.791
+        },
+        "command": {
+          "samples": 100,
+          "p95_ms": 117.243,
+          "at_service_p95_rank_ms": 97.393,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 117.243,
+          "per_request_service_p95_without_this_stage_ms": 234.916
+        },
+        "command_run_index": {
+          "samples": 100,
+          "p95_ms": 32.253,
+          "at_service_p95_rank_ms": 19.947,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 32.253,
+          "per_request_service_p95_without_this_stage_ms": 314.206
+        },
+        "command_run_index_join": {
+          "samples": 100,
+          "p95_ms": 0.001,
+          "at_service_p95_rank_ms": 0.001,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 0.001,
+          "per_request_service_p95_without_this_stage_ms": 332.144
+        },
+        "command_report_index": {
+          "samples": 100,
+          "p95_ms": 64.214,
+          "at_service_p95_rank_ms": 31.625,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 64.214,
+          "per_request_service_p95_without_this_stage_ms": 300.625
+        },
+        "command_workflow_reserve": {
+          "samples": 100,
+          "p95_ms": 46.244,
+          "at_service_p95_rank_ms": 43.369,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 46.244,
+          "per_request_service_p95_without_this_stage_ms": 305.753
+        },
+        "command_insert_cas": {
+          "samples": 100,
+          "p95_ms": 54.297,
+          "at_service_p95_rank_ms": 21.909,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 54.297,
+          "per_request_service_p95_without_this_stage_ms": 311.928
+        },
+        "enqueue": {
+          "samples": 100,
+          "p95_ms": 90.547,
+          "at_service_p95_rank_ms": 85.471,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 90.547,
+          "per_request_service_p95_without_this_stage_ms": 276.114
+        },
+        "enqueue_wait": {
+          "samples": 100,
+          "p95_ms": 63.071,
+          "at_service_p95_rank_ms": 46.191,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 63.071,
+          "per_request_service_p95_without_this_stage_ms": 296.567
+        },
+        "attach": {
+          "samples": 100,
+          "p95_ms": 34.468,
+          "at_service_p95_rank_ms": 23.438,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 34.468,
+          "per_request_service_p95_without_this_stage_ms": 308.884
+        }
+      }
+    },
+    {
+      "round": 4,
+      "variant": "A",
+      "capacity_sha256": "92efb9a942c011c764b7bf9e0d9ce717f4b725000a8700a406cc214527e2688c",
+      "service_create": {
+        "service_p95_ms": 301.653,
+        "service_p99_ms": 341.13,
+        "passed": false
+      },
+      "service_replay": {
+        "service_p95_ms": 47.076,
+        "service_p99_ms": 49.648,
+        "passed": true
+      },
+      "create_requests_at_or_above_150ms": 100,
+      "phase_sensitivity": {
+        "prepare": {
+          "samples": 100,
+          "p95_ms": 48.794,
+          "at_service_p95_rank_ms": 48.94,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 48.794,
+          "per_request_service_p95_without_this_stage_ms": 260.17
+        },
+        "target": {
+          "samples": 100,
+          "p95_ms": 76.778,
+          "at_service_p95_rank_ms": 71.626,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 76.778,
+          "per_request_service_p95_without_this_stage_ms": 236.612
+        },
+        "command": {
+          "samples": 100,
+          "p95_ms": 110.031,
+          "at_service_p95_rank_ms": 81.576,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 110.031,
+          "per_request_service_p95_without_this_stage_ms": 225.629
+        },
+        "command_run_index": {
+          "samples": 100,
+          "p95_ms": 27.421,
+          "at_service_p95_rank_ms": 16.073,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 27.421,
+          "per_request_service_p95_without_this_stage_ms": 285.58
+        },
+        "command_run_index_join": {
+          "samples": 100,
+          "p95_ms": 1.079,
+          "at_service_p95_rank_ms": 0.001,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 1.079,
+          "per_request_service_p95_without_this_stage_ms": 301.34
+        },
+        "command_report_index": {
+          "samples": 100,
+          "p95_ms": 58.07,
+          "at_service_p95_rank_ms": 37.678,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 58.07,
+          "per_request_service_p95_without_this_stage_ms": 284.958
+        },
+        "command_workflow_reserve": {
+          "samples": 100,
+          "p95_ms": 34.925,
+          "at_service_p95_rank_ms": 27.066,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 34.925,
+          "per_request_service_p95_without_this_stage_ms": 274.587
+        },
+        "command_insert_cas": {
+          "samples": 100,
+          "p95_ms": 29.418,
+          "at_service_p95_rank_ms": 16.514,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 29.418,
+          "per_request_service_p95_without_this_stage_ms": 281.599
+        },
+        "enqueue": {
+          "samples": 100,
+          "p95_ms": 101.553,
+          "at_service_p95_rank_ms": 58.842,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 101.553,
+          "per_request_service_p95_without_this_stage_ms": 244.909
+        },
+        "enqueue_wait": {
+          "samples": 100,
+          "p95_ms": 66.529,
+          "at_service_p95_rank_ms": 26.384,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 66.529,
+          "per_request_service_p95_without_this_stage_ms": 275.269
+        },
+        "attach": {
+          "samples": 100,
+          "p95_ms": 30.508,
+          "at_service_p95_rank_ms": 20.613,
+          "above_gate_samples": 100,
+          "above_gate_stage_p95_ms": 30.508,
+          "per_request_service_p95_without_this_stage_ms": 283.171
+        }
+      }
+    }
+  ]
+}

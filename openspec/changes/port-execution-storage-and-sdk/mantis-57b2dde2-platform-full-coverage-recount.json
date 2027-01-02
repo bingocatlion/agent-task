@@ -1,0 +1,14 @@
+{
+  "scope": "prior_platform_artifact_coverage_recount",
+  "formal_release_evidence": false,
+  "profile_source_commit": "57b2dde283822886a277f4448516f543be220168",
+  "profile_workflow_run": 53283808269,
+  "gate_source_commit": "31e49d6748360f7ca1e4139825b684e277d31fa0",
+  "diagnostic_workflow_run": 53290369541,
+  "artifact_id": 18462272952,
+  "artifact_digest": "sha256:1a0826fd4187eb1b1c49db24aecdbd9b1edcca44b9af67c2785c62bbdeea93ae",
+  "verified_source_files": 1405,
+  "covered_go_statements": 147829,
+  "total_go_statements": 174197,
+  "coverage_percent": 84.8631
+}

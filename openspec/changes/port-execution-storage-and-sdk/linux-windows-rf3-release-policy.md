@@ -28,3 +28,5 @@ a2e1f4af 的 Windows ScyllaDB 运行与恢复已通过。原 Runner 完成 400 �
 57b2dde2 的 Platform 复算确认 222 项 ScyllaDB 存储测试和 15 项 HTTP 测试均已分配，store-3 的两项 RF3 真库测试通过。汇总器中的旧名单仍使整仓止于 **103/105**。31e49d67 使分片和汇总读取同一清单，缺少 RF3、拓扑不符、测试分配变更的校验均能拒绝。同提交 Platform、未插桩构建和 Linux 双库四轮复验已启动。Windows 将串行使用同一新制品。 [Platform](https://github.com/bingocatlion/agent-task/actions/runs/53288426006) [冻结构建](https://github.com/bingocatlion/agent-task/actions/runs/53288777115) [Linux 容量与恢复](https://github.com/bingocatlion/agent-task/actions/runs/53289654647)
 
 31e49d67 的冻结制品 **18463145301** 已核对 Linux amd64 Execution、Runner 和归档摘要。首个 Linux 复验作业在检查制品元数据时遇到 jq 语法错误，未启动数据库。修复后仍使用该冻结制品复验；Windows MongoDB 三容器开始启动。 [冻结制品回执](mantis-31e49d67-linux-amd64-release-build.json) [修复后的 Linux 复验](https://github.com/bingocatlion/agent-task/actions/runs/53290579931)
+
+修正后的汇总器已使用 57b2dde2 全套已归档真库和 Go 覆盖制品完成独立复算。核对 1,405 个源文件的逐块和逐文件计数，Go 语句覆盖率为 **147,829 / 174,197（84.8631%）**。复算通过覆盖门槛，31e49d67 仍需同提交 Platform 105/105。 [全量覆盖复算回执](mantis-57b2dde2-platform-full-coverage-recount.json) [独立汇总作业](https://github.com/bingocatlion/agent-task/actions/runs/53290369541)

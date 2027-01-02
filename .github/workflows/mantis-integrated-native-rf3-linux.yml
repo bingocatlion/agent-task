@@ -182,12 +182,14 @@ jobs:
             jq -e '.formal_release_evidence == false and .runner_credential_revoked and
                 .settled == 400 and .settled_warmup == 24 and .all_candidate_capacity_rounds_passed' "$result/capacity.json"
           else
+            jq -e '.formal_release_evidence == false and .fixture_exit == 0 and .cleanup_exit == 0' "$result/status.json"
             jq -e '.formal_release_evidence == false and .comparison_complete and .runtime_exit == 0
                 and .runner_credential_revoked and .settled_warmup_runs == 24
                 and ([.rounds[].arm] == ["control","candidate","candidate","control"])
                 and all(.rounds[]; .original_runs_settled == 100)
-                and .candidate_meets_linux_diagnostic_p95_lt_150_p99_lt_200
-                and all(.rounds[] | select(.arm == "candidate"); .service_create.p95_ms < 150 and .service_create.p99_ms < 200)' "$result/capacity.json"
+                and all(.rounds[] | select(.arm == "candidate");
+                    .service_create.p95_ms < 150 and .service_create.p99_ms < 200 and
+                    .service_replay.p95_ms < 150 and .service_replay.p99_ms < 200)' "$result/capacity.json"
           fi
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

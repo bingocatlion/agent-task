@@ -1,0 +1,234 @@
+{
+  "scope": "mongodb_service_dispatch_retry_causes",
+  "workflow_run": 53255294551,
+  "artifact": 18449600941,
+  "artifact_archive_sha256": "df4190bec3b6f4bd292a02a67d8f9bb63d7424b7ab7e931de5229ac494623e49",
+  "formal_release_evidence": false,
+  "builds": {
+    "control": {
+      "source_commit": "69c0d764be8c2b0562435e08c6a2f6058870351c",
+      "source_tree": "4f71fd2e882ea55ccad9624d8ec4b4646bfc9132",
+      "linux_amd64_archive_sha256": "b30d4fd1e15ff695e53d501eb263d24a65e3f14ab4f9ad7a3059c43ce257aa5d",
+      "execution_sha256": "749283e6bbd788a47146b4f1528b5f2a2784e5f1dfa0364258ed23fdfb9f48cb",
+      "runner_sha256": "8bfd6ed32e4a9f1fd2d9e200a797616fedda073108eb7d0f760952f709384dc8"
+    },
+    "candidate": {
+      "source_commit": "5c19d496733d4ec7e484ba95e50df7e875879846",
+      "source_tree": "71e04887d2cce1db22f94dc25af193b15acec4e7",
+      "linux_amd64_archive_sha256": "30243d4331def6499b6535b9593fec09a4999eaddfa8e76ad289257a36fea2bb",
+      "execution_sha256": "8e0de5767090e32b1bba7d3c55f01bd0cdcd8c9cc91c6102ee65161500e2de7f",
+      "runner_sha256": "773037723b5dbe0fa05dab27873277e941aaf4975f867aa23265c2026143604d"
+    }
+  },
+  "terminal_sha256": "91d373c884774afd20a0599b90ad652ad677adeeb79c1b66d84bcf3426372cbd",
+  "all_candidate_capacity_rounds_passed": true,
+  "rounds": [
+    {
+      "round": 1,
+      "variant": "A",
+      "capacity_sha256": "54b04eb0e9cfb558e17a8a0ce07dc0e3ae4ca945c640ce01bf2091fcaa996b28",
+      "create": {
+        "service": {
+          "p95_ms": 116.214,
+          "p99_ms": 132.826
+        },
+        "requests_at_or_above_100_ms": 37,
+        "retried_requests": 36,
+        "retried_requests_at_or_above_100_ms": 32,
+        "write_conflict_counts_all_requests": {
+          "project": 17,
+          "runner": 36
+        },
+        "write_conflict_counts_at_or_above_100_ms": {
+          "project": 17,
+          "runner": 32
+        },
+        "retry_reason_counts_all_requests": {},
+        "retry_reason_counts_at_or_above_100_ms": {},
+        "service_p95_ms_after_subtracting_observed_stages": {
+          "retry": 98.261,
+          "admission_wait": 105.34,
+          "retry_and_admission_wait": 79.349
+        },
+        "identical_observed_transaction_timing_counts_at_or_above_100_ms": [
+          {
+            "requests": 17,
+            "transaction_ms": 69.913,
+            "body_ms": 38.629,
+            "commit_ms": 3.93,
+            "retry_ms": 36.231
+          },
+          {
+            "requests": 15,
+            "transaction_ms": 52.102,
+            "body_ms": 36.745,
+            "commit_ms": 2.539,
+            "retry_ms": 21.958
+          },
+          {
+            "requests": 3,
+            "transaction_ms": 31.487,
+            "body_ms": 27.51,
+            "commit_ms": 3.965,
+            "retry_ms": 0
+          },
+          {
+            "requests": 2,
+            "transaction_ms": 32.626,
+            "body_ms": 28.186,
+            "commit_ms": 4.429,
+            "retry_ms": 0
+          }
+        ]
+      },
+      "replay": {
+        "service": {
+          "p95_ms": 45.659,
+          "p99_ms": 48.811
+        },
+        "requests_at_or_above_100_ms": 0,
+        "retried_requests": 0,
+        "retried_requests_at_or_above_100_ms": 0,
+        "write_conflict_counts_all_requests": {},
+        "write_conflict_counts_at_or_above_100_ms": {},
+        "retry_reason_counts_all_requests": {},
+        "retry_reason_counts_at_or_above_100_ms": {},
+        "service_p95_ms_after_subtracting_observed_stages": {
+          "retry": 45.659,
+          "admission_wait": 45.659,
+          "retry_and_admission_wait": 45.659
+        },
+        "identical_observed_transaction_timing_counts_at_or_above_100_ms": []
+      }
+    },
+    {
+      "round": 2,
+      "variant": "B",
+      "capacity_sha256": "6fe19eddeb27dfac25af39ed7ff8c29d60888bf871246e4e77d48376e42d8e2a",
+      "create": {
+        "service": {
+          "p95_ms": 68.118,
+          "p99_ms": 74.367
+        },
+        "requests_at_or_above_100_ms": 0,
+        "retried_requests": 0,
+        "retried_requests_at_or_above_100_ms": 0,
+        "write_conflict_counts_all_requests": {},
+        "write_conflict_counts_at_or_above_100_ms": {},
+        "retry_reason_counts_all_requests": {},
+        "retry_reason_counts_at_or_above_100_ms": {},
+        "service_p95_ms_after_subtracting_observed_stages": {
+          "retry": 68.118,
+          "admission_wait": 58.295,
+          "retry_and_admission_wait": 58.295
+        },
+        "identical_observed_transaction_timing_counts_at_or_above_100_ms": []
+      },
+      "replay": {
+        "service": {
+          "p95_ms": 48.501,
+          "p99_ms": 53.9
+        },
+        "requests_at_or_above_100_ms": 0,
+        "retried_requests": 0,
+        "retried_requests_at_or_above_100_ms": 0,
+        "write_conflict_counts_all_requests": {},
+        "write_conflict_counts_at_or_above_100_ms": {},
+        "retry_reason_counts_all_requests": {},
+        "retry_reason_counts_at_or_above_100_ms": {},
+        "service_p95_ms_after_subtracting_observed_stages": {
+          "retry": 48.501,
+          "admission_wait": 48.501,
+          "retry_and_admission_wait": 48.501
+        },
+        "identical_observed_transaction_timing_counts_at_or_above_100_ms": []
+      }
+    },
+    {
+      "round": 3,
+      "variant": "B",
+      "capacity_sha256": "4eab769df0327d5dc73d29a95aa75e81f7eed2729d18323de960100cb869df61",
+      "create": {
+        "service": {
+          "p95_ms": 96.954,
+          "p99_ms": 97.649
+        },
+        "requests_at_or_above_100_ms": 0,
+        "retried_requests": 0,
+        "retried_requests_at_or_above_100_ms": 0,
+        "write_conflict_counts_all_requests": {},
+        "write_conflict_counts_at_or_above_100_ms": {},
+        "retry_reason_counts_all_requests": {},
+        "retry_reason_counts_at_or_above_100_ms": {},
+        "service_p95_ms_after_subtracting_observed_stages": {
+          "retry": 96.954,
+          "admission_wait": 70.749,
+          "retry_and_admission_wait": 70.749
+        },
+        "identical_observed_transaction_timing_counts_at_or_above_100_ms": []
+      },
+      "replay": {
+        "service": {
+          "p95_ms": 43.858,
+          "p99_ms": 47.514
+        },
+        "requests_at_or_above_100_ms": 0,
+        "retried_requests": 0,
+        "retried_requests_at_or_above_100_ms": 0,
+        "write_conflict_counts_all_requests": {},
+        "write_conflict_counts_at_or_above_100_ms": {},
+        "retry_reason_counts_all_requests": {},
+        "retry_reason_counts_at_or_above_100_ms": {},
+        "service_p95_ms_after_subtracting_observed_stages": {
+          "retry": 43.858,
+          "admission_wait": 43.858,
+          "retry_and_admission_wait": 43.858
+        },
+        "identical_observed_transaction_timing_counts_at_or_above_100_ms": []
+      }
+    },
+    {
+      "round": 4,
+      "variant": "A",
+      "capacity_sha256": "d00379c3015226dc5ca1ddccd69844cc7dbc95f75e69a393adc09161d1bfa833",
+      "create": {
+        "service": {
+          "p95_ms": 69.483,
+          "p99_ms": 71.346
+        },
+        "requests_at_or_above_100_ms": 0,
+        "retried_requests": 0,
+        "retried_requests_at_or_above_100_ms": 0,
+        "write_conflict_counts_all_requests": {},
+        "write_conflict_counts_at_or_above_100_ms": {},
+        "retry_reason_counts_all_requests": {},
+        "retry_reason_counts_at_or_above_100_ms": {},
+        "service_p95_ms_after_subtracting_observed_stages": {
+          "retry": 69.483,
+          "admission_wait": 61.139,
+          "retry_and_admission_wait": 61.139
+        },
+        "identical_observed_transaction_timing_counts_at_or_above_100_ms": []
+      },
+      "replay": {
+        "service": {
+          "p95_ms": 37.602,
+          "p99_ms": 39.679
+        },
+        "requests_at_or_above_100_ms": 0,
+        "retried_requests": 0,
+        "retried_requests_at_or_above_100_ms": 0,
+        "write_conflict_counts_all_requests": {},
+        "write_conflict_counts_at_or_above_100_ms": {},
+        "retry_reason_counts_all_requests": {},
+        "retry_reason_counts_at_or_above_100_ms": {},
+        "service_p95_ms_after_subtracting_observed_stages": {
+          "retry": 37.602,
+          "admission_wait": 37.602,
+          "retry_and_admission_wait": 37.602
+        },
+        "identical_observed_transaction_timing_counts_at_or_above_100_ms": []
+      }
+    }
+  ]
+}

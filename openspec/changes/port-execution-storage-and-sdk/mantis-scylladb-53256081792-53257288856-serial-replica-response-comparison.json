@@ -1,0 +1,33 @@
+{
+  "scope": "scylladb_rf3_fixed_serial_read_coordinator_response_check",
+  "formal_release_evidence": false,
+  "runs": [
+    {
+      "workflow_run": 53256081792,
+      "commit": "4078429bf356951056320687cb0b29c352e6640b",
+      "artifact": 18448343008,
+      "artifact_archive_sha256": "c182c93e0c97f80e2051c2d115c158713252104a7d0ee2355c3dfac8266273df",
+      "fixture_exit": 1,
+      "cleanup_exit": 0,
+      "diagnostics": [
+        "serial_replica_iteration picks=108 candidates=324",
+        "serial_replica_reads table=Project members=2 first_attempts=54",
+        "serial_replica_reads table=Runner members=2 first_attempts=54"
+      ]
+    },
+    {
+      "workflow_run": 53257288856,
+      "commit": "62b3bed5685ec302d20f7eb205313601d02288c4",
+      "artifact": 18448344211,
+      "artifact_archive_sha256": "d06a875891e282a1fb2e942e19e59c4516e0d124c8bb03eeba2e47cd0b61583a",
+      "fixture_exit": 1,
+      "cleanup_exit": 0,
+      "diagnostics": [
+        "serial_replica_pools discovered=3 pools=3 ready=3 pinned=3",
+        "serial_replica_iteration picks=108 candidates=324 distinct=3",
+        "serial_replica_reads table=Project members=2 first_attempts=54",
+        "serial_replica_reads table=Runner members=3 first_attempts=54"
+      ]
+    }
+  ]
+}

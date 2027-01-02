@@ -2452,7 +2452,8 @@ html[data-theme="dark"] .credential-logo.monochrome img{filter:invert(1)}
 
 /* inline editor */
 .credential-editor{display:grid;grid-template-rows:0fr;transition:grid-template-rows .34s var(--cr-fold)}
-.credential-editor>div{min-height:0;overflow:hidden}
+/* Clip the expanding row without letting focus or pointer actions scroll it. */
+.credential-editor>div{min-height:0;overflow:clip}
 .credential-row.is-open .credential-editor{grid-template-rows:1fr}
 .credential-editor-inner{padding:6px 0 16px 46px;opacity:0;transform:translateY(-4px);transition:opacity .22s,transform .34s var(--cr-fold)}
 .credential-row.is-open .credential-editor-inner{opacity:1;transform:none;transition-delay:.06s}

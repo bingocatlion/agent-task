@@ -208,6 +208,8 @@ test('personal credentials: the add wizard validates, saves write-only, and the 
   await row.locator('.credential-row-main').click();
   await expect(row).toHaveClass(/is-open/);
   await row.locator('[data-credential-act="delete"]').click();
+  await expect(row.locator('[data-credential-act="undelete"]')).toBeFocused();
+  await expect(row.locator('.credential-editor > div')).toHaveJSProperty('scrollTop', 0);
   await row.locator('[data-credential-act="confirm-delete"]').click();
   await expect(row).toHaveCount(0, { timeout: 20_000 });
   expect((await userById(me.id)).codexApiKeyConfigured).toBeFalsy();

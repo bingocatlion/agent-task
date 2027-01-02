@@ -1,0 +1,127 @@
+{
+  "scope": "linux_rf3_capacity_recovery_diagnostic",
+  "formal_release_evidence": false,
+  "backend": "scylladb",
+  "candidate": {
+    "source_commit": "57b2dde283822886a277f4448516f543be220168",
+    "source_tree": "bf6ccd58a3ddb8e871f73bc86f0ac8b6e3505d02",
+    "workflow_run": 53284242927,
+    "binary_build_job": 165013791349,
+    "artifact": 18459599816,
+    "artifact_digest": "sha256:0df713243ccdaed8e97fcd40a16d3e7e3cf33cf31fcf5a11b7fbb44a00d883b2",
+    "linux_amd64_archive_sha256": "e879c2dd1f2baa0e222afe1d26820a9b83190f69b351b3db2e57a801964ca276",
+    "execution_sha256": "3a72a99f0d62b64c787c05c360ec386b58bafa848fcc723aab292c9505916a2e",
+    "runner_sha256": "5ad6446ca825d08806dd168854fb5e88af09c6e2dd26d11be353cae4762dac6f",
+    "native_uninstrumented_elf_verified": true
+  },
+  "artifact_id": 18462006239,
+  "artifact_digest": "sha256:9557059a3cea50a059031b9402b029030911723858ba1130717d79ebf9ac5ac4",
+  "fixture_status": {
+    "phase": "capacity_and_native_runner",
+    "fixture_exit": 1,
+    "cleanup_exit": 0,
+    "formal_release_evidence": false
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "A",
+      "dispatch_create": {
+        "service_p95_ms": 150.092,
+        "service_p99_ms": 153.746,
+        "under_gate": false,
+        "count_at_or_over_p95_limit": 6,
+        "mongo_tail_write_conflicts": {}
+      },
+      "dispatch_replay": {
+        "service_p95_ms": 29.739,
+        "service_p99_ms": 31.948,
+        "under_gate": true,
+        "count_at_or_over_p95_limit": 0,
+        "mongo_tail_write_conflicts": {}
+      }
+    },
+    {
+      "round": 2,
+      "arm": "B",
+      "dispatch_create": {
+        "service_p95_ms": 128.784,
+        "service_p99_ms": 132.12,
+        "under_gate": true,
+        "count_at_or_over_p95_limit": 0,
+        "mongo_tail_write_conflicts": {}
+      },
+      "dispatch_replay": {
+        "service_p95_ms": 26.086,
+        "service_p99_ms": 28.974,
+        "under_gate": true,
+        "count_at_or_over_p95_limit": 0,
+        "mongo_tail_write_conflicts": {}
+      }
+    },
+    {
+      "round": 3,
+      "arm": "B",
+      "dispatch_create": {
+        "service_p95_ms": 115.253,
+        "service_p99_ms": 134.513,
+        "under_gate": true,
+        "count_at_or_over_p95_limit": 0,
+        "mongo_tail_write_conflicts": {}
+      },
+      "dispatch_replay": {
+        "service_p95_ms": 23.929,
+        "service_p99_ms": 25.081,
+        "under_gate": true,
+        "count_at_or_over_p95_limit": 0,
+        "mongo_tail_write_conflicts": {}
+      }
+    },
+    {
+      "round": 4,
+      "arm": "A",
+      "dispatch_create": {
+        "service_p95_ms": 306.416,
+        "service_p99_ms": 316.13,
+        "under_gate": false,
+        "count_at_or_over_p95_limit": 40,
+        "mongo_tail_write_conflicts": {}
+      },
+      "dispatch_replay": {
+        "service_p95_ms": 129.393,
+        "service_p99_ms": 177.024,
+        "under_gate": true,
+        "count_at_or_over_p95_limit": 4,
+        "mongo_tail_write_conflicts": {}
+      }
+    }
+  ],
+  "recovery": {
+    "before": {
+      "running_members": 3,
+      "snapshot_sha256": "eb1a2f0eb92c90a869da92f910029cbb47aa4171fa4cdac3d55d45534a4deff7"
+    },
+    "degraded": {
+      "running_members": 2,
+      "snapshot_sha256": "6bdb320d87d0aa28e734653b4fde60eaf621f1ae882d2c7d4e90cebb67ea3c5c",
+      "probe_status": "passed",
+      "probe_sha256": "c23051afb3ed86532790159bb7bd73ee779c12eb7a725030ab0562b48d01c638"
+    },
+    "quorum-lost": {
+      "running_members": 1,
+      "snapshot_sha256": "329f9ca741aec21379a3a6516db75f753463bf1223f33ea1fc792da38bc4b016",
+      "probe_status": "passed",
+      "probe_sha256": "8ac87b3f880712563c96296ea0c620b7ef561243eb33e336660f86493f51c3fc"
+    },
+    "recovered": {
+      "process_unavailable": {
+        "phase": "recovered",
+        "runtime_running": true,
+        "runtime_exit_code": 0,
+        "runtime_oom_killed": false,
+        "missing_process": true,
+        "identity_assertion_failed": false
+      }
+    }
+  }
+}

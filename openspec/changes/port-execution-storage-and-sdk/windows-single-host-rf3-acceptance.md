@@ -858,3 +858,9 @@ Windows 曾用同一 `27e82336` 制品及相同负载做 CPU 绑定对照，新�
 后续候选 `7cc22d02` 复用进程内已经核对过的 packed FIFO 队首。每次复用前都重新以 LOCAL_SERIAL 读取 Runner 队列头，跨实例的预留或拒绝使队列版本变更时会重新读取页面和票据。预留仍以实际版本进行条件写。真实 RF3 回归会核查稳定队首从 3 次串行查询降为 1 次，并验证另一客户端推进队列后按新版本读取。 [候选代码](https://github.com/bingocatlion/agent-task/commit/7cc22d02e511a7e4db55e16e79d0e90b3fc57bcb) [队首版本回归](https://github.com/bingocatlion/agent-task/actions/runs/53070408904)
 
 使用 `python3 scripts/analyze-mantis-scylla-rf3-dispatch.py --capacity-dir <capacity> --output <diagnostics.json>` 复算完整四轮正式请求的服务端 p95、p99 和分阶段时间。脚本核验每轮原始文件的 SHA-256、请求数与原 Runner 结算数，再逐请求区分串行阶段与重叠细项。客户端往返扣除服务端计时后的余额单独输出，阶段扣减只供定位性能瓶颈。
+
+a2e1f4af 的 Windows ScyllaDB 运行与恢复已通过。原 Runner 完成 400 项派发及 24 项独立预热。多数派丢失时四类请求拒绝，原成员复员后核对 401 项结算、凭证撤销、4 个容器、4 个卷、1 个网络和两份暂存制品清理。 [Windows ScyllaDB 回执](mantis-a2e1f4af-windows-scylladb-compatibility-recovery.json)
+
+57b2dde2 的 Linux MongoDB 完成四轮容量和故障恢复。候选新派发服务端 p95 为 **57.674、54.261 ms**，同键重放为 **37.116、28.827 ms**。失去多数派后核对四类拒绝、复员后 401 项原 Runner 结算、撤权和按归属清理。同候选的 Linux ScyllaDB 新派发 p95/p99 为 **128.784/132.120、115.253/134.513 ms**，两轮重放也达标。原进程在少数派拒绝探针前后均有证据。三成员重新启动后缺少原进程的身份回执，恢复仍开放，按归属清理通过。 [Linux MongoDB 回执](mantis-57b2dde2-linux-mongodb-capacity-recovery.json) [Linux ScyllaDB 诊断](mantis-57b2dde2-linux-scylladb-recovery-diagnostic.json)
+
+57b2dde2 的 Platform 复算确认 222 项 ScyllaDB 存储测试和 15 项 HTTP 测试均已分配，store-3 的两项 RF3 真库测试通过。汇总器中的旧名单仍使整仓止于 **103/105**。31e49d67 使分片和汇总读取同一清单，缺少 RF3、拓扑不符、测试分配变更的校验均能拒绝。同提交 Platform、未插桩构建和 Linux 双库四轮复验已启动。Windows 将串行使用同一新制品。 [Platform](https://github.com/bingocatlion/agent-task/actions/runs/53288426006) [冻结构建](https://github.com/bingocatlion/agent-task/actions/runs/53288777115) [Linux 容量与恢复](https://github.com/bingocatlion/agent-task/actions/runs/53289654647)

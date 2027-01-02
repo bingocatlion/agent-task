@@ -1,0 +1,242 @@
+{
+  "scope": "scylladb_windows_same_volume_path_calibration",
+  "formal_release_evidence": false,
+  "probe_sha256": "70923cdb869eb4e6af5f343237476cf2ab14bdd980dfb4291df5ba58b3e20fcd",
+  "staged_scripts_removed": true,
+  "single": {
+    "scope": "owned_windows_scylladb_bounded_volume_io",
+    "formal_release_evidence": false,
+    "image_id": "sha256:278cc4ece8def4c579cde67903391f57554da21d2d8db1e8b5c522c661a40243",
+    "participants": 1,
+    "max_file_bytes_per_participant": 268435456,
+    "measurements": [
+      {
+        "scope": "bounded_direct_io_volume_probe",
+        "file_bytes": 268435456,
+        "results": {
+          "read_bandwidth": {
+            "block_bytes": 1048576,
+            "workers": 2,
+            "operations": 12060,
+            "started_utc_epoch": 1798880171.0,
+            "scheduled_utc_epoch": 1798880171,
+            "seconds": 8.001,
+            "iops": 1507,
+            "bytes_per_second": 1580432471,
+            "operation_p95_ms": 1.7,
+            "operation_p99_ms": 2.053
+          },
+          "read_iops": {
+            "block_bytes": 4096,
+            "workers": 8,
+            "operations": 112909,
+            "started_utc_epoch": 1798880181.0,
+            "scheduled_utc_epoch": 1798880181,
+            "seconds": 8.007,
+            "iops": 14101,
+            "bytes_per_second": 57756991,
+            "operation_p95_ms": 1.1,
+            "operation_p99_ms": 1.529
+          },
+          "write_bandwidth": {
+            "block_bytes": 1048576,
+            "workers": 2,
+            "operations": 3997,
+            "started_utc_epoch": 1798880191.0,
+            "scheduled_utc_epoch": 1798880191,
+            "seconds": 8.004,
+            "iops": 499,
+            "bytes_per_second": 523656489,
+            "operation_p95_ms": 5.384,
+            "operation_p99_ms": 6.527
+          },
+          "write_iops": {
+            "block_bytes": 4096,
+            "workers": 8,
+            "operations": 97116,
+            "started_utc_epoch": 1798880201.0,
+            "scheduled_utc_epoch": 1798880201,
+            "seconds": 8.008,
+            "iops": 12127,
+            "bytes_per_second": 49672024,
+            "operation_p95_ms": 1.302,
+            "operation_p99_ms": 1.906
+          }
+        }
+      }
+    ],
+    "cleanup_verified": true
+  },
+  "shared": {
+    "scope": "owned_windows_scylladb_bounded_volume_io",
+    "formal_release_evidence": false,
+    "image_id": "sha256:278cc4ece8def4c579cde67903391f57554da21d2d8db1e8b5c522c661a40243",
+    "participants": 3,
+    "max_file_bytes_per_participant": 268435456,
+    "measurements": [
+      {
+        "scope": "bounded_direct_io_volume_probe",
+        "file_bytes": 268435456,
+        "results": {
+          "read_bandwidth": {
+            "block_bytes": 1048576,
+            "workers": 2,
+            "operations": 4402,
+            "started_utc_epoch": 1798880252.0,
+            "scheduled_utc_epoch": 1798880252,
+            "seconds": 8.003,
+            "iops": 550,
+            "bytes_per_second": 576749472,
+            "operation_p95_ms": 6.427,
+            "operation_p99_ms": 7.614
+          },
+          "read_iops": {
+            "block_bytes": 4096,
+            "workers": 8,
+            "operations": 92222,
+            "started_utc_epoch": 1798880262.0,
+            "scheduled_utc_epoch": 1798880262,
+            "seconds": 8.008,
+            "iops": 11517,
+            "bytes_per_second": 47171657,
+            "operation_p95_ms": 1.277,
+            "operation_p99_ms": 1.79
+          },
+          "write_bandwidth": {
+            "block_bytes": 1048576,
+            "workers": 2,
+            "operations": 1829,
+            "started_utc_epoch": 1798880272.0,
+            "scheduled_utc_epoch": 1798880272,
+            "seconds": 8.001,
+            "iops": 229,
+            "bytes_per_second": 239699256,
+            "operation_p95_ms": 10.2,
+            "operation_p99_ms": 108.835
+          },
+          "write_iops": {
+            "block_bytes": 4096,
+            "workers": 8,
+            "operations": 59040,
+            "started_utc_epoch": 1798880282.0,
+            "scheduled_utc_epoch": 1798880282,
+            "seconds": 8.116,
+            "iops": 7274,
+            "bytes_per_second": 29796193,
+            "operation_p95_ms": 1.431,
+            "operation_p99_ms": 2.227
+          }
+        }
+      },
+      {
+        "scope": "bounded_direct_io_volume_probe",
+        "file_bytes": 268435456,
+        "results": {
+          "read_bandwidth": {
+            "block_bytes": 1048576,
+            "workers": 2,
+            "operations": 3690,
+            "started_utc_epoch": 1798880252.0,
+            "scheduled_utc_epoch": 1798880252,
+            "seconds": 8.003,
+            "iops": 461,
+            "bytes_per_second": 483461294,
+            "operation_p95_ms": 6.584,
+            "operation_p99_ms": 7.854
+          },
+          "read_iops": {
+            "block_bytes": 4096,
+            "workers": 8,
+            "operations": 92944,
+            "started_utc_epoch": 1798880262.0,
+            "scheduled_utc_epoch": 1798880262,
+            "seconds": 8.008,
+            "iops": 11606,
+            "bytes_per_second": 47537173,
+            "operation_p95_ms": 1.253,
+            "operation_p99_ms": 1.731
+          },
+          "write_bandwidth": {
+            "block_bytes": 1048576,
+            "workers": 2,
+            "operations": 2981,
+            "started_utc_epoch": 1798880272.0,
+            "scheduled_utc_epoch": 1798880272,
+            "seconds": 8.004,
+            "iops": 372,
+            "bytes_per_second": 390536742,
+            "operation_p95_ms": 8.257,
+            "operation_p99_ms": 101.403
+          },
+          "write_iops": {
+            "block_bytes": 4096,
+            "workers": 8,
+            "operations": 58383,
+            "started_utc_epoch": 1798880282.0,
+            "scheduled_utc_epoch": 1798880282,
+            "seconds": 8.116,
+            "iops": 7194,
+            "bytes_per_second": 29465156,
+            "operation_p95_ms": 1.453,
+            "operation_p99_ms": 2.26
+          }
+        }
+      },
+      {
+        "scope": "bounded_direct_io_volume_probe",
+        "file_bytes": 268435456,
+        "results": {
+          "read_bandwidth": {
+            "block_bytes": 1048576,
+            "workers": 2,
+            "operations": 6177,
+            "started_utc_epoch": 1798880252.0,
+            "scheduled_utc_epoch": 1798880252,
+            "seconds": 8.003,
+            "iops": 772,
+            "bytes_per_second": 809330726,
+            "operation_p95_ms": 3.437,
+            "operation_p99_ms": 3.945
+          },
+          "read_iops": {
+            "block_bytes": 4096,
+            "workers": 8,
+            "operations": 94466,
+            "started_utc_epoch": 1798880262.0,
+            "scheduled_utc_epoch": 1798880262,
+            "seconds": 8.008,
+            "iops": 11797,
+            "bytes_per_second": 48320377,
+            "operation_p95_ms": 1.197,
+            "operation_p99_ms": 1.633
+          },
+          "write_bandwidth": {
+            "block_bytes": 1048576,
+            "workers": 2,
+            "operations": 5341,
+            "started_utc_epoch": 1798880272.0,
+            "scheduled_utc_epoch": 1798880272,
+            "seconds": 8.105,
+            "iops": 659,
+            "bytes_per_second": 690954793,
+            "operation_p95_ms": 4.416,
+            "operation_p99_ms": 8.253
+          },
+          "write_iops": {
+            "block_bytes": 4096,
+            "workers": 8,
+            "operations": 60152,
+            "started_utc_epoch": 1798880282.0,
+            "scheduled_utc_epoch": 1798880282,
+            "seconds": 8.114,
+            "iops": 7414,
+            "bytes_per_second": 30366841,
+            "operation_p95_ms": 1.378,
+            "operation_p99_ms": 2.076
+          }
+        }
+      }
+    ],
+    "cleanup_verified": true
+  }
+}

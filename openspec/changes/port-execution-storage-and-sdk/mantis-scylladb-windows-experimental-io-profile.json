@@ -1,0 +1,15 @@
+{
+  "scope": "experimental_io_profile",
+  "limits": {
+    "read_iops": 11517,
+    "write_iops": 7194,
+    "read_bandwidth": 483461294,
+    "write_bandwidth": 239699256
+  },
+  "shared_measurement_overlap_seconds": {
+    "read_iops": 8.008,
+    "write_iops": 8.114,
+    "read_bandwidth": 8.003,
+    "write_bandwidth": 8.001
+  }
+}

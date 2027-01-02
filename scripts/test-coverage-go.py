@@ -11,6 +11,7 @@ import unittest
 SCRIPT = Path(__file__).resolve().with_name('coverage-go.sh')
 PLAN_CHECK = SCRIPT.with_name('check-scylladb-coverage-plans.py')
 ARCH_CHECK = SCRIPT.with_name('admit-go-cross-arch.py')
+SCYLLA_RF3_MANIFEST = SCRIPT.parent.parent / 'e2e/mantis/scylladb-coverage-rf3-tests.json'
 
 
 class CoverageGateTests(unittest.TestCase):
@@ -259,47 +260,52 @@ class CoverageGateTests(unittest.TestCase):
             'selected_tests': selected,
             'topology': topology,
         }))
+        return path
 
     def check_scylla_plans(self):
         return subprocess.run([sys.executable, str(PLAN_CHECK), str(self.root)],
                               capture_output=True, text=True, timeout=10)
 
-    def test_scylla_plans_cover_each_eligible_test_once(self):
-        store = ['TestCancelTask', 'TestDispatch', 'TestLeaseRecovery', 'TestRetry', 'TestWorkflowHistory', 'TestWorkspace']
-        http = ['TestHTTPApproval', 'TestHTTPDispatch']
-        self.scylla_plan('store-0', store, ['TestDispatch', 'TestWorkspace'])
-        self.scylla_plan('store-1', store, ['TestRetry'])
-        self.scylla_plan('store-2', store, ['TestWorkflowHistory'])
-        self.scylla_plan('store-3', store, ['TestCancelTask'])
-        self.scylla_plan('store-4', store, ['TestLeaseRecovery'])
-        self.scylla_plan('http', http, http)
-        result = self.check_scylla_plans()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('6 storage and 2 HTTP tests', result.stdout)
-
-    def test_scylla_plans_include_verified_replica_topology(self):
-        store = ['TestCancelTask', 'TestDispatch', 'TestLeaseRecovery', 'TestRetry', 'TestWorkflowHistory', 'TestWorkspace']
-        for offset, case in enumerate(store[:5]):
-            self.scylla_plan(f'store-{offset}', store, [case])
-        self.scylla_plan('http', ['TestHTTPDispatch'], ['TestHTTPDispatch'])
-        self.assertIn('partition all eligible tests', self.check_scylla_plans().stderr)
-        self.scylla_plan('store-4', store, ['TestWorkspace'], 'rf3')
-        result = self.check_scylla_plans()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('6 storage and 1 HTTP tests', result.stdout)
-        self.scylla_plan('store-4', store, ['TestWorkflowHistory', 'TestWorkspace'], 'rf3')
-        self.assertIn('topologies selected duplicate tests', self.check_scylla_plans().stderr)
-        self.scylla_plan('store-4', store[1:], ['TestWorkspace'], 'rf3')
-        self.assertIn('topologies disagree about eligible tests', self.check_scylla_plans().stderr)
-
-    def test_scylla_plans_reject_duplicates_omissions_and_drift(self):
-        store = ['TestCancelTask', 'TestDispatch', 'TestLeaseRecovery', 'TestRetry', 'TestWorkflowHistory', 'TestWorkspace']
+    def write_complete_scylla_plans(self):
+        replica = json.loads(SCYLLA_RF3_MANIFEST.read_text(encoding='utf-8'))
+        ordinary = ['TestCancelTask', 'TestDispatch', 'TestLeaseRecovery', 'TestRetry', 'TestWorkflowHistory', 'TestWorkspace']
+        store = sorted(ordinary + [name for tests in replica.values() for name in tests])
         http = ['TestHTTPApproval', 'TestHTTPDispatch']
         self.scylla_plan('store-0', store, ['TestDispatch'])
         self.scylla_plan('store-1', store, ['TestRetry'])
         self.scylla_plan('store-2', store, ['TestWorkflowHistory'])
         self.scylla_plan('store-3', store, ['TestCancelTask'])
+        self.scylla_plan('store-4', store, ['TestLeaseRecovery', 'TestWorkspace'])
         self.scylla_plan('http', http, http)
+        for shard, selected in replica.items():
+            self.scylla_plan(shard, store, sorted(selected), 'rf3')
+        return store, http, replica
+
+    def test_scylla_plans_cover_each_eligible_test_once(self):
+        store, http, _ = self.write_complete_scylla_plans()
+        result = self.check_scylla_plans()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'{len(store)} storage and {len(http)} HTTP tests', result.stdout)
+
+    def test_scylla_plans_include_verified_replica_topology(self):
+        store, _, replica = self.write_complete_scylla_plans()
+        selected = sorted(replica['store-4'])
+        plan = self.scylla_plan('store-4', store, selected, 'rf3')
+        plan.unlink()
+        self.assertIn('store-4/rf3/test-plan.json', self.check_scylla_plans().stderr)
+        self.scylla_plan('store-4', store, ['TestWorkspace'], 'rf3')
+        self.assertIn('RF3 selection differs from the acceptance manifest', self.check_scylla_plans().stderr)
+        self.scylla_plan('store-4', store, selected, 'rf3')
+        self.scylla_plan('store-4', store, sorted(['TestLeaseRecovery', 'TestWorkspace', selected[0]]))
+        self.assertIn('topologies selected duplicate tests', self.check_scylla_plans().stderr)
+        self.scylla_plan('store-4', store, ['TestLeaseRecovery', 'TestWorkspace'])
+        self.scylla_plan('store-4', [name for name in store if name != 'TestCancelTask'], selected, 'rf3')
+        self.assertIn('topologies disagree about eligible tests', self.check_scylla_plans().stderr)
+
+    def test_scylla_plans_reject_duplicates_omissions_and_drift(self):
+        store, http, _ = self.write_complete_scylla_plans()
+        plan = self.scylla_plan('store-4', store, ['TestLeaseRecovery', 'TestWorkspace'])
+        plan.unlink()
         self.assertIn('execution-storage-go-coverage-scylladb-store-4', self.check_scylla_plans().stderr)
         for eligible, selected in (
             (store, ['TestDispatch', 'TestLeaseRecovery', 'TestWorkspace']),

@@ -1,0 +1,28 @@
+{
+  "scope": "scylladb_rf3_serial_replica_first_selection_diagnostic",
+  "workflow_run": 53258445825,
+  "source_commit": "26d32f188802e372f395aefe67dd9c3e68c398b4",
+  "artifact": 18449698612,
+  "artifact_archive_sha256": "e8fe11626520f8833aa3f6c54e60ca1afabceac1d2003794ee73c2e6c43fef6f",
+  "fixture_exit": 1,
+  "cleanup_exit": 0,
+  "diagnostics": [
+    "serial_replica_pools discovered=3 pools=3 ready=3 pinned=3",
+    "serial_replica_iteration picks=108 candidates=324 distinct=3",
+    "serial_replica_first table=Project members=2 picks=54 unavailable=0",
+    "serial_replica_first table=Runner members=2 picks=54 unavailable=0",
+    "serial_replica_first table=Unknown members=0 picks=0 unavailable=0",
+    "serial_replica_reads table=Project members=2 first_attempts=54",
+    "serial_replica_reads table=Runner members=2 first_attempts=54"
+  ],
+  "driver": {
+    "version": "v1.20.0",
+    "symbol": "networkTopology.replicaMap",
+    "source": "https://github.com/scylladb/gocql/blob/v1.20.0/topology.go"
+  },
+  "followup": {
+    "source_commit": "231e802afce9cb2dae2a61ad59210ab1ab6d8e14",
+    "workflow_run": 53259900498
+  },
+  "formal_release_evidence": false
+}

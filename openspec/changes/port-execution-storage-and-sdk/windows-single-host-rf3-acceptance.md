@@ -58,6 +58,8 @@ Windows 四轮协调节点计数齐全。scylla2 承担了每轮 **73.3%–74.4%
 
 ScyllaDB 独立回归确认 108 次读均各取得三项可选副本。首轮实际响应只覆盖两个节点。第二轮确认三节点连接池可用，并逐一查询节点身份。Runner 的 54 次首轮尝试覆盖三节点，Project 的 54 次仍覆盖两个。两次夹具均已清理。下一轮同时记录驱动首选节点和实际响应节点。 [分流回归计数](mantis-scylladb-53256081792-53257288856-serial-replica-response-comparison.json)
 
+第三轮在三个节点均可定向读回身份的情况下，Project 和 Runner 的首选仍分别只覆盖两个节点。两类读各 54 项，首选节点没有连接池缺失。实际响应分布与首选一致。gocql v1.20.0 的 vnode 副本映射允许重复追加同一主机。231e802a 按节点身份去重，重复位置可由驱动的下一个本地协调节点补足。慢重放复用这套选址，两次读仍保持 LOCAL_SERIAL。复验覆盖重复条目、单副本优先及三副本真实授权与重放。 [首选与应答节点回执](mantis-scylladb-53258445825-serial-replica-slot-diagnostic.json) [去重候选回归](https://github.com/bingocatlion/agent-task/actions/runs/53259900498)
+
 Windows 两轮候选的四个原始主机快照均标为仅 CPU 采样。此前现场探针也确认 Windows PerfDisk 查询失败，H 盘设备延迟仍未实测。同一探针在正式 Windows 主机按 H 盘目录、Docker 命名卷、Docker 命名卷、H 盘目录顺序完成 **960 次**独立 4 KiB 写入与 fsync 测量，每条路径 **480 次**，包括单写入线程和三个并发写入线程。Windows 原生 H 盘 p95 为 **0.303–0.601 ms**，同盘 Docker 命名卷为 **2.404–3.900 ms**。托管 Linux 原生路径 p95 为 **0.467、0.749 ms**，命名卷为 **0.421、0.805 ms**。各轮临时测试文件、Windows 测试容器及两边命名卷清理均核验。该探针测量同步写入的存储路径耗时，ScyllaDB 的业务尾延迟还需用真实请求与数据库计数器确认。 [快照追溯回执](mantis-95e5272b-windows-storage-path-evidence-gap.json) [Windows 实测回执](mantis-windows-h-docker-volume-storage-flush-abba.json) [同探针 Linux 对照](mantis-windows-linux-storage-path-probe-cross-check.json) [托管验证](https://github.com/bingocatlion/agent-task/actions/runs/53228523062)
 
 **较早候选。** `5499a976` 已通过 14 项 MongoDB 副本集回归及 11 项子场景。Windows 两轮新派发 p95 为 **126.136、100.088 ms**，四轮恢复和401 项原任务和探针结算复核通过。Linux 同制品的两轮新派发 p95 为 **43.372、41.250 ms**。 [Windows 恢复回执](mantis-5499a976-windows-mongodb-rf3-preverification.json) [Linux 对照回执](mantis-5499a976-linux-mongodb-single-host-rf3-53167398546-diagnostic.json) [真库回执](mantis-5499a976-mongodb-bulk-expiry-replica-regression.json)

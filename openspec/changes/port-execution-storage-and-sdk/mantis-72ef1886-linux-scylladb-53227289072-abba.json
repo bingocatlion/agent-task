@@ -1,0 +1,350 @@
+{
+  "workflow_run": 53227289072,
+  "artifact": 18437392558,
+  "artifact_digest": "sha256:acbfbaea52552c666041b376a64797caeb96c4bc29367a4e2fab3b24795c7e16",
+  "scope": "real_linux_scylladb_rf3_capacity_comparison_diagnostic",
+  "formal_release_evidence": false,
+  "builds": {
+    "control": {
+      "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+      "source_tree": "c81a76a61eb9f70a2b12f6cf28c5132c6659d3b3",
+      "linux_amd64_archive_sha256": "001ec014d842c95075886145e61b275eb3e175ca7fe330c5f538631bcde2aaae",
+      "execution_sha256": "d9a9fe8b111dc9132f18d11ab56206cf35964e1e7c774f64decbe87c28b6fcbf",
+      "runner_sha256": "dccc2cb856e8b6ed58443dae247e119e3b4951b6b74ddb41b96bbe0d422e39f7",
+      "binary_headers_and_build_metadata_verified": true,
+      "artifact": 18414289568,
+      "artifact_digest": "sha256:ef2023c4540909120cecc86f909e341fd4fbad60d5c297f38325018ea2f8bf88",
+      "archive_comparison_arm": "candidate"
+    },
+    "candidate": {
+      "source_commit": "72ef1886ccf8caf0da9939e7e1628b5fb11dc8cf",
+      "source_tree": "08742d16cb0896f407ec625c0f727ec329569796",
+      "linux_amd64_archive_sha256": "0383d8a6c4e4fa3e861885a10b9f7de67ee09c2da02335d2754f483f13709200",
+      "execution_sha256": "53117535e4550a2aa96df6baad96b7b5d650b4478a70bccb1c2c4dbee11c26bc",
+      "runner_sha256": "8f54cc6cf37306df1f3dc29a8bf84236a1ab238b183485150b6f06079b6d0d7f",
+      "archive_comparison_arm": "candidate",
+      "artifact": 18434303048,
+      "artifact_digest": "sha256:0768187f67e642d93a8b4da0e118d9fd32944217b3346610bf96f542f5fd4c82"
+    }
+  },
+  "authenticated_tls_topology": {
+    "authenticated_tls": true,
+    "durable_writes": true,
+    "replication": {
+      "class": "org.apache.cassandra.locator.NetworkTopologyStrategy",
+      "mantis_dc": "3"
+    },
+    "racks": [
+      "rack-1",
+      "rack-2",
+      "rack-3"
+    ]
+  },
+  "capacity_rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "service_create": {
+        "samples": 100,
+        "p50_ms": 80.893,
+        "p95_ms": 122.102,
+        "p99_ms": 128.356,
+        "max_ms": 133.804
+      },
+      "service_replay": {
+        "samples": 100,
+        "p50_ms": 13.54,
+        "p95_ms": 26.836,
+        "p99_ms": 29.034,
+        "max_ms": 29.06
+      },
+      "original_runs_settled": 100,
+      "capacity_sha256": "40ee80273ab67b742059f9f978f3f82aba435dd386447928071e49b896e13bab",
+      "settlement_sha256": "e77e9f69b8c0e3356fd81c0d0f6e49dba7d68818d7d140acf38795d4fc6bf0c0",
+      "linux_host_full_stall_delta_microseconds": {
+        "cpu": 0,
+        "io": 29,
+        "memory": 0
+      },
+      "server_stage_p95_ms": {
+        "dispatch_attach": {
+          "samples": 100,
+          "p95_ms": 14.406
+        },
+        "dispatch_enqueue": {
+          "samples": 100,
+          "p95_ms": 24.405
+        },
+        "dispatch_command": {
+          "samples": 100,
+          "p95_ms": 49.412
+        },
+        "dispatch_target": {
+          "samples": 100,
+          "p95_ms": 20.692
+        }
+      },
+      "create_http_preparation_p95_ms": {
+        "prepare": {
+          "samples": 100,
+          "p95_ms": 35.583
+        },
+        "writer": {
+          "samples": 100,
+          "p95_ms": 4.643
+        },
+        "replay_lookup": {
+          "samples": 100,
+          "p95_ms": 5.43
+        },
+        "project": {
+          "samples": 100,
+          "p95_ms": 0.035
+        },
+        "workflow": {
+          "samples": 100,
+          "p95_ms": 3.498
+        },
+        "sandbox": {
+          "samples": 100,
+          "p95_ms": 26.874
+        }
+      },
+      "linux_host_some_stall_delta_microseconds": {
+        "cpu": 408224,
+        "io": 32,
+        "memory": 0
+      }
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "service_create": {
+        "samples": 100,
+        "p50_ms": 93.461,
+        "p95_ms": 235.637,
+        "p99_ms": 243.719,
+        "max_ms": 251.782
+      },
+      "service_replay": {
+        "samples": 100,
+        "p50_ms": 18.616,
+        "p95_ms": 143.573,
+        "p99_ms": 147.085,
+        "max_ms": 147.46
+      },
+      "original_runs_settled": 100,
+      "capacity_sha256": "523ff76cd29760c7121767f027a32745f7d212610215c0ec3e2837d9853b8ca6",
+      "settlement_sha256": "8978ba6f75264499e59dab3fe912c9a7c9fcdaa1d1b86828f0ad42df4cebf454",
+      "linux_host_full_stall_delta_microseconds": {
+        "cpu": 0,
+        "io": 14,
+        "memory": 0
+      },
+      "server_stage_p95_ms": {
+        "dispatch_attach": {
+          "samples": 100,
+          "p95_ms": 10.799
+        },
+        "dispatch_enqueue": {
+          "samples": 100,
+          "p95_ms": 22.384
+        },
+        "dispatch_command": {
+          "samples": 100,
+          "p95_ms": 89.188
+        },
+        "dispatch_target": {
+          "samples": 100,
+          "p95_ms": 15.697
+        }
+      },
+      "create_http_preparation_p95_ms": {
+        "prepare": {
+          "samples": 100,
+          "p95_ms": 112.185
+        },
+        "writer": {
+          "samples": 100,
+          "p95_ms": 4.403
+        },
+        "replay_lookup": {
+          "samples": 100,
+          "p95_ms": 105.395
+        },
+        "project": {
+          "samples": 100,
+          "p95_ms": 0.028
+        },
+        "workflow": {
+          "samples": 100,
+          "p95_ms": 2.108
+        },
+        "sandbox": {
+          "samples": 100,
+          "p95_ms": 3.814
+        }
+      },
+      "linux_host_some_stall_delta_microseconds": {
+        "cpu": 326980,
+        "io": 69,
+        "memory": 0
+      }
+    },
+    {
+      "round": 3,
+      "arm": "candidate",
+      "service_create": {
+        "samples": 100,
+        "p50_ms": 79.738,
+        "p95_ms": 190.597,
+        "p99_ms": 194.679,
+        "max_ms": 195.623
+      },
+      "service_replay": {
+        "samples": 100,
+        "p50_ms": 14.593,
+        "p95_ms": 20.101,
+        "p99_ms": 21.648,
+        "max_ms": 21.751
+      },
+      "original_runs_settled": 100,
+      "capacity_sha256": "218c271e2e77bd9de43c8386a84dcbb7df23bb40a3d0c269e525883782defaf9",
+      "settlement_sha256": "b401b2f29a7b6cf785ff4bb775ae194e2a7a410c9c756a34047d828645d4f43f",
+      "linux_host_full_stall_delta_microseconds": {
+        "cpu": 0,
+        "io": 22,
+        "memory": 0
+      },
+      "server_stage_p95_ms": {
+        "dispatch_attach": {
+          "samples": 100,
+          "p95_ms": 11.359
+        },
+        "dispatch_enqueue": {
+          "samples": 100,
+          "p95_ms": 25.272
+        },
+        "dispatch_command": {
+          "samples": 100,
+          "p95_ms": 35.745
+        },
+        "dispatch_target": {
+          "samples": 100,
+          "p95_ms": 67.18
+        }
+      },
+      "create_http_preparation_p95_ms": {
+        "prepare": {
+          "samples": 100,
+          "p95_ms": 55.572
+        },
+        "writer": {
+          "samples": 100,
+          "p95_ms": 47.525
+        },
+        "replay_lookup": {
+          "samples": 100,
+          "p95_ms": 5.865
+        },
+        "project": {
+          "samples": 100,
+          "p95_ms": 0.026
+        },
+        "workflow": {
+          "samples": 100,
+          "p95_ms": 3.666
+        },
+        "sandbox": {
+          "samples": 100,
+          "p95_ms": 13.679
+        }
+      },
+      "linux_host_some_stall_delta_microseconds": {
+        "cpu": 355585,
+        "io": 42,
+        "memory": 0
+      }
+    },
+    {
+      "round": 4,
+      "arm": "control",
+      "service_create": {
+        "samples": 100,
+        "p50_ms": 75.584,
+        "p95_ms": 98.233,
+        "p99_ms": 99.45,
+        "max_ms": 103.62
+      },
+      "service_replay": {
+        "samples": 100,
+        "p50_ms": 12.082,
+        "p95_ms": 18.495,
+        "p99_ms": 19.34,
+        "max_ms": 19.949
+      },
+      "original_runs_settled": 100,
+      "capacity_sha256": "5831d19716b7f51a7235debb5b88cb47d006f4443d7b4d7abbe0277dae9f1372",
+      "settlement_sha256": "def989f70181a819e225cd0f3e205c10315cbba57f0c658fbdb3586f7bf46c1b",
+      "linux_host_full_stall_delta_microseconds": {
+        "cpu": 0,
+        "io": 31,
+        "memory": 0
+      },
+      "server_stage_p95_ms": {
+        "dispatch_attach": {
+          "samples": 100,
+          "p95_ms": 12.011
+        },
+        "dispatch_enqueue": {
+          "samples": 100,
+          "p95_ms": 25.401
+        },
+        "dispatch_command": {
+          "samples": 100,
+          "p95_ms": 48.417
+        },
+        "dispatch_target": {
+          "samples": 100,
+          "p95_ms": 16.847
+        }
+      },
+      "create_http_preparation_p95_ms": {
+        "prepare": {
+          "samples": 100,
+          "p95_ms": 11.364
+        },
+        "writer": {
+          "samples": 100,
+          "p95_ms": 4.542
+        },
+        "replay_lookup": {
+          "samples": 100,
+          "p95_ms": 5.035
+        },
+        "project": {
+          "samples": 100,
+          "p95_ms": 0.025
+        },
+        "workflow": {
+          "samples": 100,
+          "p95_ms": 1.526
+        },
+        "sandbox": {
+          "samples": 100,
+          "p95_ms": 4.329
+        }
+      },
+      "linux_host_some_stall_delta_microseconds": {
+        "cpu": 350622,
+        "io": 56,
+        "memory": 0
+      }
+    }
+  ],
+  "original_runs_settled": 400,
+  "warmup_runs_settled": 24,
+  "runner_credential_revoked": true,
+  "fixture_cleanup_verified": true,
+  "candidate_meets_linux_diagnostic_p95_lt_150_p99_lt_200": false
+}

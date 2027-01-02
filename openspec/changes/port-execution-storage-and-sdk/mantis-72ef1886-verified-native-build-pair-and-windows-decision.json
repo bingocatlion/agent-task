@@ -1,0 +1,39 @@
+{
+  "scope": "verified_native_build_pair",
+  "formal_release_evidence": false,
+  "binary_build_pair": {
+    "workflow_run": 53222189299,
+    "control_workflow_run": 53173430233,
+    "builds": {
+      "control": {
+        "artifact": 18414289568,
+        "commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+        "archive_sha256": "001ec014d842c95075886145e61b275eb3e175ca7fe330c5f538631bcde2aaae",
+        "github_digest": "ef2023c4540909120cecc86f909e341fd4fbad60d5c297f38325018ea2f8bf88",
+        "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+        "source_tree": "c81a76a61eb9f70a2b12f6cf28c5132c6659d3b3",
+        "binary_headers_and_build_metadata_verified": true,
+        "archive_comparison_arm": "candidate",
+        "linux_amd64_archive_sha256": "001ec014d842c95075886145e61b275eb3e175ca7fe330c5f538631bcde2aaae",
+        "execution_sha256": "d9a9fe8b111dc9132f18d11ab56206cf35964e1e7c774f64decbe87c28b6fcbf",
+        "runner_sha256": "dccc2cb856e8b6ed58443dae247e119e3b4951b6b74ddb41b96bbe0d422e39f7"
+      },
+      "candidate": {
+        "artifact": 18434303048,
+        "commit": "72ef1886ccf8caf0da9939e7e1628b5fb11dc8cf",
+        "archive_sha256": "0383d8a6c4e4fa3e861885a10b9f7de67ee09c2da02335d2754f483f13709200",
+        "github_digest": "0768187f67e642d93a8b4da0e118d9fd32944217b3346610bf96f542f5fd4c82",
+        "source_commit": "72ef1886ccf8caf0da9939e7e1628b5fb11dc8cf",
+        "source_tree": "08742d16cb0896f407ec625c0f727ec329569796",
+        "binary_headers_and_build_metadata_verified": true,
+        "archive_comparison_arm": "candidate",
+        "linux_amd64_archive_sha256": "0383d8a6c4e4fa3e861885a10b9f7de67ee09c2da02335d2754f483f13709200",
+        "execution_sha256": "53117535e4550a2aa96df6baad96b7b5d650b4478a70bccb1c2c4dbee11c26bc",
+        "runner_sha256": "8f54cc6cf37306df1f3dc29a8bf84236a1ab238b183485150b6f06079b6d0d7f"
+      }
+    }
+  },
+  "windows_comparison_started": false,
+  "windows_hold_reason": "Linux candidate exceeded the service latency gates in both comparison arms. Windows executor was still waiting for another workload.",
+  "diag_linux_run": 53227289072
+}

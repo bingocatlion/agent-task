@@ -1,0 +1,46 @@
+{
+  "scope": "windows_scylla_same_artifact_rf3_capacity_progress",
+  "formal_release_evidence": false,
+  "completion_verified": false,
+  "source_commit": "b3ebbc2f6013552709e517e79401adef67bfedb6",
+  "linux_amd64_archive_sha256": "950b6d0d816c9d4fda3a0e95ef26e70fe771bd727a8ce7e9ec5fb95f1ee37e00",
+  "verified_original_runner_settlements": 200,
+  "host_preflight_passed": true,
+  "observed_full_rounds": [
+    {
+      "round": 1,
+      "variant": "A",
+      "samples": 100,
+      "service_create_p95_ms": 287.684,
+      "service_replay_p95_ms": 54.788,
+      "runner_settlement_observed": true
+    },
+    {
+      "round": 2,
+      "variant": "B",
+      "samples": 100,
+      "service_create_p95_ms": 567.179,
+      "service_replay_p95_ms": 97.42,
+      "runner_settlement_observed": true
+    },
+    {
+      "round": 3,
+      "variant": "B",
+      "samples": 100,
+      "service_create_p95_ms": 332.145,
+      "service_replay_p95_ms": 85.671,
+      "runner_settlement_observed": false
+    }
+  ],
+  "scoped_observation_log_sha256": {
+    "observe-10.log": "5e74b914834059a81b5622dcfe4ef65cf25caa4e58c05620fcbc7b4f9c79a12c",
+    "observe-11.log": "5e74b914834059a81b5622dcfe4ef65cf25caa4e58c05620fcbc7b4f9c79a12c",
+    "observe-3.log": "1dc0a848fc822f70c1353035a91a346f23b05f0e96b3b2ea94bd4624f0aba00e",
+    "observe-4.log": "1dc0a848fc822f70c1353035a91a346f23b05f0e96b3b2ea94bd4624f0aba00e",
+    "observe-5.log": "e0661754245d2a13658d21a02739f561166d22175ddd3031df0984a36dfd230b",
+    "observe-6.log": "d3c13fd4d7b5274afd0e42f2246cf320011314d326f525f9e4e8da57950b2d34",
+    "observe-7.log": "d3c13fd4d7b5274afd0e42f2246cf320011314d326f525f9e4e8da57950b2d34",
+    "observe-8.log": "d3c13fd4d7b5274afd0e42f2246cf320011314d326f525f9e4e8da57950b2d34",
+    "observe-9.log": "a04504ca396c59a0659f4b3ae97782e899fb198874a9b684000897888c3564f6"
+  }
+}

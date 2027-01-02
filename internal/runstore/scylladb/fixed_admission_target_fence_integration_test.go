@@ -39,18 +39,24 @@ func (fixedDispatchSettlementObserver) ObserveBatch(ctx context.Context, batch g
 }
 
 type fixedDispatchIndexObserverKey struct{}
+type fixedDispatchIndexRowObserverKey struct{}
 type fixedDispatchAbsenceObserverKey struct{}
 type fixedDispatchReplayObserverKey struct{}
 type fixedDispatchWorkflowShardObserverKey struct{}
 
 type fixedDispatchIndexObserver struct {
 	*fixedAttachQueryObserver
+	indexRows      string
 	indexBuckets   string
 	workflowShards string
 }
 
 func (o fixedDispatchIndexObserver) ObserveQuery(ctx context.Context, query gocql.ObservedQuery) {
 	o.fixedAttachQueryObserver.ObserveQuery(ctx, query)
+	if observe, ok := ctx.Value(fixedDispatchIndexRowObserverKey{}).(func(error)); ok &&
+		strings.HasPrefix(query.Statement, "INSERT INTO "+o.indexRows+" ") {
+		observe(query.Err)
+	}
 	if observed, ok := ctx.Value(fixedDispatchReplayObserverKey{}).(func(*gocql.HostInfo)); ok &&
 		strings.Contains(query.Statement, "run_payload") &&
 		strings.HasSuffix(query.Statement, " FROM "+o.table+" WHERE command_id = ?") {
@@ -670,6 +676,7 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 		attachQueries := &fixedAttachQueryObserver{table: qualifiedTable(keyspace, runCommandTable)}
 		cluster.QueryObserver = fixedDispatchIndexObserver{
 			fixedAttachQueryObserver: attachQueries,
+			indexRows:                qualifiedTable(keyspace, runIndexTable),
 			indexBuckets:             qualifiedTable(keyspace, runIndexBucketsTable),
 			workflowShards:           qualifiedTable(keyspace, workflowReferenceFenceTable),
 		}
@@ -779,10 +786,10 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 		draft.WorkflowSnapshot = workflow
 		draft.ExecutionContext.WorkflowVersion = workflow.Version
 		t.Run("same-bucket-directory-write-covers-each-independent-run-row", func(t *testing.T) {
-			probe, cancel := context.WithTimeout(ctx, 20*time.Second)
+			probe, cancel := context.WithTimeout(ctx, 60*time.Second)
 			defer cancel()
 			baseWindow := buckets.window
-			buckets.window = 8 * time.Second
+			buckets.window = 15 * time.Second
 			defer func() { buckets.window = baseWindow }()
 
 			var commands []runCommand
@@ -813,7 +820,18 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 				sharedShard = shard
 			}
 			var writes atomic.Int32
-			observed := context.WithValue(probe, fixedDispatchIndexObserverKey{}, func() { writes.Add(1) })
+			counted := context.WithValue(probe, fixedDispatchIndexObserverKey{}, func() { writes.Add(1) })
+			rowsReady := make(chan error, 4*len(commands))
+			allowBuckets := make(chan struct{})
+			releaseRows := sync.OnceFunc(func() { close(allowBuckets) })
+			defer releaseRows()
+			observed := context.WithValue(counted, fixedDispatchIndexRowObserverKey{}, func(err error) {
+				rowsReady <- err
+				select {
+				case <-allowBuckets:
+				case <-probe.Done():
+				}
+			})
 			finished := make(chan error, len(commands))
 			for _, command := range commands {
 				go func() { finished <- runs.stageRunIndex(observed, command) }()
@@ -825,6 +843,19 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 				{scope: runIndexRecovery, shard: sharedShard, month: 202502},
 				{scope: runIndexFixedSubmitPrefix + coordinatorRunner, shard: projectShard, month: 202502},
 			}
+			for range len(commands) * len(partitions) {
+				select {
+				case err := <-rowsReady:
+					if err != nil {
+						t.Fatalf("an original candidate row could not be staged: %v", err)
+					}
+				case err := <-finished:
+					t.Fatalf("candidate staging stopped before the directory write: %v", err)
+				case <-probe.Done():
+					t.Fatal("not all candidate rows were acknowledged before the directory write")
+				}
+			}
+			releaseRows()
 			for _, partition := range partitions {
 				batch := waitForFixedTargetCohort(t, probe, buckets, partition, len(commands))
 				batch.ready <- struct{}{}
@@ -850,7 +881,7 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 				}
 			}
 			buckets.window = baseWindow
-			if err := runs.stageRunIndex(observed, commands[0]); err != nil {
+			if err := runs.stageRunIndex(counted, commands[0]); err != nil {
 				t.Fatal(err)
 			}
 			if actual := writes.Load(); actual != 2*int32(len(partitions)) {

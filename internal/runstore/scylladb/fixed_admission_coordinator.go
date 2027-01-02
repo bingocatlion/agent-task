@@ -805,7 +805,7 @@ func (c *FixedAdmissionCoordinator) readSubmitTargetRunner(ctx context.Context, 
 
 func (c *FixedAdmissionCoordinator) readMeasuredTargetRunner(ctx context.Context, id string) (fixedAdmissionRunnerRead, error) {
 	timing := startFixedAdmissionRunnerRead(ctx)
-	row, err := c.runners.readRunnerRecordTimed(ctx, id, true, false, timing.cqlSample())
+	row, err := c.runners.readRunnerRecordTimed(withDispatchSerialReplicas(ctx), id, true, false, timing.cqlSample())
 	return fixedAdmissionRunnerRead{row: row, timing: timing}, err
 }
 

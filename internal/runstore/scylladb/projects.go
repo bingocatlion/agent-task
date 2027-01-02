@@ -328,6 +328,9 @@ func (r *ProjectsRepo) readProjectCohort(ctx context.Context, id string, cohort 
 		return projectRecord{}, false, nil
 	}
 	result, err := cohort.Do(ctx, id, func(ctx context.Context, id string) (projectRecordRead, error) {
+		if cohort == &r.dispatchReads {
+			ctx = withDispatchSerialReplicas(ctx)
+		}
 		row, found, err := r.readRecordWith(ctx, id, columns)
 		return projectRecordRead{row: row, found: found}, err
 	})

@@ -92,7 +92,9 @@ func (config ConnectionConfig) cluster() (*gocql.ClusterConfig, error) {
 	cluster.DisableShardAwarePort = true
 	cluster.Consistency = gocql.LocalQuorum
 	cluster.SerialConsistency = gocql.LocalSerial
-	cluster.PoolConfig.HostSelectionPolicy = gocql.TokenAwareHostPolicy(gocql.DCAwareRoundRobinPolicy(config.DataCenter))
+	cluster.PoolConfig.HostSelectionPolicy = dispatchSerialReplicaPolicy{
+		HostSelectionPolicy: gocql.TokenAwareHostPolicy(gocql.DCAwareRoundRobinPolicy(config.DataCenter)),
+	}
 	cluster.HostFilter = gocql.HostFilterFunc(func(host *gocql.HostInfo) bool {
 		return host.DataCenter() == config.DataCenter && (!config.Development || host.ConnectAddress().IsLoopback())
 	})

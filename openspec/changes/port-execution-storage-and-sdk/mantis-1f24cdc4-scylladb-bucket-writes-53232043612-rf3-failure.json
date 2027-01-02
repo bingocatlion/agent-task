@@ -1,0 +1,16 @@
+{
+  "run": 53232043612,
+  "artifact": 18438852632,
+  "artifact_digest": "sha256:a07a3a7817ca94b7f7e73d32c2acb568e097dfd040b8e0be16ffcf4117135888",
+  "source_commit": "1f24cdc4a3b80f9a2b52212221e43f33e4901ea3",
+  "passed": [
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3"
+  ],
+  "failed": [
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3"
+  ],
+  "failure_source": "fixed_admission_target_fence_integration_test.go:829",
+  "observed_failure": "The test timed out waiting for both writers to join the expected directory-write cohort.",
+  "fixture_cleanup_verified": true,
+  "capacity_comparison_started": false
+}

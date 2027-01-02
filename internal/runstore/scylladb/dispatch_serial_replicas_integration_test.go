@@ -38,6 +38,7 @@ func (o *dispatchSerialReadObserver) ObserveQuery(ctx context.Context, query goc
 type serialReplicaIterationObserver struct {
 	gocql.HostSelectionPolicy
 	picks, candidates atomic.Int32
+	candidateIDs      sync.Map
 }
 
 func (o *serialReplicaIterationObserver) Pick(query gocql.ExecutableQuery) gocql.NextHost {
@@ -50,6 +51,7 @@ func (o *serialReplicaIterationObserver) Pick(query gocql.ExecutableQuery) gocql
 		host := next()
 		if host != nil && host.Token() != nil {
 			o.candidates.Add(1)
+			o.candidateIDs.Store(host.Info().HostID(), struct{}{})
 		}
 		return host
 	}
@@ -60,7 +62,9 @@ func TestScyllaExecutionFixedDispatchSerialReadReplicasRF3(t *testing.T) {
 		t.Skip("requires all three ScyllaDB fixture endpoints")
 	}
 	f := testFixedAdmissionCoordinatorWithReplication(t, 3)
-	cluster, err := testScyllaConnection(t, f.keyspace).cluster()
+	connection := testScyllaConnection(t, f.keyspace)
+	connection.Hosts = []string{"127.0.0.1", "127.0.0.2", "127.0.0.3"}
+	cluster, err := connection.cluster()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,9 +102,39 @@ func TestScyllaExecutionFixedDispatchSerialReadReplicasRF3(t *testing.T) {
 			t.Fatalf("fixed dispatch lost the current Runner authority: %v", err)
 		}
 	}
+	pools, readyPools, matchedMembers := 0, 0, 0
+	for _, host := range session.GetHosts() {
+		pool := session.GetHostPoolByID(host.HostID())
+		if pool == nil {
+			continue
+		}
+		pools++
+		if pool.GetConnectionCount() == 0 {
+			continue
+		}
+		readyPools++
+		var member gocql.UUID
+		err := session.QueryWithContext(ctx, "SELECT host_id FROM system.local WHERE key = 'local'").
+			SetHostID(host.HostID()).Consistency(gocql.One).Scan(&member)
+		if err == nil && member.String() == host.HostID() {
+			matchedMembers++
+		}
+	}
+	t.Logf("serial_replica_pools discovered=%d pools=%d ready=%d pinned=%d",
+		len(session.GetHosts()), pools, readyPools, matchedMembers)
+	if matchedMembers != 3 {
+		t.Errorf("the RF3 fixture reached %d of 3 members by identity", matchedMembers)
+	}
+
+	candidateMembers := 0
+	iteration.candidateIDs.Range(func(_, _ any) bool {
+		candidateMembers++
+		return true
+	})
 	observer.mu.Lock()
 	defer observer.mu.Unlock()
-	t.Logf("serial_replica_iteration picks=%d candidates=%d", iteration.picks.Load(), iteration.candidates.Load())
+	t.Logf("serial_replica_iteration picks=%d candidates=%d distinct=%d",
+		iteration.picks.Load(), iteration.candidates.Load(), candidateMembers)
 	for name, counts := range map[string]map[string]int{"Project": observer.projects, "Runner": observer.runners} {
 		total := 0
 		for hostID, count := range counts {

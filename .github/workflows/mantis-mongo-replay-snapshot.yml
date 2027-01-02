@@ -22,6 +22,16 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build assets for the standalone HTTP regression
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
       - name: Verify replay and deletion with a real MongoDB replica
         shell: bash
         run: |
@@ -79,7 +89,10 @@ jobs:
             "$evidence/tests.jsonl" > "$evidence/passed-tests.txt"
           if (( test_exit != 0 )); then
             # The unauthenticated loopback fixture uses only synthetic data.
-            jq -r 'select(.Action=="output" and .Test) | .Output | rtrimstr("\n")' "$evidence/tests.jsonl" | tail -50
+            jq -r 'select(.Action == "build-output" or (.Action == "output" and (.Test | not)))
+              | .Output | rtrimstr("\n")' "$evidence/tests.jsonl" | tail -30
+            jq -r 'select(.Action == "output" and .Test and .Package == "agentflow/internal/httpapi")
+              | .Output | rtrimstr("\n")' "$evidence/tests.jsonl" | tail -50
             exit "$test_exit"
           fi
           diff -u <(LC_ALL=C sort "$evidence/test-plan.txt") "$evidence/passed-tests.txt"

@@ -58,7 +58,7 @@ jobs:
           docker exec "$container" mongosh --quiet --eval 'if (!db.hello().isWritablePrimary || db.version() !== "8.0.32") quit(1)'
           tests=(TestMongoExecutionDispatch
             TestMongoExecutionIndexedDispatchReplay
-            TestMongoExecutionReplayPinsSnapshotAcrossRunDeletion
+            TestMongoExecutionReplayBeforeDispatchKeepsAuthoritativeHit
             TestMongoCommittedDispatchReadbackPinsSnapshot
             TestMongoExecutionDispatchRetriesLostCommitReply
             TestMongoFixedDispatchBatchReservationPrecedence

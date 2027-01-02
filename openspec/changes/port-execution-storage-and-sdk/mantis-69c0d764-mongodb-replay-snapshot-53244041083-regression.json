@@ -1,0 +1,31 @@
+{
+  "source_commit": "69c0d764be8c2b0562435e08c6a2f6058870351c",
+  "source_tree": "4f71fd2e882ea55ccad9624d8ec4b4646bfc9132",
+  "workflow_run": 53244041083,
+  "binary_build_job": 164885729879,
+  "artifact": 18444585330,
+  "artifact_digest": "sha256:28a939bad2a6712aeed5431049a5812cabb0e8f573194900e80904ced90a38c4",
+  "linux_amd64_archive_sha256": "b30d4fd1e15ff695e53d501eb263d24a65e3f14ab4f9ad7a3059c43ce257aa5d",
+  "execution_sha256": "749283e6bbd788a47146b4f1528b5f2a2784e5f1dfa0364258ed23fdfb9f48cb",
+  "runner_sha256": "8bfd6ed32e4a9f1fd2d9e200a797616fedda073108eb7d0f760952f709384dc8",
+  "native_uninstrumented_elf_verified": true,
+  "scope": "mongodb_replay_before_create_regression_and_native_build",
+  "mongo_replica_version": "8.0.32",
+  "replica_job": 164885730114,
+  "replica_artifact": 18444420582,
+  "replica_artifact_digest": "sha256:abf2d098329e154620eed6e57cef9d2697bfddbabc360dd1174a75a3ae19565b",
+  "top_level_passed": [
+    "TestMongoCommittedDispatchReadbackPinsSnapshot",
+    "TestMongoExecutionDispatch",
+    "TestMongoExecutionDispatchRetriesLostCommitReply",
+    "TestMongoExecutionIndexedDispatchReplay",
+    "TestMongoExecutionReplayBeforeDispatchKeepsAuthoritativeHit",
+    "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
+    "TestMongoFixedDispatchBatchReservationPrecedence",
+    "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry"
+  ],
+  "subtests_passed": 4,
+  "replica_cleanup_verified": true,
+  "linux_rf3_capacity_job": 164886830991,
+  "formal_release_evidence": false
+}

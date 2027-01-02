@@ -1,0 +1,32 @@
+{
+  "scope": "mongodb_pinned_dispatch_workflow_revision_regression",
+  "formal_release_evidence": false,
+  "source_commit": "5c19d496733d4ec7e484ba95e50df7e875879846",
+  "source_tree": "71e04887d2cce1db22f94dc25af193b15acec4e7",
+  "workflow_run": 53249005648,
+  "replica_artifact": 18446001759,
+  "replica_artifact_digest": "sha256:9683b3126ae36f1d9d7771e9769c58d6f58255e07f6049303eb0bdade2f1ea47",
+  "native_build_artifact": 18445647788,
+  "native_build_artifact_digest": "sha256:0e694e57f8139ca1c4908a557217e3b12e07d9130301c3654f5569b78f8946ef",
+  "native_build_job": 164901665507,
+  "replica_job": 164901665641,
+  "mongo_replica_version": "8.0.32",
+  "replica_cleanup_verified": true,
+  "top_level_tests_passed": [
+    "TestMongoCommittedDispatchReadbackPinsSnapshot",
+    "TestMongoExecutionDispatch",
+    "TestMongoExecutionDispatchRetriesLostCommitReply",
+    "TestMongoExecutionIndexedDispatchReplay",
+    "TestMongoExecutionReplayBeforeDispatchKeepsAuthoritativeHit",
+    "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
+    "TestMongoFixedDispatchBatchReservationPrecedence",
+    "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry",
+    "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview"
+  ],
+  "subtests_passed": 10,
+  "fixture_assertions": {
+    "stale_project_workflow_revision_returns_http_409": true,
+    "stale_request_did_not_create_original_dispatch_key": true,
+    "fresh_same_key_uses_opening_and_transactional_workflow_reads_only": true
+  }
+}

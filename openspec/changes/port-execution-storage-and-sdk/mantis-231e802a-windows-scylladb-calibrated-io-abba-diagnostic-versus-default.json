@@ -1,0 +1,423 @@
+{
+  "scope": "scylladb_windows_same_build_calibrated_volume_profile_comparison",
+  "formal_release_evidence": false,
+  "source_commit": "231e802afce9cb2dae2a61ad59210ab1ab6d8e14",
+  "baseline_evidence_sha256": "aef8619fd7713c04e8f592aea2bb78918a56dded830b80dd3a3c2fbfc4f70540",
+  "calibrated_evidence_sha256": "570c066c114468ff6e501126d5567f89674d5f3c36e4754913a59852430e86e5",
+  "calibrated_candidate_passed": false,
+  "calibration": {
+    "profile_sha256": "a5b165d2140b9436591b765df8d65d1a6571356538e2309055aed8c8230a8ac3",
+    "verifier_sha256": "29b66ccdc8ad94dfad7998faeba3a19d0f3c7f06529162e51ec18bed2ad641ec",
+    "calibration_receipt_sha256": "7ea9c7d4c218df1f76e8dde2b14b2c26555f8a1e39a54b99d5603671967d9228"
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "default": {
+        "new_dispatch": {
+          "samples": 100,
+          "p95_ms": 288.611,
+          "p99_ms": 309.055
+        },
+        "replay": {
+          "samples": 100,
+          "p95_ms": 68.346,
+          "p99_ms": 72.473
+        },
+        "passes_service_capacity": false,
+        "target_command_enqueue": {
+          "target": {
+            "samples": 100,
+            "p95_ms": 48.227,
+            "p99_ms": 51.458
+          },
+          "command": {
+            "samples": 100,
+            "p95_ms": 115.525,
+            "p99_ms": 138.037
+          },
+          "enqueue": {
+            "samples": 100,
+            "p95_ms": 76.133,
+            "p99_ms": 89.038
+          }
+        },
+        "guest_pressure": {
+          "status": "observed",
+          "before_utc": "2027-01-02T07:26:58.736000+00:00",
+          "after_utc": "2027-01-02T07:27:04.065000+00:00",
+          "stall_delta_microseconds": {
+            "cpu": {
+              "some": 228580,
+              "full": 0
+            },
+            "io": {
+              "some": 538900,
+              "full": 362957
+            },
+            "memory": {
+              "some": 0,
+              "full": 0
+            }
+          }
+        }
+      },
+      "calibrated": {
+        "new_dispatch": {
+          "samples": 100,
+          "p95_ms": 246.006,
+          "p99_ms": 259.834
+        },
+        "replay": {
+          "samples": 100,
+          "p95_ms": 54.5,
+          "p99_ms": 59.608
+        },
+        "passes_service_capacity": false,
+        "target_command_enqueue": {
+          "target": {
+            "samples": 100,
+            "p95_ms": 54.716,
+            "p99_ms": 58.919
+          },
+          "command": {
+            "samples": 100,
+            "p95_ms": 98.264,
+            "p99_ms": 135.348
+          },
+          "enqueue": {
+            "samples": 100,
+            "p95_ms": 58.046,
+            "p99_ms": 59.879
+          }
+        },
+        "guest_pressure": {
+          "status": "observed",
+          "before_utc": "2027-01-02T09:13:44.050000+00:00",
+          "after_utc": "2027-01-02T09:13:48.932000+00:00",
+          "stall_delta_microseconds": {
+            "cpu": {
+              "some": 167054,
+              "full": 0
+            },
+            "io": {
+              "some": 428735,
+              "full": 287134
+            },
+            "memory": {
+              "some": 0,
+              "full": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "default": {
+        "new_dispatch": {
+          "samples": 100,
+          "p95_ms": 575.169,
+          "p99_ms": 575.974
+        },
+        "replay": {
+          "samples": 100,
+          "p95_ms": 53.128,
+          "p99_ms": 60.657
+        },
+        "passes_service_capacity": false,
+        "target_command_enqueue": {
+          "target": {
+            "samples": 100,
+            "p95_ms": 295.059,
+            "p99_ms": 296.911
+          },
+          "command": {
+            "samples": 100,
+            "p95_ms": 136.371,
+            "p99_ms": 139.997
+          },
+          "enqueue": {
+            "samples": 100,
+            "p95_ms": 101.082,
+            "p99_ms": 103.822
+          }
+        },
+        "guest_pressure": {
+          "status": "observed",
+          "before_utc": "2027-01-02T07:33:23.267000+00:00",
+          "after_utc": "2027-01-02T07:33:29.212000+00:00",
+          "stall_delta_microseconds": {
+            "cpu": {
+              "some": 159325,
+              "full": 0
+            },
+            "io": {
+              "some": 383035,
+              "full": 268974
+            },
+            "memory": {
+              "some": 0,
+              "full": 0
+            }
+          }
+        }
+      },
+      "calibrated": {
+        "new_dispatch": {
+          "samples": 100,
+          "p95_ms": 247.359,
+          "p99_ms": 251.487
+        },
+        "replay": {
+          "samples": 100,
+          "p95_ms": 62.994,
+          "p99_ms": 63.792
+        },
+        "passes_service_capacity": false,
+        "target_command_enqueue": {
+          "target": {
+            "samples": 100,
+            "p95_ms": 61.511,
+            "p99_ms": 61.885
+          },
+          "command": {
+            "samples": 100,
+            "p95_ms": 96.567,
+            "p99_ms": 99.907
+          },
+          "enqueue": {
+            "samples": 100,
+            "p95_ms": 51.673,
+            "p99_ms": 53.826
+          }
+        },
+        "guest_pressure": {
+          "status": "observed",
+          "before_utc": "2027-01-02T09:20:11.396000+00:00",
+          "after_utc": "2027-01-02T09:20:16.339000+00:00",
+          "stall_delta_microseconds": {
+            "cpu": {
+              "some": 162693,
+              "full": 0
+            },
+            "io": {
+              "some": 431041,
+              "full": 286001
+            },
+            "memory": {
+              "some": 0,
+              "full": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "round": 3,
+      "arm": "candidate",
+      "default": {
+        "new_dispatch": {
+          "samples": 100,
+          "p95_ms": 423.569,
+          "p99_ms": 433.906
+        },
+        "replay": {
+          "samples": 100,
+          "p95_ms": 67.723,
+          "p99_ms": 68.86
+        },
+        "passes_service_capacity": false,
+        "target_command_enqueue": {
+          "target": {
+            "samples": 100,
+            "p95_ms": 114.347,
+            "p99_ms": 115.373
+          },
+          "command": {
+            "samples": 100,
+            "p95_ms": 171.698,
+            "p99_ms": 198.006
+          },
+          "enqueue": {
+            "samples": 100,
+            "p95_ms": 134.94,
+            "p99_ms": 138.997
+          }
+        },
+        "guest_pressure": {
+          "status": "observed",
+          "before_utc": "2027-01-02T07:39:47.763000+00:00",
+          "after_utc": "2027-01-02T07:39:54.966000+00:00",
+          "stall_delta_microseconds": {
+            "cpu": {
+              "some": 2041115,
+              "full": 0
+            },
+            "io": {
+              "some": 178280,
+              "full": 116944
+            },
+            "memory": {
+              "some": 0,
+              "full": 0
+            }
+          }
+        }
+      },
+      "calibrated": {
+        "new_dispatch": {
+          "samples": 100,
+          "p95_ms": 288.135,
+          "p99_ms": 300.72
+        },
+        "replay": {
+          "samples": 100,
+          "p95_ms": 65.556,
+          "p99_ms": 74.17
+        },
+        "passes_service_capacity": false,
+        "target_command_enqueue": {
+          "target": {
+            "samples": 100,
+            "p95_ms": 57.223,
+            "p99_ms": 57.909
+          },
+          "command": {
+            "samples": 100,
+            "p95_ms": 122.203,
+            "p99_ms": 131.698
+          },
+          "enqueue": {
+            "samples": 100,
+            "p95_ms": 65.699,
+            "p99_ms": 67.567
+          }
+        },
+        "guest_pressure": {
+          "status": "observed",
+          "before_utc": "2027-01-02T09:26:37.767000+00:00",
+          "after_utc": "2027-01-02T09:26:42.891000+00:00",
+          "stall_delta_microseconds": {
+            "cpu": {
+              "some": 191343,
+              "full": 0
+            },
+            "io": {
+              "some": 489661,
+              "full": 327207
+            },
+            "memory": {
+              "some": 0,
+              "full": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "round": 4,
+      "arm": "control",
+      "default": {
+        "new_dispatch": {
+          "samples": 100,
+          "p95_ms": 382.787,
+          "p99_ms": 403.954
+        },
+        "replay": {
+          "samples": 100,
+          "p95_ms": 86.692,
+          "p99_ms": 87.521
+        },
+        "passes_service_capacity": false,
+        "target_command_enqueue": {
+          "target": {
+            "samples": 100,
+            "p95_ms": 94.077,
+            "p99_ms": 101.099
+          },
+          "command": {
+            "samples": 100,
+            "p95_ms": 132.603,
+            "p99_ms": 142.919
+          },
+          "enqueue": {
+            "samples": 100,
+            "p95_ms": 106.624,
+            "p99_ms": 114.177
+          }
+        },
+        "guest_pressure": {
+          "status": "observed",
+          "before_utc": "2027-01-02T07:46:11.495000+00:00",
+          "after_utc": "2027-01-02T07:46:18.133000+00:00",
+          "stall_delta_microseconds": {
+            "cpu": {
+              "some": 1452969,
+              "full": 0
+            },
+            "io": {
+              "some": 185820,
+              "full": 114479
+            },
+            "memory": {
+              "some": 0,
+              "full": 0
+            }
+          }
+        }
+      },
+      "calibrated": {
+        "new_dispatch": {
+          "samples": 100,
+          "p95_ms": 292.422,
+          "p99_ms": 318.118
+        },
+        "replay": {
+          "samples": 100,
+          "p95_ms": 64.041,
+          "p99_ms": 73.264
+        },
+        "passes_service_capacity": false,
+        "target_command_enqueue": {
+          "target": {
+            "samples": 100,
+            "p95_ms": 75.592,
+            "p99_ms": 76.13
+          },
+          "command": {
+            "samples": 100,
+            "p95_ms": 98.275,
+            "p99_ms": 108.777
+          },
+          "enqueue": {
+            "samples": 100,
+            "p95_ms": 76.088,
+            "p99_ms": 80.338
+          }
+        },
+        "guest_pressure": {
+          "status": "observed",
+          "before_utc": "2027-01-02T09:32:59.714000+00:00",
+          "after_utc": "2027-01-02T09:33:04.889000+00:00",
+          "stall_delta_microseconds": {
+            "cpu": {
+              "some": 195681,
+              "full": 0
+            },
+            "io": {
+              "some": 485585,
+              "full": 322074
+            },
+            "memory": {
+              "some": 0,
+              "full": 0
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,407 @@
+{
+  "scope": "mongo_dispatch_transaction_phases_exact_windows_linux_builds",
+  "formal_release_evidence": false,
+  "source_commit": "506931c0516799246158a61ef4fa77ad9665cf0a",
+  "windows_evidence_archive_sha256": "ada41bb5a2ce2735a38afcc54a4d1453f5678271d46dc54ad8d0d4575c2e619a",
+  "linux_evidence_zip_digest": "sha256:792453ddf4b07b525ac8de6b748a9ebcea3a479e2e1b1b16e16331f8d4820391",
+  "rounds": [
+    {
+      "round": 1,
+      "variant": "A",
+      "windows_create": {
+        "service_p95_ms": 115.32,
+        "passed": false,
+        "service_p99_ms": 116.893
+      },
+      "linux_create": {
+        "p95_ms": 132.853,
+        "p99_ms": 146.521
+      },
+      "windows_replay": {
+        "service_p95_ms": 28.378,
+        "passed": true,
+        "service_p99_ms": 28.91
+      },
+      "linux_replay": {
+        "p95_ms": 62.719,
+        "p99_ms": 70.493
+      },
+      "windows_requests_at_or_above_100_ms": 20,
+      "windows_tail_transaction_conflicts": {
+        "runner": 20
+      },
+      "matched_stages": {
+        "mongo_admission_wait": {
+          "windows": {
+            "p95_ms": 9.311,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 38.428,
+            "samples": 100
+          }
+        },
+        "mongo_transaction_body": {
+          "windows": {
+            "p95_ms": 59.515,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 41.79,
+            "samples": 100
+          }
+        },
+        "mongo_transaction_commit": {
+          "windows": {
+            "p95_ms": 10.584,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 7.855,
+            "samples": 100
+          }
+        },
+        "mongo_retry": {
+          "windows": {
+            "p95_ms": 17.513,
+            "samples": 20
+          },
+          "linux": {
+            "p95_ms": 45.257,
+            "samples": 7
+          }
+        }
+      },
+      "windows_service_p95_without_one_observed_stage_ms": {
+        "mongo_admission_wait": 107.16,
+        "mongo_transaction_body": 55.805,
+        "mongo_transaction_commit": 104.736,
+        "mongo_retry": 97.807
+      }
+    },
+    {
+      "round": 2,
+      "variant": "B",
+      "windows_create": {
+        "service_p95_ms": 96.885,
+        "passed": true,
+        "service_p99_ms": 98.431
+      },
+      "linux_create": {
+        "p95_ms": 122.631,
+        "p99_ms": 128.981
+      },
+      "windows_replay": {
+        "service_p95_ms": 28.363,
+        "passed": true,
+        "service_p99_ms": 28.961
+      },
+      "linux_replay": {
+        "p95_ms": 49.421,
+        "p99_ms": 55.739
+      },
+      "windows_requests_at_or_above_100_ms": 0,
+      "windows_tail_transaction_conflicts": {},
+      "matched_stages": {
+        "mongo_admission_wait": {
+          "windows": {
+            "p95_ms": 9.311,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 36.847,
+            "samples": 100
+          }
+        },
+        "mongo_transaction_body": {
+          "windows": {
+            "p95_ms": 56.696,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 40.057,
+            "samples": 100
+          }
+        },
+        "mongo_transaction_commit": {
+          "windows": {
+            "p95_ms": 13.429,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 6.078,
+            "samples": 100
+          }
+        },
+        "mongo_group_reservation": {
+          "windows": {
+            "p95_ms": 2.247,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 6.593,
+            "samples": 100
+          }
+        },
+        "mongo_group_prepare": {
+          "windows": {
+            "p95_ms": 43.577,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 27.114,
+            "samples": 100
+          }
+        },
+        "mongo_group_persist": {
+          "windows": {
+            "p95_ms": 11.371,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 6.744,
+            "samples": 100
+          }
+        },
+        "mongo_runner_fence": {
+          "windows": {
+            "p95_ms": 1.588,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 4.316,
+            "samples": 100
+          }
+        },
+        "mongo_runner_clock": {
+          "windows": {
+            "p95_ms": 30.692,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 13.596,
+            "samples": 91
+          }
+        },
+        "mongo_group_admission_read": {
+          "windows": {
+            "p95_ms": 4.058,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 5.309,
+            "samples": 100
+          }
+        }
+      },
+      "windows_service_p95_without_one_observed_stage_ms": {
+        "mongo_admission_wait": 92.018,
+        "mongo_transaction_body": 47.726,
+        "mongo_transaction_commit": 88.068,
+        "mongo_runner_fence": 95.544,
+        "mongo_runner_clock": 67.645,
+        "mongo_group_admission_read": 92.827,
+        "mongo_group_persist": 86.019
+      }
+    },
+    {
+      "round": 3,
+      "variant": "B",
+      "windows_create": {
+        "service_p95_ms": 106.116,
+        "passed": false,
+        "service_p99_ms": 108.153
+      },
+      "linux_create": {
+        "p95_ms": 117.558,
+        "p99_ms": 120.143
+      },
+      "windows_replay": {
+        "service_p95_ms": 29.996,
+        "passed": true,
+        "service_p99_ms": 30.973
+      },
+      "linux_replay": {
+        "p95_ms": 49.666,
+        "p99_ms": 52.873
+      },
+      "windows_requests_at_or_above_100_ms": 20,
+      "windows_tail_transaction_conflicts": {
+        "runner": 20
+      },
+      "matched_stages": {
+        "mongo_admission_wait": {
+          "windows": {
+            "p95_ms": 9.685,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 32.566,
+            "samples": 100
+          }
+        },
+        "mongo_transaction_body": {
+          "windows": {
+            "p95_ms": 52.363,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 33.181,
+            "samples": 100
+          }
+        },
+        "mongo_transaction_commit": {
+          "windows": {
+            "p95_ms": 11.548,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 5.594,
+            "samples": 100
+          }
+        },
+        "mongo_retry": {
+          "windows": {
+            "p95_ms": 14.412,
+            "samples": 20
+          },
+          "linux": {
+            "p95_ms": 31.536,
+            "samples": 26
+          }
+        },
+        "mongo_group_reservation": {
+          "windows": {
+            "p95_ms": 3.777,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 9.043,
+            "samples": 99
+          }
+        },
+        "mongo_group_prepare": {
+          "windows": {
+            "p95_ms": 38.435,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 24.095,
+            "samples": 99
+          }
+        },
+        "mongo_group_persist": {
+          "windows": {
+            "p95_ms": 10.813,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 7.837,
+            "samples": 99
+          }
+        },
+        "mongo_runner_fence": {
+          "windows": {
+            "p95_ms": 2.541,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 3.428,
+            "samples": 100
+          }
+        },
+        "mongo_runner_clock": {
+          "windows": {
+            "p95_ms": 26.017,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 14.391,
+            "samples": 97
+          }
+        },
+        "mongo_group_admission_read": {
+          "windows": {
+            "p95_ms": 4.183,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 4.536,
+            "samples": 99
+          }
+        }
+      },
+      "windows_service_p95_without_one_observed_stage_ms": {
+        "mongo_admission_wait": 97.958,
+        "mongo_transaction_body": 53.753,
+        "mongo_transaction_commit": 94.568,
+        "mongo_retry": 95.831,
+        "mongo_runner_fence": 103.575,
+        "mongo_runner_clock": 82.049,
+        "mongo_group_admission_read": 102.587,
+        "mongo_group_persist": 95.775
+      }
+    },
+    {
+      "round": 4,
+      "variant": "A",
+      "windows_create": {
+        "service_p95_ms": 117.641,
+        "passed": false,
+        "service_p99_ms": 121.167
+      },
+      "linux_create": {
+        "p95_ms": 98.905,
+        "p99_ms": 104.994
+      },
+      "windows_replay": {
+        "service_p95_ms": 34.982,
+        "passed": true,
+        "service_p99_ms": 36.348
+      },
+      "linux_replay": {
+        "p95_ms": 41.162,
+        "p99_ms": 42.585
+      },
+      "windows_requests_at_or_above_100_ms": 20,
+      "windows_tail_transaction_conflicts": {},
+      "matched_stages": {
+        "mongo_admission_wait": {
+          "windows": {
+            "p95_ms": 20.692,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 16.047,
+            "samples": 100
+          }
+        },
+        "mongo_transaction_body": {
+          "windows": {
+            "p95_ms": 58.71,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 31.586,
+            "samples": 100
+          }
+        },
+        "mongo_transaction_commit": {
+          "windows": {
+            "p95_ms": 18.314,
+            "samples": 100
+          },
+          "linux": {
+            "p95_ms": 5.54,
+            "samples": 100
+          }
+        }
+      },
+      "windows_service_p95_without_one_observed_stage_ms": {
+        "mongo_admission_wait": 111.303,
+        "mongo_transaction_body": 61.119,
+        "mongo_transaction_commit": 99.327
+      }
+    }
+  ]
+}

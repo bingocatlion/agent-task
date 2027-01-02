@@ -1,0 +1,191 @@
+{
+  "scope": "mongodb_windows_rf3_group_timing_cohort_diagnostic",
+  "formal_release_evidence": false,
+  "source_commit": "febeee381765b8459940600faf24b0be12510786",
+  "original_runner_settlements": 400,
+  "grouping_basis": "identical per-request transaction and substage timing signatures, not database transaction identifiers",
+  "candidate_rounds": [
+    {
+      "round": 2,
+      "capacity_sha256": "0a5b74b00adbc845404e0827a4d0eed77b20a33410ee683514b7cd505b63daaf",
+      "cohorts": [
+        {
+          "requests": 20,
+          "requests_at_or_above_100ms": 0,
+          "service_min_ms": 67.015,
+          "service_max_ms": 74.952,
+          "shared_timings_ms": {
+            "transaction": 40.973,
+            "transaction_body": 32.794,
+            "transaction_commit": 8.156,
+            "group_reservation": 1.612,
+            "group_prepare": 23.549,
+            "group_persist": 7.626,
+            "retry": 0,
+            "write_conflict_runner": 0,
+            "write_conflict_project": 0
+          }
+        },
+        {
+          "requests": 20,
+          "requests_at_or_above_100ms": 0,
+          "service_min_ms": 67.595,
+          "service_max_ms": 76.154,
+          "shared_timings_ms": {
+            "transaction": 33.609,
+            "transaction_body": 24.579,
+            "transaction_commit": 9.004,
+            "group_reservation": 1.366,
+            "group_prepare": 16.221,
+            "group_persist": 6.986,
+            "retry": 0,
+            "write_conflict_runner": 0,
+            "write_conflict_project": 0
+          }
+        },
+        {
+          "requests": 20,
+          "requests_at_or_above_100ms": 0,
+          "service_min_ms": 68.325,
+          "service_max_ms": 78.771,
+          "shared_timings_ms": {
+            "transaction": 41.27,
+            "transaction_body": 34.125,
+            "transaction_commit": 7.12,
+            "group_reservation": 1.416,
+            "group_prepare": 24.224,
+            "group_persist": 8.478,
+            "retry": 0,
+            "write_conflict_runner": 0,
+            "write_conflict_project": 0
+          }
+        },
+        {
+          "requests": 20,
+          "requests_at_or_above_100ms": 0,
+          "service_min_ms": 80.481,
+          "service_max_ms": 88.772,
+          "shared_timings_ms": {
+            "transaction": 48.642,
+            "transaction_body": 39.186,
+            "transaction_commit": 9.421,
+            "group_reservation": 1.935,
+            "group_prepare": 29.293,
+            "group_persist": 7.952,
+            "retry": 0,
+            "write_conflict_runner": 0,
+            "write_conflict_project": 0
+          }
+        },
+        {
+          "requests": 20,
+          "requests_at_or_above_100ms": 20,
+          "service_min_ms": 108.841,
+          "service_max_ms": 116.058,
+          "shared_timings_ms": {
+            "transaction": 68.475,
+            "transaction_body": 52.021,
+            "transaction_commit": 9.884,
+            "group_reservation": 3.865,
+            "group_prepare": 38.035,
+            "group_persist": 10.102,
+            "retry": 12.61,
+            "write_conflict_runner": 12.61,
+            "write_conflict_project": 0
+          }
+        }
+      ]
+    },
+    {
+      "round": 3,
+      "capacity_sha256": "a0e2eb915226c131cbbcf9a03dc284c3393dda000c9f6867e9a9ce7fb184ac49",
+      "cohorts": [
+        {
+          "requests": 20,
+          "requests_at_or_above_100ms": 0,
+          "service_min_ms": 68.602,
+          "service_max_ms": 76.22,
+          "shared_timings_ms": {
+            "transaction": 43.108,
+            "transaction_body": 35.504,
+            "transaction_commit": 7.584,
+            "group_reservation": 1.554,
+            "group_prepare": 26.469,
+            "group_persist": 7.477,
+            "retry": 0,
+            "write_conflict_runner": 0,
+            "write_conflict_project": 0
+          }
+        },
+        {
+          "requests": 20,
+          "requests_at_or_above_100ms": 0,
+          "service_min_ms": 73.612,
+          "service_max_ms": 81.398,
+          "shared_timings_ms": {
+            "transaction": 34.507,
+            "transaction_body": 25.447,
+            "transaction_commit": 9.031,
+            "group_reservation": 1.634,
+            "group_prepare": 15.946,
+            "group_persist": 7.862,
+            "retry": 0,
+            "write_conflict_runner": 0,
+            "write_conflict_project": 0
+          }
+        },
+        {
+          "requests": 20,
+          "requests_at_or_above_100ms": 0,
+          "service_min_ms": 89.645,
+          "service_max_ms": 99.324,
+          "shared_timings_ms": {
+            "transaction": 57.636,
+            "transaction_body": 45.866,
+            "transaction_commit": 11.735,
+            "group_reservation": 2.367,
+            "group_prepare": 33.764,
+            "group_persist": 9.729,
+            "retry": 0,
+            "write_conflict_runner": 0,
+            "write_conflict_project": 0
+          }
+        },
+        {
+          "requests": 20,
+          "requests_at_or_above_100ms": 3,
+          "service_min_ms": 93.392,
+          "service_max_ms": 103.501,
+          "shared_timings_ms": {
+            "transaction": 62.081,
+            "transaction_body": 52.675,
+            "transaction_commit": 9.363,
+            "group_reservation": 2.333,
+            "group_prepare": 38.026,
+            "group_persist": 12.309,
+            "retry": 0,
+            "write_conflict_runner": 0,
+            "write_conflict_project": 0
+          }
+        },
+        {
+          "requests": 20,
+          "requests_at_or_above_100ms": 20,
+          "service_min_ms": 108.486,
+          "service_max_ms": 114.257,
+          "shared_timings_ms": {
+            "transaction": 72.151,
+            "transaction_body": 54.724,
+            "transaction_commit": 10.391,
+            "group_reservation": 4.044,
+            "group_prepare": 40.316,
+            "group_persist": 10.34,
+            "retry": 12.402,
+            "write_conflict_runner": 0,
+            "write_conflict_project": 12.402
+          }
+        }
+      ]
+    }
+  ]
+}

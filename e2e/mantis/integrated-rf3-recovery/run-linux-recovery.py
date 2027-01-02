@@ -116,6 +116,12 @@ def capture_process_identity(phase, expected=None):
             "process_observation": marker if marker in allowed else "identity-unavailable",
             "identity_assertion_failed": "AssertionError" in observed.stderr,
         }, indent=2) + "\n")
+        if runtime_info["State"]["Running"]:
+            diagnostic = docker("exec", "--user", "node", runtime, "python3", "-B",
+                                "/fixture/rf3-writer-observation.py", allow_failure=True)
+            if diagnostic.returncode == 0:
+                (evidence / f"{phase}-writer-observation.json").write_text(
+                    json.dumps(json.loads(diagnostic.stdout), indent=2) + "\n")
         raise RuntimeError(f"{backend} could not attest the original processes at {phase}")
     identity = {"runtime_id": runtime, "runtime_started_at": runtime_info["State"]["StartedAt"], **json.loads(observed.stdout)}
     assert expected is None or identity == expected

@@ -2,8 +2,12 @@
 set -euo pipefail
 umask 077
 cd /fixture
-bash ./switch-writer.sh "$MANTIS_RF3_REPLICA" recovery B
-printf '%s\n' "$MANTIS_RF3_REPLICA" > recovery.ready
+if [[ ${1-} == supervise-writer ]]; then
+    bash ./switch-writer.sh "$MANTIS_RF3_REPLICA" recovery B &
+else
+    bash ./switch-writer.sh "$MANTIS_RF3_REPLICA" recovery B
+    printf '%s\n' "$MANTIS_RF3_REPLICA" > recovery.ready
+fi
 for attempt in $(seq 1 12); do
     if [[ -s recovery.complete ]]; then
         test "$(cat recovery.complete)" = "$MANTIS_RF3_REPLICA"

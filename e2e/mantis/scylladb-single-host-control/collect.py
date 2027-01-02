@@ -29,7 +29,7 @@ DISPATCH_STAGES = (
     'dispatch_command_workflow_reserve', 'dispatch_command_insert_cas', 'dispatch_enqueue', 'dispatch_attach',
 )
 COORDINATOR_COUNT = re.compile(
-    r'^(scylla_storage_proxy_coordinator_(?:cas_)?write_latency_count)\{([^}]*)\}\s+(\S+)$'
+    r'^scylla_storage_proxy_coordinator_(write|cas_write|cas_read)_latency_count\{([^}]*)\}\s+(\S+)$'
 )
 
 
@@ -44,7 +44,7 @@ def request_timing(sample):
     return values
 
 
-def coordinator_write_counts(window):
+def coordinator_counts(window):
     def counts(snapshot):
         result = {}
         for member in snapshot:
@@ -65,20 +65,24 @@ def coordinator_write_counts(window):
 
     before, after = (counts(window.get(boundary) or []) for boundary in ('before', 'after'))
     if before.keys() != {'scylla1', 'scylla2', 'scylla3'} or before.keys() != after.keys():
-        return None
-    totals = {'write': 0, 'cas_write': 0}
+        return None, None
+    writes = {'write': 0, 'cas_write': 0}
+    serial_reads = {}
     for name, old in before.items():
         new = after[name]
         if not old or old.keys() != new.keys() or any(new[key] < previous for key, previous in old.items()):
-            return None
-        kinds = {meter.removeprefix('scylla_storage_proxy_coordinator_').removesuffix('_latency_count')
-                 for meter, _ in old}
-        if kinds != totals.keys():
-            return None
+            return None, None
+        if {kind for kind, _ in old} != {'write', 'cas_write', 'cas_read'}:
+            return None, None
+        serial_reads[name] = 0
         for key, previous in old.items():
-            kind = key[0].removeprefix('scylla_storage_proxy_coordinator_').removesuffix('_latency_count')
-            totals[kind] += new[key] - previous
-    return totals
+            kind = key[0]
+            delta = new[key] - previous
+            if kind == 'cas_read':
+                serial_reads[name] += delta
+            else:
+                writes[kind] += delta
+    return writes, serial_reads
 
 
 def preparation_timing(samples):
@@ -231,13 +235,15 @@ for index, arm in enumerate(('control', 'candidate', 'candidate', 'control'), st
             'samples': [{'create': request_timing(sample), 'replay': request_timing(replay_by_key[sample['dispatch_key']])}
                         for sample in op['samples']],
         })
+        coordinator_writes, coordinator_serial_reads = coordinator_counts(window)
         rounds.append({
             'round': index, 'arm': arm, 'service_create': metrics, 'service_replay': replay['service'],
             'server_stage_p95_ms': stages,
             'linux_host_some_stall_delta_microseconds': stall_deltas['some'],
             'linux_host_full_stall_delta_microseconds': stall_deltas['full'],
             'reactor_scheduling_ms_by_member_and_shard': reactor_deltas(window),
-            'coordinator_write_count_delta': coordinator_write_counts(window),
+            'coordinator_write_count_delta': coordinator_writes,
+            'coordinator_serial_read_count_delta_by_member': coordinator_serial_reads,
             'http_preparation_by_operation': {'create': preparation_timing(op['samples']), 'replay': preparation_timing(replay['samples'])},
             'client_minus_service_p95_ms': round(p95([s['client_round_trip_ms'] - s['service_ms'] for s in op['samples']]), 3),
             'runner_authority_retry_count': sum(elapsed > 0 for elapsed in retry),

@@ -1,0 +1,18 @@
+# Linux 与 Windows RF3 发布验收
+
+Linux 单机运行每库三个独立容器，承担双库容量和故障恢复验收。Windows Docker Desktop 运行同一候选的每库三个独立 Linux 容器，验收运行、兼容和故障恢复。两个环境使用同一个 Linux amd64 Execution、Runner 与控制制品摘要，记录版本、镜像、容器身份、独立数据卷和测试网络。
+
+| 验收 | Linux | Windows |
+| --- | --- | --- |
+| 原生 Execution 和 Runner，认证 TLS，三成员持久 RF3 | 必须 | 必须 |
+| 真实派发、同键重放、原 Runner 结算 | 必须 | 必须 |
+| 四轮 A/B/B/A，每轮 100 项，并发 20，24 项独立预热 | 容量验收 | 可用于回归 |
+| MongoDB 新派发与重放服务端 p95 < 100 ms | 发布门槛 | 诊断观察 |
+| ScyllaDB 新派发与重放服务端 p95 < 150 ms、p99 < 200 ms | 发布门槛 | 诊断观察 |
+| 三成员→两成员→失去多数派→原三成员，原 Runner 恢复、撤权、清理 | 必须 | 必须 |
+
+Linux 恢复复用完成容量四轮的原 Runner，候选 Writer 从故障前保持到恢复完成。多数派失效时四类请求须收到结构化 HTTP 503。保留 MongoDB 45 秒和 ScyllaDB 8 秒的原拒绝时限。复员后核对 400 个独立派发及 1 个探针，保留旧派发键、原 Run ID 和 Runner 结算凭证。关闭时检查 Runner 退出、凭证撤销和本轮归属资源清理。
+
+正式发布同时要求同一候选的 Platform **105/105** 项和实际 Go 语句覆盖率 **≥84.8%**。逐轮性能门槛使用 Execution 服务端计时，客户端往返另列。单机三容器验证范围是容器和多数派故障，历史物理三机回执继续提供对应环境的证据。
+
+集成候选为 `a2e1f4af56d745f7a2be6047e72d98ddafe2cdce`。同提交 Platform 已启动。未插桩原生归档来自构建制品 `18458355736`，两个后端及两个环境按此制品复验。 [同提交 Platform](https://github.com/bingocatlion/agent-task/actions/runs/53278042487) [冻结制品与 Linux 性能对照](https://github.com/bingocatlion/agent-task/actions/runs/53278435555) [Linux 四轮原 Runner 故障恢复](https://github.com/bingocatlion/agent-task/actions/runs/53279379400)

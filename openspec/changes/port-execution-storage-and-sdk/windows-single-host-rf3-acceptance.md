@@ -1,4 +1,8 @@
-# Windows 单机三容器 RF3 正式验收
+# Windows 单机三容器 RF3 运行与恢复记录
+
+**当前口径。** Linux 三容器承担正式容量和恢复。Windows 三容器保留运行、兼容和恢复，历史容量数据用于定位性能。两边绑定同一集成制品，4.3 继续开放。 [Linux 与 Windows 发布验收范围](linux-windows-rf3-release-policy.md)
+
+## 原 Windows 容量验收及历史对照
 
 本轮以一台 Windows 主机上的 Docker Desktop Linux 引擎作为正式验收环境。MongoDB 和 ScyllaDB 各运行三个独立数据库容器，共用同一台宿主机。报告记录 Docker 主机身份、容器 ID、数据库成员身份和副本集或机架。三个容器的独立故障验证范围包括进程退出、选主和多数派失效。此前物理三机回执继续作为对应提交及环境的历史记录。
 

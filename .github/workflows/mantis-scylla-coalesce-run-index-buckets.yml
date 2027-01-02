@@ -44,6 +44,47 @@ jobs:
           cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
           cmp "$evidence/fixture-resources.txt" <(printf 'datacenter1_members_up_normal=3\ndatacenter1_members_after_up_normal=3\n')
           jq -e '.required_test_passed and .passed == 2 and .optional_skip_events == 0 and .failed_tests == [] and .missing_results == []' "$evidence/test-summary.json"
+      - name: Retain only allowlisted nested test outcomes
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - "$RUNNER_TEMP/mantis-run-index-bucket-writes-rf3" <<'PY'
+          import json, sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          root = 'TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/upgraded-catalog-prefetch-keeps-workflow-and-report-fences'
+          exact = {f'{root}/same-bucket-directory-write-covers-each-independent-run-row',
+                   f'{root}/slow-packed-replay-retains-authoritative-result/missing',
+                   f'{root}/slow-packed-replay-retains-authoritative-result/existing'}
+          markers = {
+              'a replay read did not report a coordinator': 'missing_coordinator',
+              'a replay read reported a coordinator without a member identity': 'missing_member_identity',
+              'both replay reads reported the same coordinator member': 'same_member',
+              'both replay reads reached the same coordinator endpoint': 'same_endpoint',
+              'candidate staging stopped before the directory write': 'candidate_staging_error',
+              'fixture command does not resolve to its dispatch Run': 'invalid_fixture_coordinates',
+          }
+          outcomes = {}
+          raw = path / 'tests.jsonl'
+          if raw.is_file():
+              for line in raw.read_text(errors='replace').splitlines():
+                  try:
+                      event = json.loads(line)
+                  except ValueError:
+                      continue
+                  test = event.get('Test')
+                  if test not in exact:
+                      continue
+                  entry = outcomes.setdefault(test, {})
+                  if event['Action'] in ('pass', 'fail', 'skip'):
+                      entry['status'] = event['Action']
+                  if event['Action'] == 'output':
+                      for pattern, reason in markers.items():
+                          if pattern in event.get('Output', ''):
+                              entry['failure_reason'] = reason
+          path.mkdir(parents=True, exist_ok=True)
+          (path / 'nested-outcomes.json').write_text(json.dumps(outcomes, indent=2)+'\n')
+          PY
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -54,6 +95,7 @@ jobs:
             ${{ runner.temp }}/mantis-run-index-bucket-writes-rf3/fixture-resources.txt
             ${{ runner.temp }}/mantis-run-index-bucket-writes-rf3/test-plan.json
             ${{ runner.temp }}/mantis-run-index-bucket-writes-rf3/test-summary.json
+            ${{ runner.temp }}/mantis-run-index-bucket-writes-rf3/nested-outcomes.json
           if-no-files-found: error
           retention-days: 14
 

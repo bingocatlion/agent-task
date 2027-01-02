@@ -795,7 +795,8 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			var commands []runCommand
 			var sharedShard int
 			for index := 0; len(commands) < 2; index++ {
-				id, err := RunIDForDispatch(coordinatorProject, fmt.Sprintf("packed-directory-bucket-%d", index))
+				key := fmt.Sprintf("packed-directory-bucket-%d", index)
+				id, err := RunIDForDispatch(coordinatorProject, key)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -813,10 +814,14 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 				}
 				run.Status = "queued"
 				run.CreatedAt = time.Date(2025, time.February, 1, 0, 0, index, 0, time.UTC)
-				commands = append(commands, runCommand{
-					address: address, projectID: coordinatorProject, state: commandActive, version: 1, run: run,
+				command := runCommand{
+					address: address, projectID: coordinatorProject, key: key, state: commandActive, version: 1, run: run,
 					fixedAdmission: &fixedRunAdmissionEvidence{RunnerID: coordinatorRunner},
-				})
+				}
+				if stagedID, err := command.publicRunID(); err != nil || stagedID != id {
+					t.Fatalf("fixture command does not resolve to its dispatch Run: %v", err)
+				}
+				commands = append(commands, command)
 				sharedShard = shard
 			}
 			var writes atomic.Int32
@@ -1040,9 +1045,15 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 						t.Fatalf("observed %d replay reads, want two", calls.Load())
 					}
 					first, second := <-hosts, <-hosts
-					if first == nil || second == nil || first.HostID() == "" || second.HostID() == "" || first.HostID() == second.HostID() ||
-						first.ConnectAddress().Equal(second.ConnectAddress()) && first.Port() == second.Port() {
-						t.Fatal("the fallback read did not reach a different local coordinator")
+					switch {
+					case first == nil || second == nil:
+						t.Fatal("a replay read did not report a coordinator")
+					case first.HostID() == "" || second.HostID() == "":
+						t.Fatal("a replay read reported a coordinator without a member identity")
+					case first.HostID() == second.HostID():
+						t.Fatal("both replay reads reported the same coordinator member")
+					case first.ConnectAddress().Equal(second.ConnectAddress()) && first.Port() == second.Port():
+						t.Fatal("both replay reads reached the same coordinator endpoint")
 					}
 				})
 			}

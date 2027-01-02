@@ -98,11 +98,35 @@ func (c *FixedAdmissionCoordinator) attachFixedTicket(ctx context.Context, ticke
 }
 
 func (c *FixedAdmissionCoordinator) attachFixedTicketAfterSubmit(ctx context.Context, ticket FixedAdmissionTicket, acknowledgedInsert *runCommand) (domain.Run, error) {
+	if c.runs.packedAdmission && acknowledgedFixedRunAttachment(ticket, acknowledgedInsert) {
+		return c.attachAndRetirePackedSubmission(ctx, ticket, acknowledgedInsert)
+	}
 	run, err := c.runs.attachFixedRunTicket(ctx, ticket, acknowledgedInsert)
 	if err != nil {
 		return run, err
 	}
 	return run, c.deleteFixedSubmissionIndex(ctx, run, ticket.RunnerID)
+}
+
+// The durable Q1 is already in the Runner FIFO. A peer can attach it from
+// the queue head after a crash, so the pre-enqueue recovery index can be
+// retired while this submitter attempts the guarded Run attachment.
+func (c *FixedAdmissionCoordinator) attachAndRetirePackedSubmission(ctx context.Context, ticket FixedAdmissionTicket, command *runCommand) (domain.Run, error) {
+	cleanupCtx, cancelCleanup := context.WithCancel(ctx)
+	defer cancelCleanup()
+	cleaned := make(chan error, 1)
+	go func() {
+		cleaned <- c.deleteFixedSubmissionIndex(cleanupCtx, command.run, ticket.RunnerID)
+	}()
+	run, attachErr := c.runs.attachFixedRunTicket(ctx, ticket, command)
+	if attachErr != nil {
+		cancelCleanup()
+	}
+	cleanupErr := <-cleaned
+	if attachErr != nil {
+		return run, attachErr
+	}
+	return run, cleanupErr
 }
 
 func (c *FixedAdmissionCoordinator) deleteFixedSubmissionIndex(ctx context.Context, run domain.Run, runnerID string) error {

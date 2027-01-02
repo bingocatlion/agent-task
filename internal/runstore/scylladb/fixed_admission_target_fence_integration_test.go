@@ -42,15 +42,21 @@ type fixedDispatchIndexObserverKey struct{}
 type fixedDispatchAbsenceObserverKey struct{}
 type fixedDispatchReplayObserverKey struct{}
 type fixedDispatchWorkflowShardObserverKey struct{}
+type fixedDispatchSubmissionDeleteObserverKey struct{}
 
 type fixedDispatchIndexObserver struct {
 	*fixedAttachQueryObserver
-	indexBuckets   string
-	workflowShards string
+	indexBuckets    string
+	workflowShards  string
+	submissionIndex string
 }
 
 func (o fixedDispatchIndexObserver) ObserveQuery(ctx context.Context, query gocql.ObservedQuery) {
 	o.fixedAttachQueryObserver.ObserveQuery(ctx, query)
+	if deleted, ok := ctx.Value(fixedDispatchSubmissionDeleteObserverKey{}).(func()); ok &&
+		strings.HasPrefix(query.Statement, "DELETE FROM "+o.submissionIndex+" WHERE scope=?") {
+		deleted()
+	}
 	if observed, ok := ctx.Value(fixedDispatchReplayObserverKey{}).(func(*gocql.HostInfo)); ok &&
 		strings.Contains(query.Statement, "run_payload") &&
 		strings.HasSuffix(query.Statement, " FROM "+o.table+" WHERE command_id = ?") {
@@ -672,6 +678,7 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 			fixedAttachQueryObserver: attachQueries,
 			indexBuckets:             qualifiedTable(keyspace, runIndexBucketsTable),
 			workflowShards:           qualifiedTable(keyspace, workflowReferenceFenceTable),
+			submissionIndex:          qualifiedTable(keyspace, runIndexTable),
 		}
 		cluster.BatchObserver = fixedDispatchSettlementObserver{}
 		session, err = cluster.CreateSession()
@@ -791,10 +798,23 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 		finished := make(chan result, 1)
 		absence := make(chan struct{}, 1)
 		withAbsence := context.WithValue(request, fixedDispatchAbsenceObserverKey{}, func() { absence <- struct{}{} })
+		deleted := make(chan struct{})
+		var deleteOnce sync.Once
+		withDelete := context.WithValue(withAbsence, fixedDispatchSubmissionDeleteObserverKey{}, func() {
+			deleteOnce.Do(func() { close(deleted) })
+		})
+		var cleanupOverlapped atomic.Bool
+		withClock := context.WithValue(withDelete, fixedAttachClockObserverKey{}, func() {
+			select {
+			case <-deleted:
+				cleanupOverlapped.Store(true)
+			case <-request.Done():
+			}
+		})
 		beforeReads := attachQueries.counts()[1]
 		go func() {
 			stages := make(map[string]bool)
-			observed := WithFixedAdmissionSubmitTiming(withAbsence, func(stage string, _ time.Duration) { stages[stage] = true })
+			observed := WithFixedAdmissionSubmitTiming(withClock, func(stage string, _ time.Duration) { stages[stage] = true })
 			run, fresh, err := coordinator.SubmitPreparedDispatch(observed, draft, dispatch, snapshot, prepared)
 			finished <- result{run, fresh, err, stages}
 		}()
@@ -808,6 +828,9 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 		case got := <-finished:
 			if got.err != nil || !got.fresh || got.run.ID == "" {
 				t.Fatalf("packed dispatch failed after fresh closing authority: %+v", got)
+			}
+			if !cleanupOverlapped.Load() {
+				t.Fatal("packed submission cleanup did not complete while the attach clock handoff was blocked")
 			}
 			if reads := attachQueries.counts()[1] - beforeReads; reads != 1 {
 				t.Fatalf("packed command lookup made %d serial reads, want just the overlapped absence observation", reads)
@@ -837,6 +860,73 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 		case <-request.Done():
 			t.Fatal(request.Err())
 		}
+		t.Run("packed-q1-can-recover-after-index-retirement-before-attach", func(t *testing.T) {
+			const recoveryRunner = "packed-submit-index-recovery"
+			runner, found := runners.Runner(coordinatorRunner)
+			if !found {
+				t.Fatal("fixture Runner was missing")
+			}
+			runner.ID = recoveryRunner
+			runner.SessionTokenHash = strings.Repeat("d", 64)
+			if err := runners.RegisterRunner(runner, false); err != nil {
+				t.Fatal(err)
+			}
+			if err := runners.SetRunnerSharedProjects(runner.ID, fixture.owner, []string{coordinatorProject}); err != nil {
+				t.Fatal(err)
+			}
+			if err := ActivatePackedFixedAdmissionRunner(ctx, session, keyspace, runner.ID); err != nil {
+				t.Fatal(err)
+			}
+			proposed := draft
+			proposed.ExecutionContext.ExecutionRunnerID = runner.ID
+			attempt := dispatch
+			attempt.DispatchKey = "packed-recovery-without-submission-index"
+			var proof fixedAdmissionInsert
+			run, created, err := runs.createFixedAdmissionRunForSubmit(ctx, proposed, attempt, nil, &proof)
+			if err != nil || !created || proof.command.run.ID != run.ID || proof.reference == nil {
+				t.Fatalf("could not obtain an exact packed command: created=%t err=%v", created, err)
+			}
+			ticket, err := coordinator.enqueueSubmittedRun(ctx, run, created)
+			if err != nil || !acknowledgedFixedRunAttachment(ticket, &proof.command) {
+				t.Fatalf("could not obtain the exact durable Q1: %v", err)
+			}
+			if err := runs.settleWorkflowRunReference(ctx, proof.reference, proof.command); err != nil {
+				t.Fatal(err)
+			}
+			// Leave the command untouched, as if the original submitter went
+			// away after index retirement and before its attachment CAS.
+			if err := coordinator.deleteFixedSubmissionIndex(ctx, run, runner.ID); err != nil {
+				t.Fatal(err)
+			}
+			peerRuns, err := OpenRunsRepo(ctx, fixture.peer.runs.session, keyspace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer, err := OpenFixedAdmissionCoordinator(ctx, fixture.peer.runs.session, keyspace, peerRuns,
+				openTestRunners(t, ctx, fixture.peer.runs.session, keyspace))
+			if err != nil {
+				t.Fatal(err)
+			}
+			indexed, err := peer.runs.listRunIndex(ctx, addRunIndexPartitions(nil, runIndexFixedSubmitPrefix+runner.ID, runIndexProjectShards), 0)
+			if err != nil || len(indexed) != 0 {
+				t.Fatalf("recovery must not depend on a remaining submission index: %v", err)
+			}
+			if current, found, err := peer.runs.ReadFixedRunAdmission(ctx, run.ID); err != nil || !found || current.State != FixedRunAwaitingTicket {
+				t.Fatalf("fixture unexpectedly attached before recovery: found=%t state=%s err=%v", found, current.State, err)
+			}
+			changes, err := peer.PromoteRunner(ctx, runner.ID)
+			if err != nil || !slices.Equal(changes.Promoted, []string{run.ID}) || len(changes.Settled) != 0 {
+				t.Fatalf("peer did not recover the original packed FIFO head: %+v err=%v", changes, err)
+			}
+			current, found, err := peer.runs.ReadFixedRunAdmission(ctx, run.ID)
+			if err != nil || !found || current.State != FixedAdmissionHeld || current.Run.ID != run.ID ||
+				current.Ticket.Sequence != ticket.Sequence || current.Ticket.Epoch != ticket.Epoch {
+				t.Fatalf("peer lost the original queue identity: state=%s found=%t err=%v", current.State, found, err)
+			}
+			if replay, err := peer.ReplayFixedDispatch(ctx, attempt); err != nil || replay.ID != run.ID || replay.Revision != current.Run.Revision {
+				t.Fatalf("same-key replay changed the recovered run: err=%v", err)
+			}
+		})
 		t.Run("slow-packed-replay-retains-authoritative-result", func(t *testing.T) {
 			multi := os.Getenv("MANTIS_EXECUTION_TEST_SCYLLADB_ALL_COORDINATORS") == "1"
 			if multi && !runs.hasReplayReadAlternate() {

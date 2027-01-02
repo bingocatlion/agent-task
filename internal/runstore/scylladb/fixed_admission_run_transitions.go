@@ -36,15 +36,20 @@ func (r *RunsRepo) attachFixedRunTicket(ctx context.Context, ticket FixedAdmissi
 		return fixedRunAdmissionEvent(command, evidence, ticket, "run.queue_ticket", "执行机器队列已接收派发票据"), nil
 	})
 	var firstRead func(context.Context) (runCommand, bool)
-	if command := acknowledgedInsert; command != nil && command.version == 1 && command.state == commandActive && command.operation != (gocql.UUID{}) &&
-		command.run.ID == ticket.RunID && command.fixedAdmission != nil && command.fixedAdmission.RunnerID == ticket.RunnerID &&
-		command.fixedAdmission.Auto == nil && command.fixedAdmission.Queued == nil && ticket.Epoch == 1 &&
-		ticket.OperationID == admissionOperation(ticket.RunID, 0, "enqueue") {
+	if acknowledgedFixedRunAttachment(ticket, acknowledgedInsert) {
 		firstRead = func(ctx context.Context) (runCommand, bool) {
-			return r.readAcknowledgedAttachClock(ctx, *command)
+			return r.readAcknowledgedAttachClock(ctx, *acknowledgedInsert)
 		}
 	}
 	return r.mutateRunContextWithFirstRead(ctx, ticket.RunID, false, plan, firstRead)
+}
+
+func acknowledgedFixedRunAttachment(ticket FixedAdmissionTicket, command *runCommand) bool {
+	return verifyRunTicket(ticket, FixedAdmissionQueued) && ticket.Version == 1 && ticket.Epoch == 1 &&
+		command != nil && command.version == 1 && command.state == commandActive && command.operation != (gocql.UUID{}) &&
+		command.run.ID == ticket.RunID && command.fixedAdmission != nil && command.fixedAdmission.RunnerID == ticket.RunnerID &&
+		command.fixedAdmission.Auto == nil && command.fixedAdmission.Queued == nil &&
+		ticket.OperationID == admissionOperation(ticket.RunID, 0, "enqueue")
 }
 
 func (r *RunsRepo) readAcknowledgedAttachClock(ctx context.Context, command runCommand) (runCommand, bool) {

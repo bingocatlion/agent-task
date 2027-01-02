@@ -1,0 +1,125 @@
+name: Mantis ScyllaDB packed attachment and index retirement
+
+on:
+  push:
+    branches: [codex/mantis-scylla-overlap-fixed-attach-cleanup]
+
+permissions:
+  contents: read
+
+jobs:
+  packed-recovery-rf3:
+    if: ${{ github.repository == 'bingocatlion/agent-task' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build embedded Execution assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify packed queue overlap and independent recovery with ScyllaDB RF3
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/mantis-packed-attach-cleanup-rf3"
+          original_aio=$(sysctl -n fs.aio-max-nr)
+          trap 'sudo sysctl -q -w "fs.aio-max-nr=$original_aio"' EXIT
+          if (( original_aio < 262144 )); then
+            sudo sysctl -q -w fs.aio-max-nr=262144
+          fi
+          MANTIS_EXECUTION_TEST_SCYLLADB_ALL_COORDINATORS=1 bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" store-4 rf3
+          grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
+          cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
+          cmp "$evidence/fixture-resources.txt" <(printf 'datacenter1_members_up_normal=3\ndatacenter1_members_after_up_normal=3\n')
+          jq -e '.required_test_passed and .passed == 2 and .optional_skip_events == 0 and .failed_tests == [] and .missing_results == []' "$evidence/test-summary.json"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-scylla-packed-attach-cleanup-rf3
+          path: |
+            ${{ runner.temp }}/mantis-packed-attach-cleanup-rf3/provenance.txt
+            ${{ runner.temp }}/mantis-packed-attach-cleanup-rf3/status.txt
+            ${{ runner.temp }}/mantis-packed-attach-cleanup-rf3/fixture-resources.txt
+            ${{ runner.temp }}/mantis-packed-attach-cleanup-rf3/test-plan.json
+            ${{ runner.temp }}/mantis-packed-attach-cleanup-rf3/test-summary.json
+          if-no-files-found: error
+          retention-days: 14
+
+  execution-capacity-build:
+    if: ${{ github.repository == 'bingocatlion/agent-task' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Verify the capacity timing parser
+        run: node --test e2e/mantis/execution-capacity.test.mjs
+      - name: Build the embedded native web assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Freeze uninstrumented Linux amd64 Execution and Runner
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
+          test "$(go env GOVERSION)" = go1.26.12
+          git diff --exit-code -- '*.go' go.mod go.sum migrations
+          package="$RUNNER_TEMP/mantis-physical-capacity"
+          output="$RUNNER_TEMP/mantis-packed-attach-cleanup-artifact"
+          mkdir -p "$package" "$output"
+          go build -mod=readonly -trimpath -ldflags='-s -w' -o "$package/agentflow" ./cmd/agentflow
+          go build -mod=readonly -trimpath -ldflags='-s -w' -o "$package/agentflow-runner" ./cmd/agentflow-runner
+          for name in agentflow agentflow-runner; do
+            file "$package/$name" | grep -F 'ELF 64-bit LSB executable, x86-64'
+            go version -m "$package/$name" > "$package/$name.buildinfo"
+            grep -F "vcs.revision=$GITHUB_SHA" "$package/$name.buildinfo"
+            grep -F 'vcs.modified=false' "$package/$name.buildinfo"
+            if grep -F -e '-cover=' -e '-covermode=' "$package/$name.buildinfo"; then exit 1; fi
+          done
+          {
+            printf 'source_commit=%s\nsource_tree=%s\ncomparison_arm=candidate\n' "$GITHUB_SHA" "$(git rev-parse 'HEAD^{tree}')"
+            go version
+            rustc --version
+            node --version
+          } > "$package/provenance.txt"
+          cd "$package"
+          sha256sum agentflow agentflow-runner agentflow.buildinfo agentflow-runner.buildinfo provenance.txt > SHA256SUMS
+          tar -cf - agentflow agentflow-runner agentflow.buildinfo agentflow-runner.buildinfo provenance.txt SHA256SUMS \
+            | zstd -q -T2 -o "$output/mantis-linux-amd64-capacity.tar.zst"
+          cd "$output"
+          zstd -t mantis-linux-amd64-capacity.tar.zst
+          sha256sum mantis-linux-amd64-capacity.tar.zst > ARCHIVE.SHA256
+          cp "$package/provenance.txt" "$output/provenance.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mantis-linux-amd64-scylla-overlap-fixed-attach-cleanup-binaries
+          path: ${{ runner.temp }}/mantis-packed-attach-cleanup-artifact/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14

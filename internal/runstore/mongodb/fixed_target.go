@@ -129,12 +129,17 @@ func (r *RunsRepo) fixedTargetAdmissionWithRunnerFence(ctx context.Context, run 
 func (r *RunsRepo) readFixedDispatchRunner(ctx context.Context, id string, lockedRunner *fixedDispatchRunnerFence) (domain.Runner, time.Time, error) {
 	collection := r.db.Collection(runnerRegistryEntries)
 	filter := append(idFilter(id), activeRunnerRegistryEntries())
+	timing := dispatchRetryTiming(ctx)
 	if lockedRunner != nil && lockedRunner.runner.ID == id {
 		if lockedRunner.reuseClock {
 			return lockedRunner.runner, lockedRunner.checkedAt, nil
 		}
 		var clock struct {
 			CheckedAt time.Time `bson:"clock"`
+		}
+		if timing != nil {
+			started := time.Now()
+			defer func() { timing.runnerClock += time.Since(started) }()
 		}
 		projection := bson.D{{Key: "_id", Value: 0}, {Key: "clock", Value: "$$NOW"}}
 		if err := collection.FindOne(ctx, filter, options.FindOne().SetProjection(projection)).Decode(&clock); err != nil {
@@ -148,6 +153,10 @@ func (r *RunsRepo) readFixedDispatchRunner(ctx context.Context, id string, locke
 	var doc struct {
 		Runner    runnerRegistryDoc `bson:",inline"`
 		CheckedAt time.Time         `bson:"admission_checked_at"`
+	}
+	if timing != nil {
+		started := time.Now()
+		defer func() { timing.runnerFence += time.Since(started) }()
 	}
 	fence := bson.NewObjectID()
 	fields := bson.D{{Key: "admission_checked_at", Value: "$$NOW"}, {Key: "admission_fence", Value: fence}}

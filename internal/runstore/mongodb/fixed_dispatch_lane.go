@@ -17,7 +17,7 @@ const (
 	fixedDispatchMaxWaiters     = 64
 	fixedDispatchStartupWindow  = 2500 * time.Microsecond
 	fixedDispatchBurstWindow    = 5500 * time.Microsecond
-	fixedDispatchMaxBurstWindow = 9500 * time.Microsecond
+	fixedDispatchMaxBurstWindow = 14 * time.Millisecond
 	fixedDispatchSustainedMin   = 4
 	fixedDispatchBatchLimit     = 8
 	fixedDispatchBulkLimit      = 24

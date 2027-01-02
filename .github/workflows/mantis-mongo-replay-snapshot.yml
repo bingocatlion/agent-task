@@ -1,0 +1,261 @@
+name: Mantis MongoDB replay snapshot
+
+on:
+  push:
+    branches:
+      - codex/mantis-mongo-replay-snapshot
+      - codex/mantis-mongo-dispatch-workflow-snapshot
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  replay-snapshot-replica:
+    if: ${{ github.repository == 'bingocatlion/agent-task' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build assets for the standalone HTTP regression
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify replay and deletion with a real MongoDB replica
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=mongo@sha256:d0d926f94df099bff534b7ee5b5986458131a22489dfff8664509af0c1e2ca9c
+          evidence="$RUNNER_TEMP/mantis-mongo-replay-snapshot"
+          mkdir "$evidence"
+          printf '%s\n' "$GITHUB_SHA" "$(git rev-parse 'HEAD^{tree}')" "$(uname -r)" > "$evidence/provenance.txt"
+          prefix="mantis-mongo-replay-snapshot-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          container=
+          cleanup() {
+            local status=$? failed=0
+            trap - EXIT
+            if [[ -n "$container" ]]; then
+              if [[ $(docker inspect --format '{{index .Config.Labels "mantis.acceptance.owner"}}' "$container") == "$prefix" ]]; then
+                docker rm -f -v "$container" >/dev/null || failed=1
+              else failed=1; fi
+            fi
+            printf 'fixture_exit=%s\ncleanup_exit=%s\n' "$status" "$failed" > "$evidence/status.txt"
+            if (( status != 0 )); then exit "$status"; fi
+            exit "$failed"
+          }
+          trap cleanup EXIT
+          container=$(docker run -d --name "$prefix" --label "mantis.acceptance.owner=$prefix" \
+            -p 127.0.0.1:27017:27017 "$image" --replSet replay-snapshot --bind_ip_all --setParameter enableTestCommands=1)
+          for ((attempt=1;attempt<=30;attempt++)); do
+            if docker exec "$container" mongosh --quiet --eval 'if (db.adminCommand({ping:1}).ok !== 1) quit(1)' >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          docker exec "$container" mongosh --quiet --eval \
+            'if (rs.initiate({_id:"replay-snapshot", members:[{_id:0, host:"127.0.0.1:27017"}], writeConcernMajorityJournalDefault:true}).ok !== 1) quit(1)'
+          for ((attempt=1;attempt<=30;attempt++)); do
+            if docker exec "$container" mongosh --quiet --eval 'if (!db.hello().isWritablePrimary) quit(1)' >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          docker exec "$container" mongosh --quiet --eval 'if (!db.hello().isWritablePrimary || db.version() !== "8.0.32") quit(1)'
+          tests=(TestMongoExecutionDispatch
+            TestMongoExecutionIndexedDispatchReplay
+            TestMongoExecutionReplayBeforeDispatchKeepsAuthoritativeHit
+            TestMongoCommittedDispatchReadbackPinsSnapshot
+            TestMongoExecutionDispatchRetriesLostCommitReply
+            TestMongoFixedDispatchBatchReservationPrecedence
+            TestMongoFixedDispatchBatchCommitsBeforeAcknowledging
+            TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry
+            TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview)
+          pattern=$(IFS='|'; printf '^(%s)$' "${tests[*]}")
+          printf '%s\n' "${tests[@]}" > "$evidence/test-plan.txt"
+          test_exit=0
+          MANTIS_EXECUTION_TEST_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=replay-snapshot' \
+            MANTIS_EXECUTION_TEST_MONGODB_FAULTS=1 go test -mod=readonly -count=1 -p=2 -parallel=1 -timeout=12m -json \
+            -run "$pattern" ./internal/runstore/mongodb ./internal/httpapi > "$evidence/tests.jsonl" || test_exit=$?
+          jq -rs 'map(select(.Test and (.Action == "pass" or .Action == "fail" or .Action == "skip"))) | map({test:.Test,result:.Action})' \
+            "$evidence/tests.jsonl" > "$evidence/test-results.json"
+          jq -rs 'map(select(.Action=="pass" and (.Test // "" | startswith("Test")) and (.Test | contains("/") | not))) | map(.Test) | sort | .[]' \
+            "$evidence/tests.jsonl" > "$evidence/passed-tests.txt"
+          if (( test_exit != 0 )); then
+            # The unauthenticated loopback fixture uses only synthetic data.
+            jq -r 'select(.Action == "build-output" or (.Action == "output" and (.Test | not)))
+              | .Output | rtrimstr("\n")' "$evidence/tests.jsonl" | tail -30
+            jq -r 'select(.Action == "output" and .Test and .Package == "agentflow/internal/httpapi")
+              | .Output | rtrimstr("\n")' "$evidence/tests.jsonl" | tail -50
+            exit "$test_exit"
+          fi
+          diff -u <(LC_ALL=C sort "$evidence/test-plan.txt") "$evidence/passed-tests.txt"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongo-replay-snapshot-replica
+          path: |
+            ${{ runner.temp }}/mantis-mongo-replay-snapshot/provenance.txt
+            ${{ runner.temp }}/mantis-mongo-replay-snapshot/status.txt
+            ${{ runner.temp }}/mantis-mongo-replay-snapshot/test-plan.txt
+            ${{ runner.temp }}/mantis-mongo-replay-snapshot/passed-tests.txt
+            ${{ runner.temp }}/mantis-mongo-replay-snapshot/test-results.json
+          if-no-files-found: error
+
+  execution-capacity-build:
+    if: ${{ github.repository == 'bingocatlion/agent-task' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Verify the capacity timing parser
+        run: node --test e2e/mantis/execution-capacity.test.mjs
+      - name: Build the embedded native web assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Freeze uninstrumented Linux amd64 Execution and Runner
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
+          test "$(go env GOVERSION)" = go1.26.12
+          git diff --exit-code -- '*.go' go.mod go.sum migrations
+          package="$RUNNER_TEMP/mantis-physical-capacity"
+          output="$RUNNER_TEMP/mantis-replay-snapshot-artifact"
+          mkdir -p "$package" "$output"
+          go build -mod=readonly -trimpath -ldflags='-s -w' -o "$package/agentflow" ./cmd/agentflow
+          go build -mod=readonly -trimpath -ldflags='-s -w' -o "$package/agentflow-runner" ./cmd/agentflow-runner
+          for name in agentflow agentflow-runner; do
+            file "$package/$name" | grep -F 'ELF 64-bit LSB executable, x86-64'
+            go version -m "$package/$name" > "$package/$name.buildinfo"
+            grep -F "vcs.revision=$GITHUB_SHA" "$package/$name.buildinfo"
+            grep -F 'vcs.modified=false' "$package/$name.buildinfo"
+            if grep -F -e '-cover=' -e '-covermode=' "$package/$name.buildinfo"; then exit 1; fi
+          done
+          {
+            printf 'source_commit=%s\nsource_tree=%s\ncomparison_arm=candidate\n' "$GITHUB_SHA" "$(git rev-parse 'HEAD^{tree}')"
+            go version
+            rustc --version
+            node --version
+          } > "$package/provenance.txt"
+          cd "$package"
+          sha256sum agentflow agentflow-runner agentflow.buildinfo agentflow-runner.buildinfo provenance.txt > SHA256SUMS
+          tar -cf - agentflow agentflow-runner agentflow.buildinfo agentflow-runner.buildinfo provenance.txt SHA256SUMS \
+            | zstd -q -T2 -o "$output/mantis-linux-amd64-capacity.tar.zst"
+          cd "$output"
+          zstd -t mantis-linux-amd64-capacity.tar.zst
+          sha256sum mantis-linux-amd64-capacity.tar.zst > ARCHIVE.SHA256
+          cp "$package/provenance.txt" "$output/provenance.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mantis-linux-amd64-mongo-replay-snapshot-binaries
+          path: ${{ runner.temp }}/mantis-replay-snapshot-artifact/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+  linux-rf3-capacity:
+    needs: [replay-snapshot-replica, execution-capacity-build]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: c8443ac7c4cc9511154b1075d199735a38538d16
+          persist-credentials: false
+      - name: Verify the pinned MongoDB control artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18444585330" | jq -e '
+            .expired == false and .workflow_run.id == 53244041083
+            and .workflow_run.head_sha == "69c0d764be8c2b0562435e08c6a2f6058870351c"
+            and .digest == "sha256:28a939bad2a6712aeed5431049a5812cabb0e8f573194900e80904ced90a38c4"
+          ' >/dev/null
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: 18444585330
+          run-id: 53244041083
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/replay-snapshot-builds/control
+      - uses: actions/download-artifact@v8
+        with:
+          name: mantis-linux-amd64-mongo-replay-snapshot-binaries
+          path: ${{ runner.temp }}/replay-snapshot-builds/candidate
+      - name: Run the same authenticated Linux MongoDB RF3 capacity workload
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture=e2e/mantis/mongodb-single-host-control
+          pair="$fixture/build-pair.json"
+          builds="$RUNNER_TEMP/replay-snapshot-builds"
+          archive="$builds/candidate/mantis-linux-amd64-capacity.tar.zst"
+          attest="$RUNNER_TEMP/replay-snapshot-build-attestation"
+          mkdir "$attest"
+          (cd "$builds/candidate" && sha256sum -c --status ARCHIVE.SHA256)
+          zstd -dc "$archive" | tar --no-same-owner -xC "$attest" -f - provenance.txt SHA256SUMS agentflow.buildinfo agentflow-runner.buildinfo
+          grep -Fxq "source_commit=$GITHUB_SHA" "$attest/provenance.txt"
+          for file in agentflow agentflow-runner; do
+            grep -Fq "vcs.revision=$GITHUB_SHA" "$attest/$file.buildinfo"
+            grep -Fq 'vcs.modified=false' "$attest/$file.buildinfo"
+            if grep -F -e '-cover=' -e '-covermode=' "$attest/$file.buildinfo"; then exit 1; fi
+          done
+          source_tree=$(sed -n 's/^source_tree=\([a-f0-9]\{40\}\)$/\1/p' "$attest/provenance.txt")
+          execution=$(awk '$2=="agentflow" {print $1}' "$attest/SHA256SUMS")
+          runner=$(awk '$2=="agentflow-runner" {print $1}' "$attest/SHA256SUMS")
+          archive_sha=$(sha256sum "$archive" | cut -d' ' -f1)
+          export CLAIM_ARCHIVE_SHA="$archive_sha" CLAIM_SOURCE_TREE="$source_tree" CLAIM_EXECUTION_SHA="$execution" CLAIM_RUNNER_SHA="$runner"
+          python3 - "$pair" "$fixture/run.sh" <<'PY'
+          import json, os, re, sys
+          from pathlib import Path
+
+          pair, runner = map(Path, sys.argv[1:])
+          control = {
+              'source_commit': '69c0d764be8c2b0562435e08c6a2f6058870351c',
+              'source_tree': '4f71fd2e882ea55ccad9624d8ec4b4646bfc9132',
+              'linux_amd64_archive_sha256': 'b30d4fd1e15ff695e53d501eb263d24a65e3f14ab4f9ad7a3059c43ce257aa5d',
+              'execution_sha256': '749283e6bbd788a47146b4f1528b5f2a2784e5f1dfa0364258ed23fdfb9f48cb',
+              'runner_sha256': '8bfd6ed32e4a9f1fd2d9e200a797616fedda073108eb7d0f760952f709384dc8',
+          }
+          values = {key: os.environ[var] for key, var in (
+              ('source_commit', 'GITHUB_SHA'), ('source_tree', 'CLAIM_SOURCE_TREE'),
+              ('linux_amd64_archive_sha256', 'CLAIM_ARCHIVE_SHA'), ('execution_sha256', 'CLAIM_EXECUTION_SHA'),
+              ('runner_sha256', 'CLAIM_RUNNER_SHA'))}
+          assert all(re.fullmatch('[a-f0-9]{40}' if field in ('source_commit','source_tree') else '[a-f0-9]{64}', value)
+                     for field, value in values.items())
+          pair.write_text(json.dumps({'builds':{'control':control,'candidate':values}}, indent=2)+'\n')
+          source = runner.read_text()
+          assert source.count('mantis-rf3-014a35ca-') == 1
+          runner.write_text(source.replace('mantis-rf3-014a35ca-', f"mantis-rf3-{values['source_commit'][:8]}-"))
+          PY
+          bash "$fixture/run.sh" "$builds" "$RUNNER_TEMP/mantis-replay-snapshot-linux-rf3"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongo-replay-snapshot-linux-rf3
+          path: ${{ runner.temp }}/mantis-replay-snapshot-linux-rf3/*.json
+          if-no-files-found: error
+          retention-days: 14

@@ -8,12 +8,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,14 +23,45 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/gitcredentialstore"
+	"agentflow/internal/runstore"
 	executionmongo "agentflow/internal/runstore/mongodb"
 	"agentflow/internal/runtime"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/event"
 )
 
 func TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview(t *testing.T) {
-	ctx, db := newHTTPMongoExecutionFixture(t)
+	const projectID, workflowID, sandboxID = "standalone-http-project", "standalone-http-workflow", "standalone-http-sandbox"
+	var countWorkflowReads atomic.Bool
+	var workflowReads atomic.Int32
+	var openingWorkflowRead atomic.Int64
+	var editWorkflow func() error
+	var editErr error
+	monitor := &event.CommandMonitor{
+		Started: func(_ context.Context, command *event.CommandStartedEvent) {
+			if !countWorkflowReads.Load() || command.CommandName != "find" ||
+				command.Command.Lookup("find").StringValue() != "execution_workflows" ||
+				!bytes.Contains(command.Command.Lookup("filter").Value, []byte(workflowID)) {
+				return
+			}
+			workflowReads.Add(1)
+			openingWorkflowRead.CompareAndSwap(0, command.RequestID)
+		},
+		Succeeded: func(_ context.Context, command *event.CommandSucceededEvent) {
+			if !countWorkflowReads.Load() || command.CommandName != "find" ||
+				!openingWorkflowRead.CompareAndSwap(command.RequestID, -1) || editWorkflow == nil {
+				return
+			}
+			// The catalog writer uses a separate transaction after the API's
+			// opening read and before its dispatch transaction checks revision.
+			countWorkflowReads.Store(false)
+			editErr = editWorkflow()
+			editWorkflow = nil
+			countWorkflowReads.Store(true)
+		},
+	}
+	ctx, db := newHTTPMongoExecutionFixture(t, monitor)
 	keys, err := credcrypt.Parse("http-git-fixture:" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +204,6 @@ func TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview(t *testing.T) {
 		map[string]string{"Cookie": adminCookie["Cookie"], "Origin": adminCookie["Origin"], "If-Match": revision},
 		http.StatusNoContent)
 
-	const projectID, workflowID, sandboxID = "standalone-http-project", "standalone-http-workflow", "standalone-http-sandbox"
 	call(http.MethodPost, "/api/projects", domain.Project{ID: projectID, Name: "Standalone project",
 		Members: []domain.ProjectMember{{UserID: viewer.ID, Role: domain.ProjectRoleViewer}}}, ownerCookie, http.StatusOK)
 	storedProject, found := stores.Projects.Project(projectID)
@@ -343,8 +375,32 @@ func TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview(t *testing.T) {
 
 	dispatch := map[string]string{"workflowId": workflowID, "projectId": projectID, "dispatchKey": "fixed-http-review", "runnerId": runner.ID}
 	call(http.MethodPost, "/api/runs/dispatch", dispatch, viewerCookie, http.StatusForbidden)
+	workflow, found := stores.Workflows.Workflow(workflowID)
+	if !found || workflow.Revision <= 0 {
+		t.Fatal("fixture workflow does not have a catalog revision")
+	}
+	workflow.Name = "Manual review after an edit"
+	editWorkflow = func() error {
+		_, err := stores.Workflows.SaveWorkflow(workflow)
+		return err
+	}
+	countWorkflowReads.Store(true)
+	call(http.MethodPost, "/api/runs/dispatch", dispatch, ownerCookie, http.StatusConflict)
+	countWorkflowReads.Store(false)
+	if editErr != nil || editWorkflow != nil {
+		t.Fatalf("fixture did not edit the workflow after authorization read: %v", editErr)
+	}
+	if _, err := stores.Runs.RunForDispatch(projectID, dispatch["dispatchKey"], ""); !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+		t.Fatalf("dispatch acknowledged a stale workflow revision: %v", err)
+	}
+	workflowReads.Store(0)
 	var run domain.Run
+	countWorkflowReads.Store(true)
 	decodeResponse(call(http.MethodPost, "/api/runs/dispatch", dispatch, ownerCookie, http.StatusCreated), &run)
+	countWorkflowReads.Store(false)
+	if reads := workflowReads.Load(); reads != 2 {
+		t.Fatalf("dispatch made %d workflow reads, want the authorized read and the transaction fence", reads)
+	}
 	if run.ID == "" {
 		t.Fatal("dispatch did not create an execution run")
 	}

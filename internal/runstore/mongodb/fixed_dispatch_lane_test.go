@@ -394,7 +394,7 @@ func TestMongoFixedDispatchLaneAdaptiveStartup(t *testing.T) {
 		{"narrow_prefix_with_one_late_arrival_keeps_original_window", "narrow-one-late", fixedDispatchBurstWindow},
 		{"narrow_prefix_with_coincident_late_arrivals_keeps_original_window", "small", fixedDispatchBurstWindow},
 		{"four_waiters_with_distinct_late_arrivals_wait_for_quiet", "narrow-four", 8900 * time.Microsecond},
-		{"six_waiters_can_gather_the_following_fourteen", "narrow-split", fixedDispatchMaxBurstWindow},
+		{"a_compatible_tail_arriving_after_ten_ms_remains_in_one_group", "narrow-split", fixedDispatchMaxBurstWindow},
 		{"near_deadline_prevents_extension", "earlier-deadline", fixedDispatchStartupWindow},
 		{"existing_deadline_prevents_quiet_extension", "quiet-existing-deadline", fixedDispatchBurstWindow},
 		{"new_near_deadline_ends_extension", "deadline", 3 * time.Millisecond},
@@ -493,17 +493,16 @@ func TestMongoFixedDispatchLaneAdaptiveStartup(t *testing.T) {
 							}
 						}
 					case "narrow-split":
-						// Exercise the observed 6+14 split with both late
-						// front requests visible when the first burst timer
-						// fires. The second is placed just before the timer
-						// to keep that ordering deterministic.
+						// Two staggered late arrivals keep the compatible
+						// prefix open. The final arrivals land beyond the old
+						// cutoff while the lane still has active demand.
 						time.Sleep(2477 * time.Microsecond)
 						add(1)
 						time.Sleep(10 * time.Microsecond)
 						add(1)
 						time.Sleep(153 * time.Microsecond)
 						add(1)
-						time.Sleep(2050 * time.Microsecond)
+						time.Sleep(5 * time.Millisecond)
 						add(13)
 					case "quiet-existing-deadline":
 						add(fixedDispatchBatchLimit - 3)

@@ -121,8 +121,32 @@ func dispatchRunIDFilter(operator string, value any) bson.D {
 }
 
 func (r *RunsRepo) RunForDispatch(projectID, key, fingerprint string) (domain.Run, error) {
-	return transaction(context.Background(), r.db.Client(), func(ctx context.Context) (domain.Run, error) {
-		entry, err := r.readDispatchReplayEntry(ctx, dispatchID{ProjectID: projectID, Key: key})
+	return r.runForDispatch(context.Background(), dispatchID{ProjectID: projectID, Key: key}, fingerprint)
+}
+
+// ReplayBeforeDispatch can skip the read-only transaction on a speculative
+// miss. The caller must still create the run through the normal write
+// transaction, which rechecks the key before any dispatch can be acknowledged.
+func (r *RunsRepo) ReplayBeforeDispatch(ctx context.Context, dispatch runstore.Dispatch) (domain.Run, error) {
+	id := dispatchID{ProjectID: dispatch.ProjectID, Key: dispatch.DispatchKey}
+	if r.snapshotRead {
+		_, err := readExecutionSnapshot(ctx, r.db.Client(), func(ctx context.Context) (dispatchCommand, error) {
+			return r.readDispatchReplayEntry(ctx, id)
+		})
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return domain.Run{}, runstore.ErrRunDispatchNotFound
+		}
+		if err != nil {
+			return domain.Run{}, err
+		}
+	}
+	// A replay hit uses the existing transaction and its majority commit.
+	return r.runForDispatch(ctx, id, dispatch.Fingerprint)
+}
+
+func (r *RunsRepo) runForDispatch(ctx context.Context, id dispatchID, fingerprint string) (domain.Run, error) {
+	return transaction(ctx, r.db.Client(), func(ctx context.Context) (domain.Run, error) {
+		entry, err := r.readDispatchReplayEntry(ctx, id)
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return domain.Run{}, runstore.ErrRunDispatchNotFound
 		}

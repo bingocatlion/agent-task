@@ -360,7 +360,14 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			}
 			dispatch = runstore.Dispatch{ProjectID: req.ProjectID, DispatchKey: *req.DispatchKey, Fingerprint: fingerprint}
 			stageStart = timing.markTime()
-			existing, err := h.dispatches.RunForDispatch(dispatch.ProjectID, dispatch.DispatchKey, dispatch.Fingerprint)
+			var existing domain.Run
+			if preflight, ok := h.dispatches.(interface {
+				ReplayBeforeDispatch(context.Context, runstore.Dispatch) (domain.Run, error)
+			}); ok {
+				existing, err = preflight.ReplayBeforeDispatch(r.Context(), dispatch)
+			} else {
+				existing, err = h.dispatches.RunForDispatch(dispatch.ProjectID, dispatch.DispatchKey, dispatch.Fingerprint)
+			}
 			timing.recordElapsed("execution_dispatch_replay_lookup", stageStart)
 			if err == nil {
 				if timing != nil {
@@ -447,7 +454,11 @@ func (h *runsHandlers) runs(c *gin.Context) {
 					ctx = runstore.WithDispatchTimingDetails(ctx)
 				}
 			}
-			v, err = h.engine.StartDispatchedRun(ctx, req.WorkflowID, req.Input, repositories, executionContext, dispatch)
+			if workflowFound && workflow.ID == req.WorkflowID {
+				v, err = h.engine.StartDispatchedRunWithWorkflow(ctx, workflow, req.Input, repositories, executionContext, dispatch)
+			} else {
+				v, err = h.engine.StartDispatchedRun(ctx, req.WorkflowID, req.Input, repositories, executionContext, dispatch)
+			}
 			if timing != nil {
 				timing.finishStage()
 			}

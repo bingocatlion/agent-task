@@ -44,6 +44,10 @@ func (r *FixedTargetLifecycle) CreateDispatchedRunContext(ctx context.Context, r
 	return r.RunsRepo.CreateDispatchedRun(ctx, run, dispatch, r.settings)
 }
 
+// ChecksPinnedDispatchWorkflowSnapshot reports that creation verifies the
+// project workflow revision in the same transaction as the dispatch.
+func (*FixedTargetLifecycle) ChecksPinnedDispatchWorkflowSnapshot() bool { return true }
+
 func (r *FixedTargetLifecycle) RunStateAfterDispatch(id string, committedRevision int) (domain.Run, bool) {
 	if !r.snapshotRead {
 		return r.RunState(id)

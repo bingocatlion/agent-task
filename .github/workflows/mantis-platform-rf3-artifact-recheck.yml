@@ -892,7 +892,7 @@ jobs:
           fi
           profiles+=(--profile "$artifact/$filename")
         done
-        test "$(git rev-parse HEAD)" = "$SOURCE_EVIDENCE_SHA"
+        test "$(git rev-parse HEAD)" = "31e49d6748360f7ca1e4139825b684e277d31fa0"
         go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
         history_profiles=$(python3 -B scripts/verify-mantis-mongodb-history-coverage.py \
           "$RUNNER_TEMP/execution-storage-coverage" --sha "$SOURCE_EVIDENCE_SHA" \

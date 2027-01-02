@@ -1,0 +1,180 @@
+{
+  "scope": "diagnostic_coordinator_counter_deltas",
+  "formal_release_evidence": false,
+  "source_comparison_commit": "b3ebbc2f6013552709e517e79401adef67bfedb6",
+  "coordinator_summary_sha256": "9520e00e7bc86ebc83e3fa2c6df0e384aef8856829dcb0942d60157ba37352f4",
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "A",
+      "raw_capacity_sha256": "90d97d170b6a92f3bc5833dd069ab2b0eaad721ca6be1bda23dcfbefadf8c061",
+      "total_cas_reads": 1391,
+      "scylla2_cas_read_percent": 74.407,
+      "members": {
+        "scylla1": {
+          "cas_reads": 115,
+          "cas_read_p95_bucket_ms": [
+            10.24,
+            12.288
+          ],
+          "write_p95_bucket_ms": [
+            3.072,
+            3.584
+          ]
+        },
+        "scylla2": {
+          "cas_reads": 1035,
+          "cas_read_p95_bucket_ms": [
+            98.304,
+            114.688
+          ],
+          "write_p95_bucket_ms": [
+            6.144,
+            7.168
+          ]
+        },
+        "scylla3": {
+          "cas_reads": 241,
+          "cas_read_p95_bucket_ms": [
+            12.288,
+            14.336
+          ],
+          "write_p95_bucket_ms": [
+            3.584,
+            4.096
+          ]
+        }
+      }
+    },
+    {
+      "round": 2,
+      "arm": "B",
+      "raw_capacity_sha256": "b6b25e30c4395a478891b726654d52467dd392c4c876caac190bf83f1b780527",
+      "total_cas_reads": 1663,
+      "scylla2_cas_read_percent": 74.023,
+      "members": {
+        "scylla1": {
+          "cas_reads": 139,
+          "cas_read_p95_bucket_ms": [
+            32.768,
+            40.96
+          ],
+          "write_p95_bucket_ms": [
+            8.192,
+            10.24
+          ]
+        },
+        "scylla2": {
+          "cas_reads": 1231,
+          "cas_read_p95_bucket_ms": [
+            229.376,
+            262.144
+          ],
+          "write_p95_bucket_ms": [
+            10.24,
+            12.288
+          ]
+        },
+        "scylla3": {
+          "cas_reads": 293,
+          "cas_read_p95_bucket_ms": [
+            28.672,
+            32.768
+          ],
+          "write_p95_bucket_ms": [
+            7.168,
+            8.192
+          ]
+        }
+      }
+    },
+    {
+      "round": 3,
+      "arm": "B",
+      "raw_capacity_sha256": "b7100b9449c885f0c6dd0c05147d039e089961070e4530a6cd9fa901230c61fc",
+      "total_cas_reads": 1443,
+      "scylla2_cas_read_percent": 73.25,
+      "members": {
+        "scylla1": {
+          "cas_reads": 130,
+          "cas_read_p95_bucket_ms": [
+            16.384,
+            20.48
+          ],
+          "write_p95_bucket_ms": [
+            4.096,
+            5.12
+          ]
+        },
+        "scylla2": {
+          "cas_reads": 1057,
+          "cas_read_p95_bucket_ms": [
+            131.072,
+            163.84
+          ],
+          "write_p95_bucket_ms": [
+            6.144,
+            7.168
+          ]
+        },
+        "scylla3": {
+          "cas_reads": 256,
+          "cas_read_p95_bucket_ms": [
+            16.384,
+            20.48
+          ],
+          "write_p95_bucket_ms": [
+            5.12,
+            6.144
+          ]
+        }
+      }
+    },
+    {
+      "round": 4,
+      "arm": "A",
+      "raw_capacity_sha256": "92efb9a942c011c764b7bf9e0d9ce717f4b725000a8700a406cc214527e2688c",
+      "total_cas_reads": 1378,
+      "scylla2_cas_read_percent": 73.948,
+      "members": {
+        "scylla1": {
+          "cas_reads": 79,
+          "cas_read_p95_bucket_ms": [
+            14.336,
+            16.384
+          ],
+          "write_p95_bucket_ms": [
+            3.584,
+            4.096
+          ]
+        },
+        "scylla2": {
+          "cas_reads": 1019,
+          "cas_read_p95_bucket_ms": [
+            114.688,
+            131.072
+          ],
+          "write_p95_bucket_ms": [
+            6.144,
+            7.168
+          ]
+        },
+        "scylla3": {
+          "cas_reads": 280,
+          "cas_read_p95_bucket_ms": [
+            14.336,
+            16.384
+          ],
+          "write_p95_bucket_ms": [
+            3.584,
+            4.096
+          ]
+        }
+      }
+    }
+  ],
+  "next_candidate": {
+    "source_commit": "341e3979f948116ab986c6d46984381e1465889b",
+    "linux_regression_run": 53253384999
+  }
+}

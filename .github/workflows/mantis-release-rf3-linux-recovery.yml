@@ -60,7 +60,7 @@ jobs:
           done
           jq -e '.status == "completed" and .conclusion == "success"' <<<"$run" >/dev/null
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/artifacts" | jq -e --arg expected "$BUILD_CI_COMMIT" '
-            [.artifacts[] | select(.name=="mantis-integrated-rf3-linux-amd64" and !.expired
+            [.artifacts[] | select(.name=="mantis-integrated-rf3-linux-amd64" and (.expired | not)
               and .workflow_run.head_sha==$expected and (.digest|test("^sha256:[a-f0-9]{64}$")))] | length == 1' >/dev/null
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18414289568" | jq -e --arg source "$CONTROL_COMMIT" '
             .expired == false and .workflow_run.id == 53173430233 and .workflow_run.head_sha == $source and

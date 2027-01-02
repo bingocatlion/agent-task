@@ -21,6 +21,66 @@ def p95(values):
     return sorted(values)[ceil(.95 * len(values)) - 1] if values else None
 
 
+DISPATCH_STAGES = (
+    'authentication', 'dispatch_prepare', 'dispatch_writer', 'dispatch_replay_lookup',
+    'dispatch_workflow', 'dispatch_sandbox', 'dispatch_target', 'dispatch_target_project_accounts',
+    'dispatch_target_closing', 'dispatch_command', 'dispatch_command_run_index',
+    'dispatch_command_run_index_join', 'dispatch_command_report_index',
+    'dispatch_command_workflow_reserve', 'dispatch_command_insert_cas', 'dispatch_enqueue', 'dispatch_attach',
+)
+COORDINATOR_COUNT = re.compile(
+    r'^(scylla_storage_proxy_coordinator_(?:cas_)?write_latency_count)\{([^}]*)\}\s+(\S+)$'
+)
+
+
+def request_timing(sample):
+    observed = sample.get('native_dispatch_stages_ms') or {}
+    values = {'service_ms': sample['service_ms']}
+    for name in DISPATCH_STAGES:
+        key = 'execution_' + name
+        if key in observed:
+            values[name] = observed[key]
+    assert all(type(value) in (int, float) and isfinite(value) and value >= 0 for value in values.values())
+    return values
+
+
+def coordinator_write_counts(window):
+    def counts(snapshot):
+        result = {}
+        for member in snapshot:
+            if member['name'] not in ('scylla1', 'scylla2', 'scylla3') or member['name'] in result:
+                return {}
+            values = {}
+            for line in member['metrics']:
+                matched = COORDINATOR_COUNT.fullmatch(line)
+                if not matched:
+                    continue
+                key = (matched[1], matched[2])
+                value = float(matched[3])
+                if key in values or not isfinite(value) or value < 0 or not value.is_integer():
+                    return {}
+                values[key] = int(value)
+            result[member['name']] = values
+        return result
+
+    before, after = (counts(window.get(boundary) or []) for boundary in ('before', 'after'))
+    if before.keys() != {'scylla1', 'scylla2', 'scylla3'} or before.keys() != after.keys():
+        return None
+    totals = {'write': 0, 'cas_write': 0}
+    for name, old in before.items():
+        new = after[name]
+        if not old or old.keys() != new.keys() or any(new[key] < previous for key, previous in old.items()):
+            return None
+        kinds = {meter.removeprefix('scylla_storage_proxy_coordinator_').removesuffix('_latency_count')
+                 for meter, _ in old}
+        if kinds != totals.keys():
+            return None
+        for key, previous in old.items():
+            kind = key[0].removeprefix('scylla_storage_proxy_coordinator_').removesuffix('_latency_count')
+            totals[kind] += new[key] - previous
+    return totals
+
+
 def preparation_timing(samples):
     stage_names = ('prepare', 'writer', 'replay_lookup', 'project', 'workflow', 'sandbox')
     stages = {}
@@ -103,6 +163,7 @@ cleanup = optional(fixture / 'cleanup.json') or {}
 catalog = optional(fixture / 'catalog.json') or {}
 seen_keys, seen_run_ids = set(), set()
 rounds = []
+timing_windows = []
 warmup_settled = 0
 runner, project, workflow = None, None, None
 for index, arm in enumerate(('control', 'candidate', 'candidate', 'control'), start=1):
@@ -144,7 +205,7 @@ for index, arm in enumerate(('control', 'candidate', 'candidate', 'control'), st
         assert metrics['p95_ms'] == p95(observed) and metrics['p99_ms'] == sorted(observed)[ceil(.99 * count) - 1]
         retry = [s['native_dispatch_stages_ms'].get('execution_dispatch_target_retry', 0) for s in op['samples']]
         stages = {}
-        for name in ('authentication', 'dispatch_prepare', 'dispatch_target', 'dispatch_command', 'dispatch_enqueue', 'dispatch_attach'):
+        for name in DISPATCH_STAGES:
             key = 'execution_' + name
             values = [s['native_dispatch_stages_ms'][key] for s in op['samples'] if key in s['native_dispatch_stages_ms']]
             stages[name] = {'samples': len(values), 'p95_ms': p95(values)}
@@ -164,12 +225,19 @@ for index, arm in enumerate(('control', 'candidate', 'candidate', 'control'), st
         assert replay['verified'] == replay['attempted'] == len(replay['samples']) == count
         assert all(sample['verified'] and sample['http_status'] == 201 and not sample['errors'] for sample in replay['samples'])
         assert {sample['dispatch_key']: sample['run_id'] for sample in replay['samples']} == originals
+        replay_by_key = {sample['dispatch_key']: sample for sample in replay['samples']}
+        timing_windows.append({
+            'round': index, 'arm': arm,
+            'samples': [{'create': request_timing(sample), 'replay': request_timing(replay_by_key[sample['dispatch_key']])}
+                        for sample in op['samples']],
+        })
         rounds.append({
             'round': index, 'arm': arm, 'service_create': metrics, 'service_replay': replay['service'],
             'server_stage_p95_ms': stages,
             'linux_host_some_stall_delta_microseconds': stall_deltas['some'],
             'linux_host_full_stall_delta_microseconds': stall_deltas['full'],
             'reactor_scheduling_ms_by_member_and_shard': reactor_deltas(window),
+            'coordinator_write_count_delta': coordinator_write_counts(window),
             'http_preparation_by_operation': {'create': preparation_timing(op['samples']), 'replay': preparation_timing(replay['samples'])},
             'client_minus_service_p95_ms': round(p95([s['client_round_trip_ms'] - s['service_ms'] for s in op['samples']]), 3),
             'runner_authority_retry_count': sum(elapsed > 0 for elapsed in retry),
@@ -187,6 +255,11 @@ result = {
 if result['comparison_complete']:
     assert warmup_settled == 24 and all(row['original_runs_settled'] == 100 for row in rounds)
 (evidence / 'capacity.json').write_text(json.dumps(result, indent=2) + '\n')
+(evidence / 'dispatch-timing-samples.json').write_text(json.dumps({
+    'scope': 'same_artifacts_linux_single_host_scylladb_diagnostic',
+    'formal_release_evidence': False,
+    'rounds': timing_windows,
+}, separators=(',', ':')) + '\n')
 status = f"Linux diagnostic captured {len(rounds)} measured rounds; Runner revoked={result['runner_credential_revoked']}"
 print(status)
 if runtime_exit or not result['comparison_complete'] or not result['runner_credential_revoked']:

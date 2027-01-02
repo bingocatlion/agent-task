@@ -1,22 +1,22 @@
-name: Mantis ScyllaDB packed attachment Linux ABBA
+name: Mantis ScyllaDB run index buckets Linux ABBA
 
 on:
   push:
-    branches: [codex/mantis-scylla-overlap-fixed-attach-cleanup-linux-abba]
+    branches: [codex/mantis-scylla-coalesce-run-index-buckets-linux-abba]
 
 permissions:
   contents: read
   actions: read
 
 env:
-  CANDIDATE_RUN: '53222189299'
-  CANDIDATE_COMMIT: 72ef1886ccf8caf0da9939e7e1628b5fb11dc8cf
-  CANDIDATE_TREE: 08742d16cb0896f407ec625c0f727ec329569796
-  CANDIDATE_ARTIFACT: '18434303048'
-  CANDIDATE_DIGEST: sha256:0768187f67e642d93a8b4da0e118d9fd32944217b3346610bf96f542f5fd4c82
+  CANDIDATE_RUN: '53240219269'
+  CANDIDATE_COMMIT: b3ebbc2f6013552709e517e79401adef67bfedb6
+  CANDIDATE_TREE: 64c98a1e4e85c08b023a335a1149561ce309c43b
+  CANDIDATE_ARTIFACT: '18441987692'
+  CANDIDATE_DIGEST: sha256:0b0f1a424a9e66983b4a18e7228458594e4f56683d1096644686029fbd9e8929
 
 jobs:
-  attachment-linux-rf3:
+  run-index-linux-rf3:
     if: ${{ github.repository == 'bingocatlion/agent-task' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -31,15 +31,15 @@ jobs:
           set -euo pipefail
           endpoints="repos/$GITHUB_REPOSITORY/actions"
           gh api "$endpoints/runs/$CANDIDATE_RUN" | jq -e --arg sha "$CANDIDATE_COMMIT" --arg repo "$GITHUB_REPOSITORY" '
-            .run_attempt == 2 and .head_sha == $sha and .head_repository.full_name == $repo
+            .run_attempt == 1 and .head_sha == $sha and .head_repository.full_name == $repo
             and .repository.full_name == $repo and .status == "completed" and .conclusion == "success"
           ' >/dev/null
           gh api "$endpoints/runs/$CANDIDATE_RUN/attempts/1/jobs" | jq -e '
-            [.jobs[] | select(.id == 164815253208 and .name == "execution-capacity-build"
+            [.jobs[] | select(.id == 164873501700 and .name == "execution-capacity-build"
               and .status == "completed" and .conclusion == "success")] | length == 1
           ' >/dev/null
-          gh api "$endpoints/runs/$CANDIDATE_RUN/attempts/2/jobs" | jq -e '
-            [.jobs[] | select(.name == "packed-recovery-rf3"
+          gh api "$endpoints/runs/$CANDIDATE_RUN/attempts/1/jobs" | jq -e '
+            [.jobs[] | select(.id == 164873501287 and .name == "packed-recovery-rf3"
               and .status == "completed" and .conclusion == "success")] | length == 1
           ' >/dev/null
           gh api "$endpoints/artifacts/$CANDIDATE_ARTIFACT" | jq -e --arg run "$CANDIDATE_RUN" --arg sha "$CANDIDATE_COMMIT" --arg digest "$CANDIDATE_DIGEST" '
@@ -57,7 +57,7 @@ jobs:
           github-token: ${{ github.token }}
           merge-multiple: true
           digest-mismatch: error
-          path: ${{ runner.temp }}/mantis-attach-builds/control
+          path: ${{ runner.temp }}/mantis-index-builds/control
       - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ env.CANDIDATE_ARTIFACT }}
@@ -65,13 +65,13 @@ jobs:
           github-token: ${{ github.token }}
           merge-multiple: true
           digest-mismatch: error
-          path: ${{ runner.temp }}/mantis-attach-builds/candidate
+          path: ${{ runner.temp }}/mantis-index-builds/candidate
       - name: Bind the verified archives to the existing ScyllaDB comparator
         run: |
           set -euo pipefail
           root=e2e/mantis/scylladb-single-host-control
-          builds="$RUNNER_TEMP/mantis-attach-builds"
-          attest="$RUNNER_TEMP/mantis-attach-build-attestation"
+          builds="$RUNNER_TEMP/mantis-index-builds"
+          attest="$RUNNER_TEMP/mantis-index-build-attestation"
           mkdir "$attest"
           (cd "$builds/candidate" && sha256sum -c --status ARCHIVE.SHA256)
           archive="$builds/candidate/mantis-linux-amd64-capacity.tar.zst"
@@ -104,20 +104,22 @@ jobs:
           assert all(re.fullmatch('[a-f0-9]{64}',candidate[k]) for k in ('linux_amd64_archive_sha256','execution_sha256','runner_sha256'))
           pair.write_text(json.dumps({'workflow_run':int(os.environ['CANDIDATE_RUN']),'builds':{'control':control,'candidate':candidate}},indent=2)+'\n')
           PY
-      - name: Compare attachment latency and original Runner settlement on real Linux RF3
+      - name: Compare directory indexing latency and original Runner settlement on real Linux RF3
         run: |
           set -euo pipefail
-          result="$RUNNER_TEMP/mantis-scylla-packed-attach-abba"
-          bash e2e/mantis/scylladb-single-host-control/run.sh "$RUNNER_TEMP/mantis-attach-builds" "$result"
+          result="$RUNNER_TEMP/mantis-scylla-run-index-abba"
+          bash e2e/mantis/scylladb-single-host-control/run.sh "$RUNNER_TEMP/mantis-index-builds" "$result"
           jq -e '.formal_release_evidence == false and .comparison_complete and .runtime_exit == 0
             and .runner_credential_revoked and .settled_warmup_runs == 24
             and ([.rounds[].arm] == ["control", "candidate", "candidate", "control"])
-            and all(.rounds[]; .original_runs_settled == 100 and .server_stage_p95_ms.dispatch_attach.samples == 100)' \
+            and all(.rounds[]; .original_runs_settled == 100 and .server_stage_p95_ms.dispatch_command_run_index.samples == 100)' \
              "$result/capacity.json" >/dev/null
+          jq -e '.formal_release_evidence == false and (.rounds | length == 4)
+            and all(.rounds[]; (.samples | length == 100))' "$result/dispatch-timing-samples.json" >/dev/null
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: mantis-scylla-packed-attach-abba-linux
-          path: ${{ runner.temp }}/mantis-scylla-packed-attach-abba/*.json
+          name: mantis-scylla-run-index-abba-linux
+          path: ${{ runner.temp }}/mantis-scylla-run-index-abba/*.json
           if-no-files-found: error
           retention-days: 14

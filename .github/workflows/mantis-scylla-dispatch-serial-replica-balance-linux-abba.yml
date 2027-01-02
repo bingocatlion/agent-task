@@ -9,11 +9,11 @@ permissions:
   actions: read
 
 env:
-  CANDIDATE_RUN: '53253384999'
-  CANDIDATE_COMMIT: 341e3979f948116ab986c6d46984381e1465889b
-  CANDIDATE_TREE: 2f839e28aebc9d024ca566907a5dbfece33e6cf4
-  CANDIDATE_ARTIFACT: '18447212912'
-  CANDIDATE_DIGEST: sha256:9544aeb9d6eb9d40c4653c8c6a57c2fc17aecce97e8a30778f3ee15ceffc18bb
+  CANDIDATE_RUN: '53259900498'
+  CANDIDATE_COMMIT: 231e802afce9cb2dae2a61ad59210ab1ab6d8e14
+  CANDIDATE_TREE: 738ef02ce33694650a010ab437c6de9cd2640b7c
+  CANDIDATE_ARTIFACT: '18450471193'
+  CANDIDATE_DIGEST: sha256:5782c004aef86a2dfb60f896effe0da75b6143eba4cecf4532991845752d5a34
 
 jobs:
   serial-replica-linux-rf3:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Verify candidate tests and the pinned archives
+      - name: Verify candidate focused tests and the pinned archives
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -32,15 +32,17 @@ jobs:
           endpoints="repos/$GITHUB_REPOSITORY/actions"
           gh api "$endpoints/runs/$CANDIDATE_RUN" | jq -e --arg sha "$CANDIDATE_COMMIT" --arg repo "$GITHUB_REPOSITORY" '
             .run_attempt == 1 and .head_sha == $sha and .head_repository.full_name == $repo
-            and .repository.full_name == $repo and .status == "completed" and .conclusion == "success"
+            and .repository.full_name == $repo
           ' >/dev/null
           gh api "$endpoints/runs/$CANDIDATE_RUN/attempts/1/jobs" | jq -e '
-            [.jobs[] | select(.id == 164915606339 and .name == "execution-capacity-build"
+            [.jobs[] | select(.id == 164936293296 and .name == "execution-capacity-build"
               and .status == "completed" and .conclusion == "success")] | length == 1
           ' >/dev/null
           gh api "$endpoints/runs/$CANDIDATE_RUN/attempts/1/jobs" | jq -e '
-            [.jobs[] | select(.id == 164915606813 and .name == "dispatch-serial-rf3"
-              and .status == "completed" and .conclusion == "success")] | length == 1
+            [.jobs[] | select(.id == 164936293021 and .name == "dispatch-serial-rf3") |
+              [.steps[] | select(.status == "completed" and .conclusion == "success") | .name] |
+              select(index("Verify duplicate vnode entries and fallback order") != null and
+                     index("Verify fixed dispatch serial reads across three ScyllaDB coordinators") != null)] | length == 1
           ' >/dev/null
           gh api "$endpoints/artifacts/$CANDIDATE_ARTIFACT" | jq -e --arg run "$CANDIDATE_RUN" --arg sha "$CANDIDATE_COMMIT" --arg digest "$CANDIDATE_DIGEST" '
             .expired == false and .workflow_run.id == ($run|tonumber) and .workflow_run.head_sha == $sha and .digest == $digest

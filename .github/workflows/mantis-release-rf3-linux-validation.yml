@@ -1,0 +1,209 @@
+name: Mantis release candidate Linux RF3 capacity and recovery
+
+on:
+  push:
+    branches: [codex/mantis-release-rf3-linux-validation]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CANDIDATE_COMMIT: 57b2dde283822886a277f4448516f543be220168
+  CANDIDATE_TREE: bf6ccd58a3ddb8e871f73bc86f0ac8b6e3505d02
+  CONTROL_COMMIT: 95e5272baa08b65ae62fe6c69aff3699746c9071
+  CONTROL_TREE: c81a76a61eb9f70a2b12f6cf28c5132c6659d3b3
+
+jobs:
+  execution-capacity-build:
+    if: ${{ github.repository == 'bingocatlion/agent-task' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Verify the capacity timing parser
+        run: node --test e2e/mantis/execution-capacity.test.mjs
+      - name: Build the embedded native web assets
+        run: |
+          bash scripts/install-ci-wasm-toolchain.sh
+          export PATH="$RUNNER_TEMP/mantis-wasm-bin:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Freeze uninstrumented Linux amd64 Execution and Runner
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$CANDIDATE_TREE"
+          test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
+          test "$(go env GOVERSION)" = go1.26.12
+          git diff --exit-code -- '*.go' go.mod go.sum migrations
+          package="$RUNNER_TEMP/mantis-physical-capacity"
+          output="$RUNNER_TEMP/mantis-sustained-lane-window-artifact"
+          mkdir -p "$package" "$output"
+          go build -mod=readonly -trimpath -ldflags='-s -w' -o "$package/agentflow" ./cmd/agentflow
+          go build -mod=readonly -trimpath -ldflags='-s -w' -o "$package/agentflow-runner" ./cmd/agentflow-runner
+          for name in agentflow agentflow-runner; do
+            file "$package/$name" | grep -F 'ELF 64-bit LSB executable, x86-64'
+            go version -m "$package/$name" > "$package/$name.buildinfo"
+            grep -F "vcs.revision=$CANDIDATE_COMMIT" "$package/$name.buildinfo"
+            grep -F 'vcs.modified=false' "$package/$name.buildinfo"
+            if grep -F -e '-cover=' -e '-covermode=' "$package/$name.buildinfo"; then exit 1; fi
+          done
+          {
+            printf 'source_commit=%s\nsource_tree=%s\ncomparison_arm=candidate\n' "$CANDIDATE_COMMIT" "$(git rev-parse 'HEAD^{tree}')"
+            go version
+            rustc --version
+            node --version
+          } > "$package/provenance.txt"
+          cd "$package"
+          sha256sum agentflow agentflow-runner agentflow.buildinfo agentflow-runner.buildinfo provenance.txt > SHA256SUMS
+          tar -cf - agentflow agentflow-runner agentflow.buildinfo agentflow-runner.buildinfo provenance.txt SHA256SUMS \
+            | zstd -q -T2 -o "$output/mantis-linux-amd64-capacity.tar.zst"
+          cd "$output"
+          zstd -t mantis-linux-amd64-capacity.tar.zst
+          sha256sum mantis-linux-amd64-capacity.tar.zst > ARCHIVE.SHA256
+          cp "$package/provenance.txt" "$output/provenance.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mantis-integrated-rf3-linux-amd64
+          path: ${{ runner.temp }}/mantis-sustained-lane-window-artifact/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+  authenticated-linux-rf3:
+    needs: execution-capacity-build
+    if: ${{ github.repository == 'bingocatlion/agent-task' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: mongodb
+            runner: ubuntu-22.04
+            fixture: 4640a3a966156f82b028519c1f7ba04daad50d80
+          - backend: scylladb
+            runner: ubuntu-24.04
+            fixture: d435cb797541c5414964b139ffa98a11d990ca50
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 82
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ matrix.fixture }}
+          path: fixture
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          path: release-controller
+          persist-credentials: false
+      - name: Check verified comparator and control provenance
+        env:
+          FIXTURE_COMMIT: ${{ matrix.fixture }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C fixture rev-parse HEAD)" = "$FIXTURE_COMMIT"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18414289568" | jq -e --arg source "$CONTROL_COMMIT" '
+            .expired == false and .workflow_run.id == 53173430233 and .workflow_run.head_sha == $source and
+            .digest == "sha256:ef2023c4540909120cecc86f909e341fd4fbad60d5c297f38325018ea2f8bf88"
+          ' >/dev/null
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: 18414289568
+          run-id: 53173430233
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/mantis-rf3-builds/control
+      - uses: actions/download-artifact@v8
+        with:
+          name: mantis-integrated-rf3-linux-amd64
+          digest-mismatch: error
+          path: ${{ runner.temp }}/mantis-rf3-builds/candidate
+      - name: Validate exact native archives and execute four authenticated RF3 rounds
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          set -euo pipefail
+          root="fixture/e2e/mantis/$BACKEND-single-host-control"
+          policy="release-controller/e2e/mantis/integrated-rf3-recovery"
+          python3 -B "$policy/add-fixture-recovery.py" "$root" "$policy" "$BACKEND"
+          builds="$RUNNER_TEMP/mantis-rf3-builds"
+          records="$RUNNER_TEMP/mantis-rf3-attestation"
+          mkdir "$records"
+          for arm in candidate control; do
+            (cd "$builds/$arm" && sha256sum -c --status ARCHIVE.SHA256)
+            mkdir "$records/$arm"
+            archive="$builds/$arm/mantis-linux-amd64-capacity.tar.zst"
+            zstd -dc "$archive" | tar --no-same-owner -xC "$records/$arm" -f - provenance.txt SHA256SUMS agentflow.buildinfo agentflow-runner.buildinfo
+            sha256sum "$archive" | cut -d' ' -f1 > "$records/$arm/archive.sha256"
+          done
+          python3 - "$records" "$root/build-pair.json" <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import sys
+
+          records, manifest = map(Path, sys.argv[1:])
+          builds = {}
+          for arm in ("control", "candidate"):
+              directory = records / arm
+              source = os.environ[arm.upper() + "_COMMIT"]
+              tree = os.environ[arm.upper() + "_TREE"]
+              provenance = (directory / "provenance.txt").read_text().splitlines()
+              assert {f"source_commit={source}", f"source_tree={tree}", "comparison_arm=candidate"} <= set(provenance)
+              for binary in ("agentflow", "agentflow-runner"):
+                  metadata = (directory / f"{binary}.buildinfo").read_text().split()
+                  assert {f"vcs.revision={source}", "vcs.modified=false", "GOOS=linux", "GOARCH=amd64"} <= set(metadata)
+                  assert not any(value.startswith(("-cover=", "-covermode=")) for value in metadata)
+              checksums = {name: sha for sha, name in (line.split() for line in (directory / "SHA256SUMS").read_text().splitlines())}
+              build = {
+                  "source_commit": source,
+                  "source_tree": tree,
+                  "linux_amd64_archive_sha256": (directory / "archive.sha256").read_text().strip(),
+                  "execution_sha256": checksums["agentflow"], "runner_sha256": checksums["agentflow-runner"],
+                  "archive_comparison_arm": "candidate",
+              }
+              assert all(re.fullmatch(r"[a-f0-9]{64}", value) for key, value in build.items() if key.endswith("sha256"))
+              builds[arm] = build
+          manifest.write_text(json.dumps({"builds": builds}, indent=2) + "\n")
+          PY
+          result="$RUNNER_TEMP/mantis-integrated-rf3-linux"
+          bash "$root/run.sh" "$builds" "$result"
+          jq -e '.status == "passed" and ([.samples[] | select(.operation == "native_settlement")] | length)==401' "$result/probe-recovered.json"
+          jq -e '.status == "passed" and (.samples|length)==4 and all(.samples[]; .http_status == 503)' "$result/probe-quorum-lost.json"
+          if [[ "$BACKEND" == mongodb ]]; then
+            jq -e '.formal_release_evidence == false and .fixture_exit == 0 and .cleanup_exit == 0' "$result/status.json"
+            jq -e '.formal_release_evidence == false and .runner_credential_revoked and
+                .settled == 400 and .settled_warmup == 24 and .all_candidate_capacity_rounds_passed' "$result/capacity.json"
+          else
+            jq -e '.formal_release_evidence == false and .fixture_exit == 0 and .cleanup_exit == 0' "$result/status.json"
+            jq -e '.formal_release_evidence == false and .comparison_complete and .runtime_exit == 0
+                and .runner_credential_revoked and .settled_warmup_runs == 24
+                and ([.rounds[].arm] == ["control","candidate","candidate","control"])
+                and all(.rounds[]; .original_runs_settled == 100)
+                and all(.rounds[] | select(.arm == "candidate");
+                    .service_create.p95_ms < 150 and .service_create.p99_ms < 200 and
+                    .service_replay.p95_ms < 150 and .service_replay.p99_ms < 200)' "$result/capacity.json"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-integrated-rf3-recovery-linux-${{ matrix.backend }}
+          path: ${{ runner.temp }}/mantis-integrated-rf3-linux/
+          if-no-files-found: error
+          retention-days: 14

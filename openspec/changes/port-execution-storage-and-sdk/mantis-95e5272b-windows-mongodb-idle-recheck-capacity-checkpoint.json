@@ -1,0 +1,161 @@
+{
+  "scope": "mongodb_windows_rf3_capacity_checkpoint",
+  "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "linux_amd64_archive_sha256": "001ec014d842c95075886145e61b275eb3e175ca7fe330c5f538631bcde2aaae",
+  "formal_release_evidence": false,
+  "capacity_checkpoint_verified": true,
+  "quorum_loss_and_recovery_verified_in_this_checkpoint": false,
+  "original_runs_settled": 400,
+  "warmup_runs_settled": 24,
+  "candidate_capacity_passed": false,
+  "host_pressure_observations": [
+    {
+      "observed_utc": "2027-01-02T02:15:34.7876645Z",
+      "other_tests": 1
+    },
+    {
+      "observed_utc": "2027-01-02T02:17:37.5692964Z",
+      "other_tests": 1
+    },
+    {
+      "observed_utc": "2027-01-02T02:19:40.1907915Z",
+      "other_tests": 1
+    },
+    {
+      "observed_utc": "2027-01-02T02:21:42.8667701Z",
+      "other_tests": 1
+    },
+    {
+      "observed_utc": "2027-01-02T02:23:46.2251141Z",
+      "other_tests": 1
+    },
+    {
+      "observed_utc": "2027-01-02T02:25:49.2819486Z",
+      "other_tests": 1
+    },
+    {
+      "observed_utc": "2027-01-02T02:27:50.9169692Z",
+      "other_tests": 0
+    },
+    {
+      "observed_utc": "2027-01-02T02:29:52.5121883Z",
+      "other_tests": 0
+    }
+  ],
+  "rounds": [
+    {
+      "round": 1,
+      "variant": "A",
+      "capacity_sha256": "d8986ba7c623e5830221ebd1731fc9118f49e766738d2d99326204ad5766cba2",
+      "create": {
+        "service_p95_ms": 102.54,
+        "passed": false,
+        "service_p99_ms": 104.099
+      },
+      "replay": {
+        "service_p95_ms": 27.835,
+        "passed": true,
+        "service_p99_ms": 29.222
+      },
+      "create_stage_p95_ms": {
+        "dispatch_prepare": 18.629,
+        "dispatch_mongo_admission_wait": 10.232,
+        "dispatch_mongo_transaction": 71.746,
+        "dispatch_mongo_transaction_body": 58.454,
+        "dispatch_mongo_transaction_commit": 13.254
+      },
+      "create_requests_with_transaction_retry": 0,
+      "started_utc": "2027-01-02T02:15:52.073000+00:00",
+      "next_warmup_started_utc": "2027-01-02T02:17:40.448000+00:00",
+      "other_test_observations_between_round_start_and_next_warmup": [
+        {
+          "observed_utc": "2027-01-02T02:17:37.5692964Z",
+          "other_tests": 1
+        }
+      ]
+    },
+    {
+      "round": 2,
+      "variant": "B",
+      "capacity_sha256": "01fba1ba9b15b6ea2d815730fd6a3af930fcd50088ad176937363a5d8aa1507c",
+      "create": {
+        "service_p95_ms": 83.84,
+        "passed": true,
+        "service_p99_ms": 88.008
+      },
+      "replay": {
+        "service_p95_ms": 27.385,
+        "passed": true,
+        "service_p99_ms": 28.171
+      },
+      "create_stage_p95_ms": {
+        "dispatch_prepare": 18.548,
+        "dispatch_mongo_admission_wait": 9.611,
+        "dispatch_mongo_transaction": 48.669,
+        "dispatch_mongo_transaction_body": 40.124,
+        "dispatch_mongo_transaction_commit": 9.162
+      },
+      "create_requests_with_transaction_retry": 0,
+      "started_utc": "2027-01-02T02:19:47.908000+00:00",
+      "next_warmup_started_utc": "2027-01-02T02:21:36.528000+00:00",
+      "other_test_observations_between_round_start_and_next_warmup": []
+    },
+    {
+      "round": 3,
+      "variant": "B",
+      "capacity_sha256": "a2579c3cebb3fac1819a1c70e6800205680b7a99514ef14335198d7e54a9c226",
+      "create": {
+        "service_p95_ms": 109.663,
+        "passed": false,
+        "service_p99_ms": 110.075
+      },
+      "replay": {
+        "service_p95_ms": 35.892,
+        "passed": true,
+        "service_p99_ms": 39.468
+      },
+      "create_stage_p95_ms": {
+        "dispatch_prepare": 15.489,
+        "dispatch_mongo_admission_wait": 9.249,
+        "dispatch_mongo_transaction": 76.268,
+        "dispatch_mongo_transaction_body": 67.306,
+        "dispatch_mongo_transaction_commit": 14.915
+      },
+      "create_requests_with_transaction_retry": 0,
+      "started_utc": "2027-01-02T02:23:44.034000+00:00",
+      "next_warmup_started_utc": "2027-01-02T02:25:31.782000+00:00",
+      "other_test_observations_between_round_start_and_next_warmup": [
+        {
+          "observed_utc": "2027-01-02T02:23:46.2251141Z",
+          "other_tests": 1
+        }
+      ]
+    },
+    {
+      "round": 4,
+      "variant": "A",
+      "capacity_sha256": "ada5eae321a041f11c4b8142f50090fbfaf99f68ddcf7f5713717ec82670ba11",
+      "create": {
+        "service_p95_ms": 128.798,
+        "passed": false,
+        "service_p99_ms": 131.543
+      },
+      "replay": {
+        "service_p95_ms": 24.553,
+        "passed": true,
+        "service_p99_ms": 34.872
+      },
+      "create_stage_p95_ms": {
+        "dispatch_prepare": 24.996,
+        "dispatch_mongo_admission_wait": 23.924,
+        "dispatch_mongo_transaction": 67.049,
+        "dispatch_mongo_transaction_body": 50.587,
+        "dispatch_mongo_transaction_commit": 9.873
+      },
+      "create_requests_with_transaction_retry": 16,
+      "started_utc": "2027-01-02T02:27:40.749000+00:00",
+      "next_warmup_started_utc": null,
+      "other_test_observations_between_round_start_and_next_warmup": null
+    }
+  ]
+}

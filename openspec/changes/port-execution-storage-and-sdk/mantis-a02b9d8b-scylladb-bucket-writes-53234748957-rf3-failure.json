@@ -1,0 +1,19 @@
+{
+  "source_commit": "a02b9d8b40acb0dfdeaa168d0fe5a63a43dfa74c",
+  "run": 53234748957,
+  "artifact": 18440782341,
+  "artifact_digest": "sha256:88ec6d180efead613c4088488bc81d15da5d96466618892a7668e0e00405640d",
+  "packed_runtime_passed": true,
+  "fixture_cleanup_verified": true,
+  "capacity_comparison_started": false,
+  "failure_source_locations": [
+    "fixed_admission_target_fence_integration_test.go:1045",
+    "fixed_admission_target_fence_integration_test.go:853"
+  ],
+  "findings": {
+    "candidate_test_fixture_missing_dispatch_key": true,
+    "existing_replay_coordinator_assertion_also_failed": true
+  },
+  "corrected_test_source_commit": "305203dafe9b0f24a3e5835359313a278222e45d",
+  "corrected_run": 53237275688
+}

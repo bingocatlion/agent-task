@@ -1,0 +1,61 @@
+{
+  "scope": "windows_scylladb_fixed_attachment_same_request_timing_budget",
+  "formal_release_evidence": false,
+  "subtraction_is_capacity_result": false,
+  "source_sha256": "53a1c312fd716ce59e2566454def83cd022318180ebf3f046ed7bf8ea9533b05",
+  "candidate_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+  "rounds": [
+    {
+      "round": 2,
+      "raw_capacity_sha256": "8555a4250ff79378326cd879225ab1aa9e5932035739480261bcd6e2ba8a0045",
+      "service": {
+        "p95_ms": 270.561,
+        "p99_ms": 299.048
+      },
+      "attach": {
+        "p95_ms": 46.793,
+        "p99_ms": 55.731
+      },
+      "request_subtraction_estimates": {
+        "without_attach": {
+          "p95_ms": 246.017,
+          "p99_ms": 281.732
+        },
+        "without_attach_and_command": {
+          "p95_ms": 157.971,
+          "p99_ms": 161.843
+        },
+        "without_target_enqueue_and_attach": {
+          "p95_ms": 172.921,
+          "p99_ms": 180.685
+        }
+      }
+    },
+    {
+      "round": 3,
+      "raw_capacity_sha256": "cfa55f94110491ce49142510ac429b0c9a4d5ce9eabcd70b2a7c21bda4b1ba41",
+      "service": {
+        "p95_ms": 350.881,
+        "p99_ms": 368.045
+      },
+      "attach": {
+        "p95_ms": 113.942,
+        "p99_ms": 115.303
+      },
+      "request_subtraction_estimates": {
+        "without_attach": {
+          "p95_ms": 263.29,
+          "p99_ms": 354.239
+        },
+        "without_attach_and_command": {
+          "p95_ms": 186.329,
+          "p99_ms": 252.349
+        },
+        "without_target_enqueue_and_attach": {
+          "p95_ms": 143.288,
+          "p99_ms": 148.411
+        }
+      }
+    }
+  ]
+}

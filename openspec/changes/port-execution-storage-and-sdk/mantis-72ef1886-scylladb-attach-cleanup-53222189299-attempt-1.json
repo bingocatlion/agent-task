@@ -1,0 +1,25 @@
+{
+  "commit": "72ef1886ccf8caf0da9939e7e1628b5fb11dc8cf",
+  "run": 53222189299,
+  "attempt": 1,
+  "artifact": 18435492413,
+  "artifact_digest": "sha256:b24feaab362f9fca4336010416b930716c7c6bb0554580e3535e3198eea81ecf",
+  "results": {
+    "passed": [
+      "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3"
+    ],
+    "failed": [
+      "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3"
+    ],
+    "failed_test_log_locations": {
+      "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3": [
+        "fixed_admission_target_fence_integration_test.go:1013"
+      ]
+    },
+    "fixture_exit": 1,
+    "cleanup_exit": 0,
+    "datacenter_up_normal_before": 3,
+    "failure": "Existing replay check did not observe different coordinator endpoints."
+  },
+  "formal_windows_capacity_gate_closed": false
+}

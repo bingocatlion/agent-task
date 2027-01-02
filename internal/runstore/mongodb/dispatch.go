@@ -121,7 +121,7 @@ func dispatchRunIDFilter(operator string, value any) bson.D {
 }
 
 func (r *RunsRepo) RunForDispatch(projectID, key, fingerprint string) (domain.Run, error) {
-	return transaction(context.Background(), r.db.Client(), func(ctx context.Context) (domain.Run, error) {
+	read := func(ctx context.Context) (domain.Run, error) {
 		entry, err := r.readDispatchReplayEntry(ctx, dispatchID{ProjectID: projectID, Key: key})
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return domain.Run{}, runstore.ErrRunDispatchNotFound
@@ -130,7 +130,13 @@ func (r *RunsRepo) RunForDispatch(projectID, key, fingerprint string) (domain.Ru
 			return domain.Run{}, err
 		}
 		return r.resolveDispatch(ctx, entry, fingerprint)
-	})
+	}
+	if r.snapshotRead {
+		// Pin the index lookup, canonical fallback and run projection to one
+		// majority snapshot without committing or aborting a read-only transaction.
+		return readExecutionSnapshot(context.Background(), r.db.Client(), read)
+	}
+	return transaction(context.Background(), r.db.Client(), read)
 }
 
 func (r *RunsRepo) SealRunDispatch(projectID, key string) (domain.Run, error) {

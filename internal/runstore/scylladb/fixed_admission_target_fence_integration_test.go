@@ -57,10 +57,10 @@ func (o fixedDispatchIndexObserver) ObserveQuery(ctx context.Context, query gocq
 		strings.HasPrefix(query.Statement, "INSERT INTO "+o.indexRows+" ") {
 		observe(query.Err)
 	}
-	if observed, ok := ctx.Value(fixedDispatchReplayObserverKey{}).(func(*gocql.HostInfo)); ok &&
+	if observed, ok := ctx.Value(fixedDispatchReplayObserverKey{}).(func(gocql.ObservedQuery)); ok &&
 		strings.Contains(query.Statement, "run_payload") &&
 		strings.HasSuffix(query.Statement, " FROM "+o.table+" WHERE command_id = ?") {
-		observed(query.Host)
+		observed(query)
 	}
 	if observed, ok := ctx.Value(fixedDispatchAbsenceObserverKey{}).(func()); ok &&
 		query.Statement == "SELECT command_id FROM "+o.table+" WHERE command_id = ?" {
@@ -994,7 +994,7 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 						t.Fatal(err)
 					}
 					var calls atomic.Int32
-					observed := context.WithValue(ctx, fixedDispatchReplayObserverKey{}, func(*gocql.HostInfo) { calls.Add(1) })
+					observed := context.WithValue(ctx, fixedDispatchReplayObserverKey{}, func(gocql.ObservedQuery) { calls.Add(1) })
 					command, err := single.readDispatchCommandWithReplayPolicy(observed, dispatch.ProjectID, dispatch.DispatchKey, true)
 					if err != nil || command.key != dispatch.DispatchKey || calls.Load() != 1 {
 						t.Fatalf("single coordinator did not preserve one serial replay read: calls=%d err=%v", calls.Load(), err)
@@ -1012,11 +1012,11 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 					release := make(chan struct{})
 					defer close(release)
 					var calls atomic.Int32
-					hosts := make(chan *gocql.HostInfo, 2)
-					observed := context.WithValue(probe, fixedDispatchReplayObserverKey{}, func(host *gocql.HostInfo) {
+					attempts := make(chan gocql.ObservedQuery, 2)
+					observed := context.WithValue(probe, fixedDispatchReplayObserverKey{}, func(query gocql.ObservedQuery) {
 						number := calls.Add(1)
 						if number <= 2 {
-							hosts <- host
+							attempts <- query
 						}
 						if number == 1 && multi {
 							// Hold only the first response handoff; the
@@ -1044,7 +1044,13 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 					if calls.Load() != 2 {
 						t.Fatalf("observed %d replay reads, want two", calls.Load())
 					}
-					first, second := <-hosts, <-hosts
+					firstAttempt, secondAttempt := <-attempts, <-attempts
+					first, second := firstAttempt.Host, secondAttempt.Host
+					hasBothHosts := first != nil && second != nil
+					sameEndpoint := hasBothHosts && first.ConnectAddress().Equal(second.ConnectAddress()) && first.Port() == second.Port()
+					t.Logf("replay_attempt_evidence first=%d second=%d same_host_ref=%t same_endpoint=%t first_failed=%t second_failed=%t",
+						firstAttempt.Attempt, secondAttempt.Attempt, hasBothHosts && first == second, sameEndpoint,
+						firstAttempt.Err != nil, secondAttempt.Err != nil)
 					switch {
 					case first == nil || second == nil:
 						t.Fatal("a replay read did not report a coordinator")
@@ -1052,7 +1058,7 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 						t.Fatal("a replay read reported a coordinator without a member identity")
 					case first.HostID() == second.HostID():
 						t.Fatal("both replay reads reported the same coordinator member")
-					case first.ConnectAddress().Equal(second.ConnectAddress()) && first.Port() == second.Port():
+					case sameEndpoint:
 						t.Fatal("both replay reads reached the same coordinator endpoint")
 					}
 				})

@@ -1,0 +1,118 @@
+name: Mantis MongoDB sustained lane Linux capacity
+
+on:
+  push:
+    branches: [codex/mantis-mongo-dispatch-sustained-lane-window-linux]
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  CANDIDATE_RUN: '53273890756'
+  CANDIDATE_SHA: eaa824a73a5d7b46355e16a298d9867c28587dec
+  CONTROL_RUN: '53262137814'
+  CONTROL_SHA: 506931c0516799246158a61ef4fa77ad9665cf0a
+
+jobs:
+  linux-rf3:
+    if: ${{ github.repository == 'bingocatlion/agent-task' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Confirm the exact successful candidate and existing control archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base="repos/$GITHUB_REPOSITORY/actions"
+          gh api "$base/runs/$CANDIDATE_RUN" | jq -e --arg sha "$CANDIDATE_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            .head_sha == $sha and .run_attempt == 1 and .conclusion == "success" and
+            .repository.full_name == $repo and .head_repository.full_name == $repo
+          ' >/dev/null
+          gh api "$base/runs/$CANDIDATE_RUN/artifacts" | jq -e --arg sha "$CANDIDATE_SHA" '
+            [.artifacts[] | select(.name=="mantis-linux-amd64-mongo-sustained-lane-window-binaries" and
+             .expired==false and .workflow_run.head_sha==$sha and (.digest | test("^sha256:[a-f0-9]{64}$")))] | length==1
+          ' >/dev/null
+          gh api "$base/artifacts/18449929540" | jq -e --arg sha "$CONTROL_SHA" --arg run "$CONTROL_RUN" '
+            .expired == false and .workflow_run.id == ($run|tonumber) and .workflow_run.head_sha == $sha
+            and .digest == "sha256:2b8b03055264306c751ca64aaa2839152a798f6e4fa971f918ef109d2c9d51d4"
+          ' >/dev/null
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: 18449929540
+          run-id: ${{ env.CONTROL_RUN }}
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/mantis-mongo-lane-builds/control
+      - uses: actions/download-artifact@v8
+        with:
+          name: mantis-linux-amd64-mongo-sustained-lane-window-binaries
+          run-id: ${{ env.CANDIDATE_RUN }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/mantis-mongo-lane-builds/candidate
+      - name: Compare measured queue wait and original Runner settlement on authenticated RF3
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture=e2e/mantis/mongodb-single-host-control
+          builds="$RUNNER_TEMP/mantis-mongo-lane-builds"
+          result="$RUNNER_TEMP/mantis-mongo-lane-linux-rf3"
+          bind="$RUNNER_TEMP/mantis-mongo-lane-attestation"
+          mkdir "$bind"
+          for arm in candidate control; do
+            (cd "$builds/$arm" && sha256sum -c --status ARCHIVE.SHA256)
+            mkdir "$bind/$arm"
+            archive="$builds/$arm/mantis-linux-amd64-capacity.tar.zst"
+            zstd -dc "$archive" | tar --no-same-owner -xC "$bind/$arm" -f - provenance.txt SHA256SUMS agentflow.buildinfo agentflow-runner.buildinfo
+            sha256sum "$archive" | cut -d' ' -f1 > "$bind/$arm/archive.sha256"
+          done
+          python3 - "$bind" "$fixture/build-pair.json" <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          manifests, pair = map(Path, sys.argv[1:])
+          trees = {"candidate":"29e7f0891771bb9208e97f705c63511eeae277fe",
+                   "control":"5be835177760c7c26c2931e2fffd720ae2bcb0b2"}
+          builds = {}
+          for arm in ("control","candidate"):
+              folder = manifests / arm
+              commit = os.environ[arm.upper() + "_SHA"]
+              fields = (folder / "provenance.txt").read_text().splitlines()
+              assert f"source_commit={commit}" in fields and f"source_tree={trees[arm]}" in fields
+              assert "comparison_arm=candidate" in fields
+              for name in ("agentflow","agentflow-runner"):
+                  provenance = (folder / (name + ".buildinfo")).read_text()
+                  assert f"vcs.revision={commit}" in provenance and "vcs.modified=false" in provenance
+                  assert "GOOS=linux" in provenance and "GOARCH=amd64" in provenance
+                  assert "-cover=" not in provenance and "-covermode=" not in provenance
+              hashes = {name:digest for digest,name in (line.split() for line in (folder / "SHA256SUMS").read_text().splitlines())}
+              values = {"source_commit":commit, "source_tree":trees[arm],
+                        "linux_amd64_archive_sha256":(folder / "archive.sha256").read_text().strip(),
+                        "execution_sha256":hashes["agentflow"],"runner_sha256":hashes["agentflow-runner"]}
+              assert all(re.fullmatch("[a-f0-9]{64}", values[key]) for key in
+                         ("linux_amd64_archive_sha256","execution_sha256","runner_sha256"))
+              builds[arm] = values
+          pair.write_text(json.dumps({"builds":builds},indent=2)+"\n")
+          PY
+          bash "$fixture/run.sh" "$builds" "$result"
+          jq -e '.formal_release_evidence == false and .fixture_exit == 0 and .cleanup_exit == 0' "$result/status.json" >/dev/null
+          jq -e '.formal_release_evidence == false and ([.rounds[].variant] == ["A","B","B","A"])
+            and all(.rounds[]; (.samples | length) == 100 and
+              all(.samples[]; (.create.stages_ms | has("execution_dispatch_mongo_admission_wait"))))' \
+            "$result/dispatch-retry-timing-samples.json" >/dev/null
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: mantis-mongodb-linux-rf3-sustained-lane-window
+          path: ${{ runner.temp }}/mantis-mongo-lane-linux-rf3/*.json
+          if-no-files-found: error
+          retention-days: 14

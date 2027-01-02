@@ -74,21 +74,37 @@ func (r *RunsRepo) stageRunIndex(ctx context.Context, command runCommand) error 
 			shard: globalShard % runIndexProjectShards})
 	}
 	month := runIndexMonth(created)
+	writeBucket := r.writeRunIndexBucket
+	if r.runIndexBucketWrites != nil && command.version == 1 && command.mySQLOrigin == nil &&
+		command.fixedAdmission != nil && command.fixedAdmission.Auto == nil && command.fixedAdmission.Queued == nil {
+		// The directory marker is identical for all candidate rows in this
+		// bucket. Each caller joins only after its row has been acknowledged.
+		// The shared write covers callers already waiting when it starts.
+		writeBucket = func(ctx context.Context, partition runIndexPartition) (struct{}, error) {
+			return r.runIndexBucketWrites.Do(ctx, partition, r.writeRunIndexBucket)
+		}
+	}
 	group, writes := errgroup.WithContext(ctx)
 	for _, partition := range partitions {
+		partition.month = month
 		group.Go(func() error {
 			if err := r.query(writes, "INSERT INTO "+r.index+" (scope,shard,month,created_at_ns,command_id) VALUES (?,?,?,?,?)",
-				partition.scope, partition.shard, month, created, command.address).Consistency(gocql.LocalQuorum).Idempotent(true).Exec(); err != nil {
+				partition.scope, partition.shard, partition.month, created, command.address).Consistency(gocql.LocalQuorum).Idempotent(true).Exec(); err != nil {
 				return catalogFailure(writes, "could not stage ScyllaDB run index candidate")
 			}
-			if err := r.query(writes, "INSERT INTO "+r.indexBuckets+" (scope,shard,month) VALUES (?,?,?)",
-				partition.scope, partition.shard, month).Consistency(gocql.LocalQuorum).Idempotent(true).Exec(); err != nil {
+			if _, err := writeBucket(writes, partition); err != nil {
 				return catalogFailure(writes, "could not stage ScyllaDB run index bucket")
 			}
 			return nil
 		})
 	}
 	return group.Wait()
+}
+
+func (r *RunsRepo) writeRunIndexBucket(ctx context.Context, partition runIndexPartition) (struct{}, error) {
+	err := r.query(ctx, "INSERT INTO "+r.indexBuckets+" (scope,shard,month) VALUES (?,?,?)",
+		partition.scope, partition.shard, partition.month).Consistency(gocql.LocalQuorum).Idempotent(true).Exec()
+	return struct{}{}, err
 }
 
 type runIndexPartition struct {

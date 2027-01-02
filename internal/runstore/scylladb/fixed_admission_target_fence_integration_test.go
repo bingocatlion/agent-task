@@ -683,6 +683,18 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		buckets := runs.runIndexBucketWrites
+		if buckets == nil {
+			t.Fatal("expected packed dispatches to share same-bucket writes")
+		}
+		buckets.prepareContext = func(ctx context.Context, callers []context.Context) context.Context {
+			for _, caller := range callers {
+				if observe, ok := caller.Value(fixedDispatchIndexObserverKey{}).(func()); ok {
+					return context.WithValue(ctx, fixedDispatchIndexObserverKey{}, observe)
+				}
+			}
+			return ctx
+		}
 		runners := openTestRunners(t, ctx, session, keyspace)
 		coordinator, err := OpenFixedAdmissionCoordinator(ctx, session, keyspace, runs, runners)
 		if err != nil || runs.supportsFixedDispatchMiss() || !runs.packedAdmission || runs.reportRuns == nil || runs.workflowReferences == nil {
@@ -766,6 +778,85 @@ func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
 		workflow.SandboxSnapshot = draft.WorkflowSnapshot.SandboxSnapshot
 		draft.WorkflowSnapshot = workflow
 		draft.ExecutionContext.WorkflowVersion = workflow.Version
+		t.Run("same-bucket-directory-write-covers-each-independent-run-row", func(t *testing.T) {
+			probe, cancel := context.WithTimeout(ctx, 20*time.Second)
+			defer cancel()
+			baseWindow := buckets.window
+			buckets.window = 8 * time.Second
+			defer func() { buckets.window = baseWindow }()
+
+			var commands []runCommand
+			var sharedShard int
+			for index := 0; len(commands) < 2; index++ {
+				id, err := RunIDForDispatch(coordinatorProject, fmt.Sprintf("packed-directory-bucket-%d", index))
+				if err != nil {
+					t.Fatal(err)
+				}
+				address := strings.TrimPrefix(id, runIDPrefix)
+				shard, ok := runIndexShard(address, runIndexGlobalShards)
+				if !ok {
+					t.Fatal("invalid fixture Run shard")
+				}
+				if len(commands) > 0 && shard != sharedShard {
+					continue
+				}
+				run, err := initialRunForAdmission(id, coordinatorProject, draft, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				run.Status = "queued"
+				run.CreatedAt = time.Date(2025, time.February, 1, 0, 0, index, 0, time.UTC)
+				commands = append(commands, runCommand{
+					address: address, projectID: coordinatorProject, state: commandActive, version: 1, run: run,
+					fixedAdmission: &fixedRunAdmissionEvidence{RunnerID: coordinatorRunner},
+				})
+				sharedShard = shard
+			}
+			var writes atomic.Int32
+			observed := context.WithValue(probe, fixedDispatchIndexObserverKey{}, func() { writes.Add(1) })
+			finished := make(chan error, len(commands))
+			for _, command := range commands {
+				go func() { finished <- runs.stageRunIndex(observed, command) }()
+			}
+			projectShard := sharedShard % runIndexProjectShards
+			partitions := []runIndexPartition{
+				{scope: runIndexProjectPrefix + coordinatorProject, shard: projectShard, month: 202502},
+				{scope: runIndexGlobal, shard: sharedShard, month: 202502},
+				{scope: runIndexRecovery, shard: sharedShard, month: 202502},
+				{scope: runIndexFixedSubmitPrefix + coordinatorRunner, shard: projectShard, month: 202502},
+			}
+			for _, partition := range partitions {
+				batch := waitForFixedTargetCohort(t, probe, buckets, partition, len(commands))
+				batch.ready <- struct{}{}
+			}
+			for range commands {
+				if err := waitForClosedReadSignal(t, finished); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if actual := writes.Load(); actual != int32(len(partitions)) {
+				t.Fatalf("made %d directory writes, want %d", actual, len(partitions))
+			}
+			peer := fixture.peer.runs.session
+			for _, partition := range partitions {
+				stmt := "SELECT command_id FROM " + runs.index + " WHERE scope=? AND shard=? AND month=? AND created_at_ns=? AND command_id=?"
+				for _, command := range commands {
+					var address string
+					err := peer.QueryWithContext(probe, stmt, partition.scope, partition.shard, partition.month,
+						command.run.CreatedAt.UnixNano(), command.address).Consistency(gocql.LocalQuorum).Scan(&address)
+					if err != nil || address != command.address {
+						t.Fatalf("peer did not read the original candidate from the acknowledged bucket: %v", err)
+					}
+				}
+			}
+			buckets.window = baseWindow
+			if err := runs.stageRunIndex(observed, commands[0]); err != nil {
+				t.Fatal(err)
+			}
+			if actual := writes.Load(); actual != 2*int32(len(partitions)) {
+				t.Fatalf("a later candidate reused an earlier directory acknowledgement: writes=%d", actual)
+			}
+		})
 		snapshot, err := runners.projects.ReadDispatchProject(ctx, coordinatorProject)
 		if err != nil || snapshot == nil {
 			t.Fatalf("read migrated project authority: %v", err)

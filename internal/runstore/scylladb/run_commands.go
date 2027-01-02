@@ -53,6 +53,7 @@ type RunsRepo struct {
 	packedAdmission            bool
 	session                    *gocql.Session
 	table, index, indexBuckets string
+	runIndexBucketWrites       *closedReadCohort[runIndexPartition, struct{}]
 	projectAutoQueue           string
 	reportRuns                 *businessReportRunIndex
 	nativeMRTracker            bool
@@ -89,6 +90,9 @@ func OpenRunsRepo(ctx context.Context, session *gocql.Session, keyspace string) 
 		repo.nativeMRTracker = hasNativeMRTrackerCatalogRelease(audit.History[audit.Version-1])
 	}
 	repo.packedAdmission = isPackedFixedAdmissionCatalogRelease(audit.History[audit.Version-1])
+	if repo.packedAdmission {
+		repo.runIndexBucketWrites = &closedReadCohort[runIndexPartition, struct{}]{window: 300 * time.Microsecond}
+	}
 	if repo.packedAdmission && repo.reportRuns != nil {
 		repo.reportRuns.coalesceWindow = packedBusinessReportRunCoalesceWindow
 	}

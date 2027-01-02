@@ -29,10 +29,15 @@ jobs:
           if docker volume inspect "$volume" >/dev/null 2>&1; then exit 1; fi
           docker volume create --label "mantis.storage_probe=$GITHUB_RUN_ID" "$volume" >/dev/null
           trap 'docker volume rm "$volume" >/dev/null' EXIT
-          docker pull node:22-bookworm-slim >/dev/null
-          image=$(docker image inspect --format '{{.Id}}' node:22-bookworm-slim)
+          docker pull node:22.22.2-bookworm-slim >/dev/null
+          image=$(docker image inspect --format '{{.Id}}' node:22.22.2-bookworm-slim)
           node "$probe" --target "$target" --layer native_volume > "$evidence/linux-native.json"
-          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges +            --mount "type=volume,source=$volume,target=/probe-volume" +            --mount "type=bind,source=$probe,target=/probe.mjs,readonly" "$image" +            node /probe.mjs --target /probe-volume --layer docker_linux_volume > "$evidence/linux-docker-volume.json"
+          sandbox=(
+            --rm --network none --cap-drop ALL --security-opt no-new-privileges
+            --mount "type=volume,source=$volume,target=/probe-volume"
+            --mount "type=bind,source=$probe,target=/probe.mjs,readonly"
+          )
+          docker run "${sandbox[@]}" "$image" node /probe.mjs --target /probe-volume --layer docker_linux_volume > "$evidence/linux-docker-volume.json"
           jq -es '
             (map(.layer) == ["native_volume", "docker_linux_volume"])
             and all(.[]; .platform == "linux" and .formal_release_evidence == false and .cleanup == "verified_by_removal"
@@ -42,7 +47,8 @@ jobs:
           docker volume rm "$volume" >/dev/null
           trap - EXIT
           if docker volume inspect "$volume" >/dev/null 2>&1; then exit 1; fi
-          printf 'commit=%s\ndocker_image=%s\nprobe_sha256=%s\nvolume_removed=true\n' +            "$GITHUB_SHA" "$image" "$(sha256sum "$probe" | cut -d' ' -f1)" > "$evidence/provenance.txt"
+          probe_digest=$(sha256sum "$probe" | cut -d' ' -f1)
+          printf 'commit=%s\ndocker_image=%s\nprobe_sha256=%s\nvolume_removed=true\n' "$GITHUB_SHA" "$image" "$probe_digest" > "$evidence/provenance.txt"
       - uses: actions/upload-artifact@v7
         with:
           name: mantis-storage-path-linux

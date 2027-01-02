@@ -1,0 +1,890 @@
+{
+  "scope": "same_artifacts_linux_single_host_scylladb_diagnostic",
+  "formal_release_evidence": false,
+  "runtime_exit": 0,
+  "catalog_version": 43,
+  "builds": {
+    "control": {
+      "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+      "source_tree": "c81a76a61eb9f70a2b12f6cf28c5132c6659d3b3",
+      "linux_amd64_archive_sha256": "001ec014d842c95075886145e61b275eb3e175ca7fe330c5f538631bcde2aaae",
+      "execution_sha256": "d9a9fe8b111dc9132f18d11ab56206cf35964e1e7c774f64decbe87c28b6fcbf",
+      "runner_sha256": "dccc2cb856e8b6ed58443dae247e119e3b4951b6b74ddb41b96bbe0d422e39f7",
+      "binary_headers_and_build_metadata_verified": true,
+      "artifact": 18414289568,
+      "artifact_digest": "sha256:ef2023c4540909120cecc86f909e341fd4fbad60d5c297f38325018ea2f8bf88",
+      "archive_comparison_arm": "candidate"
+    },
+    "candidate": {
+      "source_commit": "231e802afce9cb2dae2a61ad59210ab1ab6d8e14",
+      "source_tree": "738ef02ce33694650a010ab437c6de9cd2640b7c",
+      "artifact": 18450471193,
+      "artifact_digest": "sha256:5782c004aef86a2dfb60f896effe0da75b6143eba4cecf4532991845752d5a34",
+      "linux_amd64_archive_sha256": "67a98959fd34e4545e9d83daab05b15f7ffaf53401ae8e3a8f52728e84587741",
+      "execution_sha256": "f734b12eb3269bc0d92108994a9ec299691cf58616bb63de2e2cc43d1a9d825b",
+      "runner_sha256": "e68b36b2d9573c2e9fd48cba0c348b44593837fc65e0f763130fd10508438799",
+      "archive_comparison_arm": "candidate",
+      "binary_headers_and_build_metadata_verified": true
+    }
+  },
+  "terminal_reason": null,
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "service_create": {
+        "samples": 100,
+        "p50_ms": 105.903,
+        "p95_ms": 124.607,
+        "p99_ms": 129.058,
+        "max_ms": 132.301
+      },
+      "service_replay": {
+        "samples": 100,
+        "p50_ms": 15.583,
+        "p95_ms": 23.458,
+        "p99_ms": 24.931,
+        "max_ms": 25.67
+      },
+      "server_stage_p95_ms": {
+        "authentication": {
+          "samples": 100,
+          "p95_ms": 5.738
+        },
+        "dispatch_prepare": {
+          "samples": 100,
+          "p95_ms": 16.222
+        },
+        "dispatch_writer": {
+          "samples": 100,
+          "p95_ms": 8.261
+        },
+        "dispatch_replay_lookup": {
+          "samples": 100,
+          "p95_ms": 6.44
+        },
+        "dispatch_workflow": {
+          "samples": 100,
+          "p95_ms": 3.154
+        },
+        "dispatch_sandbox": {
+          "samples": 100,
+          "p95_ms": 5.146
+        },
+        "dispatch_target": {
+          "samples": 100,
+          "p95_ms": 24.44
+        },
+        "dispatch_target_project_accounts": {
+          "samples": 100,
+          "p95_ms": 8
+        },
+        "dispatch_target_closing": {
+          "samples": 100,
+          "p95_ms": 18.735
+        },
+        "dispatch_command": {
+          "samples": 100,
+          "p95_ms": 57.173
+        },
+        "dispatch_command_run_index": {
+          "samples": 100,
+          "p95_ms": 16.49
+        },
+        "dispatch_command_run_index_join": {
+          "samples": 100,
+          "p95_ms": 0
+        },
+        "dispatch_command_report_index": {
+          "samples": 100,
+          "p95_ms": 28.32
+        },
+        "dispatch_command_workflow_reserve": {
+          "samples": 100,
+          "p95_ms": 29.255
+        },
+        "dispatch_command_insert_cas": {
+          "samples": 100,
+          "p95_ms": 16.207
+        },
+        "dispatch_enqueue": {
+          "samples": 100,
+          "p95_ms": 30.026
+        },
+        "dispatch_attach": {
+          "samples": 100,
+          "p95_ms": 15.428
+        }
+      },
+      "linux_host_some_stall_delta_microseconds": {
+        "cpu": 508575,
+        "io": 89,
+        "memory": 0
+      },
+      "linux_host_full_stall_delta_microseconds": {
+        "cpu": 0,
+        "io": 78,
+        "memory": 0
+      },
+      "reactor_scheduling_ms_by_member_and_shard": {
+        "scylla1": {
+          "scylla_reactor_cpu_steal_time_ms": {
+            "0": 83.0
+          },
+          "scylla_reactor_cpu_used_time_ms": {
+            "0": 1099.0
+          },
+          "scylla_reactor_awake_time_ms_total": {
+            "0": 1182.0
+          },
+          "scylla_reactor_sleep_time_ms_total": {
+            "0": 552.0
+          }
+        },
+        "scylla2": {
+          "scylla_reactor_cpu_steal_time_ms": {
+            "0": 32.0
+          },
+          "scylla_reactor_cpu_used_time_ms": {
+            "0": 960.0
+          },
+          "scylla_reactor_awake_time_ms_total": {
+            "0": 992.0
+          },
+          "scylla_reactor_sleep_time_ms_total": {
+            "0": 743.0
+          }
+        },
+        "scylla3": {
+          "scylla_reactor_cpu_steal_time_ms": {
+            "0": 11.0
+          },
+          "scylla_reactor_cpu_used_time_ms": {
+            "0": 863.0
+          },
+          "scylla_reactor_awake_time_ms_total": {
+            "0": 875.0
+          },
+          "scylla_reactor_sleep_time_ms_total": {
+            "0": 861.0
+          }
+        }
+      },
+      "coordinator_write_count_delta": {
+        "write": 23628,
+        "cas_write": 497
+      },
+      "coordinator_serial_read_count_delta_by_member": {
+        "scylla1": 873,
+        "scylla2": 299,
+        "scylla3": 15
+      },
+      "http_preparation_by_operation": {
+        "create": {
+          "samples": 100,
+          "foreground_stage_p95_ms": {
+            "prepare": {
+              "samples": 100,
+              "p95_ms": 16.222
+            },
+            "writer": {
+              "samples": 100,
+              "p95_ms": 8.261
+            },
+            "replay_lookup": {
+              "samples": 100,
+              "p95_ms": 6.44
+            },
+            "project": {
+              "samples": 100,
+              "p95_ms": 0.05
+            },
+            "workflow": {
+              "samples": 100,
+              "p95_ms": 3.154
+            },
+            "sandbox": {
+              "samples": 100,
+              "p95_ms": 5.146
+            }
+          }
+        },
+        "replay": {
+          "samples": 100,
+          "foreground_stage_p95_ms": {
+            "prepare": {
+              "samples": 100,
+              "p95_ms": 17.28
+            },
+            "writer": {
+              "samples": 100,
+              "p95_ms": 14.123
+            },
+            "replay_lookup": {
+              "samples": 100,
+              "p95_ms": 13.65
+            }
+          }
+        }
+      },
+      "client_minus_service_p95_ms": 29.639,
+      "runner_authority_retry_count": 0,
+      "capacity_sha256": "b2f3b3185aa12d237185304743ce4895a7c08edb818cad56a42acc6454d649f9",
+      "settlement_sha256": "7dddf7de3e1c062a18786bcab9202969a6e1520f787ada5da188b74c37f9daa6",
+      "original_runs_settled": 100,
+      "coordinator_serial_read_share_percent_by_member": {
+        "scylla1": 73.547,
+        "scylla2": 25.19,
+        "scylla3": 1.264
+      }
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "service_create": {
+        "samples": 100,
+        "p50_ms": 106.456,
+        "p95_ms": 130.74,
+        "p99_ms": 134.316,
+        "max_ms": 134.525
+      },
+      "service_replay": {
+        "samples": 100,
+        "p50_ms": 17.76,
+        "p95_ms": 26.033,
+        "p99_ms": 26.83,
+        "max_ms": 26.885
+      },
+      "server_stage_p95_ms": {
+        "authentication": {
+          "samples": 100,
+          "p95_ms": 6.3
+        },
+        "dispatch_prepare": {
+          "samples": 100,
+          "p95_ms": 15.18
+        },
+        "dispatch_writer": {
+          "samples": 100,
+          "p95_ms": 6.847
+        },
+        "dispatch_replay_lookup": {
+          "samples": 100,
+          "p95_ms": 6.595
+        },
+        "dispatch_workflow": {
+          "samples": 100,
+          "p95_ms": 3.622
+        },
+        "dispatch_sandbox": {
+          "samples": 100,
+          "p95_ms": 4.631
+        },
+        "dispatch_target": {
+          "samples": 100,
+          "p95_ms": 25.721
+        },
+        "dispatch_target_project_accounts": {
+          "samples": 100,
+          "p95_ms": 11.554
+        },
+        "dispatch_target_closing": {
+          "samples": 100,
+          "p95_ms": 13.213
+        },
+        "dispatch_command": {
+          "samples": 100,
+          "p95_ms": 65.31
+        },
+        "dispatch_command_run_index": {
+          "samples": 100,
+          "p95_ms": 17.704
+        },
+        "dispatch_command_run_index_join": {
+          "samples": 100,
+          "p95_ms": 0
+        },
+        "dispatch_command_report_index": {
+          "samples": 100,
+          "p95_ms": 31.769
+        },
+        "dispatch_command_workflow_reserve": {
+          "samples": 100,
+          "p95_ms": 17.585
+        },
+        "dispatch_command_insert_cas": {
+          "samples": 100,
+          "p95_ms": 14.779
+        },
+        "dispatch_enqueue": {
+          "samples": 100,
+          "p95_ms": 31.585
+        },
+        "dispatch_attach": {
+          "samples": 100,
+          "p95_ms": 13.971
+        }
+      },
+      "linux_host_some_stall_delta_microseconds": {
+        "cpu": 450888,
+        "io": 27,
+        "memory": 0
+      },
+      "linux_host_full_stall_delta_microseconds": {
+        "cpu": 0,
+        "io": 8,
+        "memory": 0
+      },
+      "reactor_scheduling_ms_by_member_and_shard": {
+        "scylla1": {
+          "scylla_reactor_cpu_steal_time_ms": {
+            "0": 59.0
+          },
+          "scylla_reactor_cpu_used_time_ms": {
+            "0": 1075.0
+          },
+          "scylla_reactor_awake_time_ms_total": {
+            "0": 1135.0
+          },
+          "scylla_reactor_sleep_time_ms_total": {
+            "0": 555.0
+          }
+        },
+        "scylla2": {
+          "scylla_reactor_cpu_steal_time_ms": {
+            "0": 34.0
+          },
+          "scylla_reactor_cpu_used_time_ms": {
+            "0": 942.0
+          },
+          "scylla_reactor_awake_time_ms_total": {
+            "0": 976.0
+          },
+          "scylla_reactor_sleep_time_ms_total": {
+            "0": 715.0
+          }
+        },
+        "scylla3": {
+          "scylla_reactor_cpu_steal_time_ms": {
+            "0": 8.0
+          },
+          "scylla_reactor_cpu_used_time_ms": {
+            "0": 852.0
+          },
+          "scylla_reactor_awake_time_ms_total": {
+            "0": 860.0
+          },
+          "scylla_reactor_sleep_time_ms_total": {
+            "0": 829.0
+          }
+        }
+      },
+      "coordinator_write_count_delta": {
+        "write": 22672,
+        "cas_write": 486
+      },
+      "coordinator_serial_read_count_delta_by_member": {
+        "scylla1": 777,
+        "scylla2": 253,
+        "scylla3": 111
+      },
+      "http_preparation_by_operation": {
+        "create": {
+          "samples": 100,
+          "foreground_stage_p95_ms": {
+            "prepare": {
+              "samples": 100,
+              "p95_ms": 15.18
+            },
+            "writer": {
+              "samples": 100,
+              "p95_ms": 6.847
+            },
+            "replay_lookup": {
+              "samples": 100,
+              "p95_ms": 6.595
+            },
+            "project": {
+              "samples": 100,
+              "p95_ms": 0.058
+            },
+            "workflow": {
+              "samples": 100,
+              "p95_ms": 3.622
+            },
+            "sandbox": {
+              "samples": 100,
+              "p95_ms": 4.631
+            }
+          }
+        },
+        "replay": {
+          "samples": 100,
+          "foreground_stage_p95_ms": {
+            "prepare": {
+              "samples": 100,
+              "p95_ms": 20.382
+            },
+            "writer": {
+              "samples": 100,
+              "p95_ms": 15.695
+            },
+            "replay_lookup": {
+              "samples": 100,
+              "p95_ms": 13.914
+            }
+          }
+        }
+      },
+      "client_minus_service_p95_ms": 24.973,
+      "runner_authority_retry_count": 0,
+      "capacity_sha256": "057c7b880a7d24bb49931a431881f8ca423f12fb4f29bd70e775735d61fd60e2",
+      "settlement_sha256": "9f258fe22e5bae9ba52a0b95329caf6bf3b5b5fa49b518c6d3ce0fe5305f0b44",
+      "original_runs_settled": 100,
+      "coordinator_serial_read_share_percent_by_member": {
+        "scylla1": 68.098,
+        "scylla2": 22.174,
+        "scylla3": 9.728
+      }
+    },
+    {
+      "round": 3,
+      "arm": "candidate",
+      "service_create": {
+        "samples": 100,
+        "p50_ms": 112.265,
+        "p95_ms": 129.555,
+        "p99_ms": 132.07,
+        "max_ms": 134.278
+      },
+      "service_replay": {
+        "samples": 100,
+        "p50_ms": 21.105,
+        "p95_ms": 29.09,
+        "p99_ms": 30.091,
+        "max_ms": 34.599
+      },
+      "server_stage_p95_ms": {
+        "authentication": {
+          "samples": 100,
+          "p95_ms": 5.569
+        },
+        "dispatch_prepare": {
+          "samples": 100,
+          "p95_ms": 15.815
+        },
+        "dispatch_writer": {
+          "samples": 100,
+          "p95_ms": 7.026
+        },
+        "dispatch_replay_lookup": {
+          "samples": 100,
+          "p95_ms": 6.746
+        },
+        "dispatch_workflow": {
+          "samples": 100,
+          "p95_ms": 1.924
+        },
+        "dispatch_sandbox": {
+          "samples": 100,
+          "p95_ms": 4.988
+        },
+        "dispatch_target": {
+          "samples": 100,
+          "p95_ms": 29.098
+        },
+        "dispatch_target_project_accounts": {
+          "samples": 100,
+          "p95_ms": 13.704
+        },
+        "dispatch_target_closing": {
+          "samples": 100,
+          "p95_ms": 14.404
+        },
+        "dispatch_command": {
+          "samples": 100,
+          "p95_ms": 61.316
+        },
+        "dispatch_command_run_index": {
+          "samples": 100,
+          "p95_ms": 15.203
+        },
+        "dispatch_command_run_index_join": {
+          "samples": 100,
+          "p95_ms": 0
+        },
+        "dispatch_command_report_index": {
+          "samples": 100,
+          "p95_ms": 30.974
+        },
+        "dispatch_command_workflow_reserve": {
+          "samples": 100,
+          "p95_ms": 20.009
+        },
+        "dispatch_command_insert_cas": {
+          "samples": 100,
+          "p95_ms": 17.494
+        },
+        "dispatch_enqueue": {
+          "samples": 100,
+          "p95_ms": 35.715
+        },
+        "dispatch_attach": {
+          "samples": 100,
+          "p95_ms": 15.102
+        }
+      },
+      "linux_host_some_stall_delta_microseconds": {
+        "cpu": 526244,
+        "io": 0,
+        "memory": 0
+      },
+      "linux_host_full_stall_delta_microseconds": {
+        "cpu": 0,
+        "io": 0,
+        "memory": 0
+      },
+      "reactor_scheduling_ms_by_member_and_shard": {
+        "scylla1": {
+          "scylla_reactor_cpu_steal_time_ms": {
+            "0": 66.0
+          },
+          "scylla_reactor_cpu_used_time_ms": {
+            "0": 1235.0
+          },
+          "scylla_reactor_awake_time_ms_total": {
+            "0": 1300.0
+          },
+          "scylla_reactor_sleep_time_ms_total": {
+            "0": 593.0
+          }
+        },
+        "scylla2": {
+          "scylla_reactor_cpu_steal_time_ms": {
+            "0": 30.0
+          },
+          "scylla_reactor_cpu_used_time_ms": {
+            "0": 1082.0
+          },
+          "scylla_reactor_awake_time_ms_total": {
+            "0": 1112.0
+          },
+          "scylla_reactor_sleep_time_ms_total": {
+            "0": 783.0
+          }
+        },
+        "scylla3": {
+          "scylla_reactor_cpu_steal_time_ms": {
+            "0": 15.0
+          },
+          "scylla_reactor_cpu_used_time_ms": {
+            "0": 990.0
+          },
+          "scylla_reactor_awake_time_ms_total": {
+            "0": 1005.0
+          },
+          "scylla_reactor_sleep_time_ms_total": {
+            "0": 889.0
+          }
+        }
+      },
+      "coordinator_write_count_delta": {
+        "write": 25231,
+        "cas_write": 510
+      },
+      "coordinator_serial_read_count_delta_by_member": {
+        "scylla1": 882,
+        "scylla2": 323,
+        "scylla3": 93
+      },
+      "http_preparation_by_operation": {
+        "create": {
+          "samples": 100,
+          "foreground_stage_p95_ms": {
+            "prepare": {
+              "samples": 100,
+              "p95_ms": 15.815
+            },
+            "writer": {
+              "samples": 100,
+              "p95_ms": 7.026
+            },
+            "replay_lookup": {
+              "samples": 100,
+              "p95_ms": 6.746
+            },
+            "project": {
+              "samples": 100,
+              "p95_ms": 0.043
+            },
+            "workflow": {
+              "samples": 100,
+              "p95_ms": 1.924
+            },
+            "sandbox": {
+              "samples": 100,
+              "p95_ms": 4.988
+            }
+          }
+        },
+        "replay": {
+          "samples": 100,
+          "foreground_stage_p95_ms": {
+            "prepare": {
+              "samples": 100,
+              "p95_ms": 24.236
+            },
+            "writer": {
+              "samples": 100,
+              "p95_ms": 5.903
+            },
+            "replay_lookup": {
+              "samples": 100,
+              "p95_ms": 19.131
+            }
+          }
+        }
+      },
+      "client_minus_service_p95_ms": 28.632,
+      "runner_authority_retry_count": 0,
+      "capacity_sha256": "3f5c672d0a40e0d1cb37399021bb79c7119d7c52181ae8d58b7e6990e4978e7b",
+      "settlement_sha256": "566c64f341f30756e84ea1ff903aa3198579a1cd4df42f565c387f87ce92c9d3",
+      "original_runs_settled": 100,
+      "coordinator_serial_read_share_percent_by_member": {
+        "scylla1": 67.951,
+        "scylla2": 24.884,
+        "scylla3": 7.165
+      }
+    },
+    {
+      "round": 4,
+      "arm": "control",
+      "service_create": {
+        "samples": 100,
+        "p50_ms": 107.442,
+        "p95_ms": 133.07,
+        "p99_ms": 135.346,
+        "max_ms": 135.441
+      },
+      "service_replay": {
+        "samples": 100,
+        "p50_ms": 21.28,
+        "p95_ms": 34.057,
+        "p99_ms": 35.959,
+        "max_ms": 36.915
+      },
+      "server_stage_p95_ms": {
+        "authentication": {
+          "samples": 100,
+          "p95_ms": 6.438
+        },
+        "dispatch_prepare": {
+          "samples": 100,
+          "p95_ms": 19.725
+        },
+        "dispatch_writer": {
+          "samples": 100,
+          "p95_ms": 7.665
+        },
+        "dispatch_replay_lookup": {
+          "samples": 100,
+          "p95_ms": 8.178
+        },
+        "dispatch_workflow": {
+          "samples": 100,
+          "p95_ms": 3.574
+        },
+        "dispatch_sandbox": {
+          "samples": 100,
+          "p95_ms": 6.282
+        },
+        "dispatch_target": {
+          "samples": 100,
+          "p95_ms": 21.22
+        },
+        "dispatch_target_project_accounts": {
+          "samples": 100,
+          "p95_ms": 6.921
+        },
+        "dispatch_target_closing": {
+          "samples": 100,
+          "p95_ms": 14.402
+        },
+        "dispatch_command": {
+          "samples": 100,
+          "p95_ms": 54.207
+        },
+        "dispatch_command_run_index": {
+          "samples": 100,
+          "p95_ms": 19.138
+        },
+        "dispatch_command_run_index_join": {
+          "samples": 100,
+          "p95_ms": 0.703
+        },
+        "dispatch_command_report_index": {
+          "samples": 100,
+          "p95_ms": 33.865
+        },
+        "dispatch_command_workflow_reserve": {
+          "samples": 100,
+          "p95_ms": 16.213
+        },
+        "dispatch_command_insert_cas": {
+          "samples": 100,
+          "p95_ms": 14.025
+        },
+        "dispatch_enqueue": {
+          "samples": 100,
+          "p95_ms": 29.271
+        },
+        "dispatch_attach": {
+          "samples": 100,
+          "p95_ms": 19.763
+        }
+      },
+      "linux_host_some_stall_delta_microseconds": {
+        "cpu": 619052,
+        "io": 108,
+        "memory": 0
+      },
+      "linux_host_full_stall_delta_microseconds": {
+        "cpu": 0,
+        "io": 24,
+        "memory": 0
+      },
+      "reactor_scheduling_ms_by_member_and_shard": {
+        "scylla1": {
+          "scylla_reactor_cpu_steal_time_ms": {
+            "0": 92.0
+          },
+          "scylla_reactor_cpu_used_time_ms": {
+            "0": 1247.0
+          },
+          "scylla_reactor_awake_time_ms_total": {
+            "0": 1339.0
+          },
+          "scylla_reactor_sleep_time_ms_total": {
+            "0": 579.0
+          }
+        },
+        "scylla2": {
+          "scylla_reactor_cpu_steal_time_ms": {
+            "0": 46.0
+          },
+          "scylla_reactor_cpu_used_time_ms": {
+            "0": 1060.0
+          },
+          "scylla_reactor_awake_time_ms_total": {
+            "0": 1106.0
+          },
+          "scylla_reactor_sleep_time_ms_total": {
+            "0": 812.0
+          }
+        },
+        "scylla3": {
+          "scylla_reactor_cpu_steal_time_ms": {
+            "0": 23.0
+          },
+          "scylla_reactor_cpu_used_time_ms": {
+            "0": 996.0
+          },
+          "scylla_reactor_awake_time_ms_total": {
+            "0": 1019.0
+          },
+          "scylla_reactor_sleep_time_ms_total": {
+            "0": 899.0
+          }
+        }
+      },
+      "coordinator_write_count_delta": {
+        "write": 25292,
+        "cas_write": 523
+      },
+      "coordinator_serial_read_count_delta_by_member": {
+        "scylla1": 905,
+        "scylla2": 314,
+        "scylla3": 70
+      },
+      "http_preparation_by_operation": {
+        "create": {
+          "samples": 100,
+          "foreground_stage_p95_ms": {
+            "prepare": {
+              "samples": 100,
+              "p95_ms": 19.725
+            },
+            "writer": {
+              "samples": 100,
+              "p95_ms": 7.665
+            },
+            "replay_lookup": {
+              "samples": 100,
+              "p95_ms": 8.178
+            },
+            "project": {
+              "samples": 100,
+              "p95_ms": 0.084
+            },
+            "workflow": {
+              "samples": 100,
+              "p95_ms": 3.574
+            },
+            "sandbox": {
+              "samples": 100,
+              "p95_ms": 6.282
+            }
+          }
+        },
+        "replay": {
+          "samples": 100,
+          "foreground_stage_p95_ms": {
+            "prepare": {
+              "samples": 100,
+              "p95_ms": 29.436
+            },
+            "writer": {
+              "samples": 100,
+              "p95_ms": 16.934
+            },
+            "replay_lookup": {
+              "samples": 100,
+              "p95_ms": 17.807
+            }
+          }
+        }
+      },
+      "client_minus_service_p95_ms": 28.645,
+      "runner_authority_retry_count": 0,
+      "capacity_sha256": "5fda3e183546d9981037913a8cde1fa02d63bda74a89b4cbb16e450af3074273",
+      "settlement_sha256": "587a3b4d9699d0278ea5eb13b5573ca9c887b92e1b09162f86047c7ae9ecc0cf",
+      "original_runs_settled": 100,
+      "coordinator_serial_read_share_percent_by_member": {
+        "scylla1": 70.209,
+        "scylla2": 24.36,
+        "scylla3": 5.431
+      }
+    }
+  ],
+  "settled_warmup_runs": 24,
+  "comparison_complete": true,
+  "runner_credential_revoked": true,
+  "workflow_run": 53260680867,
+  "fixture_cleanup_verified": true,
+  "result_artifact": 18451756716,
+  "result_artifact_digest": "sha256:dcd064cec434835b7f1c221a4a1d8cdd33ac166307000a326716249094cc97d9",
+  "candidate_meets_linux_diagnostic_p95_lt_150_p99_lt_200": true,
+  "topology": {
+    "authenticated_tls": true,
+    "durable_writes": true,
+    "replication": {
+      "class": "org.apache.cassandra.locator.NetworkTopologyStrategy",
+      "mantis_dc": "3"
+    },
+    "racks": [
+      "rack-1",
+      "rack-2",
+      "rack-3"
+    ]
+  }
+}

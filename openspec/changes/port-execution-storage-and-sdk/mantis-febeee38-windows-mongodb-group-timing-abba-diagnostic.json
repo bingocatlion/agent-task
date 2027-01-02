@@ -1,0 +1,202 @@
+{
+  "source_commit": "febeee381765b8459940600faf24b0be12510786",
+  "verified_package": {
+    "artifact": 18431725678,
+    "artifact_digest": "sha256:42f88dd584e1dbbc3b3bc2a7fad5ec875598fa46ed3272c484c29b66d232845d",
+    "source_commit": "febeee381765b8459940600faf24b0be12510786",
+    "source_tree": "e312f00eba852936f3da1e8d9b67cfc83789e6aa",
+    "linux_amd64_archive_sha256": "b0b867e98cee95f55c2c50cc786389f843eedfd303b74a08fcb5bd15ab8fa972",
+    "execution_sha256": "5bd56ac0bffd3d21ff53f859ab42eba3d320b7a1e05783399ad0adf07131d90d",
+    "runner_sha256": "db3d11b9fe81774438dac39b51843e081e4f5d1904dafda581707e0dfd863507",
+    "binary_headers_and_build_metadata_verified": true,
+    "archive_comparison_arm": "candidate"
+  },
+  "verified_control": {
+    "source_commit": "95e5272baa08b65ae62fe6c69aff3699746c9071",
+    "source_tree": "c81a76a61eb9f70a2b12f6cf28c5132c6659d3b3",
+    "linux_amd64_archive_sha256": "001ec014d842c95075886145e61b275eb3e175ca7fe330c5f538631bcde2aaae",
+    "execution_sha256": "d9a9fe8b111dc9132f18d11ab56206cf35964e1e7c774f64decbe87c28b6fcbf",
+    "runner_sha256": "dccc2cb856e8b6ed58443dae247e119e3b4951b6b74ddb41b96bbe0d422e39f7",
+    "binary_headers_and_build_metadata_verified": true,
+    "artifact": 18414289568,
+    "artifact_digest": "sha256:ef2023c4540909120cecc86f909e341fd4fbad60d5c297f38325018ea2f8bf88"
+  },
+  "build_run": 53213854610,
+  "scope": "mongodb_windows_rf3_group_timing_diagnostic",
+  "mongodb_candidate_capacity_passed": false,
+  "measured_settlements": 400,
+  "warmup_settlements": 24,
+  "recovered_settlements": 401,
+  "comparison_rounds": [
+    {
+      "round": 1,
+      "variant": "A",
+      "create": {
+        "service_p95_ms": 82.09,
+        "passed": true,
+        "service_p99_ms": 83.489
+      },
+      "replay": {
+        "service_p95_ms": 22.79,
+        "passed": true,
+        "service_p99_ms": 23.71
+      },
+      "capacity_sha256": "7ed4eb90f9719284d35efa5a44b82d2e3996450c85f57095025a572725d859a3",
+      "settlement_sha256": "b1168393599b215206300257b9ba1759056983ea18b62d1b177432dfea0ea24d"
+    },
+    {
+      "round": 2,
+      "variant": "B",
+      "create": {
+        "service_p95_ms": 113.43,
+        "passed": false,
+        "service_p99_ms": 116.032
+      },
+      "replay": {
+        "service_p95_ms": 31.862,
+        "passed": true,
+        "service_p99_ms": 32.777
+      },
+      "capacity_sha256": "0a5b74b00adbc845404e0827a4d0eed77b20a33410ee683514b7cd505b63daaf",
+      "settlement_sha256": "d8f3d40c61a80a5ec3150c0dc72f6923d616a3b76bc0d6e8222108798ee01ae0"
+    },
+    {
+      "round": 3,
+      "variant": "B",
+      "create": {
+        "service_p95_ms": 111.586,
+        "passed": false,
+        "service_p99_ms": 113.517
+      },
+      "replay": {
+        "service_p95_ms": 28.699,
+        "passed": true,
+        "service_p99_ms": 29.539
+      },
+      "capacity_sha256": "a0e2eb915226c131cbbcf9a03dc284c3393dda000c9f6867e9a9ce7fb184ac49",
+      "settlement_sha256": "12ca3ca3c48cc27838e4fa5f5babe685768020ac06e632f06daf910e10afbac0"
+    },
+    {
+      "round": 4,
+      "variant": "A",
+      "create": {
+        "service_p95_ms": 104.694,
+        "passed": false,
+        "service_p99_ms": 108.316
+      },
+      "replay": {
+        "service_p95_ms": 37.195,
+        "passed": true,
+        "service_p99_ms": 38.097
+      },
+      "capacity_sha256": "56a9c39b6cdc9f7bcd90f5ee18816f311b20460e64cabf15c8ff13ad2dc1da94",
+      "settlement_sha256": "f0b7c768159d681fd70f9645dc920f1b9b5d8aaed31711f3e37b5b90e4874c1e"
+    }
+  ],
+  "transaction_phase_attribution": [
+    {
+      "label": "round-2",
+      "samples": 100,
+      "body_p95_ms": 52.021,
+      "commit_p95_ms": 9.884,
+      "transaction_p95_ms": 68.475,
+      "capacity_sha256": "0a5b74b00adbc845404e0827a4d0eed77b20a33410ee683514b7cd505b63daaf",
+      "group_phases_ms": {
+        "reservation": {
+          "samples": 100,
+          "p95_ms": 3.865
+        },
+        "prepare": {
+          "samples": 100,
+          "p95_ms": 38.035
+        },
+        "persist": {
+          "samples": 100,
+          "p95_ms": 10.102
+        }
+      }
+    },
+    {
+      "label": "round-3",
+      "samples": 100,
+      "body_p95_ms": 54.724,
+      "commit_p95_ms": 11.735,
+      "transaction_p95_ms": 72.151,
+      "capacity_sha256": "a0e2eb915226c131cbbcf9a03dc284c3393dda000c9f6867e9a9ce7fb184ac49",
+      "group_phases_ms": {
+        "reservation": {
+          "samples": 100,
+          "p95_ms": 4.044
+        },
+        "prepare": {
+          "samples": 100,
+          "p95_ms": 40.316
+        },
+        "persist": {
+          "samples": 100,
+          "p95_ms": 12.309
+        }
+      }
+    }
+  ],
+  "quorum_refusal_timing": {
+    "request_timeout_ms": 45000,
+    "max_service_ms": 10000.966,
+    "max_client_round_trip_ms": 10066.575662
+  },
+  "same_runner_exited_with_credentials_revoked": true,
+  "docker_removed": {
+    "containers": 4,
+    "volumes": 4,
+    "networks": 1
+  },
+  "evidence_archive": "mantis-febeee38-windows-mongodb-group-timing-abba-diagnostic-evidence.zip",
+  "evidence_archive_sha256": "b0f8a3404b1da2b4b6fe88a0521b2be20011e1ea1d2f6134857b91479c82a54c",
+  "release_eligible": false,
+  "host_pressure_samples": [
+    {
+      "observed_utc": "2027-01-02T02:56:38.9276763Z",
+      "other_tests": 1,
+      "mantis_tests": 4
+    },
+    {
+      "observed_utc": "2027-01-02T02:58:40.5051370Z",
+      "other_tests": 0,
+      "mantis_tests": 4
+    },
+    {
+      "observed_utc": "2027-01-02T03:00:42.0958211Z",
+      "other_tests": 0,
+      "mantis_tests": 4
+    },
+    {
+      "observed_utc": "2027-01-02T03:02:43.7074333Z",
+      "other_tests": 0,
+      "mantis_tests": 4
+    },
+    {
+      "observed_utc": "2027-01-02T03:04:45.1504027Z",
+      "other_tests": 0,
+      "mantis_tests": 4
+    },
+    {
+      "observed_utc": "2027-01-02T03:06:46.5181832Z",
+      "other_tests": 0,
+      "mantis_tests": 4
+    },
+    {
+      "observed_utc": "2027-01-02T03:08:48.1163977Z",
+      "other_tests": 0,
+      "mantis_tests": 4
+    },
+    {
+      "observed_utc": "2027-01-02T03:10:49.8385294Z",
+      "other_tests": 0,
+      "mantis_tests": 4
+    }
+  ],
+  "unavailable_host_pressure_samples": 0,
+  "host_pressure_samples_with_other_tests": 1,
+  "staged_archives_removed": 2,
+  "staged_archive_bytes_removed": 116332553
+}

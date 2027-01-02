@@ -37,19 +37,26 @@ def read_plan(root, shard, package, topology="single"):
 
 def main(root):
     package = "agentflow/internal/runstore/scylladb"
+    manifest = Path(__file__).resolve().parent.parent / "e2e/mantis/scylladb-coverage-rf3-tests.json"
+    replica_tests = {shard: set(names) for shard, names in json.loads(manifest.read_text(encoding="utf-8")).items()}
     inventory = None
     accounted = set()
     for offset in range(5):
         shard = f"store-{offset}"
         eligible, selected = read_plan(root, shard, package)
         replica_plan = root / f"execution-storage-go-coverage-scylladb-{shard}" / "rf3" / "test-plan.json"
-        if replica_plan.exists():
+        replica_expected = replica_tests.get(shard)
+        if replica_expected is not None:
             replica_eligible, replica_selected = read_plan(root, shard, package, "rf3")
             if replica_eligible != eligible:
                 raise ValueError(f"{shard} topologies disagree about eligible tests")
+            if replica_selected != replica_expected:
+                raise ValueError(f"{shard} RF3 selection differs from the acceptance manifest")
             if selected & replica_selected:
                 raise ValueError(f"{shard} topologies selected duplicate tests")
             selected.update(replica_selected)
+        elif replica_plan.exists():
+            raise ValueError(f"{shard} reported an unassigned RF3 test plan")
         if inventory is None:
             inventory = eligible
         if inventory != eligible:

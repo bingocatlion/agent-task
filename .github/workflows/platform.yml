@@ -1276,18 +1276,11 @@ jobs:
             grep -Fxq "commit=$GITHUB_SHA" "$rf3/provenance.txt"
             cmp -s "$rf3/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
             cmp -s "$rf3/fixture-resources.txt" <(printf 'datacenter1_members_up_normal=3\ndatacenter1_members_after_up_normal=3\n')
-            jq -e --arg shard "$shard" '
+            expected=$(jq -er --arg shard "$shard" '.[$shard] | length | select(. > 0)' e2e/mantis/scylladb-coverage-rf3-tests.json)
+            jq -e --arg shard "$shard" --argjson expected "$expected" '
               .shard == $shard and .topology == "rf3" and .required_test_passed and .package_result == "pass" and
               .go_exit == 0 and .failed_tests == [] and .missing_results == [] and .optional_skip_events == 0 and
-              .passed == (if $shard == "store-3" then 1 else 2 end)' "$rf3/test-summary.json"
-            jq -e -s --arg shard "$shard" '
-              .[0].topology == "single" and .[1].topology == "rf3" and
-              (.[1].selected_tests | sort) == (if $shard == "store-3" then
-                ["TestScyllaExecutionPackedFixedAdmissionCatalogRF3"]
-              else ["TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3", "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3"] end) and
-              ((.[0].selected_tests + .[1].selected_tests) | length) ==
-                ((.[0].selected_tests + .[1].selected_tests) | unique | length)' \
-                "$evidence/test-plan.json" "$rf3/test-plan.json"
+              .passed == $expected' "$rf3/test-summary.json"
             profiles+=(--profile "$rf3/coverage.out")
           done
           for shard in business-run-catalog business-report-evidence native-mr-tracker; do

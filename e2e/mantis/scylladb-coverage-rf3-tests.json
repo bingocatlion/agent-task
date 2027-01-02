@@ -1,0 +1,10 @@
+{
+  "store-3": [
+    "TestScyllaExecutionFixedDispatchSerialReadReplicasRF3",
+    "TestScyllaExecutionPackedFixedAdmissionCatalogRF3"
+  ],
+  "store-4": [
+    "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3",
+    "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3"
+  ]
+}

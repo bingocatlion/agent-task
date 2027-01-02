@@ -228,18 +228,10 @@ from pathlib import Path
 
 evidence, scratch = map(Path, sys.argv[1:3])
 shard, package, include, exclude, topology = sys.argv[3:]
-rf3_by_shard = {
-    "serial-replicas": {"TestScyllaExecutionFixedDispatchSerialReadReplicasRF3"},
-    "store-3": {
-        "TestScyllaExecutionFixedDispatchSerialReadReplicasRF3",
-        "TestScyllaExecutionPackedFixedAdmissionCatalogRF3",
-    },
-    "store-4": {
-        "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3",
-        "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3",
-    },
-}
+with Path("e2e/mantis/scylladb-coverage-rf3-tests.json").open(encoding="utf-8") as manifest:
+    rf3_by_shard = {key: set(names) for key, names in json.load(manifest).items()}
 rf3_tests = set.union(*rf3_by_shard.values())
+rf3_by_shard["serial-replicas"] = {"TestScyllaExecutionFixedDispatchSerialReadReplicasRF3"}
 storage_anchors = {
     "store-0": "TestScyllaExecutionFixedNativeIntermediateApprovalFencesResume",
     "store-1": "TestScyllaExecutionAccountsConcurrentBootstrapAndPrivacy",

@@ -42,7 +42,8 @@ case "$topology:$shard" in
   rf3:serial-replicas) rf3=true; all_coordinators=1; export MANTIS_EXECUTION_TEST_SCYLLADB_ALL_COORDINATORS=1 ;;
   single:serial-replicas) printf 'The serial replica test requires ScyllaDB RF3.\n' >&2; exit 2 ;;
   single:*) ;;
-  rf3:store-3|rf3:store-4) rf3=true ;;
+  rf3:store-3) rf3=true; all_coordinators=1; export MANTIS_EXECUTION_TEST_SCYLLADB_ALL_COORDINATORS=1 ;;
+  rf3:store-4) rf3=true ;;
   *) printf 'Invalid ScyllaDB topology for this coverage shard.\n' >&2; exit 2 ;;
 esac
 phase=prerequisites
@@ -229,7 +230,10 @@ evidence, scratch = map(Path, sys.argv[1:3])
 shard, package, include, exclude, topology = sys.argv[3:]
 rf3_by_shard = {
     "serial-replicas": {"TestScyllaExecutionFixedDispatchSerialReadReplicasRF3"},
-    "store-3": {"TestScyllaExecutionPackedFixedAdmissionCatalogRF3"},
+    "store-3": {
+        "TestScyllaExecutionFixedDispatchSerialReadReplicasRF3",
+        "TestScyllaExecutionPackedFixedAdmissionCatalogRF3",
+    },
     "store-4": {
         "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3",
         "TestScyllaExecutionPackedFixedAdmissionRuntimeRF3",

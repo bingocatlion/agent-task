@@ -1,0 +1,21 @@
+{
+  "source_commit": "341e3979f948116ab986c6d46984381e1465889b",
+  "workflow_run": 53253384999,
+  "evidence_artifact": 18447992283,
+  "evidence_sha256": "4742b8b450a6b20439e4f67a2e9470e89bf55ade2dd60dfcb854693d1eb6d260",
+  "native_linux_amd64_build_passed": true,
+  "rf3_members_up_normal_before_tests": 3,
+  "top_level_tests_passed": 1,
+  "fixture_exit": 1,
+  "cleanup_exit": 0,
+  "tests_failed_at": {
+    "dispatch_serial_read_coordinator_count": "dispatch_serial_replicas_integration_test.go:83",
+    "existing_replay_distinct_coordinator": "fixed_admission_target_fence_integration_test.go:926"
+  },
+  "raw_coordinator_counts_retained": false,
+  "focused_diagnostic": {
+    "source_commit": "4078429bf356951056320687cb0b29c352e6640b",
+    "workflow_run": 53256081792
+  },
+  "formal_release_evidence": false
+}

@@ -30,7 +30,7 @@ jobs:
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
           make mantis-execution-web
-      - name: Verify fixed dispatch authority and recovery across three ScyllaDB coordinators
+      - name: Verify fixed dispatch serial reads across three ScyllaDB coordinators
         shell: bash
         run: |
           set -euo pipefail
@@ -40,16 +40,26 @@ jobs:
           if (( original_aio < 262144 )); then
             sudo sysctl -q -w fs.aio-max-nr=262144
           fi
-          MANTIS_EXECUTION_TEST_SCYLLADB_ALL_COORDINATORS=1 bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" store-4 rf3
+          bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" serial-replicas rf3
           grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
           cmp "$evidence/status.txt" <(printf 'fixture_exit=0\ncleanup_exit=0\n')
           cmp "$evidence/fixture-resources.txt" <(printf 'datacenter1_members_up_normal=3\ndatacenter1_members_after_up_normal=3\n')
-          jq -e '.required_test_passed and .passed == 2 and .optional_skip_events == 0 and .failed_tests == [] and .missing_results == []' "$evidence/test-summary.json"
-          test_name=TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3/fixed-dispatch-serial-reads-use-three-coordinators
-          jq -es --arg test "$test_name" '. as $events |
-            [$events[] | select(.Test == $test and (.Action == "pass" or .Action == "fail" or .Action == "skip")) |
-              {test: .Test, result: .Action}] | select(length == 1 and .[0].result == "pass") | .[0]' \
-            "$evidence/tests.jsonl" > "$evidence/replica-balance-test.json"
+          jq -e '.required_test_passed and .passed == 1 and .optional_skip_events == 0 and .failed_tests == [] and .missing_results == []' "$evidence/test-summary.json"
+      - name: Preserve coordinator counts even when the regression fails
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/mantis-dispatch-serial-replicas-rf3"
+          test_name=TestScyllaExecutionFixedDispatchSerialReadReplicasRF3
+          if [[ -f "$evidence/tests.jsonl" ]]; then
+            jq -s --arg test "$test_name" '
+              [.[] | select(.Test == $test) |
+                if (.Action == "pass" or .Action == "fail" or .Action == "skip") then {result: .Action}
+                elif .Action == "output" then
+                  ([.Output | match("serial_replica_iteration picks=[0-9]{1,5} candidates=[0-9]{1,5}|serial_replica_reads table=(Project|Runner) members=[0-9]{1,3} first_attempts=[0-9]{1,4}")] | .[].string)
+                else empty end]' "$evidence/tests.jsonl" > "$evidence/replica-balance-test.json"
+            cat "$evidence/replica-balance-test.json"
+          fi
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

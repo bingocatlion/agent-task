@@ -5,12 +5,12 @@ set -euo pipefail
 umask 077
 
 if (( $# < 2 || $# > 3 )); then
-  printf 'usage: %s evidence-directory {store-0|store-1|store-2|store-3|store-4|http|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker|historical-catalogs} [single|rf3]\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory {store-0|store-1|store-2|store-3|store-4|http|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker|historical-catalogs|serial-replicas} [single|rf3]\n' "${0##*/}" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
-  store-[0-4]|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker|historical-catalogs) package=agentflow/internal/runstore/scylladb ;;
+  store-[0-4]|enqueue|target-fence|issue-dispatch-recovery|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker|historical-catalogs|serial-replicas) package=agentflow/internal/runstore/scylladb ;;
   http) package=agentflow/internal/httpapi ;;
   *) printf 'Unknown ScyllaDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
 esac
@@ -39,6 +39,8 @@ topology=${3:-single}
 all_coordinators=${MANTIS_EXECUTION_TEST_SCYLLADB_ALL_COORDINATORS:-0}
 rf3=false
 case "$topology:$shard" in
+  rf3:serial-replicas) rf3=true; all_coordinators=1; export MANTIS_EXECUTION_TEST_SCYLLADB_ALL_COORDINATORS=1 ;;
+  single:serial-replicas) printf 'The serial replica test requires ScyllaDB RF3.\n' >&2; exit 2 ;;
   single:*) ;;
   rf3:store-3|rf3:store-4) rf3=true ;;
   *) printf 'Invalid ScyllaDB topology for this coverage shard.\n' >&2; exit 2 ;;
@@ -226,6 +228,7 @@ from pathlib import Path
 evidence, scratch = map(Path, sys.argv[1:3])
 shard, package, include, exclude, topology = sys.argv[3:]
 rf3_by_shard = {
+    "serial-replicas": {"TestScyllaExecutionFixedDispatchSerialReadReplicasRF3"},
     "store-3": {"TestScyllaExecutionPackedFixedAdmissionCatalogRF3"},
     "store-4": {
         "TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3",
@@ -267,11 +270,12 @@ anchors = {
     "business-report-evidence": "TestScyllaExecutionBusinessReportEvidenceSealsRunMRAndInsight",
     "native-mr-tracker": "TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority",
     "historical-catalogs": "TestScyllaCutoverCatalogReadback",
+    "serial-replicas": "TestScyllaExecutionFixedDispatchSerialReadReplicasRF3",
 }
 anchor = anchors[shard]
 native_mr_shards = {"native-mr", "native-mr-discovery", "native-mr-report", "business-report-evidence", "native-mr-tracker"}
 lineage_shards = {"native-mr-discovery", "business-run-catalog"}
-focused = shard in {"enqueue", "target-fence", "issue-dispatch-recovery", "business-domains", "insight-management", "business-run-catalog", "historical-catalogs"} | native_mr_shards
+focused = shard in {"enqueue", "target-fence", "issue-dispatch-recovery", "business-domains", "insight-management", "business-run-catalog", "historical-catalogs", "serial-replicas"} | native_mr_shards
 if shard == "enqueue":
     required = {
         anchor,
@@ -295,7 +299,7 @@ elif shard == "issue-dispatch-recovery":
         "TestScyllaExecutionIssueDispatchRecoversOriginalPublication",
         "TestScyllaExecutionIssueDispatchRevocationClearsOwnPendingClaim",
     }
-elif shard in {"native-mr", "native-mr-report", "business-run-catalog", "business-report-evidence", "native-mr-tracker"}:
+elif shard in {"native-mr", "native-mr-report", "business-run-catalog", "business-report-evidence", "native-mr-tracker", "serial-replicas"}:
     required = {anchor}
 elif shard == "native-mr-discovery":
     required = {anchor, "TestScyllaNativeMRHostCredentialRequiresLiveExactAuthority"}

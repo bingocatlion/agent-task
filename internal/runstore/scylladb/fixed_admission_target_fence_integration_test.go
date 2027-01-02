@@ -463,9 +463,6 @@ func TestScyllaExecutionFixedAdmissionSubmitMiddleCohorts(t *testing.T) {
 }
 
 func TestScyllaExecutionFixedAdmissionPreparedRunnerOpeningRF3(t *testing.T) {
-	if os.Getenv("MANTIS_EXECUTION_TEST_SCYLLADB_ALL_COORDINATORS") == "1" {
-		t.Run("fixed-dispatch-serial-reads-use-three-coordinators", testFixedDispatchSerialReadReplicas)
-	}
 	t.Run("worker-and-session-checks-share-only-a-fresh-runner-fence", func(t *testing.T) {
 		f := testFixedAdmissionCoordinatorWithReplication(t, 3)
 		registry := f.first.runners

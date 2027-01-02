@@ -4,8 +4,10 @@ package scylladb
 
 import (
 	"context"
+	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,7 +35,30 @@ func (o *dispatchSerialReadObserver) ObserveQuery(ctx context.Context, query goc
 	}
 }
 
-func testFixedDispatchSerialReadReplicas(t *testing.T) {
+type serialReplicaIterationObserver struct {
+	gocql.HostSelectionPolicy
+	picks, candidates atomic.Int32
+}
+
+func (o *serialReplicaIterationObserver) Pick(query gocql.ExecutableQuery) gocql.NextHost {
+	next := o.HostSelectionPolicy.Pick(query)
+	if query == nil || query.Context().Value(dispatchSerialReplicaKey{}) != true {
+		return next
+	}
+	o.picks.Add(1)
+	return func() gocql.SelectedHost {
+		host := next()
+		if host != nil && host.Token() != nil {
+			o.candidates.Add(1)
+		}
+		return host
+	}
+}
+
+func TestScyllaExecutionFixedDispatchSerialReadReplicasRF3(t *testing.T) {
+	if os.Getenv("MANTIS_EXECUTION_TEST_SCYLLADB_ALL_COORDINATORS") != "1" {
+		t.Skip("requires all three ScyllaDB fixture endpoints")
+	}
 	f := testFixedAdmissionCoordinatorWithReplication(t, 3)
 	cluster, err := testScyllaConnection(t, f.keyspace).cluster()
 	if err != nil {
@@ -41,6 +66,10 @@ func testFixedDispatchSerialReadReplicas(t *testing.T) {
 	}
 	observer := &dispatchSerialReadObserver{projects: map[string]int{}, runners: map[string]int{}}
 	cluster.QueryObserver = observer
+	policy := cluster.PoolConfig.HostSelectionPolicy.(dispatchSerialReplicaPolicy)
+	iteration := &serialReplicaIterationObserver{HostSelectionPolicy: policy.HostSelectionPolicy}
+	policy.HostSelectionPolicy = iteration
+	cluster.PoolConfig.HostSelectionPolicy = policy
 	session, err := cluster.CreateSession()
 	if err != nil {
 		t.Fatal(err)
@@ -71,6 +100,7 @@ func testFixedDispatchSerialReadReplicas(t *testing.T) {
 	}
 	observer.mu.Lock()
 	defer observer.mu.Unlock()
+	t.Logf("serial_replica_iteration picks=%d candidates=%d", iteration.picks.Load(), iteration.candidates.Load())
 	for name, counts := range map[string]map[string]int{"Project": observer.projects, "Runner": observer.runners} {
 		total := 0
 		for hostID, count := range counts {
@@ -79,8 +109,9 @@ func testFixedDispatchSerialReadReplicas(t *testing.T) {
 			}
 			total += count
 		}
+		t.Logf("serial_replica_reads table=%s members=%d first_attempts=%d", name, len(counts), total)
 		if len(counts) != 3 || total != reads {
-			t.Fatalf("%s serial reads reached %d distinct coordinators on %d first attempts, want 3 on %d attempts",
+			t.Errorf("%s serial reads reached %d distinct coordinators on %d first attempts, want 3 on %d attempts",
 				name, len(counts), total, reads)
 		}
 	}

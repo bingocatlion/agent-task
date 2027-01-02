@@ -2,7 +2,9 @@ name: Mantis ScyllaDB packed run index bucket writes
 
 on:
   push:
-    branches: [codex/mantis-scylla-coalesce-run-index-buckets]
+    branches:
+      - codex/mantis-scylla-coalesce-run-index-buckets
+      - codex/mantis-scylla-replay-attempt-evidence
 
 permissions:
   contents: read

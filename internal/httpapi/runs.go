@@ -454,7 +454,11 @@ func (h *runsHandlers) runs(c *gin.Context) {
 					ctx = runstore.WithDispatchTimingDetails(ctx)
 				}
 			}
-			v, err = h.engine.StartDispatchedRun(ctx, req.WorkflowID, req.Input, repositories, executionContext, dispatch)
+			if workflowFound && workflow.ID == req.WorkflowID {
+				v, err = h.engine.StartDispatchedRunWithWorkflow(ctx, workflow, req.Input, repositories, executionContext, dispatch)
+			} else {
+				v, err = h.engine.StartDispatchedRun(ctx, req.WorkflowID, req.Input, repositories, executionContext, dispatch)
+			}
 			if timing != nil {
 				timing.finishStage()
 			}

@@ -2,7 +2,9 @@ name: Mantis MongoDB replay snapshot
 
 on:
   push:
-    branches: [codex/mantis-mongo-replay-snapshot]
+    branches:
+      - codex/mantis-mongo-replay-snapshot
+      - codex/mantis-mongo-dispatch-workflow-snapshot
 
 permissions:
   contents: read
@@ -63,13 +65,14 @@ jobs:
             TestMongoExecutionDispatchRetriesLostCommitReply
             TestMongoFixedDispatchBatchReservationPrecedence
             TestMongoFixedDispatchBatchCommitsBeforeAcknowledging
-            TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry)
+            TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry
+            TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview)
           pattern=$(IFS='|'; printf '^(%s)$' "${tests[*]}")
           printf '%s\n' "${tests[@]}" > "$evidence/test-plan.txt"
           test_exit=0
           MANTIS_EXECUTION_TEST_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=replay-snapshot' \
             MANTIS_EXECUTION_TEST_MONGODB_FAULTS=1 go test -mod=readonly -count=1 -p=2 -parallel=1 -timeout=12m -json \
-            -run "$pattern" ./internal/runstore/mongodb > "$evidence/tests.jsonl" || test_exit=$?
+            -run "$pattern" ./internal/runstore/mongodb ./internal/httpapi > "$evidence/tests.jsonl" || test_exit=$?
           jq -rs 'map(select(.Test and (.Action == "pass" or .Action == "fail" or .Action == "skip"))) | map({test:.Test,result:.Action})' \
             "$evidence/tests.jsonl" > "$evidence/test-results.json"
           jq -rs 'map(select(.Action=="pass" and (.Test // "" | startswith("Test")) and (.Test | contains("/") | not))) | map(.Test) | sort | .[]' \
@@ -172,15 +175,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18414289568" | jq -e '
-            .expired == false and .workflow_run.id == 53173430233
-            and .workflow_run.head_sha == "95e5272baa08b65ae62fe6c69aff3699746c9071"
-            and .digest == "sha256:ef2023c4540909120cecc86f909e341fd4fbad60d5c297f38325018ea2f8bf88"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18444585330" | jq -e '
+            .expired == false and .workflow_run.id == 53244041083
+            and .workflow_run.head_sha == "69c0d764be8c2b0562435e08c6a2f6058870351c"
+            and .digest == "sha256:28a939bad2a6712aeed5431049a5812cabb0e8f573194900e80904ced90a38c4"
           ' >/dev/null
       - uses: actions/download-artifact@v8
         with:
-          artifact-ids: 18414289568
-          run-id: 53173430233
+          artifact-ids: 18444585330
+          run-id: 53244041083
           github-token: ${{ github.token }}
           merge-multiple: true
           digest-mismatch: error
@@ -218,11 +221,11 @@ jobs:
 
           pair, runner = map(Path, sys.argv[1:])
           control = {
-              'source_commit': '95e5272baa08b65ae62fe6c69aff3699746c9071',
-              'source_tree': 'c81a76a61eb9f70a2b12f6cf28c5132c6659d3b3',
-              'linux_amd64_archive_sha256': '001ec014d842c95075886145e61b275eb3e175ca7fe330c5f538631bcde2aaae',
-              'execution_sha256': 'd9a9fe8b111dc9132f18d11ab56206cf35964e1e7c774f64decbe87c28b6fcbf',
-              'runner_sha256': 'dccc2cb856e8b6ed58443dae247e119e3b4951b6b74ddb41b96bbe0d422e39f7',
+              'source_commit': '69c0d764be8c2b0562435e08c6a2f6058870351c',
+              'source_tree': '4f71fd2e882ea55ccad9624d8ec4b4646bfc9132',
+              'linux_amd64_archive_sha256': 'b30d4fd1e15ff695e53d501eb263d24a65e3f14ab4f9ad7a3059c43ce257aa5d',
+              'execution_sha256': '749283e6bbd788a47146b4f1528b5f2a2784e5f1dfa0364258ed23fdfb9f48cb',
+              'runner_sha256': '8bfd6ed32e4a9f1fd2d9e200a797616fedda073108eb7d0f760952f709384dc8',
           }
           values = {key: os.environ[var] for key, var in (
               ('source_commit', 'GITHUB_SHA'), ('source_tree', 'CLAIM_SOURCE_TREE'),

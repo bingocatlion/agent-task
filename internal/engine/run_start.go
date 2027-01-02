@@ -68,13 +68,31 @@ func (e *Engine) StartWithRepositories(ctx context.Context, workflowID, input st
 }
 
 type dispatchedRunStart struct {
-	request   runstore.Dispatch
-	commit    func(context.Context, domain.Run) (domain.Run, bool, error)
-	startedAt time.Time
+	request          runstore.Dispatch
+	commit           func(context.Context, domain.Run) (domain.Run, bool, error)
+	startedAt        time.Time
+	workflowSnapshot *domain.WorkflowDefinition
 }
 
 func (e *Engine) StartDispatchedRun(ctx context.Context, workflowID, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, dispatch runstore.Dispatch) (domain.Run, error) {
-	start := &dispatchedRunStart{request: dispatch}
+	return e.startDispatchedRun(ctx, workflowID, input, repositories, executionContext, dispatch, nil)
+}
+
+// StartDispatchedRunWithWorkflow uses the server-loaded definition already
+// checked by the request's authorizer when the write verifies that revision.
+func (e *Engine) StartDispatchedRunWithWorkflow(ctx context.Context, workflow domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, dispatch runstore.Dispatch) (domain.Run, error) {
+	fence, supported := e.runLifecycle.(interface{ ChecksPinnedDispatchWorkflowSnapshot() bool })
+	if e.fixedRunnerRuntime && supported && fence.ChecksPinnedDispatchWorkflowSnapshot() &&
+		executionContext.ExecutionPinned && executionContext.ExecutionRunnerID != "" &&
+		executionContext.ExecutionPool != domain.ExecutionPoolProjectAuto && workflow.Revision > 0 &&
+		!workflow.Generic && !workflow.Shared && workflow.ProjectID != "" && workflow.ProjectID == executionContext.ProjectID {
+		return e.startDispatchedRun(ctx, workflow.ID, input, repositories, executionContext, dispatch, &workflow)
+	}
+	return e.StartDispatchedRun(ctx, workflow.ID, input, repositories, executionContext, dispatch)
+}
+
+func (e *Engine) startDispatchedRun(ctx context.Context, workflowID, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, dispatch runstore.Dispatch, workflow *domain.WorkflowDefinition) (domain.Run, error) {
+	start := &dispatchedRunStart{request: dispatch, workflowSnapshot: workflow}
 	if runstore.DispatchTimingObserver(ctx) != nil {
 		start.startedAt = time.Now()
 	}
@@ -82,9 +100,15 @@ func (e *Engine) StartDispatchedRun(ctx context.Context, workflowID, input strin
 }
 
 func (e *Engine) startWithRepositories(ctx context.Context, workflowID, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, dispatch *dispatchedRunStart, seed func(*domain.Run)) (domain.Run, error) {
-	wf, ok := e.workflowDefinition(workflowID)
-	if !ok {
-		return domain.Run{}, fmt.Errorf("workflow not found")
+	var wf domain.WorkflowDefinition
+	if dispatch != nil && dispatch.workflowSnapshot != nil {
+		wf = *dispatch.workflowSnapshot
+	} else {
+		var ok bool
+		wf, ok = e.workflowDefinition(workflowID)
+		if !ok {
+			return domain.Run{}, fmt.Errorf("workflow not found")
+		}
 	}
 	if e.fixedRunnerRuntime && executionContext.SharedScheduleID != "" {
 		return domain.Run{}, fmt.Errorf("%w: shared schedules", ErrFixedRunnerFeatureUnavailable)

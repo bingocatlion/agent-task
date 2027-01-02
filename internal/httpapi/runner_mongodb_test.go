@@ -241,16 +241,16 @@ func newMongoRunnerHTTPHandler(t *testing.T) (context.Context, *executionmongo.R
 	return ctx, tasks, runs, projects, router
 }
 
-func newHTTPMongoExecutionFixture(t *testing.T) (context.Context, *mongo.Database) {
+func newHTTPMongoExecutionFixture(t *testing.T, monitors ...*event.CommandMonitor) (context.Context, *mongo.Database) {
 	t.Helper()
-	ctx, db := newHTTPMongoExecutionDatabase(t)
+	ctx, db := newHTTPMongoExecutionDatabase(t, monitors...)
 	if err := executionmongo.InstallDispatchCatalog(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	return ctx, db
 }
 
-func newHTTPMongoExecutionDatabase(t *testing.T) (context.Context, *mongo.Database) {
+func newHTTPMongoExecutionDatabase(t *testing.T, monitors ...*event.CommandMonitor) (context.Context, *mongo.Database) {
 	t.Helper()
 	raw := os.Getenv("MANTIS_EXECUTION_TEST_MONGODB_URI")
 	if raw == "" {
@@ -266,7 +266,11 @@ func newHTTPMongoExecutionDatabase(t *testing.T) (context.Context, *mongo.Databa
 			t.Fatal("HTTP execution fixture accepts only explicit IPv4 loopback seeds")
 		}
 	}
-	client, err := mongo.Connect(options.Client().ApplyURI(raw).SetServerSelectionTimeout(10 * time.Second))
+	config := options.Client().ApplyURI(raw).SetServerSelectionTimeout(10 * time.Second)
+	if len(monitors) != 0 {
+		config.SetMonitor(monitors[0])
+	}
+	client, err := mongo.Connect(config)
 	if err != nil {
 		t.Fatal(err)
 	}

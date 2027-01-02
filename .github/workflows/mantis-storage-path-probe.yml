@@ -1,0 +1,89 @@
+name: Mantis storage path diagnostic
+
+on:
+  push:
+    branches: [codex/mantis-storage-path-probe-ci]
+
+permissions:
+  contents: read
+
+jobs:
+  linux-docker-volume:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Compare native filesystem and Linux Docker named volume
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/mantis-storage-path"
+          target="$RUNNER_TEMP/mantis-storage-native-target"
+          probe="$GITHUB_WORKSPACE/e2e/mantis/storage-path-probe.mjs"
+          mkdir "$evidence" "$target"
+          volume="mantis-storage-probe-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if docker volume inspect "$volume" >/dev/null 2>&1; then exit 1; fi
+          docker volume create --label "mantis.storage_probe=$GITHUB_RUN_ID" "$volume" >/dev/null
+          trap 'docker volume rm "$volume" >/dev/null' EXIT
+          docker pull node:22-bookworm-slim >/dev/null
+          image=$(docker image inspect --format '{{.Id}}' node:22-bookworm-slim)
+          node "$probe" --target "$target" --layer native_volume > "$evidence/linux-native.json"
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges +            --mount "type=volume,source=$volume,target=/probe-volume" +            --mount "type=bind,source=$probe,target=/probe.mjs,readonly" "$image" +            node /probe.mjs --target /probe-volume --layer docker_linux_volume > "$evidence/linux-docker-volume.json"
+          jq -es '
+            (map(.layer) == ["native_volume", "docker_linux_volume"])
+            and all(.[]; .platform == "linux" and .formal_release_evidence == false and .cleanup == "verified_by_removal"
+              and (.rounds | length == 2) and all(.rounds[]; .measured_count == 120 and .warmup_count == 24))
+          ' "$evidence/linux-native.json" "$evidence/linux-docker-volume.json"
+          rmdir "$target"
+          docker volume rm "$volume" >/dev/null
+          trap - EXIT
+          if docker volume inspect "$volume" >/dev/null 2>&1; then exit 1; fi
+          printf 'commit=%s\ndocker_image=%s\nprobe_sha256=%s\nvolume_removed=true\n' +            "$GITHUB_SHA" "$image" "$(sha256sum "$probe" | cut -d' ' -f1)" > "$evidence/provenance.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mantis-storage-path-linux
+          path: ${{ runner.temp }}/mantis-storage-path
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-implementation-smoke:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Validate Windows flush and cleanup on the GitHub runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $target = Join-Path $env:RUNNER_TEMP 'mantis-storage-smoke-target'
+          New-Item -ItemType Directory -Path $target | Out-Null
+          try {
+            $output = node e2e/mantis/storage-path-probe.mjs --target "$target" --layer native_volume
+            if ($LASTEXITCODE -ne 0) { throw 'Windows storage probe failed' }
+            $report = $output | ConvertFrom-Json
+            if ($report.platform -cne 'win32' -or $report.layer -cne 'native_volume' -or
+                $report.formal_release_evidence -ne $false -or $report.cleanup -cne 'verified_by_removal' -or
+                @($report.rounds).Count -ne 2 -or
+                @($report.rounds | Where-Object { $_.measured_count -eq 120 -and $_.warmup_count -eq 24 }).Count -ne 2) {
+              throw 'Unexpected Windows storage probe scope or sample count'
+            }
+            if (@(Get-ChildItem -LiteralPath $target -Force).Count -ne 0) { throw 'Temporary probe path was not cleaned' }
+            $output | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'mantis-storage-path-windows-smoke.json')
+          } finally {
+            Remove-Item -LiteralPath $target
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mantis-storage-path-windows-smoke
+          path: ${{ runner.temp }}/mantis-storage-path-windows-smoke.json
+          if-no-files-found: error
+          retention-days: 14

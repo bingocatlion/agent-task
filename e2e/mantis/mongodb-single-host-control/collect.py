@@ -51,7 +51,24 @@ for_measurement = (
     "execution_dispatch_mongo_transaction_commit", "execution_dispatch_mongo_retry",
     "execution_dispatch_mongo_write_conflict_project", "execution_dispatch_engine_finalize",
 )
+retry_operations = ("other", "reservation", "bucket", "project", "runner", "workflow", "admission", "insert", "commit")
+request_stages = tuple(dict.fromkeys(for_measurement + ("execution_dispatch_mongo_commit_result_retry",) + tuple(
+    "execution_dispatch_mongo_" + kind + "_" + operation
+    for kind in ("retry", "write_conflict")
+    for operation in retry_operations
+)))
+
+
+def request_timings(sample):
+    available = sample["native_dispatch_stages_ms"]
+    timings = {name: available[name] for name in request_stages if name in available}
+    result = {"service_ms": sample["service_ms"], "stages_ms": timings}
+    assert all(type(value) in (int, float) and isfinite(value) and value >= 0 for value in (result["service_ms"], *timings.values()))
+    return result
+
+
 rounds = []
+paired_timings = []
 keys, run_ids = set(), set()
 binding = None
 for number, expected in enumerate(terminal["rounds"], 1):
@@ -89,6 +106,14 @@ for number, expected in enumerate(terminal["rounds"], 1):
             if values:
                 assert all(isfinite(value) and value >= 0 for value in values)
                 stage_times[key] = {"p95_ms": percentile(values, 95), "samples": len(values)}
+        replay_by_key = {sample["dispatch_key"]: sample for sample in replays}
+        paired_timings.append({
+            "round": number, "variant": expected["variant"], "capacity_sha256": digest,
+            "samples": [
+                {"create": request_timings(sample), "replay": request_timings(replay_by_key[sample["dispatch_key"]])}
+                for sample in creates
+            ],
+        })
         rounds.append({"round": number, "variant": expected["variant"], "new_dispatch": new, "same_key_replay": same,
                        "create_phase_p95_ms": stage_times, "capacity_sha256": digest, "settlement_sha256": settlement_digest,
                        "original_runs_settled": count})
@@ -101,4 +126,8 @@ result = {"scope": "mongodb_linux_single_host_same_artifact_abba_diagnostic", "f
           "runner_credential_revoked": True, "all_candidate_capacity_rounds_passed": gate,
           "terminal_sha256": sha256(terminal_file.read_bytes()).hexdigest()}
 (evidence / "capacity.json").write_text(json.dumps(result, indent=2) + "\n")
+(evidence / "dispatch-retry-timing-samples.json").write_text(json.dumps({
+    "formal_release_evidence": False, "scope": "paired_create_and_replay_server_timings",
+    "terminal_sha256": result["terminal_sha256"], "rounds": paired_timings,
+}, indent=2) + "\n")
 print(f"Linux MongoDB comparison complete, both candidates under 100 ms: {gate}")
